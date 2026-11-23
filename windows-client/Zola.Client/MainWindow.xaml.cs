@@ -23,6 +23,7 @@ public sealed partial class MainWindow : Window
 {
     private readonly HermesProcessManager _backend;
     private readonly ChatSocket _chat;
+    private readonly ISpeechEngine _speechEngine;
     private readonly VoiceController _voice;
     private readonly ServerRequestBroker _requests;
     private readonly ZolaDisplayStateModel _display;
@@ -179,9 +180,11 @@ public sealed partial class MainWindow : Window
         _watcher = watcher;
         _phone = phone;
         _chat = new ChatSocket(backend);
+        _speechEngine = new HermesSpeechEngine(_chat);
         // P2-VOICE: one voice controller owns this window's socket; the window only renders and forwards input — P2-D12
         _voice = new VoiceController(
             _chat,
+            _speechEngine,
             () => _backend.Generations.ProcessGeneration,
             () => _backend.Policy.AttemptsInWindow(DateTimeOffset.Now));
         // P4-REQUEST: one broker owns open server requests — P4-D06
@@ -197,12 +200,25 @@ public sealed partial class MainWindow : Window
         // P3-LIFE: animator follows display mode and the window's reduced-motion flag — P3-D22
         _presence!.AttachDisplay(_display);
         _presence.AttachPlaybackMonitor(() => _backend.ServeProcessId);
+        _speechEngine.BindPlaybackProbe(
+            () => _presence?.PlaybackMonitorAvailable == true,
+            () => _presence?.PlaybackBoutActive == true,
+            () => _presence?.LastBoutStoppedUtc);
         // P4-ASK: monitor bout forward + question speech wiring — P4-D13
-        _presence.PlaybackBoutStarted += () => _voice.NotePlaybackBoutStarted();
-        _presence.PlaybackBoutStopped += forced => _voice.NotePlaybackBoutStopped(forced);
+        _presence.PlaybackBoutStarted += () =>
+        {
+            _speechEngine.NotifyPlaybackStarted();
+            _voice.NotePlaybackBoutStarted();
+        };
+        _presence.PlaybackBoutStopped += forced =>
+        {
+            _speechEngine.NotifyPlaybackFinished(
+                forced ? PlaybackFinishReason.Forced : PlaybackFinishReason.Natural);
+            _voice.NotePlaybackBoutStopped(forced);
+        };
         // P9-SPEAK: one coordinator. The poll is the snapshot. Claim is the last step before the reservation — P9-D11
         _speech = new ProactiveSpeechSession(
-            new ChatSpeechGateway(_chat),
+            new ChatSpeechGateway(_chat, _speechEngine),
             ReadSpeechFacts,
             () => _watcher?.Latch ?? WatcherProcessLatch.Stopped,
             () => _presence?.KillOwnedPlayback(),
@@ -235,7 +251,7 @@ public sealed partial class MainWindow : Window
         }
         // P7-VOICEAUTH: broker query scoped to clarify id + current session (never "any open") — P7-D05
         _voice.ConfigureQuestionSpeech(
-            () => _presence?.PlaybackMonitorAvailable == true,
+            () => _speechEngine.IsPlaybackMonitorAvailable,
             id =>
             {
                 if (_requests.GetState(id) != ServerRequestBroker.Lifecycle.Open)
@@ -247,7 +263,7 @@ public sealed partial class MainWindow : Window
                 return !string.IsNullOrEmpty(sessionId)
                     && string.Equals(sessionId, _chat.SessionId, StringComparison.Ordinal);
             },
-            () => _presence?.PlaybackBoutActive == true);
+            () => _speechEngine.IsPlaybackAudible);
         _presence.SetReducedMotion(!_uiSettings.AnimationsEnabled);
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
         {
@@ -861,7 +877,7 @@ public sealed partial class MainWindow : Window
             LastPushToTalkUtc = _voice.LastPushToTalkUtc,
             LastSubmitUtc = _speech?.LastSubmitUtc,
             LastTurnUtc = _voice.LastTurnUtc,
-            LastBoutStoppedUtc = _presence?.LastBoutStoppedUtc,
+            LastBoutStoppedUtc = _speechEngine.LastBoutStoppedUtc,
         };
     }
 

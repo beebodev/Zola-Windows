@@ -15,9 +15,8 @@
 | 1 Setup + stage plan | done | Plan commit `5a325de` |
 | 1b Plan merge | done | Merge `bbb8080` pushed to `origin/main`; `sp1-plan` deleted locally |
 | 2 Inventory + seam design | done — approved with changes 2026-11-23 | see Phase 2 review |
-| 3 Characterization checks | done — source-text pins dropped | gaps G1–G3; floor 322 |
-| 4 Implement seam | in progress | |
-| 4 Implement seam | pending | STOP |
+| 3 Characterization checks | done — source-text pins dropped | gaps G1–G3; floor 322; tip `ce6278e` |
+| 4 Implement seam | done — STOP for Claude review | tip below |
 | 5 Review fixes | pending | STOP |
 | 6 Dev smoke (Brian present) | pending | STOP |
 | 7 Commit, merge, closeout | pending | On "proceed to commit and merge" |
@@ -301,7 +300,7 @@ Everything else from Phase 2 proposal approved (thin engine, orchestration in VC
 | `ISpeechEngine` intent | Today's VC / gateway behaviour | Where the RPCs live after T0 |
 |------------------------|--------------------------------|------------------------------|
 | `SpeakLineAsync(text)` | `SpeakQuestionAsync` → `voice.tts`; proactive `SpeakAsync` → `voice.tts` | `HermesSpeechEngine` |
-| `StopSpeakingAsync` (engine half) | Contiguous Stop restore after cancel: `voice.toggle` off → on → status → optional tts | **Whole contiguous toggle sequence in engine**; VC still does cancel/invalidate **before** calling engine stop-cut |
+| `SetVoiceOutputAsync` / status / tts (Stop path) | Stop restore after cancel: off → **VC re-gate** → on → **re-gate** → status → optional tts → **re-gate** → wake | Engine one-shot intents only (no contiguous cut); VC keeps cancel/invalidate **before** off and every interleaved re-gate |
 | `SetVoiceOutputAsync(on\|off)` (+ status/tts as needed) | Gate close/open, Text/Voice sync, TTS restore paths where VC checks sit between calls | Engine one-shot intents; VC keeps interleaved state checks |
 | `StartCaptureAsync` / `StopCaptureAsync` | `voice.record` start/stop | Engine; VC keeps generation/pause-wake checks around the calls |
 | `ArmWakeAsync` / `DisarmWakeAsync` / `PauseWakeAsync` / `ResumeWakeAsync` / `WakeStatusAsync` | matching `wake.*` | Engine; VC keeps Resting/gated refuses |
@@ -310,7 +309,7 @@ Everything else from Phase 2 proposal approved (thin engine, orchestration in VC
 | `LastBoutStoppedUtc` | Presence → speech facts | **Seam property** (not presence adapter) |
 | Mouth / segments | `TtsPlaybackMonitor` → PresenceAnimator | **Presence adapter** (unchanged proposal) |
 
-**Stop detail:** VC `ExecuteStopSpeakingAsync` today: snapshot → `InvalidateAndStopCaptureAsync` (VC state) → toggle off/on/status/tts (contiguous) → optional `ArmWakeAsync`. T0: keep invalidate in VC; move contiguous toggle block into engine `StopSpeakingAsync` (or `CutAndRestoreVoiceOutputAsync`); wake re-arm stays VC after engine returns.
+**Stop detail (corrected at Phase 4 implement):** VC `ExecuteStopSpeakingAsync` has **re-gate checks between** toggle steps, so the toggle block is **not** contiguous. T0 keeps invalidate + each re-gate in VC and calls one-shot engine intents (`SetVoiceOutputAsync` / status / tts); wake re-arm stays VC.
 
 ---
 
@@ -344,7 +343,71 @@ Source-order checks were added then **removed**: they pin strings, not behaviour
 
 ### Gate at Phase 3 STOP (historical)
 
-Worktree tip `0e3492e`, clean, no `-Promote`: **INFRA** exit 2 (`zola_phone` — stable Zola running); other suites PASS including `client_checks` 325 (while pins were present).
+Worktree tip `0e3492e`, clean, no `-Promote`: **INFRA** exit 2 (`zola_phone` — stable Zola running); other suites PASS including `client_checks` 325 (while pins were present). Drop-pin tip `ce6278e`.
+
+---
+
+## Phase 4 — Implement the seam (STOP)
+
+**Commit:** `refactor(SP1-T0): speech seam (review draft)` — SHA recorded after commit below.
+
+### What shipped
+
+- New `Speech/ISpeechEngine.cs` + `Speech/HermesSpeechEngine.cs` (intent verbs; Hermes RPC strings only inside the engine).
+- `VoiceController` routes voice/wake RPCs through `_speech`; events subscribe on the engine (not `ChatSocket` directly).
+- `ChatSpeechGateway.SpeakAsync` → `_speech.SpeakLineAsync(..., 2s, faultOnTimeout: true)` (proactive timeout preserved); `proactive.*` stays on the gateway.
+- `MainWindow` constructs `HermesSpeechEngine`, binds playback probe, dual-wires presence bout → engine `NotifyPlayback*` + VC `NotePlayback*`; `ReadSpeechFacts.LastBoutStoppedUtc` from `_speechEngine`.
+- **Stop path:** VC keeps re-gate checks between toggle intents (off → re-gate → on → re-gate → status → optional tts → re-gate → wake). No contiguous engine cut — matches review item 1 (VC-state checks stay in VC). Mapping row that said “whole contiguous toggle sequence in engine” is corrected here.
+
+### G-NOBEHAVIOR drifts found mid-implement and fixed before STOP
+
+| Drift | Fix |
+|-------|-----|
+| Contiguous `CutAndRestoreVoiceOutputAsync` skipped mid-Stop `SystemLocked`/`SystemSuspended` re-gates | Removed cut helper; restored original ToggleAsync sequence with re-gates |
+| Proactive `SpeakLineAsync` used default 45s InvokeAsync | Optional timeout; gateway passes 2s + `faultOnTimeout: true` + unreachable catch |
+
+### CURSOR-RUN search (outside HermesSpeechEngine / ChatSocket)
+
+| Search | Result |
+|--------|--------|
+| `InvokeAsync(` under `Zola.Client/**/*.cs` excluding `HermesSpeechEngine.cs` / `ChatSocket.cs` | Only `ChatSpeechGateway.cs:173` — `proactive.*` CallAsync (approved; not voice/wake) |
+| `"voice.(tts\|toggle\|record)"` / `"wake.(start\|stop\|pause\|resume\|status)"` literals | No outbound RPC literals outside engine. VC still has **refuse-reason** strings `wake.start` / `wake.resume` (log text, not InvokeAsync) |
+| Presence bout consumers outside Presence/Monitor | MainWindow wires → engine + VC; facts `LastBoutStoppedUtc` via engine; VC listen-release still uses injected `Func`s from MainWindow (`IsPlaybackMonitorAvailable` / `IsPlaybackAudible`) |
+
+### Path walk — inventory wire sites → seam
+
+| Before (Phase 2 / tip `ce6278e`) | After (this tip) | Seam |
+|----------------------------------|------------------|------|
+| VC `SpeakQuestionAsync` → `_chat.InvokeAsync(voice.tts)` ~726 | VC:721 `_speech.SpeakLineAsync` → engine:74–85 `voice.tts` | speak |
+| Gateway `SpeakAsync` → CallAsync `voice.tts` 2s | Gateway:92 `_speech.SpeakLineAsync(phrase, Timeout, true)` → engine | speak |
+| VC `InvokeRecordAsync` → `_chat.InvokeAsync(voice.record)` | VC:2265–2266 `_speech.Start/StopCaptureAsync` → engine:112–128 | record |
+| VC `ToggleAsync` → `_chat.InvokeAsync(voice.toggle)` | VC:2274–2277 `_speech.SetVoiceOutput/GetStatus/SetSpokenReplies` → engine:88–109 | toggle |
+| VC `ArmWakeAsync` → `wake.start` | VC:3923 `_speech.ArmWakeAsync` → engine:130 | wake |
+| VC `DisarmWakeAsync` → `wake.stop` | VC:4020 `_speech.DisarmWakeAsync` → engine:143 | wake |
+| VC `PauseWakeAsync` / `ResumeWakeAsync` | VC:4152 / 4206 → engine:148 / 153 | wake |
+| VC `GetWakeStatus` (gate close / reconcile) | VC:1407 / 4251 `_speech.GetWakeStatusAsync` → engine:158 | wake |
+| ChatSocket events → VC ctor | ChatSocket → HermesSpeechEngine forward → VC ctor:338–342 | events |
+| Presence bout → VC + proactive | Presence → MainWindow:208–218 engine Notify + VC Note; probe Bind:203–206; facts:880 engine `LastBoutStoppedUtc` | listen-release |
+
+### Path walk — gaps G1–G3 (decision code stays in VC; only I/O moved)
+
+| Gap | Before (`ce6278e`) | After | Unchanged decision |
+|-----|--------------------|-------|---------------------|
+| **G1** follow-up after bout + quiet 0.5s | `WaitReplyBoutsThenOpenAsync` quiet delay ~3268; open only if quiet RanToCompletion && !`_replyBoutActive` ~3282–3298 | same logic ~3265 / ~3279–3299 | VC |
+| **G2** estimate cannot open while bout active | `HandBackActiveBoutOrAllowEstimateAsync` ~3310; called from no_bout ~3155 and forced ~3243 | ~3307 / ~3152 / ~3240 | VC |
+| **G3** Stop cancel before TTS cut | `cancel_follow_up` + `InvalidateAndStopCaptureAsync` ~1251–1252 **before** `voice.toggle_off` ~1259 | ~1243–1244 before ~1252 | VC; toggle off via `_speech.SetVoiceOutputAsync(false)` inside `ToggleAsync` |
+
+### Build / checks / gate
+
+| Check | Result |
+|-------|--------|
+| `dotnet build` Zola.Client Release | **0 errors**; pre-existing CS8604×2 at VoiceController ~1689 (not new) |
+| Client checks | **322 PASS / 0 FAIL** (floor 322; Phase 3 checks unchanged) |
+| Gate (no `-Promote`) | **INFRA** exit 2 — `zola_phone` (stable Zola running) + dirty tree before commit; all other suites PASS (`client_checks` 322, `stable_scripts` 54, …). Result: `%TEMP%\zola-test-gate\20261123-111545\` |
+
+### Diff artifact
+
+`C:\Users\test\Dev\zola-spikes\prompts\SP1-T0_Phase4.diff` — full diff since Phase 3 drop-pin commit `ce6278e`.
 
 ---
 
