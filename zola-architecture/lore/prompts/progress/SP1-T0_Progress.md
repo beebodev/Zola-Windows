@@ -16,7 +16,7 @@
 | 1b Plan merge | done | Merge `bbb8080` pushed to `origin/main`; `sp1-plan` deleted locally |
 | 2 Inventory + seam design | done — approved with changes 2026-11-23 | see Phase 2 review |
 | 3 Characterization checks | done — source-text pins dropped | gaps G1–G3; floor 322; tip `ce6278e` |
-| 4 Implement seam | done — STOP for Claude review | tip below |
+| 4 Implement seam | done — STOP for Claude review | tip `707848e` |
 | 5 Review fixes | pending | STOP |
 | 6 Dev smoke (Brian present) | pending | STOP |
 | 7 Commit, merge, closeout | pending | On "proceed to commit and merge" |
@@ -349,7 +349,7 @@ Worktree tip `0e3492e`, clean, no `-Promote`: **INFRA** exit 2 (`zola_phone` —
 
 ## Phase 4 — Implement the seam (STOP)
 
-**Commit:** `refactor(SP1-T0): speech seam (review draft)` — SHA recorded after commit below.
+**Commit:** `707848e` — `refactor(SP1-T0): speech seam (review draft)`
 
 ### What shipped
 
