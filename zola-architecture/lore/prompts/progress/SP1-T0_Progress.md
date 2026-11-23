@@ -15,7 +15,8 @@
 | 1 Setup + stage plan | done | Plan commit `5a325de` |
 | 1b Plan merge | done | Merge `bbb8080` pushed to `origin/main`; `sp1-plan` deleted locally |
 | 2 Inventory + seam design | done — approved with changes 2026-11-23 | see Phase 2 review |
-| 3 Characterization checks | **STOP** | checks commit pending; see Phase 3 |
+| 3 Characterization checks | done — source-text pins dropped | gaps G1–G3; floor 322 |
+| 4 Implement seam | in progress | |
 | 4 Implement seam | pending | STOP |
 | 5 Review fixes | pending | STOP |
 | 6 Dev smoke (Brian present) | pending | STOP |
@@ -317,22 +318,33 @@ Everything else from Phase 2 proposal approved (thin engine, orchestration in VC
 
 **Production code:** unchanged. No helper extraction.
 
-### Checks added (`SpeechChecks.cs`)
+**Already covered in Checks (unchanged):** clarify bind, Text/lock admit, D7(a) echo tail, one-capture lifecycle.
 
-| Name | Seam | Pins |
-|------|------|------|
-| `follow-up opens only after bout quiet` | source order in `RunReplyFollowUpReleaseAsync` + `FollowUpPostBoutQuietSeconds = 0.5` | quiet restart if bout; monitor-rule `quiet_s=` before `OnFollowUpTimerAsync` |
-| `estimate cannot open while bout active` | `CaptureConstants.D06HandbackMaxSeconds` + source `HandBackActiveBoutOrAllowEstimateAsync` + estimate branches | timeout/still-active → false; HandBack before open on no_bout/forced |
-| `Stop cancels follow-up before TTS cut` | source order in `ExecuteStopSpeakingAsync` | `cancel_follow_up` / `InvalidateAndStopCaptureAsync` before `voice.toggle_off` |
+### Phase 3 review (2026-11-23) — source-text pins dropped
 
-**Why source seam:** Checks project does not link WinUI `VoiceController`/`ChatSocket`; no fake-socket harness without production change. Runtime behaviour of quiet timing / Stop RPC order left as **Phase 6 smoke invariants** to corroborate.
+Source-order checks were added then **removed**: they pin strings, not behaviour; Phase 4 would break them without behaviour change, and they would miss real ordering/threading regressions. Floor restored to **322**.
 
-**Already covered (not duplicated):** clarify bind, Text/lock admit, D7(a) echo tail, one-capture lifecycle (Program.cs / SpeechEchoGuard).
+| Commit | Message |
+|--------|---------|
+| `0e3492e` | `test(SP1-T0): pin today's speaking and listening behaviour — SP-D18` (superseded for the three source pins) |
+| *(this)* | `test(SP1-T0): drop source-text pins; record gaps — SP-D18` |
 
-### Results (unchanged production)
+### Gaps G1–G3 (not testable in `Zola.Client.Checks` without production change)
 
-- Client checks Release: **exit 0**; speech **43/43**; grand total **325** (was 322).
-- `floors.json` `client_checks.min_passed`: **322 → 325**.
+| Gap | Behaviour |
+|-----|-----------|
+| **G1** | Follow-up opens only after monitor bout + quiet (0.5 s) |
+| **G2** | Estimate cannot open while a bout is active (P7-D06 handback) |
+| **G3** | Stop cancels follow-up / invalidate before the TTS cut (`voice.toggle` off) |
+
+**Coverage instead**
+
+| (a) Phase 4 path walk | Before/after file:line for each of the three paths; decision code stays in `VoiceController`; only Hermes I/O moves into `HermesSpeechEngine`. |
+| (b) Phase 6 smoke invariants | From logs: `follow_up_release` with `quiet_s` ≥ 0.5 only after a natural bout stop; estimate/forced that finds bout active logs handback and does not open a capture; on Stop, `cancel_follow_up` / invalidate lines precede `voice.toggle_off`. |
+
+### Gate at Phase 3 STOP (historical)
+
+Worktree tip `0e3492e`, clean, no `-Promote`: **INFRA** exit 2 (`zola_phone` — stable Zola running); other suites PASS including `client_checks` 325 (while pins were present).
 
 ---
 
