@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Zola.Client.Speech;
+using Zola.Client.Voice;
 
 internal sealed partial class CheckRunner
 {
@@ -364,6 +365,10 @@ internal sealed partial class CheckRunner
             LaterReplyDoesNotRefreshEchoTail().GetAwaiter().GetResult());
         Speech("an accepted proactive line is noted for the conversation", () =>
             AcceptedLineIsNoted().GetAwaiter().GetResult());
+        // SP1-T0: pin listen-release / Stop order at the source seam (VC not linked into Checks) — SP-D18
+        Speech("follow-up opens only after bout quiet", () => FollowUpOpensOnlyAfterBoutQuiet());
+        Speech("estimate cannot open while bout active", () => EstimateCannotOpenWhileBoutActive());
+        Speech("Stop cancels follow-up before TTS cut", () => StopCancelsFollowUpBeforeTtsCut());
         Speech("each drop logs its own reason", () => EachDropLogsItsOwnReason());
         Speech("ranking unavailable is attention", () =>
             SystemsCopy.LevelFor(SystemsCopy.Row.Ranking, SystemsCopy.Unavailable) == SystemsCopy.Level.Attention);
@@ -727,6 +732,96 @@ internal sealed partial class CheckRunner
         await refusedSession.PollAsync();
         var expected = SpeechPhrases.Pick("gmail", "Quinn", "brian_message", new PhraseCursor());
         return noted.Count == 1 && noted[0] == expected;
+    }
+
+    // SP1-T0: VoiceController is WinUI-bound; pin today's order via the existing source seam — SP-D18
+    private static bool FollowUpOpensOnlyAfterBoutQuiet()
+    {
+        var voice = File.ReadAllText(Path.Combine(ClientRoot(), "Zola.Client", "VoiceController.cs"));
+        var release = Between(voice, "private async Task RunReplyFollowUpReleaseAsync", "private async Task<bool> HandBackActiveBoutOrAllowEstimateAsync");
+        var quietConst = voice.Contains("FollowUpPostBoutQuietSeconds = 0.5", StringComparison.Ordinal);
+        var quietDelay = release.Contains("FollowUpPostBoutQuietSeconds", StringComparison.Ordinal);
+        var restartIfBout = release.Contains("quietTask.Status != TaskStatus.RanToCompletion || _replyBoutActive", StringComparison.Ordinal)
+            && release.Contains("follow_up_release quiet_restart", StringComparison.Ordinal);
+        // Monitor-rule open (not MonitorUnavailable): quiet_s= log then OnFollowUpTimerAsync.
+        var monitorIdx = release.IndexOf("LogFollowUpReleasePrefix + FollowUpRuleMonitor", StringComparison.Ordinal);
+        if (monitorIdx < 0)
+        {
+            return false;
+        }
+
+        var afterMonitor = release[monitorIdx..];
+        var quietLogIdx = afterMonitor.IndexOf("quiet_s=", StringComparison.Ordinal);
+        var fireIdx = afterMonitor.IndexOf("OnFollowUpTimerAsync(generation)", StringComparison.Ordinal);
+        var fireAfterQuiet = quietLogIdx >= 0 && fireIdx > quietLogIdx;
+        return quietConst && quietDelay && restartIfBout && fireAfterQuiet;
+    }
+
+    private static bool EstimateCannotOpenWhileBoutActive()
+    {
+        if (CaptureConstants.D06HandbackMaxSeconds != 120)
+        {
+            return false;
+        }
+
+        if (!CaptureConstants.LogHandbackTimeoutFormat.Contains("handback_timeout", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var voice = File.ReadAllText(Path.Combine(ClientRoot(), "Zola.Client", "VoiceController.cs"));
+        var handback = Between(
+            voice,
+            "private async Task<bool> HandBackActiveBoutOrAllowEstimateAsync",
+            "private void ResetSelfInterruptCount");
+        // Timeout or bout still active → return false (no estimate-open). Uses named timeout log formats.
+        var timeoutStillActive = handback.Contains("winner == timeout || _playbackBoutActive?.Invoke() == true", StringComparison.Ordinal);
+        var logsTimeout = handback.Contains("LogHandbackTimeoutFormat", StringComparison.Ordinal)
+            || handback.Contains("LogHandbackTimeoutQuestionFormat", StringComparison.Ordinal);
+        var returnsFalse = handback.Contains("return false", StringComparison.Ordinal);
+        var bound = handback.Contains("D06HandbackMaxSeconds", StringComparison.Ordinal);
+        var estimatePaths = Between(voice, "private async Task RunReplyFollowUpReleaseAsync", "private async Task<bool> HandBackActiveBoutOrAllowEstimateAsync");
+        var noBoutCallsHandback = estimatePaths.Contains("FollowUpRuleNoBoutEstimate", StringComparison.Ordinal)
+            && estimatePaths.Contains("HandBackActiveBoutOrAllowEstimateAsync", StringComparison.Ordinal);
+        var forcedCallsHandback = estimatePaths.Contains("FollowUpRuleForcedEstimate", StringComparison.Ordinal)
+            && estimatePaths.Contains("HandBackActiveBoutOrAllowEstimateAsync", StringComparison.Ordinal);
+        // Each estimate open is gated: HandBack precedes the matching OnFollowUpTimerAsync in that branch.
+        var forcedBlock = Between(estimatePaths, "FollowUpRuleForcedEstimate", "Natural stop");
+        var forcedOrdered = forcedBlock.IndexOf("HandBackActiveBoutOrAllowEstimateAsync", StringComparison.Ordinal) >= 0
+            && forcedBlock.IndexOf("HandBackActiveBoutOrAllowEstimateAsync", StringComparison.Ordinal)
+                < forcedBlock.IndexOf("OnFollowUpTimerAsync(generation)", StringComparison.Ordinal);
+        var noBoutBlock = Between(estimatePaths, "FollowUpRuleNoBoutEstimate", "FollowUpRuleForcedEstimate");
+        if (string.IsNullOrEmpty(noBoutBlock) || !noBoutBlock.Contains("HandBackActiveBoutOrAllowEstimateAsync", StringComparison.Ordinal))
+        {
+            // no_bout_estimate may appear after forced in source; take the first HandBack…OnFollowUp pair after NoBout rule.
+            var noBoutIdx = estimatePaths.IndexOf("FollowUpRuleNoBoutEstimate", StringComparison.Ordinal);
+            noBoutBlock = noBoutIdx >= 0 ? estimatePaths[noBoutIdx..] : "";
+        }
+
+        var hbIdx = noBoutBlock.IndexOf("HandBackActiveBoutOrAllowEstimateAsync", StringComparison.Ordinal);
+        var openIdx = noBoutBlock.IndexOf("OnFollowUpTimerAsync(generation)", StringComparison.Ordinal);
+        var noBoutOrdered = hbIdx >= 0 && openIdx > hbIdx;
+        return timeoutStillActive && logsTimeout && returnsFalse && bound
+            && noBoutCallsHandback && forcedCallsHandback && forcedOrdered && noBoutOrdered;
+    }
+
+    private static bool StopCancelsFollowUpBeforeTtsCut()
+    {
+        var voice = File.ReadAllText(Path.Combine(ClientRoot(), "Zola.Client", "VoiceController.cs"));
+        var stop = Between(voice, "private async Task ExecuteStopSpeakingAsync()", "private async Task<bool> CloseGateAsync");
+        var cancelIdx = stop.IndexOf("cancel_follow_up", StringComparison.Ordinal);
+        var invalidateIdx = stop.IndexOf("InvalidateAndStopCaptureAsync", StringComparison.Ordinal);
+        var toggleOffIdx = stop.IndexOf("voice.toggle_off", StringComparison.Ordinal);
+        var toggleAsyncOffIdx = stop.IndexOf("ToggleAsync(ActionOff)", StringComparison.Ordinal);
+        if (cancelIdx < 0 || invalidateIdx < 0 || toggleOffIdx < 0 || toggleAsyncOffIdx < 0)
+        {
+            return false;
+        }
+
+        return cancelIdx < toggleOffIdx
+            && invalidateIdx < toggleOffIdx
+            && invalidateIdx < toggleAsyncOffIdx
+            && stop.Contains("StopSpeakingCancelReason", StringComparison.Ordinal);
     }
 
     private static ProactiveSpeechSession Session(

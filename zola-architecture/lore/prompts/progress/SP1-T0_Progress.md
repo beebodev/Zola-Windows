@@ -14,8 +14,8 @@
 |-------|--------|-------|
 | 1 Setup + stage plan | done | Plan commit `5a325de` |
 | 1b Plan merge | done | Merge `bbb8080` pushed to `origin/main`; `sp1-plan` deleted locally |
-| 2 Inventory + seam design | in progress | |
-| 3 Characterization checks | pending | STOP |
+| 2 Inventory + seam design | done — approved with changes 2026-11-23 | see Phase 2 review |
+| 3 Characterization checks | **STOP** | checks commit pending; see Phase 3 |
 | 4 Implement seam | pending | STOP |
 | 5 Review fixes | pending | STOP |
 | 6 Dev smoke (Brian present) | pending | STOP |
@@ -89,7 +89,251 @@
 
 ---
 
-## Phase 2 — Inventory and seam design
+## Phase 2 — Inventory and seam design (STOP)
 
-*(filled below)*
+Worktree tip at write: `7e62c37` (`docs(SP1-T0): progress doc`) on `sp1-t0`. Repo-wide search under
+`windows-client/` for `voice.*` / `wake.*` InvokeAsync/CallAsync; presence/HUD consumers; Checks coverage.
+
+### 1a. Outbound Hermes voice/wake RPCs
+
+**Wire sites** (only places that actually send):
+
+| file:line | caller | RPC | purpose | thread notes |
+|-----------|--------|-----|---------|--------------|
+| `VoiceController.cs:726` | `SpeakQuestionAsync` | `voice.tts` | speak clarify question text | fire-and-forget from UI (`MainWindow` → `Dispatch`); then `ConfigureAwait(false)` |
+| `VoiceController.cs:2250` | `RecordAsync` (first attempt) | `voice.record` | start/stop capture | called from capture/stop paths; not UI-thread-affine |
+| `VoiceController.cs:2267` | `RecordAsync` (resync retry) | `voice.record` | retry after `SyncVoiceModeAsync` | same |
+| `VoiceController.cs:2283` | `ToggleAsync` | `voice.toggle` | status/on/off/tts | shared helper for Stop, gate, mode sync, restore |
+| `VoiceController.cs:3926–3934` | `ArmWakeAsync` | `wake.start` | arm Hey Zola | long timeout allowed; `faultOnTimeout: false` |
+| `VoiceController.cs:4028` | `DisarmWakeAsync` | `wake.stop` | disarm wake | also `BeforeReplaceAsync` on socket replace |
+| `VoiceController.cs:4160` | `PauseWakeAsync` | `wake.pause` | pause before capture / reconcile | |
+| `VoiceController.cs:4214` | `ResumeWakeAsync` | `wake.resume` | resume after capture / reconcile | gated refuse |
+| `VoiceController.cs:1414–1416` | `CloseGateAsync` | `wake.status` | verify listening false after stop | |
+| `VoiceController.cs:4259–` | `ReconcileWakeStatusAsync` | `wake.status` | reconcile after failed/timeout start | |
+| `ChatSpeechGateway.cs:86` | `SpeakAsync` | `voice.tts` | proactive unprompted line | 2 s timeout; called from `ProactiveSpeechSession` ~227 |
+
+**Logical callers through helpers** (same RPCs; move with helpers or call `ISpeechEngine`):
+
+| helper / site | callers (purpose) |
+|---------------|-------------------|
+| `ToggleAsync` | `ExecuteStopSpeakingAsync` (off/on/status/tts restore); `CloseGateAsync` / `OpenGateAsync`; `SyncVoiceModeAsync`; `SyncVoiceModePreservingTtsAsync` / restore sequence (~1736–1774); `EnterTextModeAsync` (off) |
+| `RecordAsync` start | `StartCaptureAsync` (~2152) after `PauseWakeForCaptureAsync` |
+| `RecordAsync` stop | `SendRecordStopAsync` ← `StopCaptureAsync`, `InvalidateAndStopCaptureAsync`, turn-start cleanup, etc. |
+| `ArmWakeAsync` | gate open, Stop restore, voice mode enter, idle reconcile |
+| `DisarmWakeAsync` | gate close, text mode, socket `BeforeReplaceAsync` |
+| `PauseWake` / `ResumeWake` | capture start/end, `ReconcileWakeRestingAsync` |
+| Proactive TTS | `ProactiveSpeechSession` → `_gateway.SpeakAsync` → `voice.tts` |
+
+No other production C# file under `windows-client/` sends `voice.*` / `wake.*`. `ChatSocket` only parses replies/events.
+
+### 1b. Inbound Hermes voice/wake events
+
+| file:line | handler / caller | event | purpose |
+|-----------|------------------|-------|---------|
+| `ChatSocket.cs:741–743` | `DispatchEvent` → `VoiceStatusChanged` | `voice.status` | recorder state string |
+| `VoiceController.cs:332` → `OnVoiceStatus` (~2296) | VC | (via event) | lifecycle `ApplyStatus`; idle ends capture / silent follow-up |
+| `ChatSocket.cs:745–752` | → `VoiceTranscriptReceived` | `voice.transcript` | text + stop/no-speech/filtered flags |
+| `VoiceController.cs:333` → `OnVoiceTranscript` | VC | (via event) | `TranscriptAdmission.Decide` → admit/drop; follow-up/clarify routing |
+| `ChatSocket.cs:754–756` | → `VoiceInterrupted` | `voice.interrupted` | barge / interrupt |
+| `VoiceController.cs:334` → `OnVoiceInterrupted` (~2623) | VC | (via event) | invalidate+stop capture; P2-D13 self-interrupt → Text |
+| `ChatSocket.cs:758–763` | → `WakeDetected` | `wake.detected` | phrase/profile/start_new_session |
+| `VoiceController.cs:336` → `OnWakeDetected` → `HandleWakeDetectedAsync` | VC | (via event) | start Wake capture if Resting / not gated |
+
+No other subscribers to these four ChatSocket events in production client code.
+
+### 1c. Local state / signal consumers (“speaking / finished”)
+
+| file:line | reader | signal | purpose |
+|-----------|--------|--------|---------|
+| `TtsPlaybackMonitor` (Presence) | `PresenceAnimator` owns instance | bout/segment start/stop; `TakeForcedRelease`; `IsBoutActive` | mouth onset/active/release; exposes bout events |
+| `PresenceAnimator` → `PresenceView` | MainWindow wiring | `PlaybackBoutStarted` / `PlaybackBoutStopped(forced)` | forward to VC + proactive |
+| `MainWindow.xaml.cs:201–202` | `_voice.NotePlaybackBoutStarted/Stopped` | bout start/stop | **listen-release**: follow-up + clarify question release |
+| `MainWindow.xaml.cs:215–216` | `_speech.NotePlayback` | bout start/stop | **proactive ledger** outcomes (delivered / uncertain) |
+| `MainWindow.xaml.cs:237–250` | `ConfigureQuestionSpeech` | `PlaybackMonitorAvailable`, `PlaybackBoutActive` | clarify wait + P7-D06 hand-back |
+| `VoiceController` `_speakingEstimate` / `Speaking` / `_replyReleaseArmed` | `ZolaDisplayState`, HUD chrome | estimate + armed release | HUD “Speaking”; presence mode Speaking; mic gate |
+| `VoiceController.CanStopSpeaking` | `MainWindow` Stop button / Esc | Speaking && !QuestionSpeaking && Voice && !gated | **Stop availability** |
+| `VoiceController` `RunReplyFollowUpReleaseAsync` / `HandBackActiveBoutOrAllowEstimateAsync` | self | bout active + 0.5 s quiet / estimate rules | **follow-up open** (P4-D18 / P7-D06) |
+| `VoiceController` question release wait | self | question bout + estimate | **clarify capture open** |
+| `SpeechEchoGuard` (+ VC refuse) | capture start / admit | Remember / NoteCompleted + 2 s tail | **echo tail / D7(a)** refuse |
+| `ProactiveDeliveryCoordinator.NotePlayback` | via session | bout active/forced | delivery outcome mapping |
+| `LastBoutStoppedUtc` (monitor → Presence → facts) | `ProactiveDeliveryCoordinator.Idle` | bout stopped timestamp | proactive idle / claim gate |
+| `VoiceController.Resting` (includes `!Speaking`) | wake detect / resume | Speaking clears Resting | wake admit blocked while speaking / follow-up armed |
+| `VoiceController.CanStartCapture` | Mic / PTT chrome | `!Speaking` among predicates | mic button enable |
+| Mouth / segments | `PresenceAnimator` only | `SegmentStarted/Stopped` → `MouthController` | presence mouth only — **segments never leave animator** (not listen-release) |
+
+**Listen-release path (signal):**  
+`TtsPlaybackMonitor` bout → `PresenceAnimator` → `PresenceView` events → MainWindow → `VoiceController.NotePlaybackBout*` (+ quiet/estimate in VC) → `StartCaptureAsync(FollowUp|Clarify)`.
+
+**Presence/HUD path (same monitor, different consumers):**  
+monitor segments/bout → mouth pipeline; `VoiceController.Speaking` → `ZolaDisplayState` → presence mode / voice label / Stop chrome.
+
+*Cross-check:* explore inventories ([outbound RPCs](b0c72d0f-73d3-4047-b9aa-54bcc96ea863), [inbound + signals](a8232cb9-f61e-4b0c-a0d3-366a68efacab)) agree on the 11 wire sites, four inbound events (VC sole subscriber), and monitor ownership; refinements above folded in.*
+
+### 1d. Exclusions
+
+| Item | Reason |
+|------|--------|
+| `LocalCodeVoice` / `CodeReader` (Zira) | R1 / ARCH-36 — local code-read TTS; no `voice.tts`; unchanged |
+| `proactive.*` RPCs on `ChatSpeechGateway` (recover/snapshot/claim/outcome/…) | ledger/store, not Hermes voice audio; stay on gateway (or wrapped); only `SpeakAsync`→`voice.tts` is speech-seam |
+| `prompt.submit` / `session.interrupt` / slash | not voice/wake |
+| Hermes Python / plugins | out of scope (VD-1); pin read-only |
+| Checks fakes (`SpeechChecks` fake `SpeakAsync`) | test doubles; no live RPC |
+| Docs / audits / progress | narrative only |
+| UI copy / notices | not RPCs |
+| `TtsRestore` pure decision helper | no socket; VC still issues toggles |
+
+### 2. Smallest boundary (proposed)
+
+**Recommendation:** adopt the plan’s `ISpeechEngine` + `HermesSpeechEngine`, sized to today’s operations (not a future owner API dump). Keep orchestration (follow-up state machine, gate worker, admission) in `VoiceController`; move **only** Hermes voice/wake I/O and the listen-release bout signals behind the engine.
+
+```
+ISpeechEngine
+  // speaking I/O
+  Task<TtsReply> SpeakLineAsync(string text, …)     // voice.tts (clarify + proactive)
+  Task<ToggleReply> ToggleAsync(string action)      // voice.toggle
+  Task StopPlaybackViaToggleOffAsync()              // optional thin alias used by Stop/gate — or just ToggleAsync("off")
+  // listening I/O
+  Task<RecordReply> RecordAsync(string action, string? sessionId)
+  Task<WakeReply> WakeStart/Stop/Pause/Resume/StatusAsync(…)
+  // inbound (engine subscribes to ChatSocket once; VC today)
+  event VoiceStatus / Transcript / Interrupted / WakeDetected
+  // listen-release signals (engine forwards Presence bout events OR accepts IPlaybackBoutSource)
+  event BoutStarted / BoutStopped(bool forced)
+  bool PlaybackMonitorAvailable { get; }
+  bool PlaybackBoutActive { get; }
+```
+
+| Operation | Who calls today | Thread / affinity | How interface keeps it |
+|-----------|-----------------|-------------------|------------------------|
+| `voice.tts` clarify | VC clarify path | async off UI after Dispatch open | same async; no Dispatcher inside engine |
+| `voice.tts` proactive | ProactiveSession via gateway | poll timer / async | `HermesSpeechEngine.SpeakLineAsync`; gateway delegates Speak or session takes `ISpeechEngine` |
+| `voice.record` start/stop | VC `StartCapture` / `SendRecordStop` | async; generation check **immediately before** start stays in VC | engine only sends; VC keeps stale-generation guard |
+| `voice.toggle` | Stop / gate / sync | gate worker / async | engine send; VC keeps order of off→on→status→tts |
+| `wake.*` | VC arm/disarm/pause/resume/status | async; Resting/gated checks in VC | engine send; VC keeps refuse predicates |
+| inbound events | ChatSocket → VC | socket reader thread → VC handlers | engine may own subscription and re-raise; ordering unchanged |
+| bout signals | Presence → MainWindow → VC/proactive | UI Dispatcher for presence; VC handlers sync | engine raises Bout*; MainWindow wires Presence→engine **or** engine takes `IPlaybackBoutSource` |
+
+**Alternatives considered**
+
+| Option | Trade-off |
+|--------|-----------|
+| A. Fat engine owning follow-up + estimate | Too coarse — pulls orchestration into adapter; hard to keep G-NOBEHAVIOR |
+| B. Two interfaces (`ISpeakTransport` + `IListenTransport`) | Cleaner later, more files now; T0 only needs one swap point (SP-D10) |
+| C. **Proposed thin `ISpeechEngine`** | Matches SP-D18; leaves VC state machines; one implementation |
+
+**`ChatSpeechGateway`:** absorb TTS into `HermesSpeechEngine`; keep `ISpeechGateway` for `proactive.*` only (Speak delegates to engine, or session gets both). No second TTS route.
+
+**Not pulled into engine:** `TranscriptAdmission`, `CaptureLifecycle`, follow-up generation, gate lock, mouth morphs, Zira.
+
+### 3. Monitor consumers
+
+| Consumer class | Proposal | Reason |
+|----------------|----------|--------|
+| Follow-up / question release / P7-D06 hand-back | **Through seam events** (`BoutStarted`/`BoutStopped`, `PlaybackBoutActive`) | Required by prompt; T1 swaps these for `safe_to_listen` |
+| Proactive `NotePlayback` (ledger) | **Through seam** (same bout events) | Delivery outcomes must retarget with owner later |
+| Presence mouth + segment animation | **Narrow adapter: leave reading monitor** | Moving mouth onto seam risks UI timing (G-NOBEHAVIOR); SP-D19 is later |
+| HUD Speaking / Stop from `VoiceController.Speaking` | leave as today (estimate + armed) | Already VC-owned; T1/SP-D19 retargets from owner events |
+| `KillOwnedPlayback` / prepare monitor | stay on Presence; Stop may call via existing hooks | process kill of ffplay is presence-owned today |
+
+**Signal path (unchanged topology, new hop for listen-release):**  
+Monitor → PresenceAnimator → PresenceView → **(T0) HermesSpeechEngine bout forwarder** → VoiceController + ProactiveSession.  
+Mouth stays Monitor → PresenceAnimator only.
+
+### 4. Characterization checks (before any code move)
+
+| Proposed check name | One-line assertion | Existing coverage |
+|---------------------|--------------------|-------------------|
+| `follow-up opens only after bout quiet` | After bout stop, follow-up arm only once quiet rule (0.5 s) elapses without bout restart | **Missing** (release logic lives in VC; extract pure quiet/bout fixture or seam-level fake) |
+| `estimate cannot open while bout active` | `HandBackActiveBoutOrAllowEstimate` / equivalent returns false-open while `PlaybackBoutActive` (P7-D06) | **Missing** as named check |
+| `clarify admit binds open question only` | Clarify Admit requires matching ClarifyId + open request; else `clarify_not_active` | **Covered** — `Program.cs` TranscriptAdmission clarify rows (~338–346) |
+| `Text mode drops capture admit` | `modeText` → Drop `mode_text` | **Covered** — Program.cs ~289–291 |
+| `lock/gated drops capture admit` | `gated` → Drop `gated` | **Covered** — Program.cs ~282–287 |
+| `Text/lock drop outstanding capture start` | lifecycle / mode refuse (extend if needed for StartCapture facts) | **Partial** — CaptureLifecycle + admission; VC Text cancel is integration |
+| `Stop cancels follow-up before TTS cut` | After Stop commit: follow-up generation bumped / release cleared before toggle-off sequencing facts | **Missing** (needs extracted Stop sequence fixture or ordered fake toggle log) |
+| `D7(a) refuses capture in 2 s proactive tail` | `SpeechEchoGuard.AllowsCapture` false during tail after `NoteCompleted` | **Covered** — `echo haystack and playback guard`; session tail checks ~706–713 |
+| `one capture outstanding at a time` | BeginStart conflicts: Wake/Manual vs FollowUp deferral rules | **Covered** — Program.cs CaptureLifecycle rows (~384–449) |
+
+Add only the **Missing** rows in Phase 3 (plus any small extraction needed so checks pin behaviour without production change). Do not duplicate admission/lifecycle rows already green.
+
+### 5. Files to change (expected size)
+
+| File | Expected delta | Risk notes |
+|------|----------------|------------|
+| **New** `Speech/ISpeechEngine.cs` (or `Voice/`) | ~80–120 lines | signatures only |
+| **New** `Speech/HermesSpeechEngine.cs` | ~150–250 lines | wraps ChatSocket voice/wake + bout forward |
+| `VoiceController.cs` (~4.4k lines) | medium–large touch | **Highest risk:** capture start (pause→record), Stop toggle order, follow-up release awaits, wake Resting checks — keep guards in VC |
+| `Speech/ChatSpeechGateway.cs` | small | Speak → engine; proactive.* unchanged |
+| `Speech/ProactiveSpeechSession.cs` | small | inject engine or gateway Speak redirect |
+| `MainWindow.xaml.cs` | small | construct engine; bout wiring via engine |
+| `Zola.Client.Checks` + maybe tiny pure helpers | medium | new characterization only |
+| `tools/test-gate/floors.json` | tiny | raise floors for new checks |
+| `*.csproj` | only if new files not globbed | STOP if other project changes needed |
+| This progress doc | updates | |
+
+### 6. Smoke baseline (Phase 6 compare)
+
+| Source | Status |
+|--------|--------|
+| Stable `voice-timeline.log` | **Present** — `%LOCALAPPDATA%\ZolaClient\logs\voice-timeline.log`, last write **2026-11-23 ~08:20** (session with wake, follow-up, `follow_up_release`, capture lifecycle, transcript admit, `wake.resume`) |
+| Dev timeline | Exists but stale (**2026-11-15**); not used as “today” baseline |
+| speech-baseline spike | `C:\Users\test\Dev\zola-spikes\speech-baseline\` — event allowlist (L-table), not a full comparable Voice-mode smoke sequence for this track |
+
+**Phase 6 will compare invariants / event names+fields** against the **2026-11-23 stable timeline** patterns, including at least:  
+`wake.start` / `wake.detected` / `wake.pause` / `wake.resume`, `follow_up_release rule=…`, `capture lifecycle …`, `transcript admit|drop …`, `stop_speaking …`, `turn_timing` / `turn_ui_finalized`, `question_release` when clarify runs.  
+Not whole sequence equality (tool-backed replies may vary). Gaps (timing magnitudes, proactive if not produced) listed at smoke STOP.
+
+---
+
+*End Phase 2 — STOP for Claude review.*
+
+### Phase 2 review (approved 2026-11-23) — binding changes
+
+1. **Intent verbs on `ISpeechEngine`**, not Hermes RPC names. No `ToggleAsync(action)` / `RecordAsync(action)`. Contiguous RPC sequences with no VC decisions between calls move into `HermesSpeechEngine` unchanged; VC-state checks stay in VC.
+2. **Listen-release signals by meaning:** `PlaybackStarted`, `PlaybackFinished(reason: natural|forced|estimate)`, `IsPlaybackAudible` (same sources/timing as today).
+3. **`LastBoutStoppedUtc` through the seam**, not the presence adapter. Mouth/segments stay on the adapter.
+4. **Phase 3 production-code-free:** no helper extraction. Missing checks at existing seams; else Phase 6 smoke gap.
+
+Everything else from Phase 2 proposal approved (thin engine, orchestration in VC, presence adapter for mouth, `ChatSpeechGateway` keeps `proactive.*` only, smoke baseline = stable voice-timeline 2026-11-23 ~08:20).
+
+#### Intent → today's mapping (list before Phase 4 implement)
+
+| `ISpeechEngine` intent | Today's VC / gateway behaviour | Where the RPCs live after T0 |
+|------------------------|--------------------------------|------------------------------|
+| `SpeakLineAsync(text)` | `SpeakQuestionAsync` → `voice.tts`; proactive `SpeakAsync` → `voice.tts` | `HermesSpeechEngine` |
+| `StopSpeakingAsync` (engine half) | Contiguous Stop restore after cancel: `voice.toggle` off → on → status → optional tts | **Whole contiguous toggle sequence in engine**; VC still does cancel/invalidate **before** calling engine stop-cut |
+| `SetVoiceOutputAsync(on\|off)` (+ status/tts as needed) | Gate close/open, Text/Voice sync, TTS restore paths where VC checks sit between calls | Engine one-shot intents; VC keeps interleaved state checks |
+| `StartCaptureAsync` / `StopCaptureAsync` | `voice.record` start/stop | Engine; VC keeps generation/pause-wake checks around the calls |
+| `ArmWakeAsync` / `DisarmWakeAsync` / `PauseWakeAsync` / `ResumeWakeAsync` / `WakeStatusAsync` | matching `wake.*` | Engine; VC keeps Resting/gated refuses |
+| events: transcript / status / interrupted / wake detected | ChatSocket → VC today | Engine forwards (or owns subscribe) |
+| `PlaybackStarted` / `PlaybackFinished(reason)` / `IsPlaybackAudible` | monitor bout start/stop(+forced) + estimate paths | Seam events (same timing); rename from monitor |
+| `LastBoutStoppedUtc` | Presence → speech facts | **Seam property** (not presence adapter) |
+| Mouth / segments | `TtsPlaybackMonitor` → PresenceAnimator | **Presence adapter** (unchanged proposal) |
+
+**Stop detail:** VC `ExecuteStopSpeakingAsync` today: snapshot → `InvalidateAndStopCaptureAsync` (VC state) → toggle off/on/status/tts (contiguous) → optional `ArmWakeAsync`. T0: keep invalidate in VC; move contiguous toggle block into engine `StopSpeakingAsync` (or `CutAndRestoreVoiceOutputAsync`); wake re-arm stays VC after engine returns.
+
+---
+
+## Phase 3 — Characterization checks (no production change)
+
+**Production code:** unchanged. No helper extraction.
+
+### Checks added (`SpeechChecks.cs`)
+
+| Name | Seam | Pins |
+|------|------|------|
+| `follow-up opens only after bout quiet` | source order in `RunReplyFollowUpReleaseAsync` + `FollowUpPostBoutQuietSeconds = 0.5` | quiet restart if bout; monitor-rule `quiet_s=` before `OnFollowUpTimerAsync` |
+| `estimate cannot open while bout active` | `CaptureConstants.D06HandbackMaxSeconds` + source `HandBackActiveBoutOrAllowEstimateAsync` + estimate branches | timeout/still-active → false; HandBack before open on no_bout/forced |
+| `Stop cancels follow-up before TTS cut` | source order in `ExecuteStopSpeakingAsync` | `cancel_follow_up` / `InvalidateAndStopCaptureAsync` before `voice.toggle_off` |
+
+**Why source seam:** Checks project does not link WinUI `VoiceController`/`ChatSocket`; no fake-socket harness without production change. Runtime behaviour of quiet timing / Stop RPC order left as **Phase 6 smoke invariants** to corroborate.
+
+**Already covered (not duplicated):** clarify bind, Text/lock admit, D7(a) echo tail, one-capture lifecycle (Program.cs / SpeechEchoGuard).
+
+### Results (unchanged production)
+
+- Client checks Release: **exit 0**; speech **43/43**; grand total **325** (was 322).
+- `floors.json` `client_checks.min_passed`: **322 → 325**.
+
+---
+
 
