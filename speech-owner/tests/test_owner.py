@@ -17,6 +17,7 @@ from common.events import EventLog
 from engine import (
     HIGH_WATER_BYTES,
     IDLE_NS,
+    CONTEXT_EXPIRE_NS,
     MEMORY_CAP_BYTES,
     RATE,
     TAIL_NS,
@@ -72,6 +73,8 @@ class FakeRenderer:
         self._abort = threading.Event()
         self._write_lock = threading.Lock()
         self._running = False
+        self._epoch = 0
+        self.before_write = None
 
     def open(self) -> None:
         self.closed = False
@@ -96,6 +99,7 @@ class FakeRenderer:
         self.frames_written = 0
         self.base = 0
         self.clock_frames = 0
+        self._epoch += 1
         self.flushes += 1
 
     def reset_reply_counters(self) -> None:
@@ -108,8 +112,19 @@ class FakeRenderer:
     def clear_abort(self) -> None:
         self._abort.clear()
 
-    def write(self, pcm: bytes, timeout_s: float = 30.0) -> int:
+    def epoch(self) -> int:
+        return self._epoch
+
+    def write(self, pcm: bytes, timeout_s: float = 30.0, epoch: int | None = None) -> int:
+        hook = self.before_write
+        if hook is not None:
+            self.before_write = None
+            hook()
+        if epoch is not None and epoch != self._epoch:
+            return 0
         with self._write_lock:
+            if epoch is not None and epoch != self._epoch:
+                return 0
             if self._abort.is_set():
                 return 0
             if self.block_writes:
@@ -149,6 +164,9 @@ class FakeTransport:
         self.fail = fail
         self.hold_done = hold_done
         self.connects = 0
+        self.reconnects = 0
+        self.renewals = 0
+        self.ws_open = False
         self.transcripts: list[str] = []
         self.cancels: list[str] = []
         self.engine = None
@@ -160,6 +178,7 @@ class FakeTransport:
 
     def connect(self, reply_id: str) -> None:
         self.connects += 1
+        self.ws_open = True
         self._id = reply_id
         self._done_sent = False
         self._want_done = False
@@ -170,7 +189,7 @@ class FakeTransport:
 
     def send_text(self, reply_id: str, text: str) -> None:
         self.transcripts.append(text)
-        if self.fail == "service":
+        if self.fail == "service" or (self.fail == "renewed" and self.renewals > 0):
             self.engine.on_error(reply_id, "service_error", "x")
             return
         self._pending += self.pcm
@@ -184,6 +203,13 @@ class FakeTransport:
             return
         self._want_done = True
         self._flush()
+
+    def renew(self, reply_id: str) -> None:
+        self.renewals += 1
+        if not self.ws_open:
+            self.ws_open = True
+            self.connects += 1
+            self.reconnects += 1
 
     def cancel(self, reply_id: str) -> None:
         self.cancels.append(reply_id)
@@ -671,6 +697,85 @@ class OwnerTests(unittest.TestCase):
         engine.handle(_begin("r2"))
         self.assertEqual(bytes(renderer.pending), b"")
         self.assertFalse(renderer.closed)
+
+    def test_context_renews_after_audio_gap_and_completes(self) -> None:
+        engine, clock, transport, renderer = _engine_with()
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "This sentence is definitely long enough to speak. "))
+        engine.pump()
+        first = renderer.frames_written
+        self.assertGreater(first, 0)
+        self.assertEqual(transport.connects, 1)
+        clock.advance(CONTEXT_EXPIRE_NS + 1)
+        engine.handle(_delta("r1", "Here is the rest of the spoken reply."))
+        engine.handle(_done("r1"))
+        engine.pump()
+        self.assertEqual(transport.renewals, 1)
+        self.assertEqual(transport.connects, 1)
+        self.assertEqual(transport.reconnects, 0)
+        renewed = _events(engine, "context_renewed")
+        self.assertEqual([row["count"] for row in renewed], [1])
+        self.assertNotIn("text", renewed[0])
+        self.assertEqual(len(transport.transcripts), 2)
+        self.assertEqual(renderer.frames_written, first * 2)
+        _finish(engine, clock, renderer)
+        self.assertEqual([row["id"] for row in _events(engine, "safe_to_listen")], ["r1"])
+        released = _events(engine, "released")
+        self.assertEqual([row["id"] for row in released], ["r1"])
+        self.assertEqual(released[0]["outcome"], "completed")
+
+    def test_context_renew_reconnects_when_socket_closed(self) -> None:
+        engine, clock, transport, renderer = _engine_with()
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "This sentence is definitely long enough to speak. "))
+        engine.pump()
+        transport.ws_open = False
+        clock.advance(CONTEXT_EXPIRE_NS + 1)
+        engine.handle(_delta("r1", "Here is the rest of the spoken reply."))
+        engine.handle(_done("r1"))
+        engine.pump()
+        self.assertEqual(transport.renewals, 1)
+        self.assertEqual(transport.reconnects, 1)
+        self.assertEqual(transport.connects, 2)
+        _finish(engine, clock, renderer)
+        self.assertEqual([row["id"] for row in _events(engine, "safe_to_listen")], ["r1"])
+        self.assertEqual(_release(engine, "r1")["outcome"], "completed")
+
+    def test_renewed_context_error_fails_once(self) -> None:
+        engine, clock, transport, _renderer = _engine_with()
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "This sentence is definitely long enough to speak. "))
+        engine.pump()
+        transport.fail = "renewed"
+        clock.advance(CONTEXT_EXPIRE_NS + 1)
+        engine.handle(_delta("r1", "Here is the rest of the spoken reply. "))
+        engine.pump()
+        released = _release(engine, "r1")
+        self.assertEqual(released["outcome"], "failed")
+        self.assertEqual(released["reason"], "cartesia")
+        self.assertEqual(transport.renewals, 1)
+        self.assertEqual(_events(engine, "safe_to_listen"), [])
+        engine.handle(_delta("r1", "This further text must not open another context."))
+        engine.pump()
+        self.assertEqual(transport.renewals, 1)
+        self.assertEqual(transport.connects, 1)
+
+    def test_stop_between_take_and_write_writes_nothing(self) -> None:
+        engine, _clock, _transport, renderer = _engine_with()
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "This sentence is definitely long enough to speak."))
+        engine.handle(_done("r1"))
+        engine.pump()
+        writes = renderer.writes
+        epoch = renderer.epoch()
+        self.assertGreater(writes, 0)
+        engine.on_audio("r1", b"\x44\x00" * 200)
+        renderer.before_write = lambda: engine.handle(_stop("r1"))
+        engine.pump()
+        self.assertGreater(renderer.epoch(), epoch)
+        self.assertEqual(renderer.writes, writes)
+        self.assertNotIn(0x44, renderer.pending)
+        self.assertEqual(_release(engine, "r1")["outcome"], "partial")
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@
 |-------|--------|-------|
 | 1 Setup | done | Progress-doc commit `86005bf` on `sp1-t1` from `origin/main` @ `98a579d` |
 | 2 Design and install plan | approved | Flags 1–7 and changes A–F. Phase 3 notes: sentence segmentation with the cleaner; `released.reason = truncated` |
-| 3 Owner process | done | Owner venv installed. Review fix: stop/supersede/fail Reset the device. Suite `speech_owner` 20/20. Full gate: every suite PASS. Overall DIRTY (exit 3) on the uncommitted tree. Not promoted. |
+| 3 Owner process | done | Owner venv installed. Stop flushes the device. Context renewal and write epoch added. Suite `speech_owner` 24/24. Full gate: every suite PASS. Overall DIRTY (exit 3) on the uncommitted tree. Not promoted. |
 | 4 Client wiring | not started | |
 | 5 Review fixes | not started | |
 | 6 Dev smoke (Brian present) | not started | |
@@ -570,7 +570,11 @@ A reply can send some text, pause 10–30 s for a tool call, then send more. Car
 
 Cartesia's contexts page (https://docs.cartesia.ai/use-the-api/tts-websocket/contexts): "Contexts automatically expire 1 second after the last audio output is streamed out. Attempting to send another input on the same context ID after expiry is not supported." The same sentence is the spike's Cartesia column in `speech-spike/SPEECH-SPIKE-1_Progress.md` (vendor table, Connection limits / timeouts) and the header of `speech-spike-2/adapters/cartesia.py` (line 8). The websocket is a different timer: Cartesia closes an idle TTS websocket after 5 minutes (https://docs.cartesia.ai/use-the-api/concurrency-limits-and-timeouts). A 10–30 s pause expires the context and leaves the websocket up.
 
-The owner does not fail that reply. It keeps the same reply id and opens a new Cartesia context for the remaining text (a new `context_id`, because the expired one cannot be reused). It reuses the open websocket when that socket is still up, and opens a new websocket only if the 5-minute idle close has already happened. Not implemented in this fix.
+The owner does not fail that reply. It keeps the same reply id and opens a new Cartesia context for the remaining text (a new `context_id`, because the expired one cannot be reused). It reuses the open websocket when that socket is still up, and opens a new websocket only if the 5-minute idle close has already happened.
+
+Implemented in the review follow-up. When more text (or the final end) is due and the last audio is at least 1 s old, the engine calls `renew` on that same reply. No new `begin_reply`. The timeline event is `context_renewed` with the renewal count only. Prebuffer and flow control stay on the reply; they are not reset for the new context. A socket close before `end` does not fail the reply. `done` before `end` does not finish it. A Cartesia error on the renewed context fails the reply once.
+
+`reset()` bumps a write epoch. The pump captures the epoch when it takes a chunk. `write()` returns 0 frames when the epoch has changed, so a chunk taken before Stop cannot land after Reset.
 
 ### Gate (review)
 
@@ -591,6 +595,26 @@ Ran `tools/test-gate/Run-TestGate.ps1` in the worktree before this review's comm
 | gate_self | PASS | 34 | 34 |
 
 No suite failed. Overall **DIRTY** (exit 3) because of the uncommitted tree. `assemble_debug` is promote-only and did not run. Cartesia characters sent: **0**.
+
+### Gate (continuation)
+
+Ran again before the continuation commit. Tree dirty. `speech_owner` floor **24**.
+
+| Suite | Result | Passed | Floor |
+|-------|--------|-------:|------:|
+| client_checks | PASS | 322 | 322 |
+| stable_scripts | PASS | 54 | 54 |
+| dev_tools | PASS | 16 | 16 |
+| zola_workspace | PASS | 582 | 582 |
+| zola_memory | PASS | 174 | 174 |
+| zola_tools | PASS | 44 | 44 |
+| zola_tts | PASS | 9 | 9 |
+| zola_phone | PASS | 72 | 72 |
+| speech_owner | PASS | 24 | 24 |
+| kotlin_unit | PASS | 98 | 98 |
+| gate_self | PASS | 34 | 34 |
+
+No suite failed. Overall **DIRTY** (exit 3). Cartesia characters sent: **0**.
 
 ### Phase 4 notes (no code yet)
 

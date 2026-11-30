@@ -2,6 +2,7 @@
 # Source SHA-256: 6bc35749ae62800b996be6b0151f7a2b84e084e63a26981911c16b3d3f72a233
 # Spike tree and hermes-agent are not modified.
 # T1: write() checks an abort flag in its wait loop so a cancel does not submit more audio.
+# T1: reset() bumps a write epoch. write(epoch=) returns 0 when the epoch has moved.
 """WASAPI shared-mode renderer: 24 kHz mono PCM s16le, no app-side resampling.
 
 The audio engine converts 24k/mono/s16 to the device mix format for us because we
@@ -59,6 +60,7 @@ class WasapiRenderer:
         self._com_lock = threading.RLock()     # guards COM calls + counters
         self._write_lock = threading.Lock()    # keeps whole write() calls ordered
         self._abort = threading.Event()        # T1: cancel unblocks write() without a further submit
+        self._epoch = 0                        # T1: reset() bumps this; a stale write writes nothing
         self._closed = True
         self._running = False
 
@@ -176,6 +178,7 @@ class WasapiRenderer:
             self.last_clock = None
             self.stream_start_perf_ns = None
             self.stream_start_returned_perf_ns = None
+            self._epoch += 1
             self.reset_reply_counters()
 
     def reset_reply_counters(self) -> None:
@@ -200,6 +203,9 @@ class WasapiRenderer:
                 return True
             return False
 
+    def epoch(self) -> int:
+        return self._epoch
+
     def abort_writes(self) -> None:
         """Unblock write(). Frames not yet submitted stay out of the device."""
         self._abort.set()
@@ -208,7 +214,7 @@ class WasapiRenderer:
         self._abort.clear()
 
     # ------------------------------------------------------------------ write
-    def write(self, pcm_bytes: bytes, timeout_s: float = 30.0) -> int:
+    def write(self, pcm_bytes: bytes, timeout_s: float = 30.0, epoch: Optional[int] = None) -> int:
         """Write mono int16 LE PCM at 24 kHz.  Thread-safe; blocks while the engine buffer is full.
 
         Returns frames accepted. A set abort flag returns the count already submitted
@@ -225,9 +231,13 @@ class WasapiRenderer:
         deadline = time.monotonic() + timeout_s
         with self._write_lock:  # ordering across threads
             while done < total:
+                if epoch is not None and epoch != self._epoch:
+                    return 0
                 if self._abort.is_set():
                     return done
                 with self._com_lock:
+                    if epoch is not None and epoch != self._epoch:
+                        return 0
                     if self._abort.is_set():
                         return done
                     self._require_open()

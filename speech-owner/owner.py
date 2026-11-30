@@ -82,6 +82,9 @@ class _AsyncTransport:
     def cancel(self, reply_id: str) -> None:
         self._run(self.adapter.cancel(reply_id))
 
+    def renew(self, reply_id: str) -> None:
+        self._run(self.adapter.renew(reply_id))
+
     def pause_read(self) -> None:
         self.adapter.pause_read()
 

@@ -22,6 +22,8 @@ BYTES_PER_FRAME = 2
 PREBUFFER_BYTES = RATE * 150 // 1000 * BYTES_PER_FRAME
 TAIL_NS = 220_000_000
 IDLE_NS = 5_000_000_000
+# Cartesia closes a context 1 s after its last audio. The reply id stays.
+CONTEXT_EXPIRE_NS = 1_000_000_000
 HIGH_WATER_BYTES = 4 * RATE * BYTES_PER_FRAME
 LOW_WATER_BYTES = 1 * RATE * BYTES_PER_FRAME
 MEMORY_CAP_BYTES = (32000 // 8) * RATE * BYTES_PER_FRAME
@@ -64,6 +66,8 @@ class _Item:
         self.started = False
         self.drained = False
         self.drain_ns: Optional[int] = None
+        self.last_audio_ns: Optional[int] = None
+        self.renewals = 0
 
 
 class ReplyEngine:
@@ -138,6 +142,7 @@ class ReplyEngine:
                 return
             self.unwritten.extend(pcm)
             item.received += len(pcm)
+            item.last_audio_ns = self.now_ns()
             if len(self.unwritten) >= HIGH_WATER_BYTES:
                 self.paused = True
                 self.transport.pause_read()
@@ -179,6 +184,13 @@ class ReplyEngine:
             kind, rid, text = action
             if kind == "connect":
                 self.transport.connect(rid)
+            elif kind == "renew":
+                self.transport.renew(rid)
+                with self._lock:
+                    if self.item and self.item.id == rid and not self.item.terminal:
+                        self.item.last_audio_ns = None
+                        self.item.renewals += 1
+                        self._emit("context_renewed", id=rid, count=self.item.renewals)
             elif kind == "text":
                 self.transport.send_text(rid, text)
             elif kind == "end":
@@ -200,6 +212,9 @@ class ReplyEngine:
             if item.end_called and not item.gen_done:
                 item.gen_done = True
             return None
+        pending = bool(item.outq) or (item.end_called and not item.end_sent)
+        if pending and self._context_expired(item):
+            return ("renew", item.id, None)
         if item.outq:
             text = item.outq.pop(0)
             item.chars_sent += len(text)
@@ -209,6 +224,11 @@ class ReplyEngine:
             item.end_sent = True
             return ("end", item.id, None)
         return None
+
+    def _context_expired(self, item: _Item) -> bool:
+        if item.last_audio_ns is None:
+            return False
+        return self.now_ns() - item.last_audio_ns >= CONTEXT_EXPIRE_NS
 
     def _write_audio(self) -> None:
         while True:
@@ -223,6 +243,7 @@ class ReplyEngine:
                         return
                 else:
                     item_id = self.item.id if self.item else None
+                    epoch = self.renderer.epoch() if hasattr(self.renderer, "epoch") else None
             if resume:
                 self.transport.resume_read()
                 continue
@@ -231,7 +252,7 @@ class ReplyEngine:
             try:
                 if hasattr(self.renderer, "rebase_if_clock_ahead"):
                     self.renderer.rebase_if_clock_ahead()
-                written = int(self.renderer.write(chunk))
+                written = int(self.renderer.write(chunk, epoch=epoch))
             except Exception:
                 self._fail("device")
                 return

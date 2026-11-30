@@ -4,6 +4,8 @@
 # Not ported: HoldGate. The key is passed in; this file does not read a secrets path.
 # T1: pause_read/resume_read stop the websocket read (flow control). Error details are
 # exception class names only, so a service body cannot enter the log.
+# A socket close before the final marker is fatal only when _socket_close_is_fatal()
+# says so. Cartesia renews the context instead of failing the reply.
 """TTS adapter interface + shared WebSocket plumbing.
 
 CONTRACT (all adapters)
@@ -155,6 +157,10 @@ class WsAdapter(AdapterCommon):
     async def _after_connect(self, reply_id: str) -> None: ...
     async def _handle(self, reply_id: str, msg: Any) -> None: raise NotImplementedError
 
+    def _socket_close_is_fatal(self) -> bool:
+        """True: a dropped socket fails the reply. Cartesia overrides this before end()."""
+        return True
+
     # --- lifecycle -------------------------------------------------------------------------
     async def connect(self, reply_id: str) -> None:
         await self._teardown()  # one socket per reply
@@ -196,12 +202,18 @@ class WsAdapter(AdapterCommon):
             raise
         except Exception as e:  # noqa: BLE001 - ConnectionClosed lands here too
             if not (self._closing or self._finished):
-                name = type(e).__name__
-                reason = "connection_lost" if "ConnectionClosed" in name or "closed" in name.lower() else "adapter_error"
-                self.events.on_error(reply_id, reason, name)
+                if self._socket_close_is_fatal():
+                    name = type(e).__name__
+                    reason = "connection_lost" if "ConnectionClosed" in name or "closed" in name.lower() else "adapter_error"
+                    self.events.on_error(reply_id, reason, name)
+                elif self._ws is ws:
+                    self._ws = None
             return
         if not (self._closing or self._finished):
-            self.events.on_error(reply_id, "connection_lost", "socket closed before the final marker")
+            if self._socket_close_is_fatal():
+                self.events.on_error(reply_id, "connection_lost", "socket closed before the final marker")
+            elif self._ws is ws:
+                self._ws = None
 
     async def _send(self, reply_id: str, payload: str) -> bool:
         ws = self._ws
