@@ -18,6 +18,7 @@ from engine import (
     HIGH_WATER_BYTES,
     IDLE_NS,
     CONTEXT_EXPIRE_NS,
+    CONTEXT_RENEW_NS,
     MEMORY_CAP_BYTES,
     RATE,
     TAIL_NS,
@@ -167,6 +168,7 @@ class FakeTransport:
         self.reconnects = 0
         self.renewals = 0
         self.ws_open = False
+        self.race_expiry = False
         self.transcripts: list[str] = []
         self.cancels: list[str] = []
         self.engine = None
@@ -189,6 +191,10 @@ class FakeTransport:
 
     def send_text(self, reply_id: str, text: str) -> None:
         self.transcripts.append(text)
+        if self.race_expiry:
+            self.race_expiry = False
+            self.engine.on_error(reply_id, "context_expired", "cartesia")
+            return
         if self.fail == "service" or (self.fail == "renewed" and self.renewals > 0):
             self.engine.on_error(reply_id, "service_error", "x")
             return
@@ -776,6 +782,58 @@ class OwnerTests(unittest.TestCase):
         self.assertEqual(renderer.writes, writes)
         self.assertNotIn(0x44, renderer.pending)
         self.assertEqual(_release(engine, "r1")["outcome"], "partial")
+
+    def test_expiry_race_renews_once_and_resends(self) -> None:
+        self.assertEqual(CONTEXT_RENEW_NS, 700_000_000)
+        engine, clock, transport, renderer = _engine_with()
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "This sentence is definitely long enough to speak. "))
+        engine.pump()
+        clock.advance(CONTEXT_RENEW_NS - 1)
+        engine.handle(_delta("r1", "Still inside the renew margin for now. "))
+        engine.pump()
+        self.assertEqual(transport.renewals, 0)
+        transport.race_expiry = True
+        engine.handle(_delta("r1", "This send races the context expiry. "))
+        engine.pump()
+        raced = [row for row in transport.transcripts if "races the context expiry" in row]
+        self.assertEqual(len(raced), 2)
+        self.assertEqual(transport.renewals, 1)
+        self.assertEqual(_events(engine, "released"), [])
+        engine.handle(_done("r1"))
+        _finish(engine, clock, renderer)
+        self.assertEqual(_release(engine, "r1")["outcome"], "completed")
+        self.assertEqual([row["id"] for row in _events(engine, "safe_to_listen")], ["r1"])
+        self.assertEqual(transport.renewals, 1)
+
+    def test_socket_close_pending_fails_and_idle_renews(self) -> None:
+        engine, _clock, _transport, _renderer = _engine_with()
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "This sentence is definitely long enough to speak. "))
+        engine.pump()
+        engine.on_socket_closed("r1")
+        released = _release(engine, "r1")
+        self.assertEqual(released["outcome"], "failed")
+        self.assertEqual(released["reason"], "connection_lost")
+        self.assertEqual(_events(engine, "safe_to_listen"), [])
+
+        engine, clock, transport, renderer = _engine_with()
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "This sentence is definitely long enough to speak. "))
+        engine.pump()
+        engine.on_context_settled("r1")
+        transport.ws_open = False
+        engine.on_socket_closed("r1")
+        self.assertEqual(_events(engine, "released"), [])
+        clock.advance(CONTEXT_RENEW_NS + 1)
+        engine.handle(_delta("r1", "Here is the rest of the spoken reply. "))
+        engine.handle(_done("r1"))
+        engine.pump()
+        self.assertEqual(transport.reconnects, 1)
+        self.assertEqual(transport.connects, 2)
+        _finish(engine, clock, renderer)
+        self.assertEqual(_release(engine, "r1")["outcome"], "completed")
+        self.assertEqual([row["id"] for row in _events(engine, "safe_to_listen")], ["r1"])
 
 
 if __name__ == "__main__":

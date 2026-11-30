@@ -29,6 +29,22 @@ SECRET_FILE = "cartesia_api_key.txt"
 URL = "wss://api.cartesia.ai/tts/websocket"
 
 
+def _context_expired_error(obj: dict) -> bool:
+    """True when Cartesia rejected the send because the context was already gone.
+
+    The body is not returned to the log. Detail stays the fixed string "cartesia".
+    """
+    parts = []
+    for key in ("error", "message", "title"):
+        value = obj.get(key)
+        if isinstance(value, str):
+            parts.append(value.lower())
+    blob = " ".join(parts)
+    if "context" not in blob:
+        return False
+    return "expir" in blob or "unknown" in blob
+
+
 class CartesiaAdapter(WsAdapter):
     SERVICE = "cartesia"
     has_flush_ack = True
@@ -44,6 +60,7 @@ class CartesiaAdapter(WsAdapter):
         self._context_seq = 0
         self._context_id: Optional[str] = None
         self._end_sent = False
+        self._audio_pending = False
 
     def _reset_reply_state(self) -> None:
         self.flush_count = 0
@@ -51,9 +68,12 @@ class CartesiaAdapter(WsAdapter):
         self._context_seq = 0
         self._context_id = self._reply_id
         self._end_sent = False
+        self._audio_pending = False
 
     def _socket_close_is_fatal(self) -> bool:
-        return self._end_sent
+        # Text is out and this context has not said done: the audio is still pending.
+        # A close with nothing pending is left for the next renew.
+        return self._audio_pending
 
     def _ws_is_open(self) -> bool:
         ws = self._ws
@@ -95,6 +115,7 @@ class CartesiaAdapter(WsAdapter):
         self._context_seq += 1
         self._context_id = f"{reply_id}:{self._context_seq}"
         self._end_sent = False
+        self._audio_pending = False
         if not self._ws_is_open():
             await self._reopen(reply_id)
 
@@ -130,6 +151,7 @@ class CartesiaAdapter(WsAdapter):
     async def send_text(self, reply_id: str, text: str) -> None:
         if text:
             self.chars_sent += len(text)
+            self._audio_pending = True
             await self._send(reply_id, self._input(reply_id, text, True))
 
     async def flush(self, reply_id: str) -> None:
@@ -138,6 +160,7 @@ class CartesiaAdapter(WsAdapter):
 
     async def end(self, reply_id: str) -> None:
         self._end_sent = True
+        self._audio_pending = True
         await self._send(reply_id, self._input(reply_id, "", False))
 
     async def cancel(self, reply_id: str) -> None:
@@ -166,10 +189,18 @@ class CartesiaAdapter(WsAdapter):
         elif kind == "flush_done":
             self.events.on_flushed(reply_id, int(obj.get("flush_id") or self.flush_count))
         elif kind == "done" or obj.get("done") is True:
+            self._audio_pending = False
             if not self._end_sent:
-                return  # the context expired; the reply continues on the next renew
+                settled = getattr(self.events, "on_context_settled", None)
+                if settled is not None:
+                    settled(reply_id)
+                return  # the context finished; the reply continues on the next renew
             self._finished = True
             self.events.on_generation_done(reply_id)
             await self._teardown()
         elif kind == "error":
-            self.events.on_error(reply_id, "service_error", "cartesia")
+            if _context_expired_error(obj):
+                self._audio_pending = False
+                self.events.on_error(reply_id, "context_expired", "cartesia")
+            else:
+                self.events.on_error(reply_id, "service_error", "cartesia")

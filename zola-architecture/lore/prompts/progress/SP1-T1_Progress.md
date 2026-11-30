@@ -576,6 +576,8 @@ Implemented in the review follow-up. When more text (or the final end) is due an
 
 `reset()` bumps a write epoch. The pump captures the epoch when it takes a chunk. `write()` returns 0 frames when the epoch has changed, so a chunk taken before Stop cannot land after Reset.
 
+Renew margin is **0.7 s** after the last audio (`CONTEXT_RENEW_NS`), inside Cartesia's 1 s expiry. A send that still races, and comes back as context expired or unknown context, renews once and resends that text. A second such error fails the reply. A socket close while that context still owes audio (`text` sent, no `done`) fails `connection_lost`. A close with nothing pending waits for the next renew. Suite `speech_owner` is 26.
+
 ### Gate (review)
 
 Ran `tools/test-gate/Run-TestGate.ps1` in the worktree before this review's commit. The tree was dirty. Zola was not closed.

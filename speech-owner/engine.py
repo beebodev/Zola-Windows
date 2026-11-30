@@ -22,8 +22,10 @@ BYTES_PER_FRAME = 2
 PREBUFFER_BYTES = RATE * 150 // 1000 * BYTES_PER_FRAME
 TAIL_NS = 220_000_000
 IDLE_NS = 5_000_000_000
-# Cartesia closes a context 1 s after its last audio. The reply id stays.
+# Cartesia closes a context 1 s after its last audio. Renew earlier so a send
+# is not still in flight when that happens. The reply id stays.
 CONTEXT_EXPIRE_NS = 1_000_000_000
+CONTEXT_RENEW_NS = 700_000_000
 HIGH_WATER_BYTES = 4 * RATE * BYTES_PER_FRAME
 LOW_WATER_BYTES = 1 * RATE * BYTES_PER_FRAME
 MEMORY_CAP_BYTES = (32000 // 8) * RATE * BYTES_PER_FRAME
@@ -68,6 +70,10 @@ class _Item:
         self.drain_ns: Optional[int] = None
         self.last_audio_ns: Optional[int] = None
         self.renewals = 0
+        self.audio_pending = False
+        self.last_text = ""
+        self.force_renew = False
+        self.expiry_retry = False
 
 
 class ReplyEngine:
@@ -151,15 +157,43 @@ class ReplyEngine:
         with self._lock:
             if self.item and self.item.id == reply_id and not self.item.terminal:
                 self.item.gen_done = True
+                self.item.audio_pending = False
+                self.item.expiry_retry = False
 
     def on_flushed(self, reply_id: str, flush_seq: int) -> None:
         return None
 
-    def on_error(self, reply_id: str, reason: str, detail: str = "") -> None:
-        del reason, detail
+    def on_context_settled(self, reply_id: str) -> None:
+        """Cartesia done for the open context. The reply continues if end() was not sent."""
         with self._lock:
             if self.item and self.item.id == reply_id and not self.item.terminal:
-                self._fail_locked("cartesia")
+                self.item.audio_pending = False
+                self.item.expiry_retry = False
+
+    def on_socket_closed(self, reply_id: str) -> None:
+        with self._lock:
+            item = self.item
+            if item is None or item.id != reply_id or item.terminal:
+                return
+            if item.audio_pending:
+                self._fail_locked("connection_lost")
+
+    def on_error(self, reply_id: str, reason: str, detail: str = "") -> None:
+        del detail
+        with self._lock:
+            item = self.item
+            if item is None or item.id != reply_id or item.terminal:
+                return
+            if reason == "context_expired" and item.last_text and not item.expiry_retry:
+                item.expiry_retry = True
+                item.audio_pending = False
+                item.outq.insert(0, item.last_text)
+                item.force_renew = True
+                return
+            if reason == "connection_lost":
+                self._fail_locked("connection_lost")
+                return
+            self._fail_locked("cartesia")
 
     def pump(self) -> None:
         self._pull_idle()
@@ -189,10 +223,14 @@ class ReplyEngine:
                 with self._lock:
                     if self.item and self.item.id == rid and not self.item.terminal:
                         self.item.last_audio_ns = None
+                        self.item.audio_pending = False
                         self.item.renewals += 1
                         self._emit("context_renewed", id=rid, count=self.item.renewals)
             elif kind == "text":
                 self.transport.send_text(rid, text)
+                with self._lock:
+                    if self.item and self.item.id == rid and not self.item.terminal and not self.item.force_renew:
+                        self.item.expiry_retry = False
             elif kind == "end":
                 self.transport.end(rid)
             elif kind == "cancel":
@@ -212,6 +250,9 @@ class ReplyEngine:
             if item.end_called and not item.gen_done:
                 item.gen_done = True
             return None
+        if item.force_renew:
+            item.force_renew = False
+            return ("renew", item.id, None)
         pending = bool(item.outq) or (item.end_called and not item.end_sent)
         if pending and self._context_expired(item):
             return ("renew", item.id, None)
@@ -219,16 +260,19 @@ class ReplyEngine:
             text = item.outq.pop(0)
             item.chars_sent += len(text)
             self.chars_total += len(text)
+            item.last_text = text
+            item.audio_pending = True
             return ("text", item.id, text)
         if item.end_called and not item.end_sent:
             item.end_sent = True
+            item.audio_pending = True
             return ("end", item.id, None)
         return None
 
     def _context_expired(self, item: _Item) -> bool:
         if item.last_audio_ns is None:
             return False
-        return self.now_ns() - item.last_audio_ns >= CONTEXT_EXPIRE_NS
+        return self.now_ns() - item.last_audio_ns >= CONTEXT_RENEW_NS
 
     def _write_audio(self) -> None:
         while True:
