@@ -683,3 +683,11 @@ Experience, his words:
 
 `client_checks` **359 → 360** (`qpc nanoseconds do not overflow the tick multiply`). `speech_owner` stays **31**.
 
+### Closeout
+
+The voice-down notice shows only when the owner latch is Stopped or keeps failing. A restart that returns within the 2 s backoff does not show it. That is the intended behaviour. The owner-kill took that restart path (`restarts=1`, no `keeps_failing`), so the notice correctly did not post.
+
+Brian's closeout statement, in his words: "Julia is the new voice. She doesn't interrupt herself. She starts responding as soon as text appears."
+
+Open at closeout: the clarify live path was not exercised (fake checks only). Speaker onset and speaker silence after Stop were not instrument-measured. The mouth offset for this run is unmeasured. Drain to capture-open was about 740 ms, and the 0.5 s quiet rule stays until T3. Before any stable promotion of T1, the privacy page must name Cartesia (SPEECHPRE-AUD-25). No promotion in this track.
+
