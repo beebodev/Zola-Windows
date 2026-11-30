@@ -18,8 +18,8 @@
 | 3 Characterization checks | done — source-text pins dropped | gaps G1–G3; floor 322; tip `ce6278e` |
 | 4 Implement seam | done — STOP for Claude review | seam `707848e`; tip `24aa290` |
 | 5 Review fixes | done — STOP for Claude review | tip `ce352eb` |
-| 6 Dev smoke (Brian present) | pending | STOP |
-| 7 Commit, merge, closeout | pending | On "proceed to commit and merge" |
+| 6 Dev smoke (Brian present) | done — approved | tip `5b76166`; experience recorded |
+| 7 Commit, merge, closeout | in progress | on "proceed to commit and merge" |
 
 ---
 
@@ -491,6 +491,90 @@ Worktree tip `0e3492e`, clean, no `-Promote`: **INFRA** exit 2 (`zola_phone` —
 ### Diff artifact
 
 `C:\Users\test\Dev\zola-spikes\prompts\SP1-T0_Phase5.diff` — full diff since seam commit `707848e`.
+
+---
+
+## Phase 6 — Dev smoke (Brian present) (STOP)
+
+**Worktree tip smoked:** `5b76166`  
+**Exe:** worktree Release `Zola.Client.exe` (role=dev, `why=missing`)  
+**Logs:** `%LOCALAPPDATA%\ZolaClient-dev\logs\` (`voice-timeline.log`, `display-state.log`, `proactive.log`, `supervisor.log`)  
+**Excerpt:** `%TEMP%\sp1-t0-smoke-timeline.txt` (193 lines, 07:57–08:03 local)
+
+### Close / start times
+
+| Event | Time (local) | Evidence |
+|-------|--------------|----------|
+| Stable closed (Brian) | before 07:53 | Detector clear 07:53:29 — no `Zola.Client`, `Local\ZolaClient` free |
+| Dev start | 07:57:05 | `supervisor.log` `identity role=dev why=missing` |
+| Dev closed (Brian) | **08:03** | Brian; watcher stop 08:03:09 |
+| Stable started (Brian) | **08:03** | Process StartTime **08:03:15** pid 18224 `stable\fix-s51m` |
+
+### Step-by-step log comparison (invariants + G1–G3)
+
+Baseline event names/fields from Phase 2: `wake.start` / `wake.detected` / `wake.pause` / `wake.resume`, `follow_up_release rule=…`, `capture lifecycle …`, `transcript admit|drop …`, `stop_speaking …`, `turn_timing` / `turn_ui_finalized`, `question_release` when clarify runs.
+
+| Step | What ran | Ordering / fields | Verdict |
+|------|----------|-------------------|---------|
+| **1** Wake + long tool ask | `wake.start` → `wake.detected` → Wake capture → admit → turn1 `tools=3` → `turn_ui_finalized` / `turn_timing` | Follow-up opens only after `follow_up_release rule=monitor` + `quiet_s=0.5` + `bout_stop=` (07:58:15) then FollowUp `Starting` | **hold** |
+| **2** Answer follow-up | FollowUp admit → turn2 `tools=1` → again `rule=monitor` `quiet_s=0.5` → FollowUp open | Same ordering; release precedes capture start | **hold** |
+| **3** Clarify by voice | `clarify quiet` → `question_spoken` → `question_release rule=monitor` → Clarify capture → admit `bound=srq-…` | Capture **after** `question_release` (spoken 07:58:47 → release 07:58:53 → start 07:58:53) | **hold** |
+| **4** Stop mid long reply | turn6 `tools=10` speaking; `stop_speaking requested` → `cancel_follow_up` → `voice.toggle_off` → on/status/tts/wake_rearm → `done`; later `follow_up_skipped` | **G3:** cancel at `.8402440` **before** toggle_off `.8407246` | **hold** |
+| **5** Text → Voice | display `voice="Text mode"` 08:02:09–08:02:22 → Idle → `wake.start` → Voice wake | Mode chrome + wake re-arm present | **hold** |
+| **6** Proactive | `proactive.log`: denies / `idle reason=nothing_speakable` only — **no** delivered speak | No proactive TTS this session | **gap** (checks cover Speak path) |
+
+### G1–G3 smoke invariants (Phase 3 gaps §b)
+
+| Gap | Required | Observed this smoke | Verdict |
+|-----|----------|---------------------|---------|
+| **G1** | `follow_up_release` with `quiet_s` ≥ 0.5 only after natural bout stop | **6/6** releases `rule=monitor`, each has `bout_stop=` and `quiet_s=0.5`; each FollowUp `Starting` within 5 lines after a release | **hold** |
+| **G2** | estimate/forced that finds bout active → handback log, no capture open | **No** `rule=no_bout_estimate` / `forced_estimate` / `handback` lines — path not exercised | **gap** (not produced; path walk in Phase 4 still covers) |
+| **G3** | Stop: `cancel_follow_up` / invalidate precede `voice.toggle_off` | Exact order on 08:01:42 Stop sequence; `follow_up_skipped` on later complete | **hold** |
+
+### Other required orderings
+
+| Invariant | Result |
+|-----------|--------|
+| Follow-up never opens before playback-finished condition | **hold** (all six) |
+| Clarify capture never opens before question finishes | **hold** (`question_release` before Clarify start) |
+| Stop cancels follow-up before Hermes TTS restarted | **hold** (G3 + restore/wake_rearm after cancel) |
+| No capture during proactive tail | **n/a** — no proactive speak; poll only denied/idle |
+
+### Gaps not verified this smoke
+
+- **G2** handback (estimate/forced while bout active) — not produced  
+- **Proactive speak** + D7(a) capture-refuse during proactive tail — no speakable item  
+- Timing magnitude equality vs stable baseline — not required (invariants only)
+
+### Failures
+
+None observed on exercised paths.
+
+### Experience check
+
+**Ask:** *"Did anything feel different from stable?"*  
+**Brian (verbatim):** "There were no clipped responses this time."
+
+**G-NOBEHAVIOR note:** T0 did not change the playback path; clipping is intermittent (**KI-S51F-CLIP**, open). Not attributable to T0 — no investigation.
+
+### Gaps accepted (Phase 6 approved)
+
+| Gap | Disposition |
+|-----|-------------|
+| S6 proactive speak not produced | Accepted — covered by existing checks; path unchanged except seam routing |
+| G2 not exercised | Accepted — path walk shows HandBack/estimate code unchanged |
+
+### Phase 6 approval
+
+Approved 2026-11-30. Proceed to Phase 7 on "proceed to commit and merge".
+
+---
+
+## Phase 7 — Commit, merge, closeout
+
+**Closeout commit message:** `refactor(SP1-T0): one speech interface in front of Hermes voice calls — SP-D18`
+
+*(gate / merge SHAs filled after runs below)*
 
 ---
 
