@@ -94,6 +94,8 @@ internal sealed class PresenceAnimator
     // P4-FEEDBACK: read-only — seed reply release when a bout is already playing at complete — P4-D18
     internal bool PlaybackBoutActive => _playback is { IsAvailable: true, IsBoutActive: true };
 
+    internal bool OwnerDrivesMouth { get; set; }
+
     internal event Action? PlaybackBoutStarted;
 
     // P4-ASK: true when BoutStopped came from ForceInactive (never a rule-1 release) — P4-D13
@@ -557,8 +559,26 @@ internal sealed class PresenceAnimator
         EnterSpeakingActive(_snapChannels || _reducedMotion, commit: false);
     }
 
+    internal void NoteOwnerLevel(float level)
+    {
+        PresenceView.WriteLog("owner mouth level=" + level.ToString("0.###", CultureInfo.InvariantCulture));
+        if (_mouthPhase != MouthSpeakPhase.Active)
+        {
+            return;
+        }
+
+        _mouth.SetGenerating(level > 0.01f, NowTicks());
+        EnsureTick(NowTicks());
+    }
+
     private void OnPlaybackBoutStarted()
     {
+        if (OwnerDrivesMouth)
+        {
+            PresenceView.WriteLog("monitor comparison bout start");
+            return;
+        }
+
         // P4-ASK: forward before mouth logic so VoiceController associates the question bout — P4-D13
         PlaybackBoutStarted?.Invoke();
 
@@ -586,6 +606,12 @@ internal sealed class PresenceAnimator
 
     private void OnPlaybackBoutStopped()
     {
+        if (OwnerDrivesMouth)
+        {
+            PresenceView.WriteLog("monitor comparison bout stop");
+            return;
+        }
+
         var forced = _forwardForcedBoutStop || _playback?.TakeForcedRelease() == true;
         _forwardForcedBoutStop = false;
         // P4-ASK: forward forced flag; forced stops are never question rule-1 releases — P4-D13

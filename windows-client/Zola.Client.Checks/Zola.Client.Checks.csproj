@@ -41,6 +41,7 @@
     <Compile Include="..\Zola.Client\PhonePipe.cs" Link="PhonePipe.cs" />
     <!-- P9-SPEAK: coordinator, phrases, echo, and HUD are pure — P9-D11 -->
     <Compile Include="..\Zola.Client\Speech\SpeechConstants.cs" Link="Speech\SpeechConstants.cs" />
+    <Compile Include="..\Zola.Client\Speech\OwnerRelease.cs" Link="Speech\OwnerRelease.cs" />
     <Compile Include="..\Zola.Client\Speech\SpeechDenyLog.cs" Link="Speech\SpeechDenyLog.cs" />
     <Compile Include="..\Zola.Client\Speech\SpeechPhrases.cs" Link="Speech\SpeechPhrases.cs" />
     <Compile Include="..\Zola.Client\Speech\SpeechEchoGuard.cs" Link="Speech\SpeechEchoGuard.cs" />

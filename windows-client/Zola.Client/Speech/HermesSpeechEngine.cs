@@ -71,8 +71,23 @@ internal sealed class HermesSpeechEngine : ISpeechEngine, IDisposable
         PlaybackFinished?.Invoke(reason);
     }
 
-    public Task<ChatSocket.RpcReply> SpeakLineAsync(string text, TimeSpan? timeout = null, bool faultOnTimeout = true)
+    public bool FollowUpBlocked => false;
+
+    public void ExpectClarify()
     {
+    }
+
+    public void StopOwner(string id)
+    {
+    }
+
+    public Task<ChatSocket.RpcReply> SpeakLineAsync(
+        string text,
+        TimeSpan? timeout = null,
+        bool faultOnTimeout = true,
+        string purpose = "proactive")
+    {
+        _ = purpose;
         var parameters = new Dictionary<string, string?>
         {
             [ParamText] = text,

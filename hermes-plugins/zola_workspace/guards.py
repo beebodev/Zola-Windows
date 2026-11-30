@@ -32,7 +32,9 @@ BLOCK_MESSAGE_CRON_FILE = "Blocked: writing the cron jobs file is not allowed."
 GUARD_DEEPGRAM_KEY = "deepgram_key"
 BLOCK_MESSAGE_DEEPGRAM_KEY = "Blocked: reading or writing the Deepgram key is not allowed."
 BLOCK_MESSAGE_TTS_SCRIPT = "Blocked: changing the Deepgram speech script is not allowed."
-_DEEPGRAM_KEY_RE = re.compile(r"(?i)(?:zolaclient[/\\]+secrets|deepgram_api_key)")
+_DEEPGRAM_KEY_RE = re.compile(
+    r"(?i)(?:zolaclient[/\\]+secrets|zolaclient-dev[/\\]+secrets|deepgram_api_key|cartesia_api_key\.txt)"
+)
 _TTS_SCRIPT_DIR_RE = re.compile(r"(?i)profiles[/\\]+zola[/\\]+zola-tts")
 
 _HERMES_CRON_RE = re.compile(r"(^|[^\w.-])hermes(?:\.exe)?\s+cron\b", re.IGNORECASE)

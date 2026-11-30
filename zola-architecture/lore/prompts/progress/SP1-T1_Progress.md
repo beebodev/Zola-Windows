@@ -15,7 +15,7 @@
 | 1 Setup | done | Progress-doc commit `86005bf` on `sp1-t1` from `origin/main` @ `98a579d` |
 | 2 Design and install plan | approved | Flags 1–7 and changes A–F. Phase 3 notes: sentence segmentation with the cleaner; `released.reason = truncated` |
 | 3 Owner process | done | Owner venv installed. Stop flushes the device. Context renewal and write epoch added. Suite `speech_owner` 24/24. Full gate: every suite PASS. Overall DIRTY (exit 3) on the uncommitted tree. Not promoted. |
-| 4 Client wiring | not started | |
+| 4 Client wiring | done | Client speaks through the owner. `client_checks` 322 → 341. `zola_workspace` 582 → 583. |
 | 5 Review fixes | not started | |
 | 6 Dev smoke (Brian present) | not started | |
 | 7 Commit, merge, closeout | not started | only on "proceed to commit and merge" |
@@ -618,8 +618,13 @@ Ran again before the continuation commit. Tree dirty. `speech_owner` floor **24*
 
 No suite failed. Overall **DIRTY** (exit 3). Cartesia characters sent: **0**.
 
-### Phase 4 notes (no code yet)
+### Phase 4 — Client wiring
 
-- A reply handed off to a queued clarify releases `completed` with no `safe_to_listen`. The client treats that as "not natural, no follow-up", not as a failure notice.
-- Every way a turn ends on the client (complete, interrupted, error, lost turn, reconnect) sends `reply_complete` or `stop` for its id. Otherwise the owner stays busy.
+`SpeechOwnerProcess` supervises `%LOCALAPPDATA%\ZolaSpeechOwner\venv` (the path lives on `ClientPaths.SpeechOwnerPython`) and `speech-owner\owner.py` with `--role` and `--data-root` only. `OwnerSpeechEngine` is the constructed seam. Capture and wake delegate to `HermesSpeechEngine`. `MainWindow` no longer constructs `HermesSpeechEngine` and no longer forwards ffplay bouts. Mouth levels come from the owner. `Speaking` and `CanStopSpeaking` follow the owner bout.
+
+Hermes turn TTS is off-only at the four sites in item 2. `SetSpokenRepliesAsync` runs only when a status says `tts` is true. A second status that still says true sets `_hermesTtsStuck` and local speech stays off. `TtsRestoreSession` is constructed with `targetOn: false`.
+
+A clarify handoff (`released` `completed`, no `safe_to_listen`) is `OwnerReleaseKind.Handoff`: not natural, no follow-up, no failure notice. `message.complete` does not arm follow-up while a clarify is pending. Every turn ending sends `reply_complete` (complete) or `stop` (interrupted, error, lost turn, reconnect, Stop, text mode).
+
+`client_checks` floor **322 → 341** (11 ending rows plus the follow-up, notice, VOICE row, spoken-set, and source checks). `zola_workspace` floor **582 → 583**. New case: `test_cartesia_key_and_dev_secrets_use_the_same_block` (terminal, read, write, and patch for `cartesia_api_key.txt` and `ZolaClient-dev\secrets`, same block message). `speech_owner` stays **26**.
 

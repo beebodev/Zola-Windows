@@ -403,6 +403,7 @@ internal sealed partial class CheckRunner
                 && rows[2].State == SystemsCopy.Reconnect
                 && rows[2].Level == SystemsCopy.Level.Down;
         });
+        RunOwnerSpeechRows();
     }
 
     private static async Task<bool> RecoverHudOnce()

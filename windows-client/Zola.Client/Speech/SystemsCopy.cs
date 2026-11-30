@@ -30,6 +30,7 @@ public static class SystemsCopy
     public const string Failed = "FAILED";
     public const string Stale = "STALE";
     public const string Outage = "OUTAGE";
+    public const string NoSpeech = "NO SPEECH";
 
     public const double PanelWidth = 340;
     public const int RankerStaleSeconds = 600;
@@ -70,6 +71,8 @@ public static class SystemsCopy
         { (Row.Ranking, Stale), Level.Attention },
         { (Row.Voice, Unavailable), Level.Down },
         { (Row.Voice, Outage), Level.Down },
+        { (Row.Voice, NoSpeech), Level.Down },
+        { (Row.Voice, Restarting), Level.Attention },
         { (Row.Companion, Restarting), Level.Attention },
         { (Row.Companion, Failing), Level.Down },
         { (Row.Companion, Stopped), Level.Down },
@@ -180,6 +183,16 @@ public static class SystemsCopy
 
     private static View VoiceRow(SystemsFacts facts)
     {
+        if (facts.OwnerKeepsFailing || facts.OwnerLatch == WatcherProcessLatch.Stopped)
+        {
+            return ViewOf(Row.Voice, Voice, NoSpeech, visible: true);
+        }
+
+        if (facts.OwnerLatch == WatcherProcessLatch.Restarting)
+        {
+            return ViewOf(Row.Voice, Voice, Restarting, visible: true);
+        }
+
         string? state = facts.TtsRestoreActive ? Outage
             : facts.VoiceAvailable ? null
             : Unavailable;
@@ -281,4 +294,6 @@ public readonly record struct SystemsFacts(
     bool PhoneKeepsFailing = false,
     int AllowlistCount = 0,
     int ListenerPermission = 1,
-    int ListenerBound = 1);
+    int ListenerBound = 1,
+    WatcherProcessLatch OwnerLatch = WatcherProcessLatch.Running,
+    bool OwnerKeepsFailing = false);
