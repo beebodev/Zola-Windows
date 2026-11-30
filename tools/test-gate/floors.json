@@ -33,6 +33,10 @@
       "min_passed": 72,
       "allowed_skips": []
     },
+    "speech_owner": {
+      "min_passed": 16,
+      "allowed_skips": []
+    },
     "kotlin_unit": {
       "min_passed": 98,
       "allowed_skips": []

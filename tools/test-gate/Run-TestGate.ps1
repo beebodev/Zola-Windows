@@ -248,6 +248,17 @@ foreach ($suite in $selected) {
             $arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$scriptPath`""
             $row.interpreter = 'powershell'
         }
+        'owner_unittest' {
+            $ownerPython = Join-Path $env:LOCALAPPDATA 'ZolaSpeechOwner\venv\Scripts\python.exe'
+            if (-not (Test-Path -LiteralPath $ownerPython)) {
+                $infra = "speech owner venv missing: $ownerPython"
+            } else {
+                $filePath = $ownerPython
+                $arguments = "-m unittest discover -s $($suite.DiscoverS) -t $($suite.DiscoverT) -v"
+                $row.interpreter = $ownerPython
+                try { $row.interpreter = "$ownerPython ($(& $ownerPython --version 2>&1))" } catch {}
+            }
+        }
         'unittest' {
             if (-not $hermesRoot -or -not (Test-Path -LiteralPath $hermesRoot)) {
                 $infra = 'ZOLA_HERMES_ROOT (User) missing or path not found'
@@ -344,7 +355,7 @@ foreach ($suite in $selected) {
     $parseReason = ''
 
     switch ($suite.Kind) {
-        'unittest' {
+        { $_ -in @('unittest', 'owner_unittest') } {
             $p = Parse-UnittestOutput -Text $text -ExitCode $waited.ExitCode
             $hasMarker = $p.Marker
             $parsedPassed = $p.Passed

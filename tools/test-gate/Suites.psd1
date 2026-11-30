@@ -123,6 +123,20 @@
             Command          = @()
         }
         @{
+            Name             = 'speech_owner'
+            WorkingDirectory = 'speech-owner'
+            Kind             = 'owner_unittest'
+            TimeoutSec       = 60
+            NeedsZolaClosed  = $false
+            PromoteOnly      = $false
+            NeedsPythonPath  = $false
+            NeedsAndroid     = $false
+            DiscoverS        = 'tests'
+            DiscoverT        = '.'
+            ScriptRelative   = ''
+            Command          = @()
+        }
+        @{
             Name             = 'kotlin_unit'
             WorkingDirectory = 'android-companion'
             Kind             = 'kotlin_unit'
