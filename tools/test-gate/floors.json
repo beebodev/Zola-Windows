@@ -2,7 +2,7 @@
   "version": 1,
   "suites": {
     "client_checks": {
-      "min_passed": 322,
+      "min_passed": 360,
       "allowed_skips": []
     },
     "stable_scripts": {
@@ -14,7 +14,7 @@
       "allowed_skips": []
     },
     "zola_workspace": {
-      "min_passed": 582,
+      "min_passed": 583,
       "allowed_skips": []
     },
     "zola_memory": {
@@ -31,6 +31,10 @@
     },
     "zola_phone": {
       "min_passed": 72,
+      "allowed_skips": []
+    },
+    "speech_owner": {
+      "min_passed": 31,
       "allowed_skips": []
     },
     "kotlin_unit": {

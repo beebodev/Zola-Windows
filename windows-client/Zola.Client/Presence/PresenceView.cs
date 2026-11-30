@@ -227,6 +227,10 @@ internal sealed class PresenceView : UserControl, IDisposable
         _animator.AttachPlaybackMonitor(serveProcessId);
     }
 
+    internal void SetOwnerDrivesMouth(bool drives) => _animator.OwnerDrivesMouth = drives;
+
+    internal void NoteOwnerMouth(float level) => _animator.NoteOwnerLevel(level);
+
     internal void EnsurePlaybackMonitor()
     {
         _animator.EnsurePlaybackMonitor();

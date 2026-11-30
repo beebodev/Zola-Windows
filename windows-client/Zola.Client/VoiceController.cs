@@ -6,6 +6,18 @@ using Zola.Client.Voice;
 
 namespace Zola.Client;
 
+// QPC ticks to nanoseconds without multiplying the raw tick count by 1e9 first.
+// That multiply overflows a 64-bit integer once the machine has been up a few minutes.
+internal static class QpcStamp
+{
+    internal static long ToNs(long ticks, long frequency)
+    {
+        var seconds = ticks / frequency;
+        var remainder = ticks % frequency;
+        return seconds * 1_000_000_000L + remainder * 1_000_000_000L / frequency;
+    }
+}
+
 // P2-VOICE: the client drives Hermes voice over the open /api/ws and never opens a microphone — P2-D01
 sealed class VoiceController
 {
@@ -56,7 +68,6 @@ sealed class VoiceController
     private const double ReplyBoutStartupWindowSeconds = StartupWindowSeconds;
     private const string LogFollowUpReleasePrefix = "follow_up_release rule=";
     private const string FollowUpRuleMonitor = "monitor";
-    private const string FollowUpRuleNoBoutEstimate = "no_bout_estimate";
     private const string FollowUpRuleForcedEstimate = "forced_estimate";
     private const string FollowUpRuleMonitorUnavailable = "monitor_unavailable";
     // P5-WAKE: one structured record per silent wake reconcile / resume exit — P5-D02
@@ -272,6 +283,8 @@ sealed class VoiceController
     private int _stopSpeakingDone;
     // P4-FEEDBACK: Stop silenced this turn's estimate; deltas must not re-arm Speaking/follow-up — P4-FB-STOP
     private bool _speechStoppedThisTurn;
+    private bool _ownerMissedReply;
+    private bool _naturalStopBeforeArm;
     // P2-WAKE / P4-FEEDBACK: single-flight wake reconcile + pending coalesce — P2-D12 / P4-FB-STOP
     private int _wakeReconcileBusy;
     private int _wakeReconcilePending;
@@ -428,8 +441,24 @@ sealed class VoiceController
     // P4-ASK: also held true while QuestionSpeaking drives the Speaking display/monitor path — P4-D13
     // P4-FEEDBACK: also held while reply follow-up release is armed (bout + quiet) — P4-D18
     private bool _speakingEstimate;
+    private bool _ownerBoutOpen;
+    private bool _hermesTtsStuck;
 
-    public bool Speaking => _speakingEstimate || _replyReleaseArmed;
+    public bool WantsSpeech => Mode == ModeVoice && _ttsOn == true && !_hermesTtsStuck;
+
+    public bool Speaking => _ownerBoutOpen;
+
+    // Listening on the HUD is the lifecycle Accepting state, not the record RPC returning.
+    public bool CaptureOpen
+    {
+        get
+        {
+            lock (_lifecycleGate)
+            {
+                return _lifecycle.Snapshot().State == CaptureState.Accepting;
+            }
+        }
+    }
 
     // P4-ASK: question TTS in flight until release rule fires (feeds Speaking) — P4-D13
     public bool QuestionSpeaking => _questionSpeaking;
@@ -437,7 +466,7 @@ sealed class VoiceController
     // P4-FEEDBACK: Stop visibility from existing VC facts only (estimate accuracy limit) — P4-FB-STOP
     // P4-FEEDBACK: not while QuestionSpeaking — toggle off would mute the rest of the turn's TTS — P4-FB-STOP
     public bool CanStopSpeaking =>
-        Mode == ModeVoice && !VoiceGated && Speaking && !_questionSpeaking;
+        Mode == ModeVoice && !VoiceGated && _ownerBoutOpen;
 
     // P2-WAKE: armed and paused update only from confirmed Hermes replies or wake.detected — P2-D04
     public bool WakeArmed { get; private set; }
@@ -561,13 +590,37 @@ sealed class VoiceController
     // SP1-T0: seam PlaybackStarted/Finished → existing bout notes (Forced maps to forced=true) — SP-D18
     private void OnSpeechPlaybackStarted() => NotePlaybackBoutStarted();
 
-    private void OnSpeechPlaybackFinished(PlaybackFinishReason reason) =>
+    public void NoteOwnerMissedReply()
+    {
+        _ownerMissedReply = true;
+        CancelFollowUp("owner_not_ready");
+        SetSpeaking(false);
+    }
+
+    private void OnSpeechPlaybackFinished(PlaybackFinishReason reason)
+    {
+        if (reason == PlaybackFinishReason.Forced)
+        {
+            CancelFollowUp("owner_forced");
+        }
+        else if (!_replyReleaseArmed)
+        {
+            _naturalStopBeforeArm = true;
+        }
+
         NotePlaybackBoutStopped(forced: reason == PlaybackFinishReason.Forced);
+    }
 
     // P4-ASK: PresenceView bout forward — P4-D13
     // P4-FEEDBACK: also arms reply follow-up release (same monitor) — P4-D18
     public void NotePlaybackBoutStarted()
     {
+        if (!_ownerBoutOpen)
+        {
+            _ownerBoutOpen = true;
+            StateChanged?.Invoke();
+        }
+
         if (_questionBoutArmed)
         {
             _questionBoutStarted = true;
@@ -606,6 +659,12 @@ sealed class VoiceController
     // P4-ASK: forced=true is never a rule-1 release — P4-D13
     public void NotePlaybackBoutStopped(bool forced)
     {
+        if (_ownerBoutOpen)
+        {
+            _ownerBoutOpen = false;
+            StateChanged?.Invoke();
+        }
+
         if (_questionBoutArmed || _questionBoutActive)
         {
             _questionBoutActive = false;
@@ -715,6 +774,8 @@ sealed class VoiceController
             return;
         }
 
+        _speech.ExpectClarify();
+
         // P7-CLARIFY: haystack is question stem for quiet single; TTS still speaks full template — P7-D09
         var echoHaystack = BuildEchoHaystack(view, spoken);
 
@@ -727,7 +788,7 @@ sealed class VoiceController
         SetSpeaking(true);
         ArmQuestionBoutWait();
 
-        var ttsReply = await _speech.SpeakLineAsync(spoken).ConfigureAwait(false);
+        var ttsReply = await _speech.SpeakLineAsync(spoken, purpose: "clarify").ConfigureAwait(false);
 
         if (!ttsReply.Ok)
         {
@@ -1251,6 +1312,7 @@ sealed class VoiceController
         // P7-VOICEAUTH: Stop speaking invalidates then record-stops before toggle off — P7-D02
         WriteTimeline(StopSpeakingStepPrefix + "cancel_follow_up");
         await InvalidateAndStopCaptureAsync(StopSpeakingCancelReason).ConfigureAwait(false);
+        _speech.StopOwner("all");
         // P4-FEEDBACK: freeze P2-D15 estimate for the rest of this turn (not QuestionSpeaking) — P4-FB-STOP
         _speechStoppedThisTurn = true;
 
@@ -1312,16 +1374,11 @@ sealed class VoiceController
                 UnavailableDetails = status.Details ?? "";
             }
 
-            // P4-FEEDBACK: restore speech via P2-D03 status-first flip only (not used to stop) — P4-FB-STOP
-            if (speechWasOn && status.Ok && status.Tts == false)
+            // SP1-T1: do not turn Hermes TTS back on. If a status still says tts, flip it off — SP-D17
+            if (status.Ok && status.Tts == true)
             {
-                WriteTimeline(StopSpeakingStepPrefix + "voice.toggle_tts_restore");
-                var spoken = await ToggleAsync(ActionTts).ConfigureAwait(false);
-                WriteTimeline(string.Format(
-                    StopSpeakingStepPrefix + "voice.toggle_tts_restore ok={0} tts={1} error={2}",
-                    spoken.Ok ? GateBoolTrue : GateBoolFalse,
-                    spoken.Tts?.ToString() ?? "",
-                    spoken.Error ?? ""));
+                WriteTimeline(StopSpeakingStepPrefix + "voice.toggle_tts_off");
+                await EnsureHermesTtsOffAsync(status).ConfigureAwait(false);
             }
             else
             {
@@ -1504,18 +1561,20 @@ sealed class VoiceController
                 return;
             }
 
-            // P4-LOCK: on does not enable TTS; status-first flip only when snapshot had speech — P4-D03 / P2-D03
-            if (_gateSnapshotSpeechEnabled && status.Tts == false)
+            // SP1-T1: Hermes TTS stays off. Local speech-wanted follows the snapshot — SP-D17
+            if (_gateSnapshotSpeechEnabled)
             {
-                var spoken = await ToggleAsync(ActionTts).ConfigureAwait(false);
+                var off = await EnsureHermesTtsOffAsync(status).ConfigureAwait(false);
+                _ttsOn = off;
                 WriteTimeline(string.Format(
                     GateStepToggleTtsFormat,
-                    spoken.Ok ? GateBoolTrue : GateBoolFalse,
-                    spoken.Tts?.ToString() ?? "",
-                    spoken.Error ?? ""));
+                    off ? GateBoolTrue : GateBoolFalse,
+                    "false",
+                    off ? "" : "hermes tts still on"));
             }
             else
             {
+                _ttsOn = false;
                 WriteTimeline(GateStepToggleTtsSkipped);
             }
 
@@ -1619,15 +1678,16 @@ sealed class VoiceController
             }
         }
 
-        // P2-SPEAK: action=tts is sent once, and only when this status says tts is false — P2-D03
-        if (status.Tts == false)
+        // SP1-T1: Hermes turn TTS stays off. Local speech-wanted is separate — SP-D17
+        var hermesOff = await EnsureHermesTtsOffAsync(status).ConfigureAwait(false);
+        if (hermesOff && Mode == ModeVoice)
         {
-            var spoken = await ToggleAsync(ActionTts).ConfigureAwait(false);
-            if (!spoken.Ok || spoken.Tts != true)
-            {
-                StatusMessage?.Invoke(NoticeSpokenRepliesOff);
-                Debug.WriteLine(NoticeSpokenRepliesOff);
-            }
+            _ttsOn = true;
+        }
+        else if (!hermesOff)
+        {
+            _ttsOn = false;
+            StatusMessage?.Invoke(OwnerRelease.VoiceDownNotice);
         }
 
         StateChanged?.Invoke();
@@ -1723,7 +1783,8 @@ sealed class VoiceController
         }
 
         var sameProcess = TtsRestore.IsSameProcessGeneration(_generationAtOutage, _processGeneration());
-        var session = new TtsRestoreSession(sameProcess, TtsBeforeGap.Value);
+        // SP1-T1: Hermes target is always off. Local _ttsOn stays the snapshot — SP-D17
+        var session = new TtsRestoreSession(sameProcess, targetOn: false);
         TtsRestoreActive = true;
         StateChanged?.Invoke();
         try
@@ -1781,6 +1842,8 @@ sealed class VoiceController
                         _processGeneration());
                     break;
                 case TtsRestore.Action.LogSecondMismatch:
+                    _hermesTtsStuck = true;
+                    _ttsOn = false;
                     SupervisionLog.Write(
                         SupervisionConstants.ProcServe,
                         SupervisionConstants.EventTtsRestoreMismatch,
@@ -1822,6 +1885,8 @@ sealed class VoiceController
         await DisarmWakeAsync().ConfigureAwait(false);
         BumpConnectionGeneration();
         Mode = ModeText;
+        _ttsOn = false;
+        _speech.StopOwner("all");
         CaptureActive = false;
         RecorderState = StateIdle;
         // P4-LOCK: mode change while gated updates the unlock snapshot — P4-D03
@@ -1868,6 +1933,7 @@ sealed class VoiceController
         {
             // P9-SPEAK: push-to-talk cancels a proactive line before the capture starts — P9-D11
             NoteSpeechStamp(SpeechConstants.StampPushToTalk);
+            _speech.StopOwner("all");
             await StartCaptureAsync(CaptureKind.Manual, requiredGeneration: null).ConfigureAwait(false);
             return;
         }
@@ -1889,6 +1955,7 @@ sealed class VoiceController
         ClearClosedClarifyCapture();
         // P4-FEEDBACK: new turn clears Stop-this-turn freeze so the estimate can run again — P4-FB-STOP
         _speechStoppedThisTurn = false;
+        _naturalStopBeforeArm = false;
         // P7-VOICEAUTH: turn start cancels any outstanding Hermes capture (sync flags, async stop) — P7-D02
         var needsStop = InvalidateCapture(CancelReasonTurnStart);
         if (needsStop)
@@ -1979,11 +2046,24 @@ sealed class VoiceController
                 return;
             }
 
+            if (_ownerMissedReply)
+            {
+                _ownerMissedReply = false;
+                CancelFollowUp("owner_not_ready");
+                SetSpeaking(false);
+                return;
+            }
+
             _turnCompletedAt = DateTimeOffset.Now;
             RememberSpokenEcho(_accumulatedReply);
             if ((_estimatedSpeechEnd - _turnStartedAt).TotalSeconds > MaxEstimatedSpeechSeconds)
             {
                 WriteTimeline($"WARN estimated-speech={(_estimatedSpeechEnd - _turnStartedAt).TotalSeconds:0.###}s exceeds {MaxEstimatedSpeechSeconds}s");
+            }
+
+            if (_speech.FollowUpBlocked)
+            {
+                return;
             }
 
             var generation = _followUpGeneration;
@@ -2204,10 +2284,8 @@ sealed class VoiceController
         // P4-ASK: bind this capture to the armed clarify id (if any); otherwise unbound — P4-D14
         _activeClarifyCaptureId = kind == CaptureKind.Clarify ? boundClarify : null;
         _pendingClarifyCaptureId = null;
-        if (RecorderState == StateIdle)
-        {
-            RecorderState = StateListening;
-        }
+        // RecorderState stays idle until Hermes reports listening. That is when the
+        // lifecycle reaches Accepting and the HUD may say Listening.
 
         if (requiredGeneration is not null || kind is CaptureKind.FollowUp or CaptureKind.EchoReopen or CaptureKind.Clarify)
         {
@@ -2292,11 +2370,41 @@ sealed class VoiceController
 
     private void NoteToggleReply(ChatSocket.RpcReply reply)
     {
-        if (reply.Ok)
+        // SP1-T1: _ttsOn is local speech-wanted. Hermes tts is not copied — SP-D17
+        _ = reply;
+    }
+
+    private async Task<bool> EnsureHermesTtsOffAsync(ChatSocket.RpcReply status)
+    {
+        if (!status.Ok)
         {
-            // P2-SPEAK: the clock uses the latest toggle tts flag and does not guess — P2-D06
-            _ttsOn = reply.Tts;
+            return false;
         }
+
+        if (status.Tts != true)
+        {
+            _hermesTtsStuck = false;
+            return true;
+        }
+
+        var flipped = await ToggleAsync(ActionTts).ConfigureAwait(false);
+        if (!flipped.Ok)
+        {
+            _hermesTtsStuck = true;
+            _ttsOn = false;
+            return false;
+        }
+
+        var again = await ToggleAsync(ActionStatus).ConfigureAwait(false);
+        if (!again.Ok || again.Tts == true)
+        {
+            _hermesTtsStuck = true;
+            _ttsOn = false;
+            return false;
+        }
+
+        _hermesTtsStuck = false;
+        return true;
     }
 
     private void OnVoiceStatus(string state)
@@ -2665,6 +2773,7 @@ sealed class VoiceController
             return;
         }
 
+        WriteTimeline("follow_up_open qpc_ns=" + QueryPerformanceNs().ToString(System.Globalization.CultureInfo.InvariantCulture));
         WriteTimelineLine(started: true, fireOrCancel: DateTimeOffset.Now.ToString("o"));
         await StartCaptureAsync(CaptureKind.FollowUp, generation).ConfigureAwait(false);
     }
@@ -3022,6 +3131,15 @@ sealed class VoiceController
             // P7-LATENCY: bout already playing at complete → first audio now — P7-D10
             NoteTurnFirstAudio(DateTimeOffset.Now);
         }
+        else if (monitorAvailable && _naturalStopBeforeArm)
+        {
+            _naturalStopBeforeArm = false;
+            _replyBoutSeen = true;
+            _replyBoutActive = false;
+            _replyBoutStartedTcs.TrySetResult(true);
+            _replyBoutStoppedTcs.TrySetResult(false);
+            WriteTimeline("follow_up_release seeded_finished_bout=true");
+        }
     }
 
     private void ClearReplyFollowUpRelease()
@@ -3125,55 +3243,31 @@ sealed class VoiceController
                 return;
             }
 
-            // No bout within startup window — estimate; late bout upgrades to monitor wait.
-            rule = FollowUpRuleNoBoutEstimate;
-            var estimateDelay = EstimateFollowUpDelayFromCompleteSeconds();
-            _timerDelaySeconds = estimateDelay;
-            WriteTimeline(
-                LogFollowUpReleasePrefix + rule
-                + " complete=" + completeAt.ToString("o")
-                + " estimatedEnd=" + estimatedEnd.ToString("o")
-                + " startup_s=" + ReplyBoutStartupWindowSeconds.ToString("0.###")
-                + " delay_s=" + estimateDelay.ToString("0.###")
-                + " seen=" + (_followUpTranscriptSeen ? GateBoolTrue : GateBoolFalse));
-            var estimateTask = Task.Delay(TimeSpan.FromSeconds(estimateDelay));
-            while (true)
+            // The owner is up. A missing bout is not a reason to open on the estimate.
+            while (IsReplyReleaseCurrent(generation) && !_replyBoutSeen)
             {
-                if (!IsReplyReleaseCurrent(generation))
+                var lateStart = _replyBoutStartedTcs?.Task;
+                if (lateStart is null)
                 {
                     return;
                 }
 
-                if (_replyBoutSeen)
+                try
                 {
-                    await WaitReplyBoutsThenOpenAsync(generation, completeAt, estimatedEnd).ConfigureAwait(false);
+                    await lateStart.ConfigureAwait(false);
+                }
+                catch (TaskCanceledException)
+                {
                     return;
                 }
-
-                if (estimateTask.IsCompleted)
-                {
-                    if (!IsReplyReleaseCurrent(generation))
-                    {
-                        return;
-                    }
-
-                    // P7-VOICEAUTH: D06 hand-back for no_bout_estimate — P7-D06
-                    if (!await HandBackActiveBoutOrAllowEstimateAsync(
-                        isQuestion: false,
-                        FollowUpRuleNoBoutEstimate,
-                        () => IsReplyReleaseCurrent(generation)).ConfigureAwait(false))
-                    {
-                        return;
-                    }
-
-                    ClearReplyFollowUpRelease();
-                    await OnFollowUpTimerAsync(generation).ConfigureAwait(false);
-                    return;
-                }
-
-                var lateStart = _replyBoutStartedTcs?.Task ?? Task.Delay(Timeout.Infinite);
-                await Task.WhenAny(estimateTask, lateStart).ConfigureAwait(false);
             }
+
+            if (!IsReplyReleaseCurrent(generation) || !_replyBoutSeen)
+            {
+                return;
+            }
+
+            await WaitReplyBoutsThenOpenAsync(generation, completeAt, estimatedEnd).ConfigureAwait(false);
         }
         catch (TaskCanceledException)
         {
@@ -3635,6 +3729,25 @@ sealed class VoiceController
         var estimate = _estimatedSpeechEnd == default ? "" : _estimatedSpeechEnd.ToString("o");
         WriteTimeline(
             $"start={start} complete={complete} estimatedEnd={estimate} delay={_timerDelaySeconds:0.###}s fireOrCancel={fireOrCancel} followUpStarted={started} words={_countedWords}");
+    }
+
+    public async Task LogReplyTtsAsync()
+    {
+        try
+        {
+            var status = await _speech.GetVoiceOutputStatusAsync().ConfigureAwait(false);
+            var tts = status.Tts == true ? "true" : "false";
+            WriteTimeline("reply_tts ok=" + (status.Ok ? "true" : "false") + " tts=" + tts);
+        }
+        catch (Exception)
+        {
+            WriteTimeline("reply_tts ok=false tts=unknown");
+        }
+    }
+
+    private static long QueryPerformanceNs()
+    {
+        return QpcStamp.ToNs(Stopwatch.GetTimestamp(), Stopwatch.Frequency);
     }
 
     private void WriteTimeline(string line)
@@ -4427,6 +4540,8 @@ sealed class VoiceController
         // P2-WAKE: unavailable Voice is Text; drop unconfirmed wake flags with the generation — P2-D07
         BumpConnectionGeneration();
         Mode = ModeText;
+        _ttsOn = false;
+        _speech.StopOwner("all");
         CaptureActive = false;
         StateChanged?.Invoke();
     }

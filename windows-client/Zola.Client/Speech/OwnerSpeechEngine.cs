@@ -1,0 +1,578 @@
+using System.Text.Json;
+using Zola.Client.Supervision;
+
+namespace Zola.Client.Speech;
+
+// SP1-T1: capture and wake stay on Hermes. Speech goes to the owner — SP-D17
+internal sealed partial class OwnerSpeechEngine : ISpeechEngine
+{
+    internal static readonly TimeSpan DefaultAcceptWait = TimeSpan.FromSeconds(2);
+
+    private readonly ISpeechEngine _capture;
+    private readonly ISpeechOwner? _owner;
+    private readonly SynchronizationContext? _sync;
+    private readonly object _gate = new();
+    private string? _replyId;
+    private string? _lineId;
+    private bool _clarifyPending;
+    private bool _safeSeenForReply;
+    private bool _boutOpen;
+    private bool _audible;
+    private DateTimeOffset? _lastStopped;
+    private TaskCompletionSource<bool>? _decision;
+    private string? _decisionId;
+
+    internal OwnerSpeechEngine(ISpeechEngine capture, ISpeechOwner? owner)
+    {
+        _capture = capture;
+        _owner = owner;
+        _sync = SynchronizationContext.Current;
+        _capture.VoiceStatusChanged += state => VoiceStatusChanged?.Invoke(state);
+        _capture.VoiceTranscriptReceived += (transcript, epoch) => VoiceTranscriptReceived?.Invoke(transcript, epoch);
+        _capture.VoiceInterrupted += () => VoiceInterrupted?.Invoke();
+        _capture.WakeDetected += (phrase, profile, startNew) => WakeDetected?.Invoke(phrase, profile, startNew);
+        if (_owner is not null)
+        {
+            _owner.LineReceived += OnOwnerLine;
+            _owner.LatchChanged += OnOwnerLatch;
+        }
+    }
+
+    internal TimeSpan AcceptWait { get; set; } = DefaultAcceptWait;
+
+    internal string? LastOutcome { get; private set; }
+
+    internal long LastFramesSubmitted { get; private set; }
+
+    public event Action<string>? VoiceStatusChanged;
+
+    public event Action<ChatSocket.VoiceTranscript, long>? VoiceTranscriptReceived;
+
+    public event Action? VoiceInterrupted;
+
+    public event Action<string, string?, bool>? WakeDetected;
+
+    public event Action? PlaybackStarted;
+
+    public event Action<PlaybackFinishReason>? PlaybackFinished;
+
+    public event Action<float>? MouthLevel;
+
+    public bool IsPlaybackMonitorAvailable => _owner?.IsReady == true;
+
+    public bool IsPlaybackAudible => _audible;
+
+    public bool IsOwnerBoutOpen
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _boutOpen;
+            }
+        }
+    }
+
+    public DateTimeOffset? LastBoutStoppedUtc => _lastStopped;
+
+    public bool FollowUpBlocked
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _clarifyPending;
+            }
+        }
+    }
+
+    public void ExpectClarify()
+    {
+        lock (_gate)
+        {
+            _clarifyPending = true;
+        }
+    }
+
+    public bool BeginReply(bool wanted)
+    {
+        if (!wanted)
+        {
+            return true;
+        }
+
+        if (_owner is null || !_owner.IsReady)
+        {
+            return false;
+        }
+
+        var id = Guid.NewGuid().ToString("D");
+        var wait = Arm(id);
+        lock (_gate)
+        {
+            _replyId = id;
+            _lineId = null;
+            _safeSeenForReply = false;
+        }
+
+        if (!_owner.TrySend("begin_reply", id))
+        {
+            Forget(id);
+            lock (_gate)
+            {
+                _replyId = null;
+            }
+
+            return false;
+        }
+
+        if (!WaitForDecision(wait, id))
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            _boutOpen = true;
+        }
+
+        PlaybackStarted?.Invoke();
+        return true;
+    }
+
+    public void TextDelta(string text)
+    {
+        string? id;
+        lock (_gate)
+        {
+            id = _replyId;
+        }
+
+        if (id is null || string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        _owner?.TrySend("text_delta", id, text);
+    }
+
+    public void EndTurn(string outcome)
+    {
+        string? id;
+        lock (_gate)
+        {
+            id = _replyId;
+        }
+
+        if (id is null || _owner is null)
+        {
+            return;
+        }
+
+        if (string.Equals(outcome, "complete", StringComparison.Ordinal))
+        {
+            _owner.TrySend("reply_complete", id);
+            return;
+        }
+
+        _owner.TrySend("stop", id);
+    }
+
+    public void StopOwner(string id)
+    {
+        _owner?.TrySend("stop", string.IsNullOrEmpty(id) ? "all" : id);
+    }
+
+    public Task<ChatSocket.RpcReply> SpeakLineAsync(
+        string text,
+        TimeSpan? timeout = null,
+        bool faultOnTimeout = true,
+        string purpose = "proactive")
+    {
+        _ = faultOnTimeout;
+        return SpeakLineCoreAsync(text, purpose, timeout ?? AcceptWait);
+    }
+
+    public Task<ChatSocket.RpcReply> SetVoiceOutputAsync(bool on) => _capture.SetVoiceOutputAsync(on);
+
+    public Task<ChatSocket.RpcReply> GetVoiceOutputStatusAsync() => _capture.GetVoiceOutputStatusAsync();
+
+    public Task<ChatSocket.RpcReply> SetSpokenRepliesAsync() => _capture.SetSpokenRepliesAsync();
+
+    public Task<ChatSocket.RpcReply> StartCaptureAsync(string? sessionId) => _capture.StartCaptureAsync(sessionId);
+
+    public Task<ChatSocket.RpcReply> StopCaptureAsync(string? sessionId) => _capture.StopCaptureAsync(sessionId);
+
+    public Task<ChatSocket.RpcReply> ArmWakeAsync(string surface, string? sessionId, TimeSpan timeout) =>
+        _capture.ArmWakeAsync(surface, sessionId, timeout);
+
+    public Task<ChatSocket.RpcReply> DisarmWakeAsync() => _capture.DisarmWakeAsync();
+
+    public Task<ChatSocket.RpcReply> PauseWakeAsync() => _capture.PauseWakeAsync();
+
+    public Task<ChatSocket.RpcReply> ResumeWakeAsync() => _capture.ResumeWakeAsync();
+
+    public Task<ChatSocket.RpcReply> GetWakeStatusAsync(string surface) => _capture.GetWakeStatusAsync(surface);
+
+    private async Task<ChatSocket.RpcReply> SpeakLineCoreAsync(string text, string purpose, TimeSpan timeout)
+    {
+        if (_owner is null || !_owner.IsReady)
+        {
+            ClearClarify(purpose);
+            return new ChatSocket.RpcReply(false, "owner_down", null, null, null);
+        }
+
+        var id = Guid.NewGuid().ToString("D");
+        var wait = Arm(id);
+        lock (_gate)
+        {
+            _lineId = id;
+            if (string.Equals(purpose, "clarify", StringComparison.Ordinal))
+            {
+                _clarifyPending = true;
+            }
+        }
+
+        if (!_owner.TrySend("speak_line", id, text, purpose))
+        {
+            Forget(id);
+            ClearClarify(purpose);
+            ClearLine(id);
+            return new ChatSocket.RpcReply(false, "owner_down", null, null, null);
+        }
+
+        var finished = await Task.WhenAny(wait.Task, Task.Delay(timeout)).ConfigureAwait(false);
+        if (finished != wait.Task || !wait.Task.IsCompletedSuccessfully)
+        {
+            FailClosed(id, purpose);
+            return new ChatSocket.RpcReply(false, "accept_timeout", null, null, null);
+        }
+
+        if (!wait.Task.Result)
+        {
+            ClearClarify(purpose);
+            ClearLine(id);
+            return new ChatSocket.RpcReply(false, "busy", null, null, null);
+        }
+
+        lock (_gate)
+        {
+            _boutOpen = true;
+        }
+
+        PlaybackStarted?.Invoke();
+        return new ChatSocket.RpcReply(true, null, "speaking", null, null);
+    }
+
+    private TaskCompletionSource<bool> Arm(string id)
+    {
+        var wait = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate)
+        {
+            _decision = wait;
+            _decisionId = id;
+        }
+
+        return wait;
+    }
+
+    private void Forget(string id)
+    {
+        lock (_gate)
+        {
+            if (string.Equals(_decisionId, id, StringComparison.Ordinal))
+            {
+                _decision = null;
+                _decisionId = null;
+            }
+        }
+    }
+
+    private bool WaitForDecision(TaskCompletionSource<bool> wait, string id)
+    {
+        if (!wait.Task.Wait(AcceptWait) || !wait.Task.IsCompletedSuccessfully)
+        {
+            FailClosed(id, purpose: null);
+            return false;
+        }
+
+        if (wait.Task.Result)
+        {
+            return true;
+        }
+
+        lock (_gate)
+        {
+            if (string.Equals(_replyId, id, StringComparison.Ordinal))
+            {
+                _replyId = null;
+            }
+        }
+
+        return false;
+    }
+
+    private void FailClosed(string id, string? purpose)
+    {
+        Forget(id);
+        SupervisionLog.WriteLine(
+            "supervisor proc=" + SupervisionConstants.ProcSpeechOwner + " event=accept_timeout id=" + id);
+        _owner?.TrySend("stop", id);
+        if (purpose is not null)
+        {
+            ClearClarify(purpose);
+        }
+
+        lock (_gate)
+        {
+            if (string.Equals(_replyId, id, StringComparison.Ordinal))
+            {
+                _replyId = null;
+            }
+
+            if (string.Equals(_lineId, id, StringComparison.Ordinal))
+            {
+                _lineId = null;
+            }
+
+            _boutOpen = false;
+        }
+    }
+
+    private void ClearClarify(string purpose)
+    {
+        if (!string.Equals(purpose, "clarify", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            _clarifyPending = false;
+        }
+    }
+
+    private void ClearLine(string id)
+    {
+        lock (_gate)
+        {
+            if (string.Equals(_lineId, id, StringComparison.Ordinal))
+            {
+                _lineId = null;
+            }
+        }
+    }
+
+    private void OnOwnerLatch()
+    {
+        if (_owner is null || _owner.Latch == WatcherProcessLatch.Running)
+        {
+            return;
+        }
+
+        FailOpenBout();
+    }
+
+    private void OnOwnerLine(string json)
+    {
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(json);
+        }
+        catch (JsonException)
+        {
+            return;
+        }
+
+        using (doc)
+        {
+            var root = doc.RootElement;
+            var generation = root.TryGetProperty("generation", out var genEl) ? genEl.GetString() : null;
+            if (!string.Equals(generation, _owner?.Generation, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var type = root.TryGetProperty("type", out var typeEl) ? typeEl.GetString() : null;
+            var id = root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String
+                ? idEl.GetString()
+                : null;
+            switch (type)
+            {
+                case "accepted":
+                    CompleteDecision(id, true);
+                    break;
+                case "speaking_started":
+                    _audible = true;
+                    break;
+                case "mouth":
+                    if (root.TryGetProperty("level", out var levelEl) && levelEl.TryGetDouble(out var level))
+                    {
+                        Raise(() => MouthLevel?.Invoke((float)level));
+                    }
+
+                    break;
+                case "safe_to_listen":
+                    OnSafeToListen(id);
+                    break;
+                case "released":
+                    var outcome = root.TryGetProperty("outcome", out var outcomeEl) ? outcomeEl.GetString() : null;
+                    long frames = 0;
+                    if (root.TryGetProperty("frames_submitted", out var framesEl) && framesEl.TryGetInt64(out var parsed))
+                    {
+                        frames = parsed;
+                    }
+
+                    OnReleased(id, outcome, frames);
+                    break;
+                case "owner_error":
+                    CompleteDecision(id, false);
+                    break;
+            }
+        }
+    }
+
+    private void CompleteDecision(string? id, bool accepted)
+    {
+        TaskCompletionSource<bool>? wait;
+        lock (_gate)
+        {
+            if (!string.Equals(id, _decisionId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            wait = _decision;
+            _decision = null;
+            _decisionId = null;
+        }
+
+        wait?.TrySetResult(accepted);
+    }
+
+    private void OnSafeToListen(string? id)
+    {
+        bool opens;
+        lock (_gate)
+        {
+            opens = OwnerRelease.OpensFollowUp(true, IsReleasingId(id));
+            if (!opens)
+            {
+                return;
+            }
+
+            _safeSeenForReply = string.Equals(id, _replyId, StringComparison.Ordinal);
+            if (string.Equals(id, _lineId, StringComparison.Ordinal))
+            {
+                _clarifyPending = false;
+            }
+
+            _audible = false;
+            _boutOpen = false;
+            _lastStopped = DateTimeOffset.UtcNow;
+            _replyId = null;
+            _lineId = null;
+            LastOutcome = "completed";
+        }
+
+        Raise(() => PlaybackFinished?.Invoke(PlaybackFinishReason.Natural));
+    }
+
+    private void OnReleased(string? id, string? outcome, long frames)
+    {
+        bool clarifyPending;
+        bool idIsReply;
+        bool safeSeen;
+        lock (_gate)
+        {
+            clarifyPending = _clarifyPending;
+            idIsReply = string.Equals(id, _replyId, StringComparison.Ordinal);
+            safeSeen = _safeSeenForReply && idIsReply;
+        }
+
+        var kind = OwnerRelease.Classify(outcome, safeSeen, clarifyPending, idIsReply);
+        if (kind == OwnerReleaseKind.Handoff)
+        {
+            lock (_gate)
+            {
+                _replyId = null;
+                _audible = false;
+            }
+
+            return;
+        }
+
+        if (kind != OwnerReleaseKind.Forced)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (!_boutOpen && _replyId is null && _lineId is null)
+            {
+                return;
+            }
+
+            _boutOpen = false;
+            _audible = false;
+            _clarifyPending = false;
+            _replyId = null;
+            _lineId = null;
+            _lastStopped = DateTimeOffset.UtcNow;
+            LastOutcome = outcome;
+            LastFramesSubmitted = frames;
+        }
+
+        Raise(() => PlaybackFinished?.Invoke(PlaybackFinishReason.Forced));
+    }
+
+    private void FailOpenBout()
+    {
+        lock (_gate)
+        {
+            if (!_boutOpen && _replyId is null && _lineId is null)
+            {
+                return;
+            }
+
+            _boutOpen = false;
+            _audible = false;
+            _clarifyPending = false;
+            _replyId = null;
+            _lineId = null;
+            _lastStopped = DateTimeOffset.UtcNow;
+            LastOutcome = "uncertain";
+        }
+
+        Raise(() => PlaybackFinished?.Invoke(PlaybackFinishReason.Forced));
+    }
+
+    private bool IsReleasingId(string? id)
+    {
+        if (string.IsNullOrEmpty(id))
+        {
+            return false;
+        }
+
+        if (_clarifyPending)
+        {
+            return string.Equals(id, _lineId, StringComparison.Ordinal);
+        }
+
+        return string.Equals(id, _replyId, StringComparison.Ordinal)
+            || string.Equals(id, _lineId, StringComparison.Ordinal);
+    }
+
+    private void Raise(Action action)
+    {
+        if (_sync is null)
+        {
+            action();
+            return;
+        }
+
+        _sync.Post(_ => action(), null);
+    }
+}

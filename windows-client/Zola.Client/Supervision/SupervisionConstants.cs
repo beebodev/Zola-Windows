@@ -27,6 +27,7 @@ public static class SupervisionConstants
     public const string ProcServe = "serve";
     public const string ProcWatcher = "watcher";
     public const string ProcPhone = "phone";
+    public const string ProcSpeechOwner = "speech-owner";
     public const string EventRestart = "restart";
     public const string EventStale = "stale";
     public const string EventKeepsFailing = "keeps_failing";

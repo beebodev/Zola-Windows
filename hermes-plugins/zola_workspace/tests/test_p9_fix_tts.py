@@ -83,6 +83,16 @@ class DeepgramGuardTests(unittest.TestCase):
         for tool, args in cases:
             self.assertIsNone(guards.evaluate_deepgram_key(tool, args), tool)
 
+    def test_cartesia_key_and_dev_secrets_use_the_same_block(self) -> None:
+        message = guards.BLOCK_MESSAGE_DEEPGRAM_KEY
+        cartesia = r"C:\Users\test\AppData\Local\ZolaClient\secrets\cartesia_api_key.txt"
+        dev = r"C:\Users\test\AppData\Local\ZolaClient-dev\secrets\cartesia_api_key.txt"
+        self._block("terminal", {"command": f"Get-Content '{cartesia}'"}, message)
+        self._block("read_file", {"path": cartesia}, message)
+        self._block("write_file", {"path": dev, "content": "x"}, message)
+        self._block("patch", {"path": dev, "patch": "x"}, message)
+        self._block("terminal", {"command": r"Get-Content ZolaClient-dev\secrets\note"}, message)
+
     def test_hook_wires_both_rows(self) -> None:
         key = guards.pre_tool_call_hook(tool_name="read_file", args={"path": _KEY})
         self.assertEqual(key["action"], "block")

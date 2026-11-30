@@ -23,8 +23,10 @@ public sealed partial class MainWindow : Window
 {
     private readonly HermesProcessManager _backend;
     private readonly ChatSocket _chat;
-    // SP1-T0: concrete engine so MainWindow can BindPlaybackProbe / NotifyPlayback* (not on ISpeechEngine) — SP-D18
-    private readonly HermesSpeechEngine _speechEngine;
+    // SP1-T1: the owner speaks. HermesSpeechEngine stays inside it for capture and wake — SP-D17
+    private readonly OwnerSpeechEngine _speechEngine;
+    private readonly SpeechOwnerProcess? _speechOwner;
+    private bool _voiceDownNoticeShown;
     private readonly VoiceController _voice;
     private readonly ServerRequestBroker _requests;
     private readonly ZolaDisplayStateModel _display;
@@ -148,7 +150,11 @@ public sealed partial class MainWindow : Window
     private readonly HashSet<string> _quietClarifyIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _noAnswerPanelOpenedIds = new(StringComparer.Ordinal);
 
-    public MainWindow(HermesProcessManager backend, WatcherProcess? watcher = null, PhoneProcess? phone = null)
+    public MainWindow(
+        HermesProcessManager backend,
+        WatcherProcess? watcher = null,
+        PhoneProcess? phone = null,
+        SpeechOwnerProcess? speechOwner = null)
     {
         // P1-CLIENT: the window subscribes before start so the first ready state can open the socket — P1-D01
         InitializeComponent();
@@ -180,8 +186,9 @@ public sealed partial class MainWindow : Window
         _backend = backend;
         _watcher = watcher;
         _phone = phone;
+        _speechOwner = speechOwner;
         _chat = new ChatSocket(backend);
-        _speechEngine = new HermesSpeechEngine(_chat);
+        _speechEngine = new OwnerSpeechEngine(_chat, speechOwner);
         // P2-VOICE: one voice controller owns this window's socket; the window only renders and forwards input — P2-D12
         _voice = new VoiceController(
             _chat,
@@ -201,15 +208,16 @@ public sealed partial class MainWindow : Window
         // P3-LIFE: animator follows display mode and the window's reduced-motion flag — P3-D22
         _presence!.AttachDisplay(_display);
         _presence.AttachPlaybackMonitor(() => _backend.ServeProcessId);
-        _speechEngine.BindPlaybackProbe(
-            () => _presence?.PlaybackMonitorAvailable == true,
-            () => _presence?.PlaybackBoutActive == true,
-            () => _presence?.LastBoutStoppedUtc);
-        // SP1-T0: presence → engine only; VC already subscribed in ctor; proactive after session create — SP-D18
-        // Original order (ce6278e MainWindow): VC first (~201–202), then proactive (~215–216).
-        _presence.PlaybackBoutStarted += () => _speechEngine.NotifyPlaybackStarted();
-        _presence.PlaybackBoutStopped += forced => _speechEngine.NotifyPlaybackFinished(
-            forced ? PlaybackFinishReason.Forced : PlaybackFinishReason.Natural);
+        _speechEngine.MouthLevel += level => Dispatch(() => _presence?.NoteOwnerMouth(level));
+        if (_speechOwner is not null)
+        {
+            _speechOwner.Ready += () => Dispatch(() =>
+            {
+                _voiceDownNoticeShown = false;
+                _presence?.SetOwnerDrivesMouth(true);
+            });
+            _speechOwner.LatchChanged += () => Dispatch(OnSpeechOwnerLatch);
+        }
         // P9-SPEAK: one coordinator. The poll is the snapshot. Claim is the last step before the reservation — P9-D11
         _speech = new ProactiveSpeechSession(
             new ChatSpeechGateway(_chat, _speechEngine),
@@ -226,9 +234,12 @@ public sealed partial class MainWindow : Window
         _speechEngine.PlaybackStarted += () => { _ = _speech.NotePlayback(active: true, forced: false); };
         _speechEngine.PlaybackFinished += reason =>
         {
+            var notDelivered = string.Equals(_speechEngine.LastOutcome, "failed", StringComparison.Ordinal)
+                && _speechEngine.LastFramesSubmitted <= 0;
             _ = _speech.NotePlayback(
                 active: false,
-                forced: reason == PlaybackFinishReason.Forced);
+                forced: reason == PlaybackFinishReason.Forced,
+                notDelivered: notDelivered);
         };
         _speechTimer = DispatcherQueue.CreateTimer();
         _speechTimer.IsRepeating = true;
@@ -263,7 +274,7 @@ public sealed partial class MainWindow : Window
                 return !string.IsNullOrEmpty(sessionId)
                     && string.Equals(sessionId, _chat.SessionId, StringComparison.Ordinal);
             },
-            () => _speechEngine.IsPlaybackAudible);
+            () => _speechEngine.IsOwnerBoutOpen);
         _presence.SetReducedMotion(!_uiSettings.AnimationsEnabled);
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
         {
@@ -409,6 +420,8 @@ public sealed partial class MainWindow : Window
 
         // P2-SPEAK: every SessionReady cancels a leftover follow-up from the previous session — P2-D06
         _voice.OnSessionReady();
+        // SP1-T1: a new socket stops the reply that was in flight on the old one — SP-D17
+        _speechEngine.StopOwner("all");
         // P4-REQUEST: reconcile parked/open requests against this session's open_requests — P4-D11
         _requests.OnSessionChanged(sessionId);
         if (_chat.LastPendingApprovalPresent)
@@ -871,7 +884,7 @@ public sealed partial class MainWindow : Window
             Playback = _voice.Speaking,
             Clarify = _voice.AwaitingAnswer || _voice.QuestionSpeaking,
             BackendUp = _voice.BackendReachable && !_unreachable,
-            MonitorAvailable = _presence?.PlaybackMonitorAvailable != false,
+            MonitorAvailable = _speechEngine.IsPlaybackMonitorAvailable,
             LastComposerInputUtc = _speech?.LastComposerInputUtc,
             LastWakeUtc = _voice.LastWakeUtc,
             LastPushToTalkUtc = _voice.LastPushToTalkUtc,
@@ -928,6 +941,24 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    private void OnSpeechOwnerLatch()
+    {
+        PaintSystems();
+        if (_speechOwner is null || _voiceDownNoticeShown)
+        {
+            return;
+        }
+
+        var down = _speechOwner.KeepsFailing || _speechOwner.Latch == WatcherProcessLatch.Stopped;
+        if (!down)
+        {
+            return;
+        }
+
+        _voiceDownNoticeShown = true;
+        AddBubble("System", OwnerRelease.VoiceDownNotice, mine: false);
+    }
+
     private void PaintSystems()
     {
         if (SystemsHost is null)
@@ -956,7 +987,9 @@ public sealed partial class MainWindow : Window
             _phone?.KeepsFailing == true,
             _allowlistCount,
             _listenerPermission,
-            _listenerBound);
+            _listenerBound,
+            _speechOwner?.Latch ?? WatcherProcessLatch.Stopped,
+            _speechOwner?.KeepsFailing == true);
         var rows = SystemsCopy.Rows(facts);
         ApplySystemRow(SystemsBackend, SystemsBackendLabel, SystemsBackendState, SystemsBackendDot, rows[0]);
         ApplySystemRow(SystemsWatcher, SystemsWatcherLabel, SystemsWatcherState, SystemsWatcherDot, rows[1]);
@@ -1193,6 +1226,14 @@ public sealed partial class MainWindow : Window
         _lostNoticeApplied = false;
         // P2-SPEAK: the controller owns the speaking estimate; the window only forwards the event — P2-D12
         _voice.OnTurnStarted();
+        if (!_speechEngine.BeginReply(_voice.WantsSpeech))
+        {
+            _voice.NoteOwnerMissedReply();
+        }
+        else if (_voice.WantsSpeech)
+        {
+            _ = _voice.LogReplyTtsAsync();
+        }
         StatusText.Text = "Responding…";
         UpdateChrome();
         ScrollToEnd();
@@ -1220,6 +1261,7 @@ public sealed partial class MainWindow : Window
 
         // P2-SPEAK: the controller counts the accumulated reply, not this chunk alone — P2-D12
         _voice.OnTurnDelta(chunk);
+        _speechEngine.TextDelta(chunk);
         ScrollToEnd();
     }
 
@@ -1264,6 +1306,7 @@ public sealed partial class MainWindow : Window
             _live = null;
             // P2-SPEAK: interrupted complete starts no follow-up timer — P2-D12
             _voice.OnTurnCompleted("interrupted");
+            _speechEngine.EndTurn("interrupted");
             // S51F-FIX: fields-only finalize mark for SM2 — S51F-D04
             _voice.NoteTurnUiFinalized("interrupted");
             StatusText.Text = "Interrupted.";
@@ -1292,6 +1335,7 @@ public sealed partial class MainWindow : Window
         _live = null;
         // P2-SPEAK: complete starts the follow-up timer; error does not — P2-D12
         _voice.OnTurnCompleted(outcome);
+        _speechEngine.EndTurn(outcome);
         // S51F-FIX: fields-only finalize mark for SM2 — S51F-D04
         _voice.NoteTurnUiFinalized(outcome);
         StatusText.Text = outcome == "error" ? "The turn ended with an error." : "Session ready.";
@@ -1378,6 +1422,7 @@ public sealed partial class MainWindow : Window
             _turnFinalized = true;
             _streaming = false;
             _voice.OnTurnCompleted("interrupted");
+            _speechEngine.EndTurn("interrupted");
         }
 
         AddBubble("System", SupervisionConstants.LostTurnNoticeText, mine: false);

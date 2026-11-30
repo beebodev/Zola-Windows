@@ -12,6 +12,7 @@ public partial class App : Application
     private HermesProcessManager? _backend;
     private WatcherProcess? _watcher;
     private PhoneProcess? _phone;
+    private SpeechOwnerProcess? _speechOwner;
     private string _phoneSecret = "";
     private SingleInstanceLock? _instanceLock;
     private BuildRoleInfo? _buildRole;
@@ -92,7 +93,9 @@ public partial class App : Application
 
         // P9-WATCH: polling continues while serve is down, so the watcher is not serve's child — P9-D02
         _watcher = new WatcherProcess(paths.ProfileDirectory);
-        _window = new MainWindow(_backend, _watcher, _phone);
+        _speechOwner = new SpeechOwnerProcess(paths);
+        _window = new MainWindow(_backend, _watcher, _phone, _speechOwner);
+        _speechOwner.Start();
         _window.Closed += (_, _) =>
         {
             _driftCts?.Cancel();
@@ -105,6 +108,11 @@ public partial class App : Application
             if (_watcher.StopDeliberate())
             {
                 IdentityLog.Write(IdentityLog.ReleaseAfterWait("watcher"));
+            }
+
+            if (_speechOwner is not null && _speechOwner.StopDeliberate())
+            {
+                IdentityLog.Write(IdentityLog.ReleaseAfterWait("speech-owner"));
             }
 
             _backend.Shutdown();

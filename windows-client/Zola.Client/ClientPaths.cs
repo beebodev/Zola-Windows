@@ -55,6 +55,7 @@ public sealed class ClientPaths
         WatcherOutputPath = Combine(ProfileDirectory, "logs", "zola_watcher.out.log");
         PhoneOutputPath = Combine(ProfileDirectory, "logs", "zola_phone.out.log");
         DeepgramKeyPath = Combine(LiveClientDataRoot, "secrets", "deepgram_api_key");
+        SpeechOwnerPython = Combine(LocalAppData, "ZolaSpeechOwner", "venv", "Scripts", "python.exe");
         HermesRootAuthPath = Combine(LocalAppData, hermesFolder, "auth.json");
         DevAuthPath = Combine(ProfileDirectory, "auth.json");
         ConfigPath = Combine(ProfileDirectory, "config.yaml");
@@ -120,6 +121,8 @@ public sealed class ClientPaths
     public string PhoneOutputPath { get; }
 
     public string DeepgramKeyPath { get; }
+
+    public string SpeechOwnerPython { get; }
 
     public string HermesRootAuthPath { get; }
 

@@ -16,7 +16,17 @@ internal interface ISpeechEngine
     /// Speak one line via Hermes. Default timeout matches ChatSocket RPC (45s, fault).
     /// Proactive delivery passes the 2s snapshot timeout with faultOnTimeout true.
     /// </summary>
-    Task<ChatSocket.RpcReply> SpeakLineAsync(string text, TimeSpan? timeout = null, bool faultOnTimeout = true);
+    Task<ChatSocket.RpcReply> SpeakLineAsync(
+        string text,
+        TimeSpan? timeout = null,
+        bool faultOnTimeout = true,
+        string purpose = "proactive");
+
+    void StopOwner(string id);
+
+    void ExpectClarify();
+
+    bool FollowUpBlocked { get; }
 
     Task<ChatSocket.RpcReply> SetVoiceOutputAsync(bool on);
 

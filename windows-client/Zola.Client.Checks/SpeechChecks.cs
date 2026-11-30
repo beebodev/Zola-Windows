@@ -403,6 +403,34 @@ internal sealed partial class CheckRunner
                 && rows[2].State == SystemsCopy.Reconnect
                 && rows[2].Level == SystemsCopy.Level.Down;
         });
+        Speech("natural completion records delivered", () => LedgerEnd(forced: false, notDelivered: false, SpeechConstants.OutcomeDelivered, ""));
+        Speech("partial or owner loss records uncertain", () =>
+            LedgerEnd(forced: true, notDelivered: false, SpeechConstants.OutcomeUncertain, SpeechConstants.ReasonReservationLost));
+        Speech("failed with no frames uses the not-delivered path", () =>
+            LedgerEnd(forced: true, notDelivered: true, SpeechConstants.OutcomeUncertain, SpeechConstants.ReasonVoiceTtsRefused));
+        RunOwnerSpeechRows();
+    }
+
+    private static bool LedgerEnd(bool forced, bool notDelivered, string outcome, string reason)
+    {
+        var coordinator = new ProactiveDeliveryCoordinator();
+        var facts = Ready();
+        coordinator.Poll(facts);
+        coordinator.AfterSnapshot(facts, Fresh(facts));
+        coordinator.AfterClaim(facts, GoodClaim());
+        coordinator.AfterSpeechStarted(facts, new SpeechStoreReply(true, null));
+        if (coordinator.NotePlayback(facts, active: true, forced: false).Step != SpeechStep.Stop)
+        {
+            return false;
+        }
+
+        if (coordinator.AfterSpeak(facts, accepted: true).Step != SpeechStep.Stop)
+        {
+            return false;
+        }
+
+        var end = coordinator.NotePlayback(facts, active: false, forced: forced, notDelivered: notDelivered);
+        return end.StoreOutcome == outcome && (reason.Length == 0 || end.Reason == reason);
     }
 
     private static async Task<bool> RecoverHudOnce()
