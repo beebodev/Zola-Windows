@@ -86,6 +86,10 @@ class WasapiRenderer:
         if auto_open:
             self.open()
 
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
     # ------------------------------------------------------------------ open/close
     def open(self) -> None:
         with self._com_lock:
@@ -280,6 +284,9 @@ class WasapiRenderer:
 
     def get_position_frames(self) -> int:
         return self.read_clock().frames
+
+    def reply_base_frames(self) -> int:
+        return self._reply_base_frames
 
     def reply_target_frames(self) -> int:
         """Clock position (client frames) at which the current reply has fully played."""

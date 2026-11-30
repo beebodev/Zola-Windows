@@ -56,7 +56,6 @@ sealed class VoiceController
     private const double ReplyBoutStartupWindowSeconds = StartupWindowSeconds;
     private const string LogFollowUpReleasePrefix = "follow_up_release rule=";
     private const string FollowUpRuleMonitor = "monitor";
-    private const string FollowUpRuleNoBoutEstimate = "no_bout_estimate";
     private const string FollowUpRuleForcedEstimate = "forced_estimate";
     private const string FollowUpRuleMonitorUnavailable = "monitor_unavailable";
     // P5-WAKE: one structured record per silent wake reconcile / resume exit — P5-D02
@@ -273,6 +272,7 @@ sealed class VoiceController
     // P4-FEEDBACK: Stop silenced this turn's estimate; deltas must not re-arm Speaking/follow-up — P4-FB-STOP
     private bool _speechStoppedThisTurn;
     private bool _ownerMissedReply;
+    private bool _naturalStopBeforeArm;
     // P2-WAKE / P4-FEEDBACK: single-flight wake reconcile + pending coalesce — P2-D12 / P4-FB-STOP
     private int _wakeReconcileBusy;
     private int _wakeReconcilePending;
@@ -436,6 +436,18 @@ sealed class VoiceController
 
     public bool Speaking => _ownerBoutOpen;
 
+    // Listening on the HUD is the lifecycle Accepting state, not the record RPC returning.
+    public bool CaptureOpen
+    {
+        get
+        {
+            lock (_lifecycleGate)
+            {
+                return _lifecycle.Snapshot().State == CaptureState.Accepting;
+            }
+        }
+    }
+
     // P4-ASK: question TTS in flight until release rule fires (feeds Speaking) — P4-D13
     public bool QuestionSpeaking => _questionSpeaking;
 
@@ -578,6 +590,10 @@ sealed class VoiceController
         if (reason == PlaybackFinishReason.Forced)
         {
             CancelFollowUp("owner_forced");
+        }
+        else if (!_replyReleaseArmed)
+        {
+            _naturalStopBeforeArm = true;
         }
 
         NotePlaybackBoutStopped(forced: reason == PlaybackFinishReason.Forced);
@@ -1927,6 +1943,7 @@ sealed class VoiceController
         ClearClosedClarifyCapture();
         // P4-FEEDBACK: new turn clears Stop-this-turn freeze so the estimate can run again — P4-FB-STOP
         _speechStoppedThisTurn = false;
+        _naturalStopBeforeArm = false;
         // P7-VOICEAUTH: turn start cancels any outstanding Hermes capture (sync flags, async stop) — P7-D02
         var needsStop = InvalidateCapture(CancelReasonTurnStart);
         if (needsStop)
@@ -2255,10 +2272,8 @@ sealed class VoiceController
         // P4-ASK: bind this capture to the armed clarify id (if any); otherwise unbound — P4-D14
         _activeClarifyCaptureId = kind == CaptureKind.Clarify ? boundClarify : null;
         _pendingClarifyCaptureId = null;
-        if (RecorderState == StateIdle)
-        {
-            RecorderState = StateListening;
-        }
+        // RecorderState stays idle until Hermes reports listening. That is when the
+        // lifecycle reaches Accepting and the HUD may say Listening.
 
         if (requiredGeneration is not null || kind is CaptureKind.FollowUp or CaptureKind.EchoReopen or CaptureKind.Clarify)
         {
@@ -2746,6 +2761,7 @@ sealed class VoiceController
             return;
         }
 
+        WriteTimeline("follow_up_open qpc_ns=" + QueryPerformanceNs().ToString(System.Globalization.CultureInfo.InvariantCulture));
         WriteTimelineLine(started: true, fireOrCancel: DateTimeOffset.Now.ToString("o"));
         await StartCaptureAsync(CaptureKind.FollowUp, generation).ConfigureAwait(false);
     }
@@ -3103,6 +3119,15 @@ sealed class VoiceController
             // P7-LATENCY: bout already playing at complete → first audio now — P7-D10
             NoteTurnFirstAudio(DateTimeOffset.Now);
         }
+        else if (monitorAvailable && _naturalStopBeforeArm)
+        {
+            _naturalStopBeforeArm = false;
+            _replyBoutSeen = true;
+            _replyBoutActive = false;
+            _replyBoutStartedTcs.TrySetResult(true);
+            _replyBoutStoppedTcs.TrySetResult(false);
+            WriteTimeline("follow_up_release seeded_finished_bout=true");
+        }
     }
 
     private void ClearReplyFollowUpRelease()
@@ -3206,55 +3231,31 @@ sealed class VoiceController
                 return;
             }
 
-            // No bout within startup window — estimate; late bout upgrades to monitor wait.
-            rule = FollowUpRuleNoBoutEstimate;
-            var estimateDelay = EstimateFollowUpDelayFromCompleteSeconds();
-            _timerDelaySeconds = estimateDelay;
-            WriteTimeline(
-                LogFollowUpReleasePrefix + rule
-                + " complete=" + completeAt.ToString("o")
-                + " estimatedEnd=" + estimatedEnd.ToString("o")
-                + " startup_s=" + ReplyBoutStartupWindowSeconds.ToString("0.###")
-                + " delay_s=" + estimateDelay.ToString("0.###")
-                + " seen=" + (_followUpTranscriptSeen ? GateBoolTrue : GateBoolFalse));
-            var estimateTask = Task.Delay(TimeSpan.FromSeconds(estimateDelay));
-            while (true)
+            // The owner is up. A missing bout is not a reason to open on the estimate.
+            while (IsReplyReleaseCurrent(generation) && !_replyBoutSeen)
             {
-                if (!IsReplyReleaseCurrent(generation))
+                var lateStart = _replyBoutStartedTcs?.Task;
+                if (lateStart is null)
                 {
                     return;
                 }
 
-                if (_replyBoutSeen)
+                try
                 {
-                    await WaitReplyBoutsThenOpenAsync(generation, completeAt, estimatedEnd).ConfigureAwait(false);
+                    await lateStart.ConfigureAwait(false);
+                }
+                catch (TaskCanceledException)
+                {
                     return;
                 }
-
-                if (estimateTask.IsCompleted)
-                {
-                    if (!IsReplyReleaseCurrent(generation))
-                    {
-                        return;
-                    }
-
-                    // P7-VOICEAUTH: D06 hand-back for no_bout_estimate — P7-D06
-                    if (!await HandBackActiveBoutOrAllowEstimateAsync(
-                        isQuestion: false,
-                        FollowUpRuleNoBoutEstimate,
-                        () => IsReplyReleaseCurrent(generation)).ConfigureAwait(false))
-                    {
-                        return;
-                    }
-
-                    ClearReplyFollowUpRelease();
-                    await OnFollowUpTimerAsync(generation).ConfigureAwait(false);
-                    return;
-                }
-
-                var lateStart = _replyBoutStartedTcs?.Task ?? Task.Delay(Timeout.Infinite);
-                await Task.WhenAny(estimateTask, lateStart).ConfigureAwait(false);
             }
+
+            if (!IsReplyReleaseCurrent(generation) || !_replyBoutSeen)
+            {
+                return;
+            }
+
+            await WaitReplyBoutsThenOpenAsync(generation, completeAt, estimatedEnd).ConfigureAwait(false);
         }
         catch (TaskCanceledException)
         {
@@ -3716,6 +3717,25 @@ sealed class VoiceController
         var estimate = _estimatedSpeechEnd == default ? "" : _estimatedSpeechEnd.ToString("o");
         WriteTimeline(
             $"start={start} complete={complete} estimatedEnd={estimate} delay={_timerDelaySeconds:0.###}s fireOrCancel={fireOrCancel} followUpStarted={started} words={_countedWords}");
+    }
+
+    public async Task LogReplyTtsAsync()
+    {
+        try
+        {
+            var status = await _speech.GetVoiceOutputStatusAsync().ConfigureAwait(false);
+            var tts = status.Tts == true ? "true" : "false";
+            WriteTimeline("reply_tts ok=" + (status.Ok ? "true" : "false") + " tts=" + tts);
+        }
+        catch (Exception)
+        {
+            WriteTimeline("reply_tts ok=false tts=unknown");
+        }
+    }
+
+    private static long QueryPerformanceNs()
+    {
+        return Stopwatch.GetTimestamp() * 1_000_000_000L / Stopwatch.Frequency;
     }
 
     private void WriteTimeline(string line)

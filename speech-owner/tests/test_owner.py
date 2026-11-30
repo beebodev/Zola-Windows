@@ -173,6 +173,7 @@ class FakeTransport:
         self.cancels: list[str] = []
         self.engine = None
         self.paused = False
+        self.pause_calls = 0
         self._id = None
         self._pending = bytearray()
         self._want_done = False
@@ -223,6 +224,7 @@ class FakeTransport:
         self._want_done = False
 
     def pause_read(self) -> None:
+        self.pause_calls += 1
         self.paused = True
 
     def resume_read(self) -> None:
@@ -844,6 +846,75 @@ class OwnerTests(unittest.TestCase):
         _finish(engine, clock, renderer)
         self.assertEqual(_release(engine, "r1")["outcome"], "completed")
         self.assertEqual([row["id"] for row in _events(engine, "safe_to_listen")], ["r1"])
+
+    def test_slow_device_never_pauses_the_socket_read(self) -> None:
+        engine, _clock, transport, _renderer = _engine_with()
+        engine.handle(_begin("r1"))
+        chunk = b"\x01\x00" * (HIGH_WATER_BYTES // 2 + 100)
+        engine.on_audio("r1", chunk)
+        held = len(engine.unwritten)
+        engine.on_audio("r1", chunk)
+        self.assertGreater(len(engine.unwritten), held)
+        self.assertGreater(len(engine.unwritten), HIGH_WATER_BYTES)
+        self.assertEqual(transport.pause_calls, 0)
+        self.assertFalse(transport.paused)
+
+    def test_stop_during_buffer_then_next_reply_plays(self) -> None:
+        engine, clock, transport, renderer = _engine_with()
+        engine.handle(_begin("r1"))
+        chunk = b"\x01\x00" * (HIGH_WATER_BYTES // 2 + 100)
+        engine.on_audio("r1", chunk)
+        engine.on_audio("r1", chunk)
+        engine.handle(_stop("r1"))
+        engine.pump()
+        self.assertEqual(_release(engine, "r1")["outcome"], "partial")
+        engine.handle(_begin("r2"))
+        engine.handle(_delta("r2", "This sentence is definitely long enough to speak."))
+        engine.handle(_done("r2"))
+        _finish(engine, clock, renderer)
+        released = _release(engine, "r2")
+        self.assertEqual(released["outcome"], "completed")
+        self.assertGreater(released["frames_played"], 0)
+        self.assertEqual(transport.pause_calls, 0)
+
+    def test_first_audible_uses_the_device_clock(self) -> None:
+        engine, _clock, _transport, renderer = _engine_with()
+        renderer.clock_frames = -1
+        qpc = {"n": 111}
+        renderer.read_clock = lambda: type("Reading", (), {"frames": renderer.clock_frames, "qpc_ns": qpc["n"]})()
+        renderer.reply_base_frames = lambda: renderer.base
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "This sentence is definitely long enough to speak."))
+        engine.handle(_done("r1"))
+        engine.pump()
+        self.assertEqual(_events(engine, "first_audible"), [])
+        qpc["n"] = 999_000_000
+        renderer.clock_frames = renderer.base
+        engine.pump()
+        stamped = _events(engine, "first_audible")
+        self.assertEqual(len(stamped), 1)
+        self.assertEqual(stamped[0]["t_ns"], 999_000_000)
+        self.assertEqual(stamped[0]["id"], "r1")
+
+    def test_mouth_level_waits_until_the_frames_play(self) -> None:
+        engine, clock, _transport, renderer = _engine_with()
+        renderer.clock_frames = -1
+        renderer.read_clock = lambda: type("Reading", (), {"frames": renderer.clock_frames, "qpc_ns": 1})()
+        renderer.reply_base_frames = lambda: renderer.base
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "This sentence is definitely long enough to speak."))
+        engine.handle(_done("r1"))
+        engine.pump()
+        self.assertEqual(_events(engine, "mouth"), [])
+        renderer.clock_frames = renderer.stream_frames_total
+        engine.pump()
+        self.assertTrue(_events(engine, "mouth"))
+        _finish(engine, clock, renderer)
+        sync = _events(engine, "mouth_sync")
+        self.assertEqual(len(sync), 1)
+        self.assertIn("median_ms", sync[0])
+        self.assertIn("worst_ms", sync[0])
+        self.assertGreaterEqual(sync[0]["worst_ms"], sync[0]["median_ms"])
 
 
 if __name__ == "__main__":

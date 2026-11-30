@@ -62,6 +62,17 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
 
     public bool IsPlaybackAudible => _audible;
 
+    public bool IsOwnerBoutOpen
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _boutOpen;
+            }
+        }
+    }
+
     public DateTimeOffset? LastBoutStoppedUtc => _lastStopped;
 
     public bool FollowUpBlocked

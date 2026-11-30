@@ -173,6 +173,7 @@ internal sealed partial class CheckRunner
         });
 
         Speech("natural follow-up opens after the quiet rule", () => FollowUpAfterQuiet());
+        Speech("open owner bout at complete uses the quiet rule", () => FollowUpWhileBoutOpen());
         Speech("forced follow-up never opens", () => FollowUpNever(PlaybackFinishReason.Forced));
         Speech("follow-up stays blocked while clarify is pending", () => FollowUpBlocked());
         Speech("owner not ready does not open the estimate follow-up", () => MissedReplyDoesNotOpen());
@@ -215,6 +216,35 @@ internal sealed partial class CheckRunner
         voice.OnTurnDelta("Hello there.");
         voice.OnTurnCompleted("complete");
         speech.RaiseStarted();
+        speech.RaiseFinished(PlaybackFinishReason.Natural);
+        Thread.Sleep(200);
+        if (speech.Captures != 0)
+        {
+            return false;
+        }
+
+        Thread.Sleep(900);
+        return speech.Captures == 1;
+    }
+
+    private static bool FollowUpWhileBoutOpen()
+    {
+        var speech = new RecordingSpeech();
+        var voice = OpenVoice(speech, monitor: true, bout: () => true);
+        if (voice is null)
+        {
+            return false;
+        }
+
+        voice.OnTurnStarted();
+        speech.RaiseStarted();
+        voice.OnTurnCompleted("complete");
+        Thread.Sleep(200);
+        if (speech.Captures != 0)
+        {
+            return false;
+        }
+
         speech.RaiseFinished(PlaybackFinishReason.Natural);
         Thread.Sleep(200);
         if (speech.Captures != 0)
@@ -276,13 +306,13 @@ internal sealed partial class CheckRunner
         return speech.Captures == 0;
     }
 
-    private static VoiceController? OpenVoice(RecordingSpeech speech, bool monitor)
+    private static VoiceController? OpenVoice(RecordingSpeech speech, bool monitor, Func<bool>? bout = null)
     {
         var paths = ClientPaths.ForRole("dev", Path.Combine(Path.GetTempPath(), "zola-sp1-t1-checks"));
         var chat = new ChatSocket(new HermesProcessManager(paths));
         chat.BindSessionForChecks("sess-checks");
         var voice = new VoiceController(chat, speech);
-        voice.ConfigureQuestionSpeech(() => monitor, _ => false, () => false);
+        voice.ConfigureQuestionSpeech(() => monitor, _ => false, bout ?? (() => false));
         voice.SyncVoiceModeAsync().GetAwaiter().GetResult();
         return voice.IsAvailable && voice.WantsSpeech ? voice : null;
     }

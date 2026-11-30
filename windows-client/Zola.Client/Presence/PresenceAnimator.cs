@@ -496,6 +496,15 @@ internal sealed class PresenceAnimator
 
         _mouthPhase = MouthSpeakPhase.Armed;
         _speakingPlaybackArmed = true;
+        if (OwnerDrivesMouth)
+        {
+            // The ffplay bout callback returns without entering the mouth phase.
+            // Speaking on the display is the owner bout, so the mouth enters here.
+            EnterSpeakingActive(snap, commit: true);
+            PresenceView.WriteLog("P3-LIFE: speaking onset owner bout");
+            return;
+        }
+
         if (_usingEstimateFallback)
         {
             var onsetMs = EstimateOnsetDelayMs();

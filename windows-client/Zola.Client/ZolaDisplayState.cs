@@ -384,7 +384,7 @@ public sealed class ZolaDisplayStateModel : IDisposable
         {
             voiceLabel = TranscribingLabel;
         }
-        else if (_voice.CaptureActive || _voice.RecorderState == VoiceController.StateListening)
+        else if (_voice.CaptureOpen)
         {
             voiceLabel = ListeningLabel;
         }
@@ -448,7 +448,7 @@ public sealed class ZolaDisplayStateModel : IDisposable
         var modeWord = _voice.Mode == VoiceController.ModeVoice ? ModeWordVoice : ModeWordText;
         var modeButtonEnabled = !_unreachable && !_modeSwitching && _hasSessionId;
         var micButtonEnabled = _voice.CanStartCapture;
-        var micButtonContent = _voice.CaptureActive ? MicContentListening : MicContentMic;
+        var micButtonContent = _voice.CaptureOpen ? MicContentListening : MicContentMic;
 
         // P3-STATE: Speaking outranks streaming, and text mode is checked last — P3-D04
         // P4-ASK: while awaiting, never THINKING; LISTENING if capture else IDLE (Speaking still wins for question TTS) — P4-D15
@@ -467,8 +467,7 @@ public sealed class ZolaDisplayStateModel : IDisposable
         }
         else if (_voice.AwaitingAnswer)
         {
-            presenceMode = _voice.CaptureActive || _voice.RecorderState == VoiceController.StateListening
-                || _voice.RecorderState == VoiceController.StateTranscribing
+            presenceMode = _voice.CaptureOpen
                 ? PresenceMode.Listening
                 : PresenceMode.Idle;
         }
@@ -480,7 +479,7 @@ public sealed class ZolaDisplayStateModel : IDisposable
         {
             presenceMode = PresenceMode.Listening;
         }
-        else if (_voice.CaptureActive || _voice.RecorderState == VoiceController.StateListening)
+        else if (_voice.CaptureOpen)
         {
             presenceMode = PresenceMode.Listening;
         }

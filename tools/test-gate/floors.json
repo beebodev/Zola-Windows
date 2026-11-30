@@ -2,7 +2,7 @@
   "version": 1,
   "suites": {
     "client_checks": {
-      "min_passed": 358,
+      "min_passed": 359,
       "allowed_skips": []
     },
     "stable_scripts": {
@@ -34,7 +34,7 @@
       "allowed_skips": []
     },
     "speech_owner": {
-      "min_passed": 27,
+      "min_passed": 31,
       "allowed_skips": []
     },
     "kotlin_unit": {

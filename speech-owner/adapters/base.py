@@ -2,7 +2,7 @@
 # Source SHA-256: 96f4bb6f9e2335f1d8a426a3120508361aae8796bb03ba72fae89e78ea52a49c
 # Spike tree and hermes-agent are not modified.
 # Not ported: HoldGate. The key is passed in; this file does not read a secrets path.
-# T1: pause_read/resume_read stop the websocket read (flow control). Error details are
+# The websocket read is never paused. Error details are
 # exception class names only, so a service body cannot enter the log.
 # A socket close before the final marker is fatal only when _socket_close_is_fatal()
 # says so. Cartesia renews the context instead of failing the reply.
@@ -26,7 +26,6 @@ from __future__ import annotations
 import asyncio
 import re
 import struct
-import threading
 from typing import Any, Awaitable, Callable, Iterable, Optional, Protocol, runtime_checkable
 
 _REDACTED = "[REDACTED]"
@@ -129,15 +128,6 @@ class WsAdapter(AdapterCommon):
         self._finished = False       # service's real final marker seen
         self._carry = b""
         self.audio_bytes = 0
-        self._read_allowed = threading.Event()
-        self._read_allowed.set()
-
-    def pause_read(self) -> None:
-        """Stop calling recv so the TCP window can fill (T1 flow control)."""
-        self._read_allowed.clear()
-
-    def resume_read(self) -> None:
-        self._read_allowed.set()
 
     # --- secrets ---------------------------------------------------------------------------
     def _api_key(self) -> str:
@@ -190,10 +180,6 @@ class WsAdapter(AdapterCommon):
     async def _recv_loop(self, reply_id: str, ws: Any) -> None:
         try:
             while not self._closing and ws is self._ws:
-                while not self._read_allowed.is_set():
-                    if self._closing or ws is not self._ws:
-                        return
-                    await asyncio.sleep(0.005)
                 msg = await ws.recv()
                 if self._closing or ws is not self._ws:
                     return

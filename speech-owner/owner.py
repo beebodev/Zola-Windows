@@ -85,12 +85,6 @@ class _AsyncTransport:
     def renew(self, reply_id: str) -> None:
         self._run(self.adapter.renew(reply_id))
 
-    def pause_read(self) -> None:
-        self.adapter.pause_read()
-
-    def resume_read(self) -> None:
-        self.adapter.resume_read()
-
     def _run(self, coro) -> None:
         future = asyncio.run_coroutine_threadsafe(coro, self.loop)
         future.result(timeout=30)
@@ -98,8 +92,9 @@ class _AsyncTransport:
 
 def _serve(handle, engine: ReplyEngine, outbound, generation: str, role: str, stop: threading.Event) -> None:
     import queue
-    _kernel_write(handle, ready_line(generation, role, os.getpid()).encode("utf-8"))
+    # WriteFile before a client is connected returns ERROR_PIPE_LISTENING and the process exits.
     _connect_client(handle)
+    _kernel_write(handle, ready_line(generation, role, os.getpid()).encode("utf-8"))
     buf = b""
     while not stop.is_set() and not engine.stop_requested:
         while True:

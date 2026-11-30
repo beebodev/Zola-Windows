@@ -274,7 +274,7 @@ public sealed partial class MainWindow : Window
                 return !string.IsNullOrEmpty(sessionId)
                     && string.Equals(sessionId, _chat.SessionId, StringComparison.Ordinal);
             },
-            () => _speechEngine.IsPlaybackAudible);
+            () => _speechEngine.IsOwnerBoutOpen);
         _presence.SetReducedMotion(!_uiSettings.AnimationsEnabled);
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
         {
@@ -1229,6 +1229,10 @@ public sealed partial class MainWindow : Window
         if (!_speechEngine.BeginReply(_voice.WantsSpeech))
         {
             _voice.NoteOwnerMissedReply();
+        }
+        else if (_voice.WantsSpeech)
+        {
+            _ = _voice.LogReplyTtsAsync();
         }
         StatusText.Text = "Responding…";
         UpdateChrome();

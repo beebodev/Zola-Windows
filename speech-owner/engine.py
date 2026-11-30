@@ -3,7 +3,9 @@
 # Kept: reply id on every chunk, 150 ms prebuffer, drain is device-clock frames >=
 # frames written, 220 ms tail, 5 s of device-idle time with no final marker, late
 # audio for a closed id is dropped. Not ported: mic, loopback, capture, wav dump,
-# run-dir harness. Flow control, the character cap, and clarify/proactive rules are T1.
+# run-dir harness. The character cap and clarify/proactive rules are T1.
+# The socket read is never paused. Audio already received stays in memory until the
+# memory cap. High water only stops sending more text.
 # Stop matches spike owner.py:725-736 and :738-757: abort the writer, read frames
 # played, then Reset so the device buffer is empty for the next item.
 # The spike tree is not modified.
@@ -66,6 +68,8 @@ class _Item:
         self.frames_submitted = 0
         self.received = 0
         self.started = False
+        self.audible_stamped = False
+        self.mouth_offsets: list[float] = []
         self.drained = False
         self.drain_ns: Optional[int] = None
         self.last_audio_ns: Optional[int] = None
@@ -101,6 +105,8 @@ class ReplyEngine:
         self._idle_ns = 0
         self._was_playing = False
         self._mouth_ns: Optional[int] = None
+        self._mouth_q: list[tuple[int, str, float]] = []
+        self._mouth_last_frame: Optional[int] = None
         self.stop_requested = False
         transport.engine = self
 
@@ -149,9 +155,10 @@ class ReplyEngine:
             self.unwritten.extend(pcm)
             item.received += len(pcm)
             item.last_audio_ns = self.now_ns()
+            # High water stops further text. The socket read stays open so keepalive
+            # and audio both keep arriving; the memory cap is the only byte bound.
             if len(self.unwritten) >= HIGH_WATER_BYTES:
                 self.paused = True
-                self.transport.pause_read()
 
     def on_generation_done(self, reply_id: str) -> None:
         with self._lock:
@@ -199,6 +206,8 @@ class ReplyEngine:
         self._pull_idle()
         self._perform_sends()
         self._write_audio()
+        self._stamp_first_audible()
+        self._drain_mouth()
         with self._lock:
             self._timers_locked()
 
@@ -276,21 +285,15 @@ class ReplyEngine:
 
     def _write_audio(self) -> None:
         while True:
-            resume = False
             with self._lock:
                 chunk = self._take_chunk()
                 if chunk is None:
                     if self.paused and len(self.unwritten) <= LOW_WATER_BYTES:
                         self.paused = False
-                        resume = True
-                    else:
-                        return
-                else:
-                    item_id = self.item.id if self.item else None
-                    epoch = self.renderer.epoch() if hasattr(self.renderer, "epoch") else None
-            if resume:
-                self.transport.resume_read()
-                continue
+                    return
+                item_id = self.item.id if self.item else None
+                epoch = self.renderer.epoch() if hasattr(self.renderer, "epoch") else None
+                start_frame = int(getattr(self.renderer, "stream_frames_total", 0) or 0)
             if chunk is None or item_id is None:
                 return
             try:
@@ -307,12 +310,10 @@ class ReplyEngine:
                     if not self.item.started and frames > 0:
                         self.item.started = True
                         self._emit("speaking_started", id=item_id)
-                    self._mouth(item_id, chunk[: frames * BYTES_PER_FRAME])
+                    if frames > 0:
+                        self._mouth(item_id, chunk[: frames * BYTES_PER_FRAME], start_frame)
                 if self.paused and len(self.unwritten) <= LOW_WATER_BYTES:
                     self.paused = False
-                    resume = True
-            if resume:
-                self.transport.resume_read()
 
     def _take_chunk(self) -> Optional[bytes]:
         item = self.item
@@ -493,6 +494,8 @@ class ReplyEngine:
             return
         self.item = _Item(item_id, kind)
         self.unwritten.clear()
+        self._mouth_q.clear()
+        self._mouth_last_frame = None
         self.paused = False
         self._was_playing = False
         self._idle_ns = 0
@@ -506,6 +509,7 @@ class ReplyEngine:
             self.need_cancel_id = item.id
         self.paused = False
         self.unwritten.clear()
+        self._mouth_q.clear()
         played = self._flush_unplayed(item)
         self._close_locked(item, "partial", reason, played)
 
@@ -531,6 +535,7 @@ class ReplyEngine:
             self.need_cancel_id = item.id
         self.paused = False
         self.unwritten.clear()
+        self._mouth_q.clear()
         played = self._flush_unplayed(item)
         if reason == "device":
             close = getattr(self.renderer, "close", None)
@@ -599,6 +604,14 @@ class ReplyEngine:
                 played = played_frames(self.renderer)
             except Exception:
                 played = 0
+        offsets = item.mouth_offsets
+        if offsets:
+            ordered = sorted(offsets)
+            median = ordered[(len(ordered) - 1) // 2]
+            self._emit(
+                "mouth_sync", id=item.id,
+                median_ms=int(round(median)), worst_ms=int(round(max(offsets))),
+            )
         self._emit(
             "released", id=item.id, outcome=outcome, reason=reason,
             frames_submitted=submitted, frames_played=played, chars=item.chars_sent,
@@ -611,21 +624,79 @@ class ReplyEngine:
             self._fail_locked("device")
             return False
 
-    def _mouth(self, item_id: str, chunk: bytes) -> None:
+    def _level(self, chunk: bytes) -> float:
+        if not chunk:
+            return 0.0
+        samples = np.frombuffer(chunk, dtype="<i2").astype(np.float64)
+        if samples.size == 0:
+            return 0.0
+        level = float(np.sqrt(np.mean(samples * samples)) / 32768.0)
+        return max(0.0, min(1.0, level))
+
+    def _mouth(self, item_id: str, chunk: bytes, start_frame: int) -> None:
+        level = self._level(chunk)
+        if hasattr(self.renderer, "read_clock"):
+            self._mouth_q.append((start_frame, item_id, level))
+            return
         now = self.now_ns()
         if self._mouth_ns is not None and now - self._mouth_ns < MOUTH_NS:
             return
         self._mouth_ns = now
-        if not chunk:
-            level = 0.0
-        else:
-            samples = np.frombuffer(chunk, dtype="<i2").astype(np.float64)
-            level = float(np.sqrt(np.mean(samples * samples)) / 32768.0) if samples.size else 0.0
-        level = max(0.0, min(1.0, level))
         self._emit("mouth", id=item_id, level=round(level, 4))
 
-    def _emit(self, event: str, **fields: Any) -> None:
-        record = {"event": event, "t_ns": self.now_ns(), "generation": self.generation}
+    def _stamp_first_audible(self) -> None:
+        with self._lock:
+            item = self.item
+            if item is None or item.terminal or not item.started or item.audible_stamped:
+                return
+            item_id = item.id
+        read = getattr(self.renderer, "read_clock", None)
+        base_fn = getattr(self.renderer, "reply_base_frames", None)
+        if read is None or base_fn is None:
+            return
+        try:
+            reading = read()
+            base = int(base_fn())
+            written = int(getattr(self.renderer, "frames_written", 0) or 0)
+            frames = int(reading.frames)
+            qpc_ns = int(reading.qpc_ns)
+        except Exception:
+            return
+        if written <= 0 or frames < base:
+            return
+        with self._lock:
+            if self.item is None or self.item.id != item_id or self.item.audible_stamped:
+                return
+            self.item.audible_stamped = True
+        self._emit("first_audible", stamp_ns=qpc_ns, id=item_id)
+
+    def _drain_mouth(self) -> None:
+        if not self._mouth_q or not hasattr(self.renderer, "read_clock"):
+            return
+        try:
+            frames = int(self.renderer.read_clock().frames)
+        except Exception:
+            return
+        span = RATE * 33 // 1000
+        ready: list[tuple[int, str, float]] = []
+        while self._mouth_q and self._mouth_q[0][0] <= frames:
+            ready.append(self._mouth_q.pop(0))
+        for due, item_id, level in ready:
+            offset_ms = (frames - due) * 1000.0 / RATE
+            with self._lock:
+                if self.item is not None and self.item.id == item_id:
+                    self.item.mouth_offsets.append(offset_ms)
+            if self._mouth_last_frame is not None and due - self._mouth_last_frame < span:
+                continue
+            self._mouth_last_frame = due
+            self._emit("mouth", id=item_id, level=round(level, 4))
+
+    def _emit(self, event: str, stamp_ns: Optional[int] = None, **fields: Any) -> None:
+        record = {
+            "event": event,
+            "t_ns": self.now_ns() if stamp_ns is None else stamp_ns,
+            "generation": self.generation,
+        }
         for key, value in fields.items():
             if key == "text":
                 continue

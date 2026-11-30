@@ -645,3 +645,13 @@ Source-text checks replaced, not dropped:
 
 Replaced by scripted owner lines and the VoiceController follow-up rows. `client_checks` **341 → 358**. `speech_owner` **26 → 27** (`test_begin_and_queued_line_are_accepted`). The owner suite runs under `python -B` and `PYTHONDONTWRITEBYTECODE=1`.
 
+### Phase 6 smoke fixes
+
+The first smoke (steps 1–9, owner-kill not run) sent 5617 Cartesia characters. Two long replies failed `connection_lost` and the two replies after Stop plus Text mode failed `no_final_marker` with no frames. The socket read was paused at the audio high-water mark, so keepalive pings were not read, and stop cleared `paused` without resuming the read. The read is no longer paused. High water only stops sending more text. The memory cap is the only bound on buffered audio.
+
+Six follow-ups opened on `no_bout_estimate`. The seed read `IsPlaybackAudible`, which is false until the first sample is written, so a bout that was already open at `message.complete` was missed and the startup window never saw another start. The seed and the follow-up probe now read `IsOwnerBoutOpen`. While the owner is up, that path does not open on the estimate. The HUD says Listening only when the capture lifecycle is Accepting.
+
+Mouth levels are queued against the device clock and emitted when those frames have played. When the owner drives the mouth, the animator enters the speaking mouth phase from the owner bout. `first_audible` is stamped from the device clock. `follow_up_open` is stamped on the client QPC. Each spoken reply writes one `reply_tts` line.
+
+The same commit includes the ready-line connect-then-write fix and `WasapiRenderer.closed`. `speech_owner` **27 → 31**. `client_checks` **358 → 359**. The script rerun and the owner-kill wait for review.
+
