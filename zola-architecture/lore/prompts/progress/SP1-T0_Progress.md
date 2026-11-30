@@ -17,7 +17,7 @@
 | 2 Inventory + seam design | done — approved with changes 2026-11-23 | see Phase 2 review |
 | 3 Characterization checks | done — source-text pins dropped | gaps G1–G3; floor 322; tip `ce6278e` |
 | 4 Implement seam | done — STOP for Claude review | seam `707848e`; tip `24aa290` |
-| 5 Review fixes | done — STOP for Claude review | tip after commit |
+| 5 Review fixes | done — STOP for Claude review | tip `ce352eb` |
 | 6 Dev smoke (Brian present) | pending | STOP |
 | 7 Commit, merge, closeout | pending | On "proceed to commit and merge" |
 
@@ -413,7 +413,7 @@ Worktree tip `0e3492e`, clean, no `-Promote`: **INFRA** exit 2 (`zola_phone` —
 
 ## Phase 5 — Review fixes (STOP)
 
-**Commit:** `fix(SP1-T0): review fixes` — SHA after commit.
+**Commit:** `ce352eb` — `fix(SP1-T0): review fixes`
 
 ### Fixes applied
 
