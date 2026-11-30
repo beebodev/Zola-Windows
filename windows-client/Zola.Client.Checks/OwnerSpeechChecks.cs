@@ -177,6 +177,7 @@ internal sealed partial class CheckRunner
         Speech("forced follow-up never opens", () => FollowUpNever(PlaybackFinishReason.Forced));
         Speech("follow-up stays blocked while clarify is pending", () => FollowUpBlocked());
         Speech("owner not ready does not open the estimate follow-up", () => MissedReplyDoesNotOpen());
+        Speech("qpc nanoseconds do not overflow the tick multiply", () => QpcStampDoesNotOverflow());
     }
 
     private static readonly string[] ReplacedSourceChecks =
@@ -225,6 +226,18 @@ internal sealed partial class CheckRunner
 
         Thread.Sleep(900);
         return speech.Captures == 1;
+    }
+
+    private static bool QpcStampDoesNotOverflow()
+    {
+        const long frequency = 10_000_000L;
+        if (QpcStamp.ToNs(frequency, frequency) != 1_000_000_000L)
+        {
+            return false;
+        }
+
+        // 5e13 ticks is five million seconds. ticks * 1e9 does not fit in a long.
+        return QpcStamp.ToNs(50_000_000_000_000L, frequency) == 5_000_000_000_000_000L;
     }
 
     private static bool FollowUpWhileBoutOpen()

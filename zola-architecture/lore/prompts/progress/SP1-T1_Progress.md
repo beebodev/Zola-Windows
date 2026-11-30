@@ -653,5 +653,33 @@ Six follow-ups opened on `no_bout_estimate`. The seed read `IsPlaybackAudible`, 
 
 Mouth levels are queued against the device clock and emitted when those frames have played. When the owner drives the mouth, the animator enters the speaking mouth phase from the owner bout. `first_audible` is stamped from the device clock. `follow_up_open` is stamped on the client QPC. Each spoken reply writes one `reply_tts` line.
 
-The same commit includes the ready-line connect-then-write fix and `WasapiRenderer.closed`. `speech_owner` **27 → 31**. `client_checks` **358 → 359**. The script rerun and the owner-kill wait for review.
+The same commit includes the ready-line connect-then-write fix and `WasapiRenderer.closed`. `speech_owner` **27 → 31**. `client_checks` **358 → 359**.
+
+### Phase 6 rerun and owner-kill
+
+Rerun generation `430326bfe1cbe041`. Fourteen replies, 8953 Cartesia characters on the released rows. Thirteen completed with every submitted frame played. The Stop reply was `partial` (488400 submitted, 440072 played). No `connection_lost` and no `no_final_marker`. Each reply wrote one `reply_tts ok=true tts=false`. No `voice.tts`. The playback monitor started and stopped 14 times with no segment. No transcript was admitted while the display said Speaking. All 13 `safe_to_listen` releases opened on `rule=monitor`. Drain to `safe_to_listen` was 221–228 ms. Drain to capture-open, calibrated because the logged `qpc_ns` had wrapped, was 727–745 ms (median 740, worst 745). Text mode lasted about 3 s and the next reply played. The draft answer was follow-up generation 17, length 54, `bound=none`. Tools: `gmail_search` 3, `gmail_draft` 2, and no send-named tool. `server-requests.log` was unchanged since 07:59.
+
+`first_audible` is submit time: the device clock was already at the reply base when the first sample was submitted (0.2–0.6 ms after that write). It is not speaker onset. Text to that stamp: median 460 ms, worst 819 ms. Admit to that stamp: median 8.1 s, worst 28.6 s, which includes waiting for the answer.
+
+Stop at 14:35:09.985. The owner released `partial` 13 ms later. Speaker silence was not instrument-measured. Brian's ear: silent right away.
+
+Clarify did not fire on the live run. No question id was bound and no clarify capture opened. That path stays covered by the fake checks (`follow-up stays blocked while clarify is pending`, and the clarify handoff rows).
+
+Mouth levels were emitted through each reply. The logged `mouth_sync` (per-reply median 4 ms to 31.5 s, worst 73.7 s) is not that movement. It subtracted the device clock's frame count from the write counter (`(clock_frames - start_frame) * 1000 / 24000`). Those two counters were not the same number line, and the gap grew with the reply. A mouth line stores emit `t_ns` and `level` only, not the device-clock time of its frames, so this run's offset cannot be recomputed. It is unmeasured. The metric is now emit time minus the device-clock time of those frames: padding ahead of the write, added to the clock's own timestamp.
+
+The `follow_up_open` stamp multiplied the raw QPC tick by 1e9 before dividing by the frequency, which overflows a 64-bit integer. The logged values wrapped (first −436743332738, last 500366577061). The conversion now splits ticks into seconds and a remainder.
+
+Owner-kill at 14:50:10.181, during reply `e96a1633`, while text was still arriving. The client and the serve process stayed up. `FailOpenBout` set the outcome to `uncertain` and raised a forced finish. The owner log has no `released` row, because the process was terminated before it could write one. The follow-up line is `owner_forced` with `followUpStarted=False`. No capture opened for that reply. The next capture was the wake at 14:52:13. The voice-down notice did not post: it runs only when the latch is Stopped or keeps failing, and this restart went Restarting then Running (`restarts=1`, no `keeps_failing`). The VOICE row follows that latch, so it was RESTARTING from 14:50:10.217 until `job_assigned` at 14:50:12.227, then running again. `owner_ready` is not a log line. Kill to the new process assignment is 2.046 s, which is the 2 s backoff plus the spawn. The ready line is the first pipe write after connect and has no stamp. The next reply, generation `a588c2c8f4af9c3a`, id `9b350fd2-d88d-4337-a42b-665034bff91a`, completed: 13 characters, 42240 frames submitted and played.
+
+Dev process exited 14:58:04. Brian started stable at 2:58.
+
+Experience, his words:
+
+> Whats different:
+>
+> Julia is the new voice
+> She doesn't interrupt herself
+> She starts responding as soon as text appears.
+
+`client_checks` **359 → 360** (`qpc nanoseconds do not overflow the tick multiply`). `speech_owner` stays **31**.
 

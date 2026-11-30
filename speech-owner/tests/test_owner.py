@@ -896,25 +896,25 @@ class OwnerTests(unittest.TestCase):
         self.assertEqual(stamped[0]["t_ns"], 999_000_000)
         self.assertEqual(stamped[0]["id"], "r1")
 
-    def test_mouth_level_waits_until_the_frames_play(self) -> None:
+    def test_mouth_sync_is_emit_time_minus_device_time(self) -> None:
         engine, clock, _transport, renderer = _engine_with()
-        renderer.clock_frames = -1
-        renderer.read_clock = lambda: type("Reading", (), {"frames": renderer.clock_frames, "qpc_ns": 1})()
-        renderer.reply_base_frames = lambda: renderer.base
+        # Forty seconds of frame-counter disagreement used to become the logged offset.
+        renderer.clock_frames = 24000 * 40
+        renderer.play_ns = 5_000_000_000
+        renderer.pending_play_ns = lambda: renderer.play_ns
         engine.handle(_begin("r1"))
         engine.handle(_delta("r1", "This sentence is definitely long enough to speak."))
         engine.handle(_done("r1"))
         engine.pump()
         self.assertEqual(_events(engine, "mouth"), [])
-        renderer.clock_frames = renderer.stream_frames_total
+        clock.advance(renderer.play_ns)
         engine.pump()
         self.assertTrue(_events(engine, "mouth"))
         _finish(engine, clock, renderer)
         sync = _events(engine, "mouth_sync")
         self.assertEqual(len(sync), 1)
-        self.assertIn("median_ms", sync[0])
-        self.assertIn("worst_ms", sync[0])
-        self.assertGreaterEqual(sync[0]["worst_ms"], sync[0]["median_ms"])
+        self.assertLessEqual(sync[0]["median_ms"], 1)
+        self.assertLessEqual(sync[0]["worst_ms"], 1)
 
 
 if __name__ == "__main__":

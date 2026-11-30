@@ -6,6 +6,18 @@ using Zola.Client.Voice;
 
 namespace Zola.Client;
 
+// QPC ticks to nanoseconds without multiplying the raw tick count by 1e9 first.
+// That multiply overflows a 64-bit integer once the machine has been up a few minutes.
+internal static class QpcStamp
+{
+    internal static long ToNs(long ticks, long frequency)
+    {
+        var seconds = ticks / frequency;
+        var remainder = ticks % frequency;
+        return seconds * 1_000_000_000L + remainder * 1_000_000_000L / frequency;
+    }
+}
+
 // P2-VOICE: the client drives Hermes voice over the open /api/ws and never opens a microphone — P2-D01
 sealed class VoiceController
 {
@@ -3735,7 +3747,7 @@ sealed class VoiceController
 
     private static long QueryPerformanceNs()
     {
-        return Stopwatch.GetTimestamp() * 1_000_000_000L / Stopwatch.Frequency;
+        return QpcStamp.ToNs(Stopwatch.GetTimestamp(), Stopwatch.Frequency);
     }
 
     private void WriteTimeline(string line)

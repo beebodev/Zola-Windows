@@ -106,7 +106,7 @@ class ReplyEngine:
         self._was_playing = False
         self._mouth_ns: Optional[int] = None
         self._mouth_q: list[tuple[int, str, float]] = []
-        self._mouth_last_frame: Optional[int] = None
+        self._mouth_last_ns: Optional[int] = None
         self.stop_requested = False
         transport.engine = self
 
@@ -495,7 +495,7 @@ class ReplyEngine:
         self.item = _Item(item_id, kind)
         self.unwritten.clear()
         self._mouth_q.clear()
-        self._mouth_last_frame = None
+        self._mouth_last_ns = None
         self.paused = False
         self._was_playing = False
         self._idle_ns = 0
@@ -510,6 +510,7 @@ class ReplyEngine:
         self.paused = False
         self.unwritten.clear()
         self._mouth_q.clear()
+        self._mouth_last_ns = None
         played = self._flush_unplayed(item)
         self._close_locked(item, "partial", reason, played)
 
@@ -536,6 +537,7 @@ class ReplyEngine:
         self.paused = False
         self.unwritten.clear()
         self._mouth_q.clear()
+        self._mouth_last_ns = None
         played = self._flush_unplayed(item)
         if reason == "device":
             close = getattr(self.renderer, "close", None)
@@ -635,14 +637,34 @@ class ReplyEngine:
 
     def _mouth(self, item_id: str, chunk: bytes, start_frame: int) -> None:
         level = self._level(chunk)
-        if hasattr(self.renderer, "read_clock"):
-            self._mouth_q.append((start_frame, item_id, level))
+        play_ns = self._frame_play_ns(start_frame)
+        if play_ns is not None:
+            # play_ns is the device-clock time of these frames, not a frame index.
+            self._mouth_q.append((play_ns, item_id, level))
             return
         now = self.now_ns()
         if self._mouth_ns is not None and now - self._mouth_ns < MOUTH_NS:
             return
         self._mouth_ns = now
         self._emit("mouth", id=item_id, level=round(level, 4))
+
+    def _frame_play_ns(self, start_frame: int) -> Optional[int]:
+        pending = getattr(self.renderer, "pending_play_ns", None)
+        if pending is not None:
+            try:
+                return int(pending())
+            except Exception:
+                return None
+        read = getattr(self.renderer, "read_clock", None)
+        if read is None:
+            return None
+        try:
+            reading = read()
+            qpc_ns = int(reading.qpc_ns)
+            frames = int(reading.frames)
+        except Exception:
+            return None
+        return qpc_ns + (int(start_frame) - frames) * 1_000_000_000 // RATE
 
     def _stamp_first_audible(self) -> None:
         with self._lock:
@@ -668,27 +690,26 @@ class ReplyEngine:
             if self.item is None or self.item.id != item_id or self.item.audible_stamped:
                 return
             self.item.audible_stamped = True
-        self._emit("first_audible", stamp_ns=qpc_ns, id=item_id)
+        # The clock is already at the reply base when the first sample is submitted.
+        # This is that submit time on the device clock, not speaker onset.
+        self._emit("first_audible", stamp_ns=qpc_ns, id=item_id, basis="submit")
 
     def _drain_mouth(self) -> None:
-        if not self._mouth_q or not hasattr(self.renderer, "read_clock"):
+        if not self._mouth_q:
             return
-        try:
-            frames = int(self.renderer.read_clock().frames)
-        except Exception:
-            return
-        span = RATE * 33 // 1000
+        now = self.now_ns()
         ready: list[tuple[int, str, float]] = []
-        while self._mouth_q and self._mouth_q[0][0] <= frames:
+        while self._mouth_q and self._mouth_q[0][0] <= now:
             ready.append(self._mouth_q.pop(0))
-        for due, item_id, level in ready:
-            offset_ms = (frames - due) * 1000.0 / RATE
+        for play_ns, item_id, level in ready:
+            # Emit time minus the device-clock time of these frames.
+            offset_ms = (now - play_ns) / 1_000_000.0
             with self._lock:
                 if self.item is not None and self.item.id == item_id:
                     self.item.mouth_offsets.append(offset_ms)
-            if self._mouth_last_frame is not None and due - self._mouth_last_frame < span:
+            if self._mouth_last_ns is not None and play_ns - self._mouth_last_ns < MOUTH_NS:
                 continue
-            self._mouth_last_frame = due
+            self._mouth_last_ns = play_ns
             self._emit("mouth", id=item_id, level=round(level, 4))
 
     def _emit(self, event: str, stamp_ns: Optional[int] = None, **fields: Any) -> None:

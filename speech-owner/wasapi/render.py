@@ -275,12 +275,27 @@ class WasapiRenderer:
         """IAudioClock::GetPosition -> ClockReading (also stored in `last_clock`)."""
         with self._com_lock:
             self._require_open()
-            pos, qpc = self.clock.GetPosition()
-            perf = now_ns()
-            frames = pos * self.SAMPLE_RATE // self.clock_frequency
-            rd = ClockReading(pos, self.clock_frequency, frames, qpc, qpc_100ns_to_ns(qpc), perf)
-            self.last_clock = rd
-            return rd
+            return self._read_clock_locked()
+
+    def pending_play_ns(self) -> int:
+        """Device-clock time at which the next frame written will reach the speaker.
+
+        Padding is the frames already in the device. Adding that delay to the clock's
+        own timestamp does not subtract the write counter from the clock position.
+        """
+        with self._com_lock:
+            self._require_open()
+            rd = self._read_clock_locked()
+            padding = int(self.client.GetCurrentPadding())
+            return int(rd.qpc_ns) + padding * 1_000_000_000 // self.SAMPLE_RATE
+
+    def _read_clock_locked(self) -> ClockReading:
+        pos, qpc = self.clock.GetPosition()
+        perf = now_ns()
+        frames = pos * self.SAMPLE_RATE // self.clock_frequency
+        rd = ClockReading(pos, self.clock_frequency, frames, qpc, qpc_100ns_to_ns(qpc), perf)
+        self.last_clock = rd
+        return rd
 
     def get_position_frames(self) -> int:
         return self.read_clock().frames
