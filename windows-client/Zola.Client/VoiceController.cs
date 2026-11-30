@@ -272,6 +272,7 @@ sealed class VoiceController
     private int _stopSpeakingDone;
     // P4-FEEDBACK: Stop silenced this turn's estimate; deltas must not re-arm Speaking/follow-up — P4-FB-STOP
     private bool _speechStoppedThisTurn;
+    private bool _ownerMissedReply;
     // P2-WAKE / P4-FEEDBACK: single-flight wake reconcile + pending coalesce — P2-D12 / P4-FB-STOP
     private int _wakeReconcileBusy;
     private int _wakeReconcilePending;
@@ -565,8 +566,22 @@ sealed class VoiceController
     // SP1-T0: seam PlaybackStarted/Finished → existing bout notes (Forced maps to forced=true) — SP-D18
     private void OnSpeechPlaybackStarted() => NotePlaybackBoutStarted();
 
-    private void OnSpeechPlaybackFinished(PlaybackFinishReason reason) =>
+    public void NoteOwnerMissedReply()
+    {
+        _ownerMissedReply = true;
+        CancelFollowUp("owner_not_ready");
+        SetSpeaking(false);
+    }
+
+    private void OnSpeechPlaybackFinished(PlaybackFinishReason reason)
+    {
+        if (reason == PlaybackFinishReason.Forced)
+        {
+            CancelFollowUp("owner_forced");
+        }
+
         NotePlaybackBoutStopped(forced: reason == PlaybackFinishReason.Forced);
+    }
 
     // P4-ASK: PresenceView bout forward — P4-D13
     // P4-FEEDBACK: also arms reply follow-up release (same monitor) — P4-D18
@@ -1998,6 +2013,14 @@ sealed class VoiceController
 
             if (!ClockEligible)
             {
+                SetSpeaking(false);
+                return;
+            }
+
+            if (_ownerMissedReply)
+            {
+                _ownerMissedReply = false;
+                CancelFollowUp("owner_not_ready");
                 SetSpeaking(false);
                 return;
             }

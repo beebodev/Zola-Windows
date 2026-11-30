@@ -78,12 +78,12 @@ internal sealed class ProactiveSpeechSession
         return ExecuteAsync(action);
     }
 
-    public Task NotePlayback(bool active, bool forced)
+    public Task NotePlayback(bool active, bool forced, bool notDelivered = false)
     {
         SpeechAction action;
         lock (_gate)
         {
-            action = _coordinator.NotePlayback(_facts(), active, forced);
+            action = _coordinator.NotePlayback(_facts(), active, forced, notDelivered);
         }
 
         // P9-SPEAK: only the proactive bout ends the tail. A later reply must not restart it — P9-D11

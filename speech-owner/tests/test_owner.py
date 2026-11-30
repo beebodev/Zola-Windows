@@ -502,6 +502,16 @@ class OwnerTests(unittest.TestCase):
         self.assertEqual(released["frames_played"], 0)
         self.assertEqual(_events(engine, "safe_to_listen")[0]["id"], "r1")
 
+    def test_begin_and_queued_line_are_accepted(self) -> None:
+        engine, _clock, _transport, _renderer = _engine_with()
+        engine.handle(_begin("r1"))
+        self.assertEqual([row["id"] for row in _events(engine, "accepted")], ["r1"])
+        engine.handle(_line("p1", "proactive", "This proactive line is refused."))
+        self.assertEqual(_events(engine, "owner_error")[-1]["kind"], "busy")
+        self.assertEqual([row["id"] for row in _events(engine, "accepted")], ["r1"])
+        engine.handle(_line("c1", "clarify", "Could you say that another way please?"))
+        self.assertEqual([row["id"] for row in _events(engine, "accepted")], ["r1", "c1"])
+
     def test_supersede_cancel_clarify_queue_proactive_busy(self) -> None:
         engine, _clock, transport, renderer = _engine_with()
         engine.handle(_begin("r1"))

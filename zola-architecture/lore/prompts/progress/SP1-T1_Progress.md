@@ -16,7 +16,7 @@
 | 2 Design and install plan | approved | Flags 1–7 and changes A–F. Phase 3 notes: sentence segmentation with the cleaner; `released.reason = truncated` |
 | 3 Owner process | done | Owner venv installed. Stop flushes the device. Context renewal and write epoch added. Suite `speech_owner` 24/24. Full gate: every suite PASS. Overall DIRTY (exit 3) on the uncommitted tree. Not promoted. |
 | 4 Client wiring | done | Client speaks through the owner. `client_checks` 322 → 341. `zola_workspace` 582 → 583. |
-| 5 Review fixes | not started | |
+| 5 Review fixes | done | Ledger waits for the line. `client_checks` 341 → 358. `speech_owner` 26 → 27. Owner suite runs with `-B`. |
 | 6 Dev smoke (Brian present) | not started | |
 | 7 Commit, merge, closeout | not started | only on "proceed to commit and merge" |
 
@@ -627,4 +627,21 @@ Hermes turn TTS is off-only at the four sites in item 2. `SetSpokenRepliesAsync`
 A clarify handoff (`released` `completed`, no `safe_to_listen`) is `OwnerReleaseKind.Handoff`: not natural, no follow-up, no failure notice. `message.complete` does not arm follow-up while a clarify is pending. Every turn ending sends `reply_complete` (complete) or `stop` (interrupted, error, lost turn, reconnect, Stop, text mode).
 
 `client_checks` floor **322 → 341** (11 ending rows plus the follow-up, notice, VOICE row, spoken-set, and source checks). `zola_workspace` floor **582 → 583**. New case: `test_cartesia_key_and_dev_secrets_use_the_same_block` (terminal, read, write, and patch for `cartesia_api_key.txt` and `ZolaClient-dev\secrets`, same block message). `speech_owner` stays **26**.
+
+### Phase 5 — Review fixes
+
+At `c6fad15`, `SpeakLineAsync` returned Ok at owner acceptance with `Status` null, and raised `PlaybackStarted` before returning. `ChatSpeechGateway.SpeakAsync` (`ChatSpeechGateway.cs:102`) requires `Status == "speaking"`, so `AfterSpeak` (`ProactiveDeliveryCoordinator.cs:217-221`) stored `delivery_uncertain` / `voice_tts_refused` at acceptance. A start that arrived before `_accepted` was dropped, so a later natural end never stored `delivered`.
+
+Acceptance now returns `Status` `speaking`. A start before acceptance is kept and applied in `AfterSpeak` (`ProactiveDeliveryCoordinator.cs:231-235`). `delivered` is stored only when that start is followed by `NotePlayback(active: false, forced: false)` (`BeginDelivered`, `ProactiveDeliveryCoordinator.cs:417`), which is the line's `safe_to_listen`. `partial` and owner loss are `Forced` and store `delivery_uncertain` (`ReasonReservationLost`, line 284). `failed` with no submitted frame uses the existing not-delivered path (`ReasonVoiceTtsRefused`, line 261). `failed` after any submitted frame stores `delivery_uncertain`. Claim order and stamp order are unchanged.
+
+Every `begin_reply` and `speak_line` waits for `accepted` or `owner_error` on the same generation and id. No reply inside the bounded wait is not accepted: the id is stopped and `accept_timeout` is logged with no text (`OwnerSpeechEngine.cs:304`).
+
+If speech is wanted and the owner is not ready, or the begin is not accepted, `BeginReply` returns false. `VoiceController.NoteOwnerMissedReply` cancels that turn's follow-up, and `OnTurnCompleted` does not arm it, so the estimate path does not open a capture. Wake word and the mic button are unchanged. A `Forced` finish cancels follow-up before the bout note. A natural finish still waits the 0.5 s quiet.
+
+Source-text checks replaced, not dropped:
+
+- `owner engine does not call voice.tts`
+- `hermes speak line remains defined and is not constructed`
+
+Replaced by scripted owner lines and the VoiceController follow-up rows. `client_checks` **341 → 358**. `speech_owner` **26 → 27** (`test_begin_and_queued_line_are_accepted`). The owner suite runs under `python -B` and `PYTHONDONTWRITEBYTECODE=1`.
 

@@ -23,7 +23,7 @@ _TYPES = {
     "shutdown": (),
 }
 _WIRE = {
-    "speaking_started", "playback_finished", "safe_to_listen", "released", "mouth", "owner_error",
+    "accepted", "speaking_started", "playback_finished", "safe_to_listen", "released", "mouth", "owner_error",
 }
 
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)

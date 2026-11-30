@@ -82,6 +82,8 @@ sealed class ChatSocket : IDisposable
 
     public string? SessionId { get; private set; }
 
+    internal void BindSessionForChecks(string sessionId) => SessionId = sessionId;
+
     public string? StoredSessionId { get; private set; }
 
     public event Action<string, string, long>? SessionReady;

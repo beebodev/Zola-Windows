@@ -1,12 +1,15 @@
 using System.Text.Json;
+using Zola.Client.Supervision;
 
 namespace Zola.Client.Speech;
 
 // SP1-T1: capture and wake stay on Hermes. Speech goes to the owner — SP-D17
-internal sealed class OwnerSpeechEngine : ISpeechEngine
+internal sealed partial class OwnerSpeechEngine : ISpeechEngine
 {
-    private readonly HermesSpeechEngine _hermes;
-    private readonly SpeechOwnerProcess? _owner;
+    internal static readonly TimeSpan DefaultAcceptWait = TimeSpan.FromSeconds(2);
+
+    private readonly ISpeechEngine _capture;
+    private readonly ISpeechOwner? _owner;
     private readonly SynchronizationContext? _sync;
     private readonly object _gate = new();
     private string? _replyId;
@@ -16,23 +19,30 @@ internal sealed class OwnerSpeechEngine : ISpeechEngine
     private bool _boutOpen;
     private bool _audible;
     private DateTimeOffset? _lastStopped;
-    private TaskCompletionSource<bool>? _busyWait;
+    private TaskCompletionSource<bool>? _decision;
+    private string? _decisionId;
 
-    public OwnerSpeechEngine(ChatSocket chat, SpeechOwnerProcess? owner)
+    internal OwnerSpeechEngine(ISpeechEngine capture, ISpeechOwner? owner)
     {
-        _hermes = new HermesSpeechEngine(chat);
+        _capture = capture;
         _owner = owner;
         _sync = SynchronizationContext.Current;
-        _hermes.VoiceStatusChanged += state => VoiceStatusChanged?.Invoke(state);
-        _hermes.VoiceTranscriptReceived += (transcript, epoch) => VoiceTranscriptReceived?.Invoke(transcript, epoch);
-        _hermes.VoiceInterrupted += () => VoiceInterrupted?.Invoke();
-        _hermes.WakeDetected += (phrase, profile, startNew) => WakeDetected?.Invoke(phrase, profile, startNew);
+        _capture.VoiceStatusChanged += state => VoiceStatusChanged?.Invoke(state);
+        _capture.VoiceTranscriptReceived += (transcript, epoch) => VoiceTranscriptReceived?.Invoke(transcript, epoch);
+        _capture.VoiceInterrupted += () => VoiceInterrupted?.Invoke();
+        _capture.WakeDetected += (phrase, profile, startNew) => WakeDetected?.Invoke(phrase, profile, startNew);
         if (_owner is not null)
         {
             _owner.LineReceived += OnOwnerLine;
             _owner.LatchChanged += OnOwnerLatch;
         }
     }
+
+    internal TimeSpan AcceptWait { get; set; } = DefaultAcceptWait;
+
+    internal string? LastOutcome { get; private set; }
+
+    internal long LastFramesSubmitted { get; private set; }
 
     public event Action<string>? VoiceStatusChanged;
 
@@ -73,34 +83,50 @@ internal sealed class OwnerSpeechEngine : ISpeechEngine
         }
     }
 
-    public void BeginReply(bool wanted)
+    public bool BeginReply(bool wanted)
     {
-        if (!wanted || _owner is null || !_owner.IsReady)
+        if (!wanted)
         {
-            return;
+            return true;
+        }
+
+        if (_owner is null || !_owner.IsReady)
+        {
+            return false;
         }
 
         var id = Guid.NewGuid().ToString("D");
+        var wait = Arm(id);
         lock (_gate)
         {
             _replyId = id;
             _lineId = null;
             _safeSeenForReply = false;
-            _boutOpen = true;
         }
 
         if (!_owner.TrySend("begin_reply", id))
         {
+            Forget(id);
             lock (_gate)
             {
                 _replyId = null;
-                _boutOpen = false;
             }
 
-            return;
+            return false;
         }
 
-        Raise(() => PlaybackStarted?.Invoke());
+        if (!WaitForDecision(wait, id))
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            _boutOpen = true;
+        }
+
+        PlaybackStarted?.Invoke();
+        return true;
     }
 
     public void TextDelta(string text)
@@ -152,50 +178,43 @@ internal sealed class OwnerSpeechEngine : ISpeechEngine
         bool faultOnTimeout = true,
         string purpose = "proactive")
     {
-        return SpeakLineCoreAsync(text, purpose);
+        _ = faultOnTimeout;
+        return SpeakLineCoreAsync(text, purpose, timeout ?? AcceptWait);
     }
 
-    public Task<ChatSocket.RpcReply> SetVoiceOutputAsync(bool on) => _hermes.SetVoiceOutputAsync(on);
+    public Task<ChatSocket.RpcReply> SetVoiceOutputAsync(bool on) => _capture.SetVoiceOutputAsync(on);
 
-    public Task<ChatSocket.RpcReply> GetVoiceOutputStatusAsync() => _hermes.GetVoiceOutputStatusAsync();
+    public Task<ChatSocket.RpcReply> GetVoiceOutputStatusAsync() => _capture.GetVoiceOutputStatusAsync();
 
-    public Task<ChatSocket.RpcReply> SetSpokenRepliesAsync() => _hermes.SetSpokenRepliesAsync();
+    public Task<ChatSocket.RpcReply> SetSpokenRepliesAsync() => _capture.SetSpokenRepliesAsync();
 
-    public Task<ChatSocket.RpcReply> StartCaptureAsync(string? sessionId) => _hermes.StartCaptureAsync(sessionId);
+    public Task<ChatSocket.RpcReply> StartCaptureAsync(string? sessionId) => _capture.StartCaptureAsync(sessionId);
 
-    public Task<ChatSocket.RpcReply> StopCaptureAsync(string? sessionId) => _hermes.StopCaptureAsync(sessionId);
+    public Task<ChatSocket.RpcReply> StopCaptureAsync(string? sessionId) => _capture.StopCaptureAsync(sessionId);
 
     public Task<ChatSocket.RpcReply> ArmWakeAsync(string surface, string? sessionId, TimeSpan timeout) =>
-        _hermes.ArmWakeAsync(surface, sessionId, timeout);
+        _capture.ArmWakeAsync(surface, sessionId, timeout);
 
-    public Task<ChatSocket.RpcReply> DisarmWakeAsync() => _hermes.DisarmWakeAsync();
+    public Task<ChatSocket.RpcReply> DisarmWakeAsync() => _capture.DisarmWakeAsync();
 
-    public Task<ChatSocket.RpcReply> PauseWakeAsync() => _hermes.PauseWakeAsync();
+    public Task<ChatSocket.RpcReply> PauseWakeAsync() => _capture.PauseWakeAsync();
 
-    public Task<ChatSocket.RpcReply> ResumeWakeAsync() => _hermes.ResumeWakeAsync();
+    public Task<ChatSocket.RpcReply> ResumeWakeAsync() => _capture.ResumeWakeAsync();
 
-    public Task<ChatSocket.RpcReply> GetWakeStatusAsync(string surface) => _hermes.GetWakeStatusAsync(surface);
+    public Task<ChatSocket.RpcReply> GetWakeStatusAsync(string surface) => _capture.GetWakeStatusAsync(surface);
 
-    private async Task<ChatSocket.RpcReply> SpeakLineCoreAsync(string text, string purpose)
+    private async Task<ChatSocket.RpcReply> SpeakLineCoreAsync(string text, string purpose, TimeSpan timeout)
     {
         if (_owner is null || !_owner.IsReady)
         {
-            if (string.Equals(purpose, "clarify", StringComparison.Ordinal))
-            {
-                lock (_gate)
-                {
-                    _clarifyPending = false;
-                }
-            }
-
+            ClearClarify(purpose);
             return new ChatSocket.RpcReply(false, "owner_down", null, null, null);
         }
 
         var id = Guid.NewGuid().ToString("D");
-        var wait = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var wait = Arm(id);
         lock (_gate)
         {
-            _busyWait = wait;
             _lineId = id;
             if (string.Equals(purpose, "clarify", StringComparison.Ordinal))
             {
@@ -205,32 +224,23 @@ internal sealed class OwnerSpeechEngine : ISpeechEngine
 
         if (!_owner.TrySend("speak_line", id, text, purpose))
         {
-            lock (_gate)
-            {
-                if (string.Equals(purpose, "clarify", StringComparison.Ordinal))
-                {
-                    _clarifyPending = false;
-                }
-
-                _lineId = null;
-            }
-
+            Forget(id);
+            ClearClarify(purpose);
+            ClearLine(id);
             return new ChatSocket.RpcReply(false, "owner_down", null, null, null);
         }
 
-        var finished = await Task.WhenAny(wait.Task, Task.Delay(200)).ConfigureAwait(false);
-        if (finished == wait.Task && wait.Task.IsCompletedSuccessfully && !wait.Task.Result)
+        var finished = await Task.WhenAny(wait.Task, Task.Delay(timeout)).ConfigureAwait(false);
+        if (finished != wait.Task || !wait.Task.IsCompletedSuccessfully)
         {
-            lock (_gate)
-            {
-                if (string.Equals(purpose, "clarify", StringComparison.Ordinal))
-                {
-                    _clarifyPending = false;
-                }
+            FailClosed(id, purpose);
+            return new ChatSocket.RpcReply(false, "accept_timeout", null, null, null);
+        }
 
-                _lineId = null;
-            }
-
+        if (!wait.Task.Result)
+        {
+            ClearClarify(purpose);
+            ClearLine(id);
             return new ChatSocket.RpcReply(false, "busy", null, null, null);
         }
 
@@ -239,8 +249,107 @@ internal sealed class OwnerSpeechEngine : ISpeechEngine
             _boutOpen = true;
         }
 
-        Raise(() => PlaybackStarted?.Invoke());
-        return new ChatSocket.RpcReply(true, null, null, null, null);
+        PlaybackStarted?.Invoke();
+        return new ChatSocket.RpcReply(true, null, "speaking", null, null);
+    }
+
+    private TaskCompletionSource<bool> Arm(string id)
+    {
+        var wait = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate)
+        {
+            _decision = wait;
+            _decisionId = id;
+        }
+
+        return wait;
+    }
+
+    private void Forget(string id)
+    {
+        lock (_gate)
+        {
+            if (string.Equals(_decisionId, id, StringComparison.Ordinal))
+            {
+                _decision = null;
+                _decisionId = null;
+            }
+        }
+    }
+
+    private bool WaitForDecision(TaskCompletionSource<bool> wait, string id)
+    {
+        if (!wait.Task.Wait(AcceptWait) || !wait.Task.IsCompletedSuccessfully)
+        {
+            FailClosed(id, purpose: null);
+            return false;
+        }
+
+        if (wait.Task.Result)
+        {
+            return true;
+        }
+
+        lock (_gate)
+        {
+            if (string.Equals(_replyId, id, StringComparison.Ordinal))
+            {
+                _replyId = null;
+            }
+        }
+
+        return false;
+    }
+
+    private void FailClosed(string id, string? purpose)
+    {
+        Forget(id);
+        SupervisionLog.WriteLine(
+            "supervisor proc=" + SupervisionConstants.ProcSpeechOwner + " event=accept_timeout id=" + id);
+        _owner?.TrySend("stop", id);
+        if (purpose is not null)
+        {
+            ClearClarify(purpose);
+        }
+
+        lock (_gate)
+        {
+            if (string.Equals(_replyId, id, StringComparison.Ordinal))
+            {
+                _replyId = null;
+            }
+
+            if (string.Equals(_lineId, id, StringComparison.Ordinal))
+            {
+                _lineId = null;
+            }
+
+            _boutOpen = false;
+        }
+    }
+
+    private void ClearClarify(string purpose)
+    {
+        if (!string.Equals(purpose, "clarify", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            _clarifyPending = false;
+        }
+    }
+
+    private void ClearLine(string id)
+    {
+        lock (_gate)
+        {
+            if (string.Equals(_lineId, id, StringComparison.Ordinal))
+            {
+                _lineId = null;
+            }
+        }
     }
 
     private void OnOwnerLatch()
@@ -280,6 +389,9 @@ internal sealed class OwnerSpeechEngine : ISpeechEngine
                 : null;
             switch (type)
             {
+                case "accepted":
+                    CompleteDecision(id, true);
+                    break;
                 case "speaking_started":
                     _audible = true;
                     break;
@@ -295,18 +407,37 @@ internal sealed class OwnerSpeechEngine : ISpeechEngine
                     break;
                 case "released":
                     var outcome = root.TryGetProperty("outcome", out var outcomeEl) ? outcomeEl.GetString() : null;
-                    OnReleased(id, outcome);
-                    break;
-                case "owner_error":
-                    var kind = root.TryGetProperty("kind", out var kindEl) ? kindEl.GetString() : null;
-                    if (string.Equals(kind, "busy", StringComparison.Ordinal))
+                    long frames = 0;
+                    if (root.TryGetProperty("frames_submitted", out var framesEl) && framesEl.TryGetInt64(out var parsed))
                     {
-                        _busyWait?.TrySetResult(false);
+                        frames = parsed;
                     }
 
+                    OnReleased(id, outcome, frames);
+                    break;
+                case "owner_error":
+                    CompleteDecision(id, false);
                     break;
             }
         }
+    }
+
+    private void CompleteDecision(string? id, bool accepted)
+    {
+        TaskCompletionSource<bool>? wait;
+        lock (_gate)
+        {
+            if (!string.Equals(id, _decisionId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            wait = _decision;
+            _decision = null;
+            _decisionId = null;
+        }
+
+        wait?.TrySetResult(accepted);
     }
 
     private void OnSafeToListen(string? id)
@@ -331,12 +462,13 @@ internal sealed class OwnerSpeechEngine : ISpeechEngine
             _lastStopped = DateTimeOffset.UtcNow;
             _replyId = null;
             _lineId = null;
+            LastOutcome = "completed";
         }
 
         Raise(() => PlaybackFinished?.Invoke(PlaybackFinishReason.Natural));
     }
 
-    private void OnReleased(string? id, string? outcome)
+    private void OnReleased(string? id, string? outcome, long frames)
     {
         bool clarifyPending;
         bool idIsReply;
@@ -378,6 +510,8 @@ internal sealed class OwnerSpeechEngine : ISpeechEngine
             _replyId = null;
             _lineId = null;
             _lastStopped = DateTimeOffset.UtcNow;
+            LastOutcome = outcome;
+            LastFramesSubmitted = frames;
         }
 
         Raise(() => PlaybackFinished?.Invoke(PlaybackFinishReason.Forced));
@@ -398,6 +532,7 @@ internal sealed class OwnerSpeechEngine : ISpeechEngine
             _replyId = null;
             _lineId = null;
             _lastStopped = DateTimeOffset.UtcNow;
+            LastOutcome = "uncertain";
         }
 
         Raise(() => PlaybackFinished?.Invoke(PlaybackFinishReason.Forced));

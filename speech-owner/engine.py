@@ -413,6 +413,8 @@ class ReplyEngine:
         if self.queued:
             self._drop_queued("stop")
         self._open_item(reply_id, "reply")
+        if self.item is not None and self.item.id == reply_id and not self.item.terminal:
+            self._emit("accepted", id=reply_id)
 
     def _speak_line(self, line_id: str, purpose: str, text: str) -> None:
         if purpose not in ("clarify", "proactive"):
@@ -429,12 +431,15 @@ class ReplyEngine:
             queued = _Item(line_id, "line")
             queued.text = text
             self.queued = queued
+            self._emit("accepted", id=line_id)
             return
         if busy:
             self._emit("owner_error", id=line_id, kind="busy")
             return
         self._open_item(line_id, "line")
-        assert self.item is not None
+        if self.item is None or self.item.id != line_id:
+            return
+        self._emit("accepted", id=line_id)
         cleaned = speak_line_text(text)
         self.item.end_called = True
         if cleaned:

@@ -234,9 +234,12 @@ public sealed partial class MainWindow : Window
         _speechEngine.PlaybackStarted += () => { _ = _speech.NotePlayback(active: true, forced: false); };
         _speechEngine.PlaybackFinished += reason =>
         {
+            var notDelivered = string.Equals(_speechEngine.LastOutcome, "failed", StringComparison.Ordinal)
+                && _speechEngine.LastFramesSubmitted <= 0;
             _ = _speech.NotePlayback(
                 active: false,
-                forced: reason == PlaybackFinishReason.Forced);
+                forced: reason == PlaybackFinishReason.Forced,
+                notDelivered: notDelivered);
         };
         _speechTimer = DispatcherQueue.CreateTimer();
         _speechTimer.IsRepeating = true;
@@ -881,7 +884,7 @@ public sealed partial class MainWindow : Window
             Playback = _voice.Speaking,
             Clarify = _voice.AwaitingAnswer || _voice.QuestionSpeaking,
             BackendUp = _voice.BackendReachable && !_unreachable,
-            MonitorAvailable = _presence?.PlaybackMonitorAvailable != false,
+            MonitorAvailable = _speechEngine.IsPlaybackMonitorAvailable,
             LastComposerInputUtc = _speech?.LastComposerInputUtc,
             LastWakeUtc = _voice.LastWakeUtc,
             LastPushToTalkUtc = _voice.LastPushToTalkUtc,
@@ -1223,7 +1226,10 @@ public sealed partial class MainWindow : Window
         _lostNoticeApplied = false;
         // P2-SPEAK: the controller owns the speaking estimate; the window only forwards the event — P2-D12
         _voice.OnTurnStarted();
-        _speechEngine.BeginReply(_voice.WantsSpeech);
+        if (!_speechEngine.BeginReply(_voice.WantsSpeech))
+        {
+            _voice.NoteOwnerMissedReply();
+        }
         StatusText.Text = "Responding…";
         UpdateChrome();
         ScrollToEnd();

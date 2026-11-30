@@ -253,8 +253,9 @@ foreach ($suite in $selected) {
             if (-not (Test-Path -LiteralPath $ownerPython)) {
                 $infra = "speech owner venv missing: $ownerPython"
             } else {
+                $extraEnv['PYTHONDONTWRITEBYTECODE'] = '1'
                 $filePath = $ownerPython
-                $arguments = "-m unittest discover -s $($suite.DiscoverS) -t $($suite.DiscoverT) -v"
+                $arguments = "-B -m unittest discover -s $($suite.DiscoverS) -t $($suite.DiscoverT) -v"
                 $row.interpreter = $ownerPython
                 try { $row.interpreter = "$ownerPython ($(& $ownerPython --version 2>&1))" } catch {}
             }

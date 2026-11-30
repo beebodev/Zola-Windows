@@ -42,6 +42,17 @@
     <!-- P9-SPEAK: coordinator, phrases, echo, and HUD are pure — P9-D11 -->
     <Compile Include="..\Zola.Client\Speech\SpeechConstants.cs" Link="Speech\SpeechConstants.cs" />
     <Compile Include="..\Zola.Client\Speech\OwnerRelease.cs" Link="Speech\OwnerRelease.cs" />
+    <Compile Include="..\Zola.Client\Speech\ISpeechEngine.cs" Link="Speech\ISpeechEngine.cs" />
+    <Compile Include="..\Zola.Client\Speech\ISpeechOwner.cs" Link="Speech\ISpeechOwner.cs" />
+    <Compile Include="..\Zola.Client\Speech\OwnerSpeechEngine.cs" Link="Speech\OwnerSpeechEngine.cs" />
+    <Compile Include="..\Zola.Client\ChatSocket.cs" Link="ChatSocket.cs" />
+    <Compile Include="..\Zola.Client\HermesLaunchResolver.cs" Link="HermesLaunchResolver.cs" />
+    <Compile Include="..\Zola.Client\DashboardSessionToken.cs" Link="DashboardSessionToken.cs" />
+    <Compile Include="..\Zola.Client\HermesProcessManager.cs" Link="HermesProcessManager.cs" />
+    <Compile Include="..\Zola.Client\HermesProcessManager.Supervision.cs" Link="HermesProcessManager.Supervision.cs" />
+    <Compile Include="..\Zola.Client\Supervision\ServeStderrLog.cs" Link="Supervision\ServeStderrLog.cs" />
+    <Compile Include="..\Zola.Client\VoiceController.cs" Link="VoiceController.cs" />
+    <Compile Include="..\Zola.Client\ServerRequestBroker.cs" Link="ServerRequestBroker.cs" />
     <Compile Include="..\Zola.Client\Speech\SpeechDenyLog.cs" Link="Speech\SpeechDenyLog.cs" />
     <Compile Include="..\Zola.Client\Speech\SpeechPhrases.cs" Link="Speech\SpeechPhrases.cs" />
     <Compile Include="..\Zola.Client\Speech\SpeechEchoGuard.cs" Link="Speech\SpeechEchoGuard.cs" />

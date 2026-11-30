@@ -11,6 +11,7 @@ public sealed class ProactiveDeliveryCoordinator
     private bool _cancelled;
     private string? _cancelStamp;
     private bool _accepted;
+    private bool _pendingStart;
     private bool _started;
     private string? _itemId;
     private string? _attemptId;
@@ -133,6 +134,7 @@ public sealed class ProactiveDeliveryCoordinator
         }
 
         _accepted = false;
+        _pendingStart = false;
         _started = false;
         _startRecorded = false;
         _startRpcInFlight = false;
@@ -226,14 +228,37 @@ public sealed class ProactiveDeliveryCoordinator
 
         _accepted = true;
         _acceptedAt = facts.UtcNow;
+        if (_pendingStart)
+        {
+            _pendingStart = false;
+            _started = true;
+            _startedAt = facts.UtcNow;
+        }
+
         return Stop();
     }
 
-    public SpeechAction NotePlayback(SpeechFacts facts, bool active, bool forced)
+    public SpeechAction NotePlayback(SpeechFacts facts, bool active, bool forced, bool notDelivered = false)
     {
-        if (!_held || !_accepted || _pendingOutcome is not null)
+        if (!_held || _pendingOutcome is not null)
         {
             return Stop();
+        }
+
+        if (active && !_accepted)
+        {
+            _pendingStart = true;
+            return Stop();
+        }
+
+        if (!_accepted)
+        {
+            return Stop();
+        }
+
+        if (!active && notDelivered)
+        {
+            return BeginUncertain(SpeechConstants.ReasonVoiceTtsRefused, stopPlayback: false);
         }
 
         if (_cancelStamp is not null)
@@ -439,6 +464,7 @@ public sealed class ProactiveDeliveryCoordinator
         _pendingOutcome = null;
         _held = false;
         _accepted = false;
+        _pendingStart = false;
         _started = false;
         _startRecorded = false;
         _startRpcInFlight = false;

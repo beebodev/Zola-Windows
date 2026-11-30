@@ -9,7 +9,7 @@ using Zola.Client.Supervision;
 namespace Zola.Client;
 
 // SP1-T1: supervised speech-owner process. The speech venv, not Hermes — SP-D11 / SP-D17
-public sealed class SpeechOwnerProcess
+public sealed class SpeechOwnerProcess : ISpeechOwner
 {
     private readonly ClientPaths _paths;
     private readonly RestartPolicy _policy = new();
