@@ -17,8 +17,8 @@
 | 3 Owner process | done | Owner venv installed. Stop flushes the device. Context renewal and write epoch added. Suite `speech_owner` 24/24. Full gate: every suite PASS. Overall DIRTY (exit 3) on the uncommitted tree. Not promoted. |
 | 4 Client wiring | done | Client speaks through the owner. `client_checks` 322 → 341. `zola_workspace` 582 → 583. |
 | 5 Review fixes | done | Ledger waits for the line. `client_checks` 341 → 358. `speech_owner` 26 → 27. Owner suite runs with `-B`. |
-| 6 Dev smoke (Brian present) | not started | |
-| 7 Commit, merge, closeout | not started | only on "proceed to commit and merge" |
+| 6 Dev smoke (Brian present) | done | Rerun and owner-kill accepted. Voice-down notice only on Stopped or keeps-failing. |
+| 7 Commit, merge, closeout | done | Closeout recorded on this tip. Merge SHA is in the final message. No promotion. |
 
 ---
 
