@@ -16,10 +16,7 @@ sealed class VoiceController
     public const string StateTranscribing = "transcribing";
     public const string StateIdle = "idle";
 
-    private const string MethodToggle = "voice.toggle";
-    private const string MethodRecord = "voice.record";
-    private const string ParamAction = "action";
-    private const string ParamSessionId = "session_id";
+    // SP1-T0: Hermes RPC method/param strings live in HermesSpeechEngine; VC keeps action tokens for Toggle/Record helpers — SP-D18
     private const string ActionStatus = "status";
     private const string ActionOn = "on";
     private const string ActionOff = "off";
@@ -72,8 +69,6 @@ sealed class VoiceController
     private const string WakeResumeSkippedNotResting = "!Resting";
     private const string WakeResumeSkippedNotArmed = "!WakeArmed";
     private const string WakeResumeSkippedNotPaused = "!WakePaused";
-    private const string MethodTts = "voice.tts";
-    private const string ParamText = "text";
     private const string SpokenBatchMoreSuffix = " …and there are more on screen.";
     private const string LogQuestionSpokenPrefix = "question_spoken id=";
     private const string LogQuestionReleasePrefix = "question_release rule=";
@@ -198,13 +193,7 @@ sealed class VoiceController
         "question_release handback_timeout rule={0}";
     private const string NoticeCaptureBusy = "Still listening…";
 
-    // P2-WAKE: wake RPC names, params, reasons, and timings are named constants — P2-D04
-    private const string MethodWakeStart = "wake.start";
-    private const string MethodWakeStop = "wake.stop";
-    private const string MethodWakePause = "wake.pause";
-    private const string MethodWakeResume = "wake.resume";
-    private const string MethodWakeStatus = "wake.status";
-    private const string ParamSurface = "surface";
+    // P2-WAKE: wake reasons and timings are named constants; RPC method strings live in HermesSpeechEngine — P2-D04 / SP-D18
     private const string SurfaceGui = "gui";
     private const string ReasonOwned = "owned";
     private const string ReasonUnavailable = "unavailable";
@@ -227,6 +216,7 @@ sealed class VoiceController
     private static readonly Regex EchoListMarker = new(@"^[-*•]+$", RegexOptions.Compiled);
 
     private readonly ChatSocket _chat;
+    private readonly ISpeechEngine _speech;
     private readonly object _clockGate = new();
     private Timer? _followUpTimer;
     private int _followUpGeneration;
@@ -322,18 +312,26 @@ sealed class VoiceController
 
     private long _generationAtOutage = -1;
 
-    public VoiceController(ChatSocket chat, Func<long>? processGeneration = null, Func<int>? restartAttempts = null)
+    public VoiceController(
+        ChatSocket chat,
+        ISpeechEngine speech,
+        Func<long>? processGeneration = null,
+        Func<int>? restartAttempts = null)
     {
         // P9-SUPERVISE: same-generation reconnect is the only time the live recorder is still running — P9-D02
         _processGeneration = processGeneration ?? (() => -1);
         _restartAttempts = restartAttempts ?? (() => 0);
-        // P2-VOICE: one controller listens on the window's existing socket — P2-D01
+        // P2-VOICE: chat for SessionId / BeforeReplace; speech owns voice/wake RPCs and events — P2-D01
         _chat = chat;
-        _chat.VoiceStatusChanged += OnVoiceStatus;
-        _chat.VoiceTranscriptReceived += OnVoiceTranscript;
-        _chat.VoiceInterrupted += OnVoiceInterrupted;
+        _speech = speech;
+        _speech.VoiceStatusChanged += OnVoiceStatus;
+        _speech.VoiceTranscriptReceived += OnVoiceTranscript;
+        _speech.VoiceInterrupted += OnVoiceInterrupted;
         // P2-WAKE: this controller is the only subscriber and the only owner of wake RPCs — P2-D12
-        _chat.WakeDetected += OnWakeDetected;
+        _speech.WakeDetected += OnWakeDetected;
+        // SP1-T0: listen-release via seam events (subscribed before proactive in MainWindow) — SP-D18
+        _speech.PlaybackStarted += OnSpeechPlaybackStarted;
+        _speech.PlaybackFinished += OnSpeechPlaybackFinished;
         _chat.BeforeReplaceAsync = DisarmWakeAsync;
         // P7-VOICEAUTH: 1 Hz Tick drives listening/settle/latch timeouts — P7-D03
         _lifecycleTickTimer = new Timer(
@@ -560,6 +558,12 @@ sealed class VoiceController
         _playbackBoutActive = playbackBoutActive;
     }
 
+    // SP1-T0: seam PlaybackStarted/Finished → existing bout notes (Forced maps to forced=true) — SP-D18
+    private void OnSpeechPlaybackStarted() => NotePlaybackBoutStarted();
+
+    private void OnSpeechPlaybackFinished(PlaybackFinishReason reason) =>
+        NotePlaybackBoutStopped(forced: reason == PlaybackFinishReason.Forced);
+
     // P4-ASK: PresenceView bout forward — P4-D13
     // P4-FEEDBACK: also arms reply follow-up release (same monitor) — P4-D18
     public void NotePlaybackBoutStarted()
@@ -723,10 +727,7 @@ sealed class VoiceController
         SetSpeaking(true);
         ArmQuestionBoutWait();
 
-        var ttsReply = await _chat.InvokeAsync(MethodTts, new Dictionary<string, string?>
-        {
-            [ParamText] = spoken,
-        }).ConfigureAwait(false);
+        var ttsReply = await _speech.SpeakLineAsync(spoken).ConfigureAwait(false);
 
         if (!ttsReply.Ok)
         {
@@ -1256,6 +1257,7 @@ sealed class VoiceController
         try
         {
             // P4-FEEDBACK: same voice.toggle off as gate close — no S21 latch — P4-FB-STOP
+            // SP1-T0: VC re-gate checks sit between intents (not a contiguous engine cut) — SP-D18
             WriteTimeline(StopSpeakingStepPrefix + "voice.toggle_off");
             var off = await ToggleAsync(ActionOff).ConfigureAwait(false);
             WriteTimeline(string.Format(
@@ -1411,9 +1413,7 @@ sealed class VoiceController
 
         try
         {
-            var status = await _chat.InvokeAsync(
-                MethodWakeStatus,
-                new Dictionary<string, string?> { [ParamSurface] = SurfaceGui }).ConfigureAwait(false);
+            var status = await _speech.GetWakeStatusAsync(SurfaceGui).ConfigureAwait(false);
             var listening = status.Listening == true;
             WriteTimeline(string.Format(
                 GateStepWakeStatusFormat,
@@ -2247,7 +2247,7 @@ sealed class VoiceController
         }
 
         // P2-VOICE: a voice-off error re-syncs once, then the same failure is shown — P2-D07
-        var reply = await _chat.InvokeAsync(MethodRecord, RecordParameters(action)).ConfigureAwait(false);
+        var reply = await InvokeRecordAsync(action).ConfigureAwait(false);
         if (reply.Ok || !allowResync)
         {
             return reply;
@@ -2264,33 +2264,39 @@ sealed class VoiceController
             return reply;
         }
 
-        return await _chat.InvokeAsync(MethodRecord, RecordParameters(action)).ConfigureAwait(false);
+        return await InvokeRecordAsync(action).ConfigureAwait(false);
     }
 
-    private Dictionary<string, string?> RecordParameters(string action)
+    private Task<ChatSocket.RpcReply> InvokeRecordAsync(string action)
     {
         // P2-VOICE: the session id is the runtime id from the latest session.create or session.resume — P2-D01
-        return new Dictionary<string, string?>
-        {
-            [ParamAction] = action,
-            [ParamSessionId] = _chat.SessionId,
-        };
+        return string.Equals(action, ActionStart, StringComparison.Ordinal)
+            ? _speech.StartCaptureAsync(_chat.SessionId)
+            : _speech.StopCaptureAsync(_chat.SessionId);
     }
 
     private async Task<ChatSocket.RpcReply> ToggleAsync(string action)
     {
         // P2-SPEAK: status, on, off, and tts share this send; tts is requested only after a false status — P2-D03
-        var reply = await _chat.InvokeAsync(MethodToggle, new Dictionary<string, string?>
+        var reply = action switch
         {
-            [ParamAction] = action,
-        }).ConfigureAwait(false);
+            ActionOn => await _speech.SetVoiceOutputAsync(true).ConfigureAwait(false),
+            ActionOff => await _speech.SetVoiceOutputAsync(false).ConfigureAwait(false),
+            ActionStatus => await _speech.GetVoiceOutputStatusAsync().ConfigureAwait(false),
+            ActionTts => await _speech.SetSpokenRepliesAsync().ConfigureAwait(false),
+            _ => throw new ArgumentOutOfRangeException(nameof(action), action, null),
+        };
+        NoteToggleReply(reply);
+        return reply;
+    }
+
+    private void NoteToggleReply(ChatSocket.RpcReply reply)
+    {
         if (reply.Ok)
         {
             // P2-SPEAK: the clock uses the latest toggle tts flag and does not guess — P2-D06
             _ttsOn = reply.Tts;
         }
-
-        return reply;
     }
 
     private void OnVoiceStatus(string state)
@@ -3923,15 +3929,10 @@ sealed class VoiceController
                 ChatSocket.RpcReply reply;
                 try
                 {
-                    reply = await _chat.InvokeAsync(
-                        MethodWakeStart,
-                        new Dictionary<string, string?>
-                        {
-                            [ParamSurface] = SurfaceGui,
-                            [ParamSessionId] = _chat.SessionId,
-                        },
-                        TimeSpan.FromSeconds(WakeStartTimeoutSeconds),
-                        faultOnTimeout: false).ConfigureAwait(false);
+                    reply = await _speech.ArmWakeAsync(
+                        SurfaceGui,
+                        _chat.SessionId,
+                        TimeSpan.FromSeconds(WakeStartTimeoutSeconds)).ConfigureAwait(false);
                 }
                 catch (ChatUnreachableException ex)
                 {
@@ -4025,7 +4026,7 @@ sealed class VoiceController
         ChatSocket.RpcReply reply;
         try
         {
-            reply = await _chat.InvokeAsync(MethodWakeStop, new Dictionary<string, string?>()).ConfigureAwait(false);
+            reply = await _speech.DisarmWakeAsync().ConfigureAwait(false);
         }
         catch (ChatUnreachableException)
         {
@@ -4157,7 +4158,7 @@ sealed class VoiceController
             return;
         }
 
-        var reply = await _chat.InvokeAsync(MethodWakePause, new Dictionary<string, string?>()).ConfigureAwait(false);
+        var reply = await _speech.PauseWakeAsync().ConfigureAwait(false);
         if (generation != Volatile.Read(ref _connectionGeneration))
         {
             WriteTimeline(NoticeStaleWake);
@@ -4211,7 +4212,7 @@ sealed class VoiceController
             return;
         }
 
-        var reply = await _chat.InvokeAsync(MethodWakeResume, new Dictionary<string, string?>()).ConfigureAwait(false);
+        var reply = await _speech.ResumeWakeAsync().ConfigureAwait(false);
         if (generation != Volatile.Read(ref _connectionGeneration))
         {
             WriteTimeline(NoticeStaleWake);
@@ -4256,9 +4257,7 @@ sealed class VoiceController
         ChatSocket.RpcReply reply;
         try
         {
-            reply = await _chat.InvokeAsync(
-                MethodWakeStatus,
-                new Dictionary<string, string?> { [ParamSurface] = SurfaceGui }).ConfigureAwait(false);
+            reply = await _speech.GetWakeStatusAsync(SurfaceGui).ConfigureAwait(false);
         }
         catch (ChatUnreachableException ex)
         {

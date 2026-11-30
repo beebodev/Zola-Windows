@@ -6,11 +6,13 @@ namespace Zola.Client.Speech;
 internal sealed class ChatSpeechGateway : ISpeechGateway
 {
     private readonly ChatSocket _chat;
+    private readonly ISpeechEngine _speech;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(SpeechConstants.SnapshotTimeoutSeconds);
 
-    public ChatSpeechGateway(ChatSocket chat)
+    public ChatSpeechGateway(ChatSocket chat, ISpeechEngine speech)
     {
         _chat = chat;
+        _speech = speech;
     }
 
     public async Task<SpeechStoreReply> RecoverAsync()
@@ -83,7 +85,20 @@ internal sealed class ChatSpeechGateway : ISpeechGateway
 
     public async Task<bool> SpeakAsync(string phrase)
     {
-        var reply = await CallAsync("voice.tts", new Dictionary<string, string?> { ["text"] = phrase }).ConfigureAwait(false);
+        // P9-SPEAK: proactive TTS keeps the 2s timeout and faults on timeout — P9-D11
+        ChatSocket.RpcReply reply;
+        try
+        {
+            reply = await _speech.SpeakLineAsync(phrase, Timeout, faultOnTimeout: true).ConfigureAwait(false);
+        }
+        catch (ChatUnreachableException ex)
+        {
+            var reason = ex.Message.Contains("not answered", StringComparison.Ordinal)
+                ? SpeechConstants.ReasonSnapshotTimeout
+                : SpeechConstants.ReasonBackendDown;
+            reply = new ChatSocket.RpcReply(false, reason, null, null, null);
+        }
+
         return reply.Ok && string.Equals(reply.Status, "speaking", StringComparison.Ordinal);
     }
 
