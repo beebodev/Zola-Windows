@@ -34,7 +34,7 @@
       "allowed_skips": []
     },
     "speech_owner": {
-      "min_passed": 16,
+      "min_passed": 20,
       "allowed_skips": []
     },
     "kotlin_unit": {

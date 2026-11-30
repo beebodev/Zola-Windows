@@ -14,7 +14,7 @@
 |-------|--------|-------|
 | 1 Setup | done | Progress-doc commit `86005bf` on `sp1-t1` from `origin/main` @ `98a579d` |
 | 2 Design and install plan | approved | Flags 1–7 and changes A–F. Phase 3 notes: sentence segmentation with the cleaner; `released.reason = truncated` |
-| 3 Owner process | done | Owner venv installed. Suite `speech_owner` 16/16. Full gate: every suite PASS except `zola_phone` INFRA because stable Zola is running. Not promoted. |
+| 3 Owner process | done | Owner venv installed. Review fix: stop/supersede/fail Reset the device. Suite `speech_owner` 20/20. Full gate: every suite PASS. Overall DIRTY (exit 3) on the uncommitted tree. Not promoted. |
 | 4 Client wiring | not started | |
 | 5 Review fixes | not started | |
 | 6 Dev smoke (Brian present) | not started | |
@@ -555,4 +555,45 @@ Ran `tools/test-gate/Run-TestGate.ps1` in the worktree before this phase's commi
 ### Spike listing
 
 Recomputed with the Phase 1 method. File count **6595**. Fingerprint `55a89ca2c304a765f0b7449975895e07630eb009b12c8009ee1fba666144f335`. Source files outside `__pycache__`, `.venv`, and `runs`: **171**. Unchanged.
+
+### Review — device flush
+
+Stop, supersede, and failure of an id that has written audio now follow the spike. `speech-spike-2/owner.py:738-757` (`_stop_playback`) sets the stop flag and waits until the in-flight writer returns. `owner.py:725-736` (`_renderer_stop_reset`) reads the device position and calls `renderer.reset()`. `wasapi/render.py` `reset()` stops the client first, then `IAudioClient.Reset`, which discards audio still in the buffer and zeros the clock. `frames_played` is read before that reset.
+
+`WasapiRenderer.write()` checks an abort flag in its wait loop. A write blocked on a full buffer returns without submitting more frames once the id is cancelled. The next item starts on an empty device buffer. A natural clarify handoff does not Reset; that reply has already drained.
+
+The fake renderer keeps a device buffer (frames written, not yet played). `speech_owner` is 20 tests, floor **20**. New cases: stop discards buffered frames and writes nothing more of that id; stop while `write` is blocked; the next reply contains none of the old audio; supersede and device-fail flush too.
+
+### Cartesia idle mid-reply
+
+A reply can send some text, pause 10–30 s for a tool call, then send more. Cartesia's context does not stay usable across that pause.
+
+Cartesia's contexts page (https://docs.cartesia.ai/use-the-api/tts-websocket/contexts): "Contexts automatically expire 1 second after the last audio output is streamed out. Attempting to send another input on the same context ID after expiry is not supported." The same sentence is the spike's Cartesia column in `speech-spike/SPEECH-SPIKE-1_Progress.md` (vendor table, Connection limits / timeouts) and the header of `speech-spike-2/adapters/cartesia.py` (line 8). The websocket is a different timer: Cartesia closes an idle TTS websocket after 5 minutes (https://docs.cartesia.ai/use-the-api/concurrency-limits-and-timeouts). A 10–30 s pause expires the context and leaves the websocket up.
+
+The owner does not fail that reply. It keeps the same reply id and opens a new Cartesia context for the remaining text (a new `context_id`, because the expired one cannot be reused). It reuses the open websocket when that socket is still up, and opens a new websocket only if the 5-minute idle close has already happened. Not implemented in this fix.
+
+### Gate (review)
+
+Ran `tools/test-gate/Run-TestGate.ps1` in the worktree before this review's commit. The tree was dirty. Zola was not closed.
+
+| Suite | Result | Passed | Floor |
+|-------|--------|-------:|------:|
+| client_checks | PASS | 322 | 322 |
+| stable_scripts | PASS | 54 | 54 |
+| dev_tools | PASS | 16 | 16 |
+| zola_workspace | PASS | 582 | 582 |
+| zola_memory | PASS | 174 | 174 |
+| zola_tools | PASS | 44 | 44 |
+| zola_tts | PASS | 9 | 9 |
+| zola_phone | PASS | 72 | 72 |
+| speech_owner | PASS | 20 | 20 |
+| kotlin_unit | PASS | 98 | 98 |
+| gate_self | PASS | 34 | 34 |
+
+No suite failed. Overall **DIRTY** (exit 3) because of the uncommitted tree. `assemble_debug` is promote-only and did not run. Cartesia characters sent: **0**.
+
+### Phase 4 notes (no code yet)
+
+- A reply handed off to a queued clarify releases `completed` with no `safe_to_listen`. The client treats that as "not natural, no follow-up", not as a failure notice.
+- Every way a turn ends on the client (complete, interrupted, error, lost turn, reconnect) sends `reply_complete` or `stop` for its id. Otherwise the owner stays busy.
 

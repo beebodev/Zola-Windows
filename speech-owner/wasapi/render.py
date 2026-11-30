@@ -1,6 +1,7 @@
 # Ported from speech-spike-2/wasapi/render.py
 # Source SHA-256: 6bc35749ae62800b996be6b0151f7a2b84e084e63a26981911c16b3d3f72a233
 # Spike tree and hermes-agent are not modified.
+# T1: write() checks an abort flag in its wait loop so a cancel does not submit more audio.
 """WASAPI shared-mode renderer: 24 kHz mono PCM s16le, no app-side resampling.
 
 The audio engine converts 24k/mono/s16 to the device mix format for us because we
@@ -57,6 +58,7 @@ class WasapiRenderer:
         self.category_applied = False          # True once SetClientProperties(category) succeeded
         self._com_lock = threading.RLock()     # guards COM calls + counters
         self._write_lock = threading.Lock()    # keeps whole write() calls ordered
+        self._abort = threading.Event()        # T1: cancel unblocks write() without a further submit
         self._closed = True
         self._running = False
 
@@ -198,11 +200,20 @@ class WasapiRenderer:
                 return True
             return False
 
+    def abort_writes(self) -> None:
+        """Unblock write(). Frames not yet submitted stay out of the device."""
+        self._abort.set()
+
+    def clear_abort(self) -> None:
+        self._abort.clear()
+
     # ------------------------------------------------------------------ write
     def write(self, pcm_bytes: bytes, timeout_s: float = 30.0) -> int:
         """Write mono int16 LE PCM at 24 kHz.  Thread-safe; blocks while the engine buffer is full.
 
-        Returns frames accepted (all of them, or raises TimeoutError after a partial write).
+        Returns frames accepted. A set abort flag returns the count already submitted
+        in this call and does not write the rest. TimeoutError only if the buffer stays
+        full until the deadline with no abort.
         """
         if len(pcm_bytes) % self.BYTES_PER_FRAME:
             raise ValueError("pcm_bytes must hold whole int16 frames")
@@ -214,7 +225,11 @@ class WasapiRenderer:
         deadline = time.monotonic() + timeout_s
         with self._write_lock:  # ordering across threads
             while done < total:
+                if self._abort.is_set():
+                    return done
                 with self._com_lock:
+                    if self._abort.is_set():
+                        return done
                     self._require_open()
                     padding = self.client.GetCurrentPadding()
                     free = self.buffer_frames - padding
@@ -234,6 +249,8 @@ class WasapiRenderer:
                         self.frames_written += n
                         self.stream_frames_total += n
                         continue
+                if self._abort.is_set():
+                    return done
                 if time.monotonic() > deadline:
                     raise TimeoutError(f"render buffer full; wrote {done}/{total} frames")
                 time.sleep(0.005)  # engine period is ~10 ms

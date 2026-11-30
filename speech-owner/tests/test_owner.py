@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
+import time
 import unittest
 from contextlib import redirect_stderr
 from io import StringIO
@@ -52,6 +54,8 @@ class Clock:
 
 
 class FakeRenderer:
+    """Device buffer: frames written and not yet played. reset() discards them."""
+
     def __init__(self) -> None:
         self.closed = True
         self.frames_written = 0
@@ -60,6 +64,14 @@ class FakeRenderer:
         self.clock_frames = 0
         self.opens = 0
         self.fail_writes = 0
+        self.flushes = 0
+        self.writes = 0
+        self.pending = bytearray()
+        self.block_writes = False
+        self.write_entered = threading.Event()
+        self._abort = threading.Event()
+        self._write_lock = threading.Lock()
+        self._running = False
 
     def open(self) -> None:
         self.closed = False
@@ -67,26 +79,62 @@ class FakeRenderer:
 
     def close(self) -> None:
         self.closed = True
+        self._running = False
 
     def start(self) -> None:
         if self.closed:
             raise RuntimeError("device")
+        self._running = True
+
+    def stop(self) -> None:
+        self._running = False
+
+    def reset(self) -> None:
+        self.stop()
+        self.pending.clear()
+        self.stream_frames_total = 0
+        self.frames_written = 0
+        self.base = 0
+        self.clock_frames = 0
+        self.flushes += 1
 
     def reset_reply_counters(self) -> None:
         self.base = self.stream_frames_total
         self.frames_written = 0
 
+    def abort_writes(self) -> None:
+        self._abort.set()
+
+    def clear_abort(self) -> None:
+        self._abort.clear()
+
     def write(self, pcm: bytes, timeout_s: float = 30.0) -> int:
-        del timeout_s
-        if self.fail_writes:
-            self.fail_writes -= 1
-            raise RuntimeError("device")
-        if self.closed:
-            raise RuntimeError("device")
-        frames = len(pcm) // 2
-        self.frames_written += frames
-        self.stream_frames_total += frames
-        return frames
+        with self._write_lock:
+            if self._abort.is_set():
+                return 0
+            if self.block_writes:
+                self.write_entered.set()
+                deadline = time.monotonic() + timeout_s
+                while not self._abort.is_set():
+                    if time.monotonic() > deadline:
+                        raise TimeoutError("render buffer full")
+                    time.sleep(0.01)
+                return 0
+            if self.fail_writes:
+                self.fail_writes -= 1
+                raise RuntimeError("device")
+            if self.closed:
+                raise RuntimeError("device")
+            frames = len(pcm) // 2
+            self.pending += pcm
+            self.writes += 1
+            self.frames_written += frames
+            self.stream_frames_total += frames
+            return frames
+
+    def unplayed_frames(self) -> int:
+        played = self.played_frames()
+        return max(0, self.frames_written - played)
 
     def playback_finished(self) -> bool:
         return self.clock_frames >= self.base + self.frames_written
@@ -265,13 +313,17 @@ class OwnerTests(unittest.TestCase):
         engine.handle(_delta("r1", "This sentence is definitely long enough to speak."))
         engine.handle(_done("r1"))
         engine.pump()
-        renderer.clock_frames = renderer.base + (renderer.frames_written // 2)
+        half = renderer.frames_written // 2
+        renderer.clock_frames = renderer.base + half
+        self.assertGreater(renderer.unplayed_frames(), 0)
         engine.handle(_stop("r1"))
         released = _release(engine, "r1")
         self.assertEqual(released["outcome"], "partial")
         self.assertGreater(released["frames_submitted"], 0)
         self.assertLess(released["frames_played"], released["frames_submitted"])
-        self.assertEqual(released["frames_played"], renderer.frames_written // 2)
+        self.assertEqual(released["frames_played"], half)
+        self.assertEqual(renderer.unplayed_frames(), 0)
+        self.assertEqual(renderer.flushes, 1)
         self.assertEqual(_events(engine, "safe_to_listen"), [])
 
     def test_late_text_and_audio_dropped(self) -> None:
@@ -507,6 +559,118 @@ class OwnerTests(unittest.TestCase):
         self.assertNotIn("example.com", spoken)
         self.assertNotIn("https://", spoken)
         self.assertNotIn("print", spoken)
+
+    def test_stop_discards_buffered_frames(self) -> None:
+        engine, _clock, _transport, renderer = _engine_with()
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "This sentence is definitely long enough to speak."))
+        engine.handle(_done("r1"))
+        engine.pump()
+        self.assertGreater(renderer.unplayed_frames(), 0)
+        self.assertGreater(len(renderer.pending), 0)
+        writes = renderer.writes
+        engine.handle(_stop("r1"))
+        released = _release(engine, "r1")
+        self.assertEqual(released["outcome"], "partial")
+        self.assertEqual(released["frames_played"], 0)
+        self.assertGreater(released["frames_submitted"], 0)
+        self.assertEqual(renderer.flushes, 1)
+        self.assertEqual(renderer.unplayed_frames(), 0)
+        self.assertEqual(bytes(renderer.pending), b"")
+        engine.on_audio("r1", b"\x10\x00" * 80)
+        engine.pump()
+        self.assertEqual(renderer.writes, writes)
+        self.assertEqual(bytes(renderer.pending), b"")
+
+    def test_stop_while_write_blocked(self) -> None:
+        engine, _clock, _transport, renderer = _engine_with()
+        renderer.block_writes = True
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "This sentence is definitely long enough to speak."))
+        engine.handle(_done("r1"))
+        errors: list[BaseException] = []
+
+        def run() -> None:
+            try:
+                engine.pump()
+            except BaseException as exc:
+                errors.append(exc)
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        self.assertTrue(renderer.write_entered.wait(2))
+        engine.handle(_stop("r1"))
+        thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+        released = _release(engine, "r1")
+        self.assertEqual(released["outcome"], "partial")
+        self.assertEqual(released["frames_submitted"], 0)
+        self.assertEqual(renderer.writes, 0)
+        self.assertEqual(bytes(renderer.pending), b"")
+        engine.on_audio("r1", b"\x10\x00" * 80)
+        engine.pump()
+        self.assertEqual(renderer.writes, 0)
+
+    def test_new_reply_after_stop_plays_no_old_audio(self) -> None:
+        old = b"\x11\x00" * 4000
+        new = b"\x22\x00" * 4000
+        engine, _clock, transport, renderer = _engine_with(pcm=old)
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "This sentence is definitely long enough to speak."))
+        engine.handle(_done("r1"))
+        engine.pump()
+        self.assertIn(0x11, renderer.pending)
+        engine.handle(_stop("r1"))
+        self.assertEqual(bytes(renderer.pending), b"")
+        transport.pcm = new
+        engine.handle(_begin("r2"))
+        self.assertEqual(bytes(renderer.pending), b"")
+        self.assertEqual(renderer.unplayed_frames(), 0)
+        engine.handle(_delta("r2", "This sentence is definitely long enough to speak."))
+        engine.handle(_done("r2"))
+        engine.pump()
+        self.assertGreater(len(renderer.pending), 0)
+        self.assertNotIn(0x11, renderer.pending)
+        self.assertEqual(renderer.pending[0], 0x22)
+
+    def test_supersede_and_device_fail_flush(self) -> None:
+        old = b"\x11\x00" * 4000
+        engine, _clock, transport, renderer = _engine_with(pcm=old)
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "This first reply is long enough to start."))
+        engine.handle(_done("r1"))
+        engine.pump()
+        self.assertGreater(len(renderer.pending), 0)
+        transport.pcm = b"\x22\x00" * 4000
+        engine.handle(_begin("r2"))
+        self.assertEqual(_release(engine, "r1")["outcome"], "partial")
+        self.assertGreaterEqual(renderer.flushes, 1)
+        self.assertEqual(bytes(renderer.pending), b"")
+        engine.handle(_delta("r2", "This second reply is long enough to finish."))
+        engine.handle(_done("r2"))
+        engine.pump()
+        self.assertGreater(len(renderer.pending), 0)
+        self.assertNotIn(0x11, renderer.pending)
+
+        engine, _clock, _transport, renderer = _engine_with(pcm=old)
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "This sentence is definitely long enough to speak."))
+        engine.handle(_done("r1"))
+        engine.pump()
+        self.assertGreater(renderer.unplayed_frames(), 0)
+        renderer.fail_writes = 1
+        engine.on_audio("r1", b"\x33\x00" * 100)
+        engine.pump()
+        released = _release(engine, "r1")
+        self.assertEqual(released["reason"], "device")
+        self.assertGreater(released["frames_submitted"], 0)
+        self.assertEqual(renderer.flushes, 1)
+        self.assertEqual(bytes(renderer.pending), b"")
+        self.assertTrue(renderer.closed)
+        engine.handle(_begin("r2"))
+        self.assertEqual(bytes(renderer.pending), b"")
+        self.assertFalse(renderer.closed)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,8 @@
 # frames written, 220 ms tail, 5 s of device-idle time with no final marker, late
 # audio for a closed id is dropped. Not ported: mic, loopback, capture, wav dump,
 # run-dir harness. Flow control, the character cap, and clarify/proactive rules are T1.
+# Stop matches spike owner.py:725-736 and :738-757: abort the writer, read frames
+# played, then Reset so the device buffer is empty for the next item.
 # The spike tree is not modified.
 
 from __future__ import annotations
@@ -406,6 +408,9 @@ class ReplyEngine:
             self._drop_queued("stop")
 
     def _open_item(self, item_id: str, kind: str) -> None:
+        clear = getattr(self.renderer, "clear_abort", None)
+        if clear is not None:
+            clear()
         try:
             if getattr(self.renderer, "closed", False):
                 self.renderer.open()
@@ -430,7 +435,9 @@ class ReplyEngine:
         if item.connected:
             self.need_cancel_id = item.id
         self.paused = False
-        self._close_locked(item, "partial", reason)
+        self.unwritten.clear()
+        played = self._flush_unplayed(item)
+        self._close_locked(item, "partial", reason, played)
 
     def _drop_queued(self, reason: str) -> None:
         queued = self.queued
@@ -454,6 +461,7 @@ class ReplyEngine:
             self.need_cancel_id = item.id
         self.paused = False
         self.unwritten.clear()
+        played = self._flush_unplayed(item)
         if reason == "device":
             close = getattr(self.renderer, "close", None)
             if close is not None:
@@ -461,19 +469,66 @@ class ReplyEngine:
                     close()
                 except Exception:
                     pass
-        self._close_locked(item, "failed", reason)
+        self._close_locked(item, "failed", reason, played)
         if self.queued is not None:
             self._drop_queued(reason)
 
-    def _close_locked(self, item: _Item, outcome: str, reason: str) -> None:
+    def _flush_unplayed(self, item: _Item) -> int:
+        """Abort a blocked write, then Stop+Reset if this id has reached the device.
+
+        Spike `owner.py:738-757` sets the stop flag and waits until the writer returns.
+        `owner.py:725-736` then reads the device position and calls `reset()`, which
+        stops the client and discards audio still in the buffer. frames played is
+        taken before that reset, because reset zeros the clock.
+        """
+        self._join_writer()
+        try:
+            device_frames = int(getattr(self.renderer, "frames_written", 0) or 0)
+        except Exception:
+            device_frames = 0
+        if device_frames > item.frames_submitted:
+            item.frames_submitted = device_frames
+        try:
+            played = played_frames(self.renderer) if item.frames_submitted or device_frames else 0
+        except Exception:
+            played = 0
+        if item.frames_submitted > 0 or device_frames > 0:
+            reset = getattr(self.renderer, "reset", None)
+            if reset is not None:
+                try:
+                    reset()
+                except Exception:
+                    pass
+        clear = getattr(self.renderer, "clear_abort", None)
+        if clear is not None:
+            clear()
+        return played
+
+    def _join_writer(self) -> None:
+        abort = getattr(self.renderer, "abort_writes", None)
+        if abort is not None:
+            abort()
+        lock = getattr(self.renderer, "_write_lock", None)
+        if lock is None:
+            return
+        # write() holds this lock for the whole call, including its wait. Stop runs
+        # on the pipe thread, so taking the lock waits until that call returns.
+        if lock.acquire(blocking=False):
+            lock.release()
+            return
+        lock.acquire()
+        lock.release()
+
+    def _close_locked(self, item: _Item, outcome: str, reason: str, played: Optional[int] = None) -> None:
         item.terminal = outcome
         item.reason = reason
         item.outq.clear()
         submitted = item.frames_submitted
-        try:
-            played = played_frames(self.renderer)
-        except Exception:
-            played = 0
+        if played is None:
+            try:
+                played = played_frames(self.renderer)
+            except Exception:
+                played = 0
         self._emit(
             "released", id=item.id, outcome=outcome, reason=reason,
             frames_submitted=submitted, frames_played=played, chars=item.chars_sent,
