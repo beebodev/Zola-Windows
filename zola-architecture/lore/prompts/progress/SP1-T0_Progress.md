@@ -17,7 +17,7 @@
 | 2 Inventory + seam design | done — approved with changes 2026-11-23 | see Phase 2 review |
 | 3 Characterization checks | done — source-text pins dropped | gaps G1–G3; floor 322; tip `ce6278e` |
 | 4 Implement seam | done — STOP for Claude review | seam `707848e`; tip `24aa290` |
-| 5 Review fixes | pending | STOP |
+| 5 Review fixes | done — STOP for Claude review | tip after commit |
 | 6 Dev smoke (Brian present) | pending | STOP |
 | 7 Commit, merge, closeout | pending | On "proceed to commit and merge" |
 
@@ -408,6 +408,89 @@ Worktree tip `0e3492e`, clean, no `-Promote`: **INFRA** exit 2 (`zola_phone` —
 ### Diff artifact
 
 `C:\Users\test\Dev\zola-spikes\prompts\SP1-T0_Phase4.diff` — full diff since Phase 3 drop-pin commit `ce6278e`.
+
+---
+
+## Phase 5 — Review fixes (STOP)
+
+**Commit:** `fix(SP1-T0): review fixes` — SHA after commit.
+
+### Fixes applied
+
+1. **Playback through the seam.** MainWindow feeds presence bout start/stop **only** into `HermesSpeechEngine.NotifyPlayback*`. `VoiceController` subscribes to `ISpeechEngine.PlaybackStarted` / `PlaybackFinished` in its ctor (maps `Forced` → `NotePlaybackBoutStopped(forced: true)`, else natural). Proactive ledger subscribes to the same engine events after `ProactiveSpeechSession` is constructed. Dispatch stays synchronous on the Notify caller’s thread.
+
+   **Original subscriber order (tip `ce6278e`, MainWindow):** VC first, then proactive:
+
+   ```text
+   _presence.PlaybackBoutStarted += () => _voice.NotePlaybackBoutStarted();
+   _presence.PlaybackBoutStopped += forced => _voice.NotePlaybackBoutStopped(forced);
+   // … ProactiveSpeechSession constructed …
+   _presence.PlaybackBoutStarted += () => { _ = _speech.NotePlayback(active: true, forced: false); };
+   _presence.PlaybackBoutStopped += forced => { _ = _speech.NotePlayback(active: false, forced: forced); };
+   ```
+
+   Preserved: VC ctor subscribes before MainWindow attaches proactive to the engine.
+
+2. **`BindPlaybackProbe` / `NotifyPlaybackStarted` / `NotifyPlaybackFinished`** removed from `ISpeechEngine`; remain on `HermesSpeechEngine` only. MainWindow holds `HermesSpeechEngine`. Interface keeps events + `IsPlaybackMonitorAvailable` / `IsPlaybackAudible` / `LastBoutStoppedUtc`.
+
+3. **Proactive SpeakAsync timeout / unreachable — old vs new (identical reasons and return):**
+
+   **Old** (`ce6278e` — `SpeakAsync` → `CallAsync("voice.tts", …)`):
+
+   ```csharp
+   // SpeakAsync
+   var reply = await CallAsync("voice.tts", new Dictionary<string, string?> { ["text"] = phrase });
+   return reply.Ok && string.Equals(reply.Status, "speaking", StringComparison.Ordinal);
+
+   // CallAsync
+   try {
+       return await _chat.InvokeAsync(method, parameters ?? …, Timeout, faultOnTimeout: true);
+   } catch (ChatUnreachableException ex) {
+       var reason = ex.Message.Contains("not answered", StringComparison.Ordinal)
+           ? SpeechConstants.ReasonSnapshotTimeout
+           : SpeechConstants.ReasonBackendDown;
+       return new ChatSocket.RpcReply(false, reason, null, null, null);
+   }
+   ```
+
+   **New** (gateway catch around `SpeakLineAsync`):
+
+   ```csharp
+   try {
+       reply = await _speech.SpeakLineAsync(phrase, Timeout, faultOnTimeout: true);
+   } catch (ChatUnreachableException ex) {
+       var reason = ex.Message.Contains("not answered", StringComparison.Ordinal)
+           ? SpeechConstants.ReasonSnapshotTimeout
+           : SpeechConstants.ReasonBackendDown;
+       reply = new ChatSocket.RpcReply(false, reason, null, null, null);
+   }
+   return reply.Ok && string.Equals(reply.Status, "speaking", StringComparison.Ordinal);
+   ```
+
+   Same: 2s `Timeout`, `faultOnTimeout: true`, unreachable → `ReasonSnapshotTimeout` if message contains `"not answered"` else `ReasonBackendDown`, `RpcReply(false, reason, null, null, null)`, bool return on `Ok && Status == "speaking"`.
+
+4. **Known T0 limitation (no change now):** `ISpeechEngine` still returns `ChatSocket.RpcReply` and raises Hermes recorder state strings and `ChatSocket.VoiceTranscript`. **T1** replaces these with engine-owned types when the listening path moves.
+
+### Path walk update — playback + `LastBoutStoppedUtc`
+
+| Signal | Path after Phase 5 (file:line) |
+|--------|--------------------------------|
+| Bout start | Presence → MainWindow:210 `NotifyPlaybackStarted` → Hermes:64–66 sync `PlaybackStarted` → (1) VC:333/562 `NotePlaybackBoutStarted`; (2) MainWindow:226 proactive `NotePlayback(active: true)` |
+| Bout stop | Presence → MainWindow:211–212 `NotifyPlaybackFinished` → Hermes:69–71 → (1) VC:334/564–565 `NotePlaybackBoutStopped(forced)`; (2) MainWindow:227–230 proactive `NotePlayback(active: false, forced)` |
+| `LastBoutStoppedUtc` | Presence → BindPlaybackProbe MainWindow:204–207 → Hermes:55 → ReadSpeechFacts MainWindow:880 / `ISpeechEngine` property |
+| Probe feed | MainWindow holds `HermesSpeechEngine` (:27); Bind/Notify only on concrete type |
+
+### Build / checks / gate
+
+| Check | Result |
+|-------|--------|
+| Release build | **0 errors**; same pre-existing CS8604×2 (VoiceController ~1698); **0 new warnings** |
+| Client checks | **322 PASS / 0 FAIL** (unchanged; speech rows 40/40) |
+| Gate (no `-Promote`) | **INFRA** exit 2 — `zola_phone` (stable Zola running) + dirty before commit; other suites PASS (`client_checks` 322). Result: `%TEMP%\zola-test-gate\20261130-073707\` |
+
+### Diff artifact
+
+`C:\Users\test\Dev\zola-spikes\prompts\SP1-T0_Phase5.diff` — full diff since seam commit `707848e`.
 
 ---
 

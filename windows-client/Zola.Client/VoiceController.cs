@@ -329,6 +329,9 @@ sealed class VoiceController
         _speech.VoiceInterrupted += OnVoiceInterrupted;
         // P2-WAKE: this controller is the only subscriber and the only owner of wake RPCs — P2-D12
         _speech.WakeDetected += OnWakeDetected;
+        // SP1-T0: listen-release via seam events (subscribed before proactive in MainWindow) — SP-D18
+        _speech.PlaybackStarted += OnSpeechPlaybackStarted;
+        _speech.PlaybackFinished += OnSpeechPlaybackFinished;
         _chat.BeforeReplaceAsync = DisarmWakeAsync;
         // P7-VOICEAUTH: 1 Hz Tick drives listening/settle/latch timeouts — P7-D03
         _lifecycleTickTimer = new Timer(
@@ -554,6 +557,12 @@ sealed class VoiceController
         _clarifyCaptureStillValid = clarifyCaptureStillValid;
         _playbackBoutActive = playbackBoutActive;
     }
+
+    // SP1-T0: seam PlaybackStarted/Finished → existing bout notes (Forced maps to forced=true) — SP-D18
+    private void OnSpeechPlaybackStarted() => NotePlaybackBoutStarted();
+
+    private void OnSpeechPlaybackFinished(PlaybackFinishReason reason) =>
+        NotePlaybackBoutStopped(forced: reason == PlaybackFinishReason.Forced);
 
     // P4-ASK: PresenceView bout forward — P4-D13
     // P4-FEEDBACK: also arms reply follow-up release (same monitor) — P4-D18

@@ -55,10 +55,4 @@ internal interface ISpeechEngine
     bool IsPlaybackAudible { get; }
 
     DateTimeOffset? LastBoutStoppedUtc { get; }
-
-    void BindPlaybackProbe(Func<bool> monitorAvailable, Func<bool> audible, Func<DateTimeOffset?> lastStopped);
-
-    void NotifyPlaybackStarted();
-
-    void NotifyPlaybackFinished(PlaybackFinishReason reason);
 }

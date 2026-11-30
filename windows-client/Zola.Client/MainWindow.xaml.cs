@@ -23,7 +23,8 @@ public sealed partial class MainWindow : Window
 {
     private readonly HermesProcessManager _backend;
     private readonly ChatSocket _chat;
-    private readonly ISpeechEngine _speechEngine;
+    // SP1-T0: concrete engine so MainWindow can BindPlaybackProbe / NotifyPlayback* (not on ISpeechEngine) — SP-D18
+    private readonly HermesSpeechEngine _speechEngine;
     private readonly VoiceController _voice;
     private readonly ServerRequestBroker _requests;
     private readonly ZolaDisplayStateModel _display;
@@ -204,18 +205,11 @@ public sealed partial class MainWindow : Window
             () => _presence?.PlaybackMonitorAvailable == true,
             () => _presence?.PlaybackBoutActive == true,
             () => _presence?.LastBoutStoppedUtc);
-        // P4-ASK: monitor bout forward + question speech wiring — P4-D13
-        _presence.PlaybackBoutStarted += () =>
-        {
-            _speechEngine.NotifyPlaybackStarted();
-            _voice.NotePlaybackBoutStarted();
-        };
-        _presence.PlaybackBoutStopped += forced =>
-        {
-            _speechEngine.NotifyPlaybackFinished(
-                forced ? PlaybackFinishReason.Forced : PlaybackFinishReason.Natural);
-            _voice.NotePlaybackBoutStopped(forced);
-        };
+        // SP1-T0: presence → engine only; VC already subscribed in ctor; proactive after session create — SP-D18
+        // Original order (ce6278e MainWindow): VC first (~201–202), then proactive (~215–216).
+        _presence.PlaybackBoutStarted += () => _speechEngine.NotifyPlaybackStarted();
+        _presence.PlaybackBoutStopped += forced => _speechEngine.NotifyPlaybackFinished(
+            forced ? PlaybackFinishReason.Forced : PlaybackFinishReason.Natural);
         // P9-SPEAK: one coordinator. The poll is the snapshot. Claim is the last step before the reservation — P9-D11
         _speech = new ProactiveSpeechSession(
             new ChatSpeechGateway(_chat, _speechEngine),
@@ -228,8 +222,14 @@ public sealed partial class MainWindow : Window
             noteSpoken: phrase => Dispatch(() => AddBubble("Zola", phrase, mine: false)));
         _voice.ProactiveEcho = _speech.Echo;
         _voice.SpeechStamp += stamp => _speech.OnStampAsync(stamp);
-        _presence.PlaybackBoutStarted += () => { _ = _speech.NotePlayback(active: true, forced: false); };
-        _presence.PlaybackBoutStopped += forced => { _ = _speech.NotePlayback(active: false, forced: forced); };
+        // SP1-T0: proactive ledger second on engine events (same sync thread as Notify) — SP-D18
+        _speechEngine.PlaybackStarted += () => { _ = _speech.NotePlayback(active: true, forced: false); };
+        _speechEngine.PlaybackFinished += reason =>
+        {
+            _ = _speech.NotePlayback(
+                active: false,
+                forced: reason == PlaybackFinishReason.Forced);
+        };
         _speechTimer = DispatcherQueue.CreateTimer();
         _speechTimer.IsRepeating = true;
         _speechTimer.Interval = TimeSpan.FromSeconds(SpeechConstants.PollSeconds);
