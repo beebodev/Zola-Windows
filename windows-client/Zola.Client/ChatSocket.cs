@@ -80,9 +80,27 @@ sealed class ChatSocket : IDisposable
         _backend = backend;
     }
 
+    internal ChatSocket(ServeGenerations generations)
+    {
+        _generations = generations;
+        _backend = null!;
+        RecordRpcs = true;
+    }
+
+    private readonly ServeGenerations? _generations;
+
+    internal bool RecordRpcs { get; set; }
+
+    internal List<string> RecordedRpcs { get; } = new();
+
     public string? SessionId { get; private set; }
 
     internal void BindSessionForChecks(string sessionId) => SessionId = sessionId;
+
+    internal void SimulateTranscript(string text, long epoch) =>
+        VoiceTranscriptReceived?.Invoke(new VoiceTranscript(text, false, false, false), epoch);
+
+    internal void SimulateWake() => WakeDetected?.Invoke("", null, false);
 
     public string? StoredSessionId { get; private set; }
 
@@ -96,7 +114,7 @@ sealed class ChatSocket : IDisposable
     public bool IsSessionUsable =>
         _socket is { State: WebSocketState.Open } && !string.IsNullOrEmpty(SessionId);
 
-    public long CurrentConnectionEpoch => _backend.Generations.ConnectionEpoch;
+    public long CurrentConnectionEpoch => (_generations ?? _backend.Generations).ConnectionEpoch;
 
     public event Action<string>? SubmitAcknowledged;
 
@@ -372,14 +390,28 @@ sealed class ChatSocket : IDisposable
     public Task<RpcReply> InvokeAsync(string method, Dictionary<string, string?> parameters)
     {
         // P2-VOICE: voice methods use the same JSON-RPC send as chat, without a second socket — P2-D01
+        if (RecordRpcs)
+        {
+            RecordedRpcs.Add(method);
+            return Task.FromResult(RecordedReply());
+        }
+
         return CallAsync(method, parameters);
     }
 
     public Task<RpcReply> InvokeAsync(string method, Dictionary<string, string?> parameters, TimeSpan timeout, bool faultOnTimeout)
     {
         // P2-WAKE: wake.start can download the sherpa model; a timeout must not Fault the socket — P2-D04
+        if (RecordRpcs)
+        {
+            RecordedRpcs.Add(method);
+            return Task.FromResult(RecordedReply());
+        }
+
         return CallAsync(method, parameters, timeout, faultOnTimeout);
     }
+
+    private RpcReply RecordedReply() => new(true, null, null, SessionId, null, Listening: false);
 
     // P4-REQUEST: broker-only response writers; no method member (is_response_frame) — P4-D06
     public Task SendResponseAsync(string id, object result)

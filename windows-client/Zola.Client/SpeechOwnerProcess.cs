@@ -332,6 +332,7 @@ public sealed class SpeechOwnerProcess : ISpeechOwner
                 }
 
                 Ready?.Invoke();
+                LineReceived?.Invoke(line);
                 return;
             }
         }

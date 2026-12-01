@@ -7,6 +7,7 @@ internal static class AudioSessionInterop
 {
     internal const int ClsCtxAll = 23;
     internal const int DataFlowRender = 0;
+    internal const int DataFlowCapture = 1;
     internal const int RoleMultimedia = 1;
     internal const int SessionStateInactive = 0;
     internal const int SessionStateActive = 1;
@@ -80,7 +81,10 @@ internal static class AudioSessionInterop
         }
     }
 
-    internal static bool TryOpenSessionManager(out IntPtr enumerator, out IntPtr device, out IntPtr manager)
+    internal static bool TryOpenSessionManager(out IntPtr enumerator, out IntPtr device, out IntPtr manager) =>
+        TryOpenSessionManager(DataFlowRender, out enumerator, out device, out manager);
+
+    internal static bool TryOpenSessionManager(int dataFlow, out IntPtr enumerator, out IntPtr device, out IntPtr manager)
     {
         enumerator = IntPtr.Zero;
         device = IntPtr.Zero;
@@ -95,7 +99,7 @@ internal static class AudioSessionInterop
 
         hr = Fn<GetDefaultAudioEndpointDelegate>(enumerator, 4)(
             enumerator,
-            DataFlowRender,
+            dataFlow,
             RoleMultimedia,
             out device);
         if (hr != 0 || device == IntPtr.Zero)

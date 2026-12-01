@@ -1,5 +1,7 @@
 using Zola.Client;
 using Zola.Client.Speech;
+using Zola.Client.Supervision;
+using Zola.Client.Voice;
 
 // Replaced source-text checks, not dropped. The Phase 4 search report covers the definitions:
 // "owner engine does not call voice.tts"
@@ -67,8 +69,11 @@ internal sealed partial class CheckRunner
         {
             var live = File.ReadAllText(Path.Combine("windows-client", "Zola.Client", "Speech", "OwnerSpeechEngine.Live.cs"));
             return !live.Contains("HermesSpeechEngine", StringComparison.Ordinal)
-                && live.Contains("OnHermesTranscript", StringComparison.Ordinal);
+                && !live.Contains("voice.record", StringComparison.Ordinal)
+                && !live.Contains("InvokeAsync", StringComparison.Ordinal);
         });
+
+        RunPhase5Rows();
 
         Speech("owner stopped is no speech", () =>
         {
@@ -386,6 +391,399 @@ internal sealed partial class CheckRunner
             ListeningDown: listeningDown))[4];
     }
 
+    private void RunPhase5Rows()
+    {
+        Speech("natural end admits once", () =>
+        {
+            if (!OpenBout(out var engine, out var owner, out var life, out var id))
+            {
+                return false;
+            }
+
+            var heard = 0;
+            engine.VoiceTranscriptReceived += (_, _) => heard++;
+            var before = life.Snapshot();
+            Candidate(owner, id, "the tires are low");
+            var verdict = TranscriptAdmission.Decide(Facts("the tires are low"), before, false, false, false, false, false);
+            life.ApplyTranscript(LifecycleSignal.TranscriptText, Phase5Now);
+            return heard == 1
+                && verdict is AdmissionVerdict.Admit
+                && life.Snapshot().State == CaptureState.Settled
+                && !life.Snapshot().HasOutstanding;
+        });
+
+        Speech("second candidate same id ignored", () =>
+        {
+            if (!OpenBout(out var engine, out var owner, out var life, out var id))
+            {
+                return false;
+            }
+
+            var heard = 0;
+            engine.VoiceTranscriptReceived += (_, _) => heard++;
+            Candidate(owner, id, "one");
+            life.ApplyTranscript(LifecycleSignal.TranscriptText, Phase5Now);
+            Candidate(owner, id, "two");
+            return heard == 1;
+        });
+
+        Speech("cancel then late candidate dropped", () =>
+        {
+            if (!OpenBout(out var engine, out var owner, out var life, out var id))
+            {
+                return false;
+            }
+
+            var heard = 0;
+            engine.VoiceTranscriptReceived += (_, _) => heard++;
+            life.Cancel("cancel", Phase5Now);
+            engine.StopCaptureAsync(null).GetAwaiter().GetResult();
+            Candidate(owner, id, "late");
+            var verdict = TranscriptAdmission.Decide(
+                Facts("late"), life.Snapshot(), false, false, false, false, false);
+            return heard == 0
+                && owner.Sent.Exists(item => item.Type == "cancel_capture" && item.Id == id)
+                && verdict is AdmissionVerdict.Drop drop
+                && drop.Reason == AdmissionReasons.Cancelled;
+        });
+
+        Speech("capture_failed settles unsent", () =>
+        {
+            if (!OpenBout(out var engine, out var owner, out var life, out var id))
+            {
+                return false;
+            }
+
+            var heard = 0;
+            engine.VoiceTranscriptReceived += (_, _) => heard++;
+            owner.Push(CaptureLine("capture_failed", owner.Generation, id));
+            var snap = life.Snapshot();
+            var verdict = TranscriptAdmission.Decide(Facts(""), snap, false, false, false, false, false);
+            return heard == 0
+                && snap.State == CaptureState.Settled
+                && !snap.HasOutstanding
+                && !snap.IsAccepting
+                && verdict is AdmissionVerdict.Drop;
+        });
+
+        Speech("busy is today's busy handling", () =>
+        {
+            var owner = new ScriptedOwner { Auto = "busy_capture" };
+            var engine = new OwnerSpeechEngine(capture: null, owner, listenOnOwner: true);
+            var life = new CaptureLifecycle();
+            var begin = life.BeginStart(CaptureKind.Manual, null, Phase5Now);
+            life.MarkStartSent(begin.Snapshot.Generation);
+            var reply = engine.StartCaptureAsync("s").GetAwaiter().GetResult();
+            var heard = 0;
+            engine.VoiceTranscriptReceived += (_, _) => heard++;
+            var failed = life.NoteStartRpcFailed(reply.Status == "busy", Phase5Now);
+            Candidate(owner, engine.ActiveCaptureId ?? owner.Sent[^1].Id, "nope");
+            return reply.Ok && reply.Status == "busy"
+                && failed.Snapshot.State == CaptureState.Settled
+                && !failed.Snapshot.HasOutstanding
+                && heard == 0;
+        });
+
+        Speech("accept timeout cancels and drops a late ack", () =>
+        {
+            var owner = new ScriptedOwner();
+            var engine = new OwnerSpeechEngine(capture: null, owner, listenOnOwner: true) { AcceptWait = TimeSpan.FromMilliseconds(30) };
+            var heard = 0;
+            engine.VoiceTranscriptReceived += (_, _) => heard++;
+            var reply = engine.StartCaptureAsync("s").GetAwaiter().GetResult();
+            var id = owner.Sent.Find(item => item.Type == "open_capture").Id;
+            owner.Push(CaptureLine("capture_ack", owner.Generation, id, "\"result\":\"accepted\""));
+            Candidate(owner, id, "late");
+            return !reply.Ok && reply.Error == "accept_timeout"
+                && owner.LastReason == "accept_timeout"
+                && owner.Sent.Exists(item => item.Type == "cancel_capture" && item.Id == id)
+                && engine.ActiveCaptureId is null
+                && heard == 0;
+        });
+
+        Speech("owner loss during accepting settles unsent", () =>
+        {
+            if (!OpenBout(out var engine, out var owner, out var life, out var id))
+            {
+                return false;
+            }
+
+            var heard = 0;
+            engine.VoiceTranscriptReceived += (_, _) => heard++;
+            owner.DropLatch();
+            var settled = life.Snapshot();
+            owner.Generation = "g2";
+            Candidate(owner, id, "old", "g1");
+            return heard == 0
+                && settled.State == CaptureState.Settled
+                && !settled.HasOutstanding
+                && !settled.IsAccepting
+                && engine.ActiveCaptureId is null;
+        });
+
+        Speech("listening down recovers and capture opens", () =>
+        {
+            var owner = new ScriptedOwner { Auto = "capture" };
+            var engine = new OwnerSpeechEngine(capture: null, owner, listenOnOwner: true);
+            var edges = 0;
+            engine.ListeningDownChanged += () => edges++;
+            owner.Push(CaptureLine("listening_down", "g1", null));
+            owner.Push(CaptureLine("listening_down", "g1", null));
+            var blocked = engine.StartCaptureAsync("s").GetAwaiter().GetResult();
+            owner.Generation = "g2";
+            owner.Push(
+                "{\"v\":1,\"generation\":\"g2\",\"type\":\"owner_ready\",\"listening_ready\":true}");
+            var life = new CaptureLifecycle();
+            engine.VoiceStatusChanged += state => life.ApplyStatus(state, Phase5Now);
+            var begin = life.BeginStart(CaptureKind.Manual, null, Phase5Now);
+            life.MarkStartSent(begin.Snapshot.Generation);
+            var opened = engine.StartCaptureAsync("s").GetAwaiter().GetResult();
+            var id = engine.ActiveCaptureId ?? "";
+            owner.Push(CaptureLine("capture_accepting", "g2", id));
+            var recovered = !engine.IsListeningDown && opened.Ok && life.Snapshot().IsAccepting && edges == 2;
+            owner.Push(CaptureLine("listening_down", "g2", null));
+            return blocked.Error == "owner_down"
+                && recovered
+                && edges == 3
+                && engine.IsListeningDown;
+        });
+
+        Speech("text mode and lock during accepting drop the capture", () =>
+        {
+            if (!OpenBout(out var engine, out var owner, out var life, out var id))
+            {
+                return false;
+            }
+
+            var accepting = life.Snapshot();
+            var text = TranscriptAdmission.Decide(Facts("x"), accepting, false, false, false, true, false);
+            var locked = TranscriptAdmission.Decide(Facts("x"), accepting, false, false, true, false, false);
+            var heard = 0;
+            engine.VoiceTranscriptReceived += (_, _) => heard++;
+            life.Cancel("mode-text", Phase5Now);
+            engine.StopCaptureAsync(null).GetAwaiter().GetResult();
+            Candidate(owner, id, "after");
+            return text is AdmissionVerdict.Drop textDrop
+                && textDrop.Reason == AdmissionReasons.ModeText
+                && locked is AdmissionVerdict.Drop gateDrop
+                && gateDrop.Reason == AdmissionReasons.Gated
+                && heard == 0
+                && engine.ActiveCaptureId is null;
+        });
+
+        Speech("clarify capture binds the open id and a stale id is dropped", () =>
+        {
+            if (!OpenBout(out var engine, out var owner, out var life, out _, CaptureKind.Clarify, "cq-open"))
+            {
+                return false;
+            }
+
+            _ = engine;
+            var open = life.Snapshot();
+            var stale = TranscriptAdmission.Decide(Facts("blue"), open, false, false, false, false, false);
+            var current = TranscriptAdmission.Decide(Facts("blue"), open, false, true, false, false, false);
+            return owner.LastKind == "Clarify"
+                && owner.LastClarifyId == "cq-open"
+                && open.ClarifyId == "cq-open"
+                && stale is AdmissionVerdict.Drop staleDrop
+                && staleDrop.Reason == AdmissionReasons.ClarifyNotActive
+                && current is AdmissionVerdict.Admit;
+        });
+
+        Speech("proactive safe_to_listen opens no capture", () =>
+        {
+            var owner = new ScriptedOwner { Auto = "accept" };
+            var engine = new OwnerSpeechEngine(capture: null, owner, listenOnOwner: true);
+            var spoken = engine.SpeakLineAsync("a status line", purpose: "proactive").GetAwaiter().GetResult();
+            var id = owner.Sent.Find(item => item.Type == "speak_line").Id;
+            owner.Emit("safe_to_listen", id);
+            owner.Auto = "capture";
+            engine.BindCapture("Manual", null, null, null);
+            var started = engine.StartCaptureAsync("s").GetAwaiter().GetResult();
+            return spoken.Ok
+                && !engine.FollowUpFromReply
+                && !owner.Sent.Exists(item => item.Type == "open_capture" && item.Id != engine.ActiveCaptureId)
+                && owner.LastReplyId is null
+                && started.Ok
+                && owner.LastKind == "Manual";
+        });
+
+        Speech("reply id is only follow-up and clarify", () =>
+        {
+            var owner = new ScriptedOwner { Auto = "accept" };
+            var engine = new OwnerSpeechEngine(capture: null, owner, listenOnOwner: true);
+            engine.SpeakLineAsync("the reply", purpose: "reply").GetAwaiter().GetResult();
+            var lineId = owner.Sent.Find(item => item.Type == "speak_line").Id;
+            owner.Emit("safe_to_listen", lineId);
+            owner.Auto = "capture";
+            engine.BindCapture("Manual", null, null, null);
+            engine.StartCaptureAsync("s").GetAwaiter().GetResult();
+            var manual = owner.LastReplyId;
+            engine.StopCaptureAsync(null).GetAwaiter().GetResult();
+            engine.BindCapture("Wake", "w1", null, null);
+            engine.StartCaptureAsync("s").GetAwaiter().GetResult();
+            var wake = owner.LastReplyId;
+            engine.StopCaptureAsync(null).GetAwaiter().GetResult();
+            engine.BindCapture("FollowUp", null, null, null);
+            engine.StartCaptureAsync("s").GetAwaiter().GetResult();
+            var follow = owner.LastReplyId;
+            engine.StopCaptureAsync(null).GetAwaiter().GetResult();
+            engine.BindCapture("Clarify", null, null, "cq-1");
+            engine.StartCaptureAsync("s").GetAwaiter().GetResult();
+            return manual is null
+                && wake is null
+                && follow == lineId
+                && owner.LastReplyId == lineId
+                && owner.LastKind == "Clarify"
+                && owner.LastClarifyId == "cq-1";
+        });
+
+        Speech("hermes drops log counts and epoch only", () =>
+        {
+            var chat = new ChatSocket(new ServeGenerations());
+            var engine = new OwnerSpeechEngine(chat, new ScriptedOwner());
+            var lines = new List<string>();
+            engine.OwnerTimeline += lines.Add;
+            chat.SimulateTranscript("do not log this sentence", 3);
+            chat.SimulateWake();
+            return lines.Count == 2
+                && lines[0] == "hermes_transcript_dropped count=1 epoch=3"
+                && lines[1] == "hermes_wake_dropped count=1 epoch=0"
+                && engine.DroppedHermesTranscripts == 1
+                && engine.DroppedHermesWakes == 1;
+        });
+
+        Speech("serve mic assertion is quiet when closed and loud when open", () =>
+        {
+            var closed = ServeMicLine(listeningArmed: false, captureOpen: false);
+            var open = ServeMicLine(listeningArmed: true, captureOpen: true);
+            return closed == "serve_mic listening=false capture_session=false pid=4242"
+                && open.StartsWith("SERVE MIC OPEN", StringComparison.Ordinal)
+                && open.Contains("listening=true", StringComparison.Ordinal)
+                && open.Contains("capture_session=true", StringComparison.Ordinal);
+        });
+
+        Speech("clarify lead echo uses the question and follow-up uses the reply", () =>
+        {
+            var chat = new ChatSocket(new ServeGenerations());
+            var voice = new VoiceController(chat, new OwnerSpeechEngine(capture: null, new ScriptedOwner(), listenOnOwner: true));
+            voice.RememberReply("alpha bravo charlie");
+            voice.RememberClarifyQuestion("what color is the door");
+            var follow = voice.OpeningFor(CaptureKind.FollowUp);
+            var clarify = voice.OpeningFor(CaptureKind.Clarify);
+            return follow == "alpha bravo charlie"
+                && clarify == "what color is the door"
+                && LeadEcho.Match("what color is the door now", clarify) >= 2
+                && LeadEcho.Match("what color is the door now", follow) == 0;
+        });
+
+        Speech("scripted session sends no wake or record rpc", () =>
+        {
+            var generations = new ServeGenerations();
+            var chat = new ChatSocket(generations);
+            var owner = new ScriptedOwner { Auto = "capture" };
+            var engine = new OwnerSpeechEngine(chat, owner);
+            engine.ArmWakeAsync("gui", "s", TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
+            engine.PauseWakeAsync().GetAwaiter().GetResult();
+            engine.ResumeWakeAsync().GetAwaiter().GetResult();
+            engine.BindCapture("Wake", "w1", null, null);
+            engine.StartCaptureAsync("s").GetAwaiter().GetResult();
+            engine.StopCaptureAsync("s").GetAwaiter().GetResult();
+            engine.BindCapture("FollowUp", null, "reply-1", null);
+            engine.StartCaptureAsync("s").GetAwaiter().GetResult();
+            engine.StopCaptureAsync("s").GetAwaiter().GetResult();
+            engine.BindCapture("Clarify", null, "reply-1", "cq-1");
+            engine.StartCaptureAsync("s").GetAwaiter().GetResult();
+            engine.StopCaptureAsync("s").GetAwaiter().GetResult();
+            engine.BindCapture("Manual", null, null, null);
+            engine.StartCaptureAsync("s").GetAwaiter().GetResult();
+            engine.StopCaptureAsync("s").GetAwaiter().GetResult();
+            engine.DisarmWakeAsync().GetAwaiter().GetResult();
+            owner.DropLatch();
+            owner.Latch = WatcherProcessLatch.Running;
+            owner.Generation = "g2";
+            owner.Push(
+                "{\"v\":1,\"generation\":\"g2\",\"type\":\"owner_ready\",\"listening_ready\":true}");
+            generations.BumpConnectionEpoch();
+            chat.SimulateTranscript("not an rpc", generations.ConnectionEpoch);
+            chat.SimulateWake();
+            return chat.RecordedRpcs.Count == 0;
+        });
+    }
+
+    private static readonly DateTimeOffset Phase5Now = DateTimeOffset.Parse("2026-12-01T18:00:00Z");
+
+    private static bool OpenBout(
+        out OwnerSpeechEngine engine,
+        out ScriptedOwner owner,
+        out CaptureLifecycle life,
+        out string id,
+        CaptureKind kind = CaptureKind.Manual,
+        string? clarifyId = null)
+    {
+        owner = new ScriptedOwner { Auto = "capture" };
+        engine = new OwnerSpeechEngine(capture: null, owner, listenOnOwner: true);
+        life = new CaptureLifecycle();
+        var bound = life;
+        engine.VoiceStatusChanged += state => bound.ApplyStatus(state, Phase5Now);
+        var begin = life.BeginStart(kind, clarifyId, Phase5Now);
+        life.MarkStartSent(begin.Snapshot.Generation);
+        engine.BindCapture(kind.ToString(), kind == CaptureKind.Wake ? "wake-1" : null, null, clarifyId);
+        var reply = engine.StartCaptureAsync("s").GetAwaiter().GetResult();
+        id = engine.ActiveCaptureId ?? "";
+        if (!reply.Ok || id.Length == 0 || begin.Disposition != StartDisposition.Began)
+        {
+            return false;
+        }
+
+        owner.Push(CaptureLine("capture_accepting", owner.Generation, id));
+        return life.Snapshot().State == CaptureState.Accepting;
+    }
+
+    private static void Candidate(ScriptedOwner owner, string id, string text, string? generation = null)
+    {
+        var gen = generation ?? owner.Generation;
+        owner.Push(
+            "{\"v\":1,\"generation\":\"" + gen + "\",\"type\":\"capture_candidate\",\"capture_id\":\"" + id + "\",\"text\":\"" + text + "\"}");
+    }
+
+    private static string CaptureLine(string type, string? generation, string? id, string? extra = null)
+    {
+        var line = "{\"v\":1,\"generation\":\"" + generation + "\",\"type\":\"" + type + "\"";
+        if (id is not null)
+        {
+            line += ",\"capture_id\":\"" + id + "\"";
+        }
+
+        if (extra is not null)
+        {
+            line += "," + extra;
+        }
+
+        return line + "}";
+    }
+
+    private static TranscriptFacts Facts(string text) => new(text.Length, false, false);
+
+    private static string ServeMicLine(bool listeningArmed, bool captureOpen)
+    {
+        var owner = new ScriptedOwner { Auto = "capture" };
+        var engine = new OwnerSpeechEngine(capture: null, owner, listenOnOwner: true);
+        if (listeningArmed)
+        {
+            engine.ArmWakeAsync("gui", "s", TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
+        }
+
+        var voice = new VoiceController(
+            new ChatSocket(new ServeGenerations()),
+            engine,
+            servePid: () => 4242,
+            serveHasCapture: _ => captureOpen);
+        voice.NoteServeMicAsync().GetAwaiter().GetResult();
+        return voice.TimelineForChecks.Find(line => line.Contains("serve_mic", StringComparison.Ordinal) || line.StartsWith("SERVE MIC OPEN", StringComparison.Ordinal))
+            ?? "";
+    }
+
     private sealed class ScriptedOwner : ISpeechOwner
     {
         public bool IsReady { get; set; } = true;
@@ -397,6 +795,14 @@ internal sealed partial class CheckRunner
         public string? Auto { get; set; }
 
         public List<(string Type, string Id)> Sent { get; } = new();
+
+        public string? LastKind { get; private set; }
+
+        public string? LastReplyId { get; private set; }
+
+        public string? LastClarifyId { get; private set; }
+
+        public string? LastReason { get; private set; }
 
         public event Action? LatchChanged;
 
@@ -411,17 +817,24 @@ internal sealed partial class CheckRunner
             string? replyId = null,
             string? clarifyId = null)
         {
-            _ = kind;
-            _ = reason;
+            LastKind = kind;
+            LastReason = reason;
+            LastReplyId = replyId;
+            LastClarifyId = clarifyId;
             _ = wakeId;
-            _ = replyId;
-            _ = clarifyId;
             Sent.Add((type, captureId ?? ""));
             if (type == "open_capture" && Auto == "capture")
             {
                 LineReceived?.Invoke(
                     "{\"v\":1,\"generation\":\"" + Generation + "\",\"type\":\"capture_ack\",\"capture_id\":\""
                     + captureId + "\",\"result\":\"accepted\"}");
+            }
+
+            if (type == "open_capture" && Auto == "busy_capture")
+            {
+                LineReceived?.Invoke(
+                    "{\"v\":1,\"generation\":\"" + Generation + "\",\"type\":\"capture_ack\",\"capture_id\":\""
+                    + captureId + "\",\"result\":\"busy\"}");
             }
 
             return true;
@@ -448,6 +861,8 @@ internal sealed partial class CheckRunner
         {
             LineReceived?.Invoke(Json(type, id, outcome, frames, generation ?? Generation, null));
         }
+
+        public void Push(string json) => LineReceived?.Invoke(json);
 
         public void DropLatch()
         {

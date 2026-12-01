@@ -26,3 +26,9 @@ PREROLL_FLOOR_NS = 220_000_000 + CLOCK_MARGIN_NS
 WAKE_START_BEFORE_NS = 450_000_000
 # Today's Hermes sensitivity 0.6, mapped the same way Hermes maps it.
 KEYWORDS_THRESHOLD = 0.05 + 0.4 * 0.6
+# Brian, 2026-12-01, verbatim: "Boost 3.0 (Recommended)".
+# Phase 7 fallback if the smoke shows false wakes: score 2.0, paths 8.
+KEYWORDS_SCORE = 3.0
+MAX_ACTIVE_PATHS = 8
+# Sherpa's own default. Passed explicitly so the log shows it.
+NUM_TRAILING_BLANKS = 1

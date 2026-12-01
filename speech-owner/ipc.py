@@ -156,9 +156,16 @@ def wire_line(record: dict) -> Optional[str]:
     return json.dumps(body, ensure_ascii=True) + "\n"
 
 
-def ready_line(generation: str, role: str, pid: int) -> str:
+def ready_line(generation: str, role: str, pid: int, listening_ready: bool = False) -> str:
     return json.dumps(
-        {"v": 1, "type": "owner_ready", "generation": generation, "pid": pid, "role": role},
+        {
+            "v": 1,
+            "type": "owner_ready",
+            "generation": generation,
+            "pid": pid,
+            "role": role,
+            "listening_ready": bool(listening_ready),
+        },
         ensure_ascii=True,
     ) + "\n"
 

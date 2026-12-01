@@ -8,7 +8,13 @@ from pathlib import Path
 
 import numpy as np
 
-from listen_config import KEYWORDS_THRESHOLD, SAMPLE_RATE
+from listen_config import (
+    KEYWORDS_SCORE,
+    KEYWORDS_THRESHOLD,
+    MAX_ACTIVE_PATHS,
+    NUM_TRAILING_BLANKS,
+    SAMPLE_RATE,
+)
 
 # Tokens for the configured phrase, produced by the same BPE the Hermes engine uses
 # (sherpa text2token, tokens_type bpe). Hardcoded so the owner does not import
@@ -41,6 +47,9 @@ class KeywordSpotter:
             joiner=model_file("joiner"),
             keywords_file=self._keywords_path,
             keywords_threshold=KEYWORDS_THRESHOLD,
+            keywords_score=KEYWORDS_SCORE,
+            max_active_paths=MAX_ACTIVE_PATHS,
+            num_trailing_blanks=NUM_TRAILING_BLANKS,
             num_threads=1,
             provider="cpu",
         )

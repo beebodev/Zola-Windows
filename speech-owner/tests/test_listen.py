@@ -467,6 +467,16 @@ class ListenTests(unittest.TestCase):
         finally:
             socket.socket = real
 
+    def test_wake_knobs_are_the_boost_row(self) -> None:
+        from listener.runtime import config_fields
+
+        fields = config_fields()
+        self.assertEqual(fields["keywords_score"], 3.0)
+        self.assertEqual(fields["max_active_paths"], 8)
+        self.assertAlmostEqual(fields["keywords_threshold"], 0.29)
+        self.assertEqual(fields["num_trailing_blanks"], 1)
+        self.assertEqual(fields["wake_start_before_ns"], 450_000_000)
+
 
 class WakeModelTests(unittest.TestCase):
     def test_synthetic_wake_fires_and_controls_do_not(self) -> None:

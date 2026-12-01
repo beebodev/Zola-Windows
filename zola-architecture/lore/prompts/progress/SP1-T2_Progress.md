@@ -836,3 +836,61 @@ Search, three groups:
 - Retained for T3. `HermesSpeechEngine` itself, the socket's event names, and timeline words in `VoiceController` that still name the old RPCs. Those words are not calls.
 - Tests, comments, and docs. They name the old RPCs so the retired path stays readable. They do not send them.
 
+## Phase 5 — review fixes
+
+Brian, verbatim: "Boost 3.0 (Recommended)".
+
+That row is now the owner setting. `KEYWORDS_SCORE` 3.0, `MAX_ACTIVE_PATHS` 8, `KEYWORDS_THRESHOLD` 0.29, `NUM_TRAILING_BLANKS` 1 (sherpa's own default, passed explicitly so the log shows it), and today's single keyword line. Each is a named constant. `listen_config` is logged at owner start. Start rule (a) stays: detector end minus 450 ms, then the leading-phrase trim. It is still the simulated rule on this row, not a new measurement. Phase 7 fallback if the smoke shows false wakes: score 2.0, paths 8. That fallback is not applied.
+
+### G-FIX-LOG
+
+**W. Wake setting.** The owner was still on sherpa's score 1.0 and 4 paths. Before the constants existed, `test_wake_knobs_are_the_boost_row` failed: `config_fields` had no `keywords_score`, `max_active_paths`, or `num_trailing_blanks`. The constants are passed into the spotter and logged. The same test now also locks the 450 ms start. Owner suite 56 passed. Floor 56.
+
+**F1. Owner loss mid-capture.** An owner exit, a pipe loss, or a new generation left the capture id and an Accepting lifecycle, so a late candidate could still be admitted and the HUD could stay Listening. `LoseCapture` now clears the active id, the accepted flag, the emitted flag, and a queued accepting; a pending ack completes as refused. It raises status `idle` only when a capture or an ack was actually open. `VoiceController` applies that status, and `CaptureLifecycle.ApplyIdle` (`CaptureLifecycle.cs:727-729`) calls `ForceSettle(SignalIdle)` for Accepting or Cancelled. That settles with nothing admitted. HUD Listening is Accepting, so it is no longer Listening. A capture line whose generation is not the owner's current generation returns at `OwnerSpeechEngine.cs:629`, before the switch that reaches the capture handlers. `SpeechOwnerProcess.AcceptLine` stores the new generation (`SpeechOwnerProcess.cs:330`) before it forwards `owner_ready`. Check: `owner loss during accepting settles unsent`.
+
+**F2. Listening down recovers.** `IsListeningDown` used to stay set, and the notice flag was once per app run. Recovery is a `listening_ready` field on `owner_ready`, not a separate event. True clears the flag. `ShowListeningDown` clears its notice flag when listening is up, so the next down shows the line again. The engine raises `ListeningDownChanged` only on the edge, so a second down in the same episode does not add a notice. Check: `listening down recovers and capture opens` (down, a repeat down, restart, ready, capture opens, then the next down is a new edge).
+
+**F3. Accept timeout.** The wait used to leave the id open. On timeout the engine closes that id, sends `cancel_capture` with reason `accept_timeout`, and a late ack or candidate for the id is dropped. Check: `accept timeout cancels and drops a late ack`.
+
+**F4. Cancel in the engine.** `StopCaptureAsync` marks that id closed locally before the candidate handler. A candidate already in flight is dropped in `OwnerSpeechEngine` as well as by the lifecycle, so it never reaches the transcript event. Check: `cancel then late candidate dropped`.
+
+**F5. Hermes drops logged.** Each drop writes one timeline line, `hermes_transcript_dropped` or `hermes_wake_dropped`, with the count and the epoch only. No text. The smoke reports the totals. Check: `hermes drops log counts and epoch only`.
+
+**F6. Serve never opens the mic.** After voice sync, both arms call the startup assertion. `wake.status` `listening=false` and no capture session on serve's pid writes `serve_mic listening=false capture_session=false`. If either is open, or the status call throws, it writes `SERVE MIC OPEN` and does not crash the client. The capture probe uses the capture device (data flow 1). The TTS monitor still uses the render device (data flow 0). The Phase 6 smoke script is `tools/speech/Watch-ServeMic.ps1`: the capability-access record, then a short-interval capture-session poll. A missing store row is "not recorded", not proof of absence. A poll-only result is not a pass. The script is not run in this phase. Check: `serve mic assertion is quiet when closed and loud when open`. The loud-line check failed once before the values were written in lowercase, then passed.
+
+**F7. Client checks are behaviour.** They drive `OwnerSpeechEngine`, `CaptureLifecycle`, and `TranscriptAdmission` with the scripted owner. The source-text check that the live file does not wrap Hermes stays as an extra, not as the evidence. New checks, 16, floor was 364 and is now 380:
+
+- `natural end admits once`
+- `second candidate same id ignored`
+- `capture_failed settles unsent`
+- `busy is today's busy handling`
+- `text mode and lock during accepting drop the capture`
+- `clarify capture binds the open id and a stale id is dropped`
+- `proactive safe_to_listen opens no capture`
+- `reply id is only follow-up and clarify`
+- `clarify lead echo uses the question and follow-up uses the reply`
+- `scripted session sends no wake or record rpc`
+
+plus the F1, F2, F3, F4, F5, and F6 checks named above. Client checks 380 passed, 0 failed.
+
+**F8. Clarify lead echo.** Clarify now compares against the clarify question, the `speak_line` text that opened that capture. FollowUp still compares against the accumulated reply. Check: `clarify lead echo uses the question and follow-up uses the reply`.
+
+**F9. reply_id.** `open_capture` carries `reply_id` only for FollowUp and Clarify, the reply or line whose `safe_to_listen` opened it. Manual and Wake do not reuse a stale id. A proactive line's `safe_to_listen` does not set that id and does not open a capture. Checks: `reply id is only follow-up and clarify` and `proactive safe_to_listen opens no capture`.
+
+### Phase 6 report additions
+
+Recorded here so the smoke report includes them. Not run in this phase.
+
+- Owner idle CPU with `max_active_paths` 8, set next to the earlier quiet 0.072 and room 0.091 (those were paths 4).
+- Every `lead_echo_match` of 2 or more.
+- The Hermes drop totals from the F5 lines.
+- Wake detections split into paused and one-breath, and every false wake with its time.
+
+### This run
+
+Release build succeeded. The only warning is the pre-existing CS8604 at `VoiceController.DropPendingTranscriptForOutage` (`VoiceController.cs:1809`), printed twice. No new warning. Owner suite 56 passed, floor 56. Client checks 380 passed, floor 380.
+
+### Key-string search
+
+Searched this progress doc after this section. 0 hits. No key file was opened. Cartesia characters sent: 0.
+

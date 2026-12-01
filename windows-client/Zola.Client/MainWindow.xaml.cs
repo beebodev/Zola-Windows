@@ -195,7 +195,9 @@ public sealed partial class MainWindow : Window
             _chat,
             _speechEngine,
             () => _backend.Generations.ProcessGeneration,
-            () => _backend.Policy.AttemptsInWindow(DateTimeOffset.Now));
+            () => _backend.Policy.AttemptsInWindow(DateTimeOffset.Now),
+            () => _backend.ServeProcessId,
+            CaptureSessionProbe.ServeHasCaptureSession);
         // P4-REQUEST: one broker owns open server requests — P4-D06
         _requests = new ServerRequestBroker(_chat);
         // P4-LOCK: one lock/sleep watcher, app-level — P4-D01
@@ -964,7 +966,13 @@ public sealed partial class MainWindow : Window
     private void ShowListeningDown()
     {
         PaintSystems();
-        if (_listeningDownNoticeShown || !_speechEngine.IsListeningDown)
+        if (!_speechEngine.IsListeningDown)
+        {
+            _listeningDownNoticeShown = false;
+            return;
+        }
+
+        if (_listeningDownNoticeShown)
         {
             return;
         }

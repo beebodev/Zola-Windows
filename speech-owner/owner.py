@@ -90,11 +90,19 @@ class _AsyncTransport:
         future.result(timeout=30)
 
 
-def _serve(handle, engine: ReplyEngine, outbound, generation: str, role: str, stop: threading.Event) -> None:
+def _serve(
+    handle,
+    engine: ReplyEngine,
+    outbound,
+    generation: str,
+    role: str,
+    stop: threading.Event,
+    listening_ready: bool,
+) -> None:
     import queue
     # WriteFile before a client is connected returns ERROR_PIPE_LISTENING and the process exits.
     _connect_client(handle)
-    _kernel_write(handle, ready_line(generation, role, os.getpid()).encode("utf-8"))
+    _kernel_write(handle, ready_line(generation, role, os.getpid(), listening_ready).encode("utf-8"))
     buf = b""
     while not stop.is_set() and not engine.stop_requested:
         while True:
@@ -211,7 +219,7 @@ def _run(role: str, data_root: Path, key: str) -> int:
     threading.Thread(target=lambda: _pump(engine, stop), name="speech-owner-pump", daemon=True).start()
     handle = create_pipe(PIPE_NAMES[role])
     try:
-        _serve(handle, engine, outbound, generation, role, stop)
+        _serve(handle, engine, outbound, generation, role, stop, listening_ready=runtime is not None)
     finally:
         stop.set()
         if engine.listen is not None and getattr(engine.listen, "capture", None) is not None:

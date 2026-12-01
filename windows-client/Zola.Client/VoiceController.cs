@@ -259,6 +259,7 @@ sealed class VoiceController
     private Func<string, bool>? _clarifyCaptureStillValid;
     private string _accumulatedReply = "";
     private string _leadEchoOpening = "";
+    private string _clarifyQuestionText = "";
     // P2-WAKE: echo compares against recent spoken words across turns, not only the latest reply — P2-D12
     private string _echoHaystack = "";
     private int _countedWords;
@@ -323,6 +324,8 @@ sealed class VoiceController
 
     private readonly Func<long> _processGeneration;
     private readonly Func<int> _restartAttempts;
+    private readonly Func<int?>? _servePid;
+    private readonly Func<int, bool>? _serveHasCapture;
 
     private long _generationAtOutage = -1;
 
@@ -330,11 +333,15 @@ sealed class VoiceController
         ChatSocket chat,
         ISpeechEngine speech,
         Func<long>? processGeneration = null,
-        Func<int>? restartAttempts = null)
+        Func<int>? restartAttempts = null,
+        Func<int?>? servePid = null,
+        Func<int, bool>? serveHasCapture = null)
     {
         // P9-SUPERVISE: same-generation reconnect is the only time the live recorder is still running — P9-D02
         _processGeneration = processGeneration ?? (() => -1);
         _restartAttempts = restartAttempts ?? (() => 0);
+        _servePid = servePid;
+        _serveHasCapture = serveHasCapture;
         // P2-VOICE: chat for SessionId / BeforeReplace; speech owns voice/wake RPCs and events — P2-D01
         _chat = chat;
         _speech = speech;
@@ -346,6 +353,10 @@ sealed class VoiceController
         // SP1-T0: listen-release via seam events (subscribed before proactive in MainWindow) — SP-D18
         _speech.PlaybackStarted += OnSpeechPlaybackStarted;
         _speech.PlaybackFinished += OnSpeechPlaybackFinished;
+        if (speech is OwnerSpeechEngine ownerEngine)
+        {
+            ownerEngine.OwnerTimeline += WriteTimeline;
+        }
         _chat.BeforeReplaceAsync = DisarmWakeAsync;
         // P7-VOICEAUTH: 1 Hz Tick drives listening/settle/latch timeouts — P7-D03
         _lifecycleTickTimer = new Timer(
@@ -801,6 +812,7 @@ sealed class VoiceController
         RememberSpokenEcho(echoHaystack);
         WriteTimeline(LogQuestionSpokenPrefix + id + " chars=" + spoken.Length);
         var ttsReturnedAt = DateTimeOffset.Now;
+        _clarifyQuestionText = spoken;
         await WaitForQuestionReleaseThenCaptureAsync(id, tokenGeneration, spoken, ttsReturnedAt).ConfigureAwait(false);
     }
 
@@ -1712,6 +1724,7 @@ sealed class VoiceController
                 await ArmWakeAsync().ConfigureAwait(false);
             }
 
+            await NoteServeMicAsync().ConfigureAwait(false);
             return;
         }
 
@@ -1721,7 +1734,44 @@ sealed class VoiceController
         {
             await ArmWakeAsync().ConfigureAwait(false);
         }
+
+        await NoteServeMicAsync().ConfigureAwait(false);
     }
+
+    internal async Task NoteServeMicAsync()
+    {
+        ChatSocket.RpcReply status;
+        try
+        {
+            status = await _speech.GetWakeStatusAsync(SurfaceGui).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            WriteTimeline("SERVE MIC OPEN wake_status_failed " + ex.Message);
+            return;
+        }
+
+        var listening = status.Listening == true;
+        var pid = _servePid?.Invoke();
+        var capture = pid is int id && _serveHasCapture?.Invoke(id) == true;
+        var pidText = pid?.ToString() ?? "";
+        if (!listening && !capture)
+        {
+            WriteTimeline($"serve_mic listening=false capture_session=false pid={pidText}");
+            return;
+        }
+
+        var listenText = listening ? "true" : "false";
+        var captureText = capture ? "true" : "false";
+        WriteTimeline($"SERVE MIC OPEN listening={listenText} capture_session={captureText} pid={pidText}");
+    }
+
+    internal void RememberReply(string text) => _accumulatedReply = text;
+
+    internal void RememberClarifyQuestion(string text) => _clarifyQuestionText = text;
+
+    internal string OpeningFor(CaptureKind kind) =>
+        kind == CaptureKind.Clarify ? _clarifyQuestionText : _accumulatedReply;
 
     // S51F-FIX: survives OutageGap clearing RecorderState before ShowSupervisionStatus — S51F-D04
     private readonly OutageAwaitingMark _outageAwaiting = new();
@@ -2233,7 +2283,7 @@ sealed class VoiceController
         _speech.BindCapture(kind.ToString(), null, null, boundClarify);
         if (kind is CaptureKind.FollowUp or CaptureKind.Clarify)
         {
-            _leadEchoOpening = _accumulatedReply;
+            _leadEchoOpening = OpeningFor(kind);
         }
 
         var reply = await RecordAsync(ActionStart, allowResync: true, requiredGeneration).ConfigureAwait(false);
@@ -3769,8 +3819,11 @@ sealed class VoiceController
         return QpcStamp.ToNs(Stopwatch.GetTimestamp(), Stopwatch.Frequency);
     }
 
+    internal List<string> TimelineForChecks { get; } = new();
+
     private void WriteTimeline(string line)
     {
+        TimelineForChecks.Add(line);
         try
         {
             // PROC1-DEV: voice timeline follows the role's logs directory — PROC1-D4
