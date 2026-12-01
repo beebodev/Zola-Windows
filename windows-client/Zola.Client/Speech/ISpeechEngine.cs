@@ -38,6 +38,10 @@ internal interface ISpeechEngine
 
     Task<ChatSocket.RpcReply> StopCaptureAsync(string? sessionId);
 
+    void BindCapture(string kind, string? wakeId, string? replyId, string? clarifyId);
+
+    string? ActiveCaptureId { get; }
+
     Task<ChatSocket.RpcReply> ArmWakeAsync(string surface, string? sessionId, TimeSpan timeout);
 
     Task<ChatSocket.RpcReply> DisarmWakeAsync();

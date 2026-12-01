@@ -14,4 +14,13 @@ internal interface ISpeechOwner
     event Action<string>? LineReceived;
 
     bool TrySend(string type, string id, string? text = null, string? purpose = null);
+
+    bool TrySendListen(
+        string type,
+        string? captureId = null,
+        string? kind = null,
+        string? reason = null,
+        string? wakeId = null,
+        string? replyId = null,
+        string? clarifyId = null);
 }

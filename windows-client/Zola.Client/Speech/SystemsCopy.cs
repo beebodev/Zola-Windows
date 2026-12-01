@@ -188,6 +188,11 @@ public static class SystemsCopy
             return ViewOf(Row.Voice, Voice, NoSpeech, visible: true);
         }
 
+        if (facts.ListeningDown)
+        {
+            return ViewOf(Row.Voice, Voice, OwnerRelease.ListeningDownState, visible: true);
+        }
+
         if (facts.OwnerLatch == WatcherProcessLatch.Restarting)
         {
             return ViewOf(Row.Voice, Voice, Restarting, visible: true);
@@ -296,4 +301,5 @@ public readonly record struct SystemsFacts(
     int ListenerPermission = 1,
     int ListenerBound = 1,
     WatcherProcessLatch OwnerLatch = WatcherProcessLatch.Running,
-    bool OwnerKeepsFailing = false);
+    bool OwnerKeepsFailing = false,
+    bool ListeningDown = false);

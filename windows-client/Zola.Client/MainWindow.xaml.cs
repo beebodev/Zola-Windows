@@ -27,6 +27,7 @@ public sealed partial class MainWindow : Window
     private readonly OwnerSpeechEngine _speechEngine;
     private readonly SpeechOwnerProcess? _speechOwner;
     private bool _voiceDownNoticeShown;
+    private bool _listeningDownNoticeShown;
     private readonly VoiceController _voice;
     private readonly ServerRequestBroker _requests;
     private readonly ZolaDisplayStateModel _display;
@@ -209,6 +210,7 @@ public sealed partial class MainWindow : Window
         _presence!.AttachDisplay(_display);
         _presence.AttachPlaybackMonitor(() => _backend.ServeProcessId);
         _speechEngine.MouthLevel += level => Dispatch(() => _presence?.NoteOwnerMouth(level));
+        _speechEngine.ListeningDownChanged += () => Dispatch(ShowListeningDown);
         if (_speechOwner is not null)
         {
             _speechOwner.Ready += () => Dispatch(() =>
@@ -959,6 +961,18 @@ public sealed partial class MainWindow : Window
         AddBubble("System", OwnerRelease.VoiceDownNotice, mine: false);
     }
 
+    private void ShowListeningDown()
+    {
+        PaintSystems();
+        if (_listeningDownNoticeShown || !_speechEngine.IsListeningDown)
+        {
+            return;
+        }
+
+        _listeningDownNoticeShown = true;
+        AddBubble("System", OwnerRelease.ListeningDownNotice, mine: false);
+    }
+
     private void PaintSystems()
     {
         if (SystemsHost is null)
@@ -989,7 +1003,8 @@ public sealed partial class MainWindow : Window
             _listenerPermission,
             _listenerBound,
             _speechOwner?.Latch ?? WatcherProcessLatch.Stopped,
-            _speechOwner?.KeepsFailing == true);
+            _speechOwner?.KeepsFailing == true,
+            _speechEngine.IsListeningDown);
         var rows = SystemsCopy.Rows(facts);
         ApplySystemRow(SystemsBackend, SystemsBackendLabel, SystemsBackendState, SystemsBackendDot, rows[0]);
         ApplySystemRow(SystemsWatcher, SystemsWatcherLabel, SystemsWatcherState, SystemsWatcherDot, rows[1]);

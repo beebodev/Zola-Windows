@@ -814,9 +814,25 @@ Each is logged at owner start in `listen_config`.
 
 Owner suite after these constants: 55 passed, 0 failed. The suite floor is 55. The gate, run on this dirty tree, passed every suite it runs (client checks 360, stable scripts 54, dev tools 16, workspace 583, memory 174, tools 44, tts 9, phone 72, owner 55, kotlin 98, gate self 34). Overall was DIRTY because the tree was not committed yet. `assemble_debug` is promote-only and did not run. No G-FIX-LOG entry. The capture path does not spin.
 
-The owner's capture-to-keyword path does not spin. The mic callback only queues (`runtime.py` `offer_packet`). The pump sleeps 5 ms between passes (`owner.py` `_pump`). On an empty queue, `ListenRuntime._drain` returns (`get_nowait`, then `queue.Empty`). The keyword spotter runs only for a packet that was queued. No fix.
+The owner's capture-to-keyword path does not spin. The mic callback only queues (`runtime.py` `offer_packet`). The pump sleeps 5 ms between passes (`owner.py` `_pump`). On an empty queue, `ListenRuntime._drain` returns (`get_nowait`, then `queue.Empty`). The keyword spotter runs only for a packet that was queued. No fix. No G-FIX-LOG entry.
 
 ### Key-string search
 
 Searched this progress doc after this section. 0 hits. No key file was opened. Cartesia characters sent: 0.
+
+## Phase 4 — client listens through the owner
+
+The live engine no longer constructs `HermesSpeechEngine`. Capture and wake go to the owner: `open_capture`, `cancel_capture`, `wake_arm`, `wake_disarm`, `wake_pause`, `wake_resume`. `capture_accepting` is the listening status the lifecycle already turns into Accepting. `capture_candidate` uses the existing transcript path. A Hermes `voice.transcript` or wake event is counted and dropped.
+
+Listening down, while the owner process is up: Voice row `Listening is down`, and one line, `I can't hear you right now. You can still type.`
+
+For every FollowUp and Clarify candidate the client logs `lead_echo_match=<n> capture=<id>`. `n` is how many of the candidate's first 5 words match, in order, inside the last 8 words of the reply or line whose `safe_to_listen` opened that capture. The log has no text. Admission is unchanged. The smoke report lists captures with n ≥ 2.
+
+Client checks 364 passed, floor 364. Owner suite 55 passed. Release build succeeded. Gate on this dirty tree: every suite it runs passed, overall DIRTY because the commit had not been made. No G-FIX-LOG entry.
+
+Search, three groups:
+
+- Executable calls. `wake.start`, `wake.stop`, `wake.pause`, `wake.resume`, and `voice.record` are sent only from `HermesSpeechEngine.cs`. The live constructor does not construct that class.
+- Retained for T3. `HermesSpeechEngine` itself, the socket's event names, and timeline words in `VoiceController` that still name the old RPCs. Those words are not calls.
+- Tests, comments, and docs. They name the old RPCs so the retired path stays readable. They do not send them.
 

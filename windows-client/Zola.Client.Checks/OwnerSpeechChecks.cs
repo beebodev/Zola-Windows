@@ -34,6 +34,42 @@ internal sealed partial class CheckRunner
         Speech("voice down notice is the one unspoken line", () =>
             OwnerRelease.VoiceDownNotice == "My voice isn't working right now — I'll answer here in text.");
 
+        Speech("listening down is one voice row and one line", () =>
+        {
+            var view = VoiceView(WatcherProcessLatch.Running, keepsFailing: false, listeningDown: true);
+            return view.State == OwnerRelease.ListeningDownState
+                && OwnerRelease.ListeningDownNotice == "I can't hear you right now. You can still type.";
+        });
+
+        Speech("lead echo counts a leading run and ignores the rest", () =>
+            LeadEcho.Match("check the tires first please", "look at the spare and check the tires") == 3
+            && LeadEcho.Match("what time is it", "check the tires") == 0);
+
+        Speech("owner capture sends open_capture and accepting is listening", () =>
+        {
+            var owner = new ScriptedOwner { Auto = "capture" };
+            var engine = new OwnerSpeechEngine(capture: null, owner, listenOnOwner: true);
+            string? status = null;
+            engine.VoiceStatusChanged += state => status = state;
+            engine.BindCapture("Wake", "w1", null, null);
+            var reply = engine.StartCaptureAsync("s1").GetAwaiter().GetResult();
+            var sent = owner.Sent.Exists(item => item.Type == "open_capture");
+            owner.Emit("capture_accepting", engine.ActiveCaptureId ?? "");
+            var hermes = false;
+            engine.VoiceTranscriptReceived += (_, _) => hermes = true;
+            engine.NoteDroppedHermesTranscript();
+            return reply.Ok && reply.Status is null && sent && status == "listening"
+                && engine.DroppedHermesTranscripts == 1 && !hermes
+                && !owner.Sent.Exists(item => item.Type is "wake.start" or "voice.record");
+        });
+
+        Speech("live constructor does not wrap Hermes", () =>
+        {
+            var live = File.ReadAllText(Path.Combine("windows-client", "Zola.Client", "Speech", "OwnerSpeechEngine.Live.cs"));
+            return !live.Contains("HermesSpeechEngine", StringComparison.Ordinal)
+                && live.Contains("OnHermesTranscript", StringComparison.Ordinal);
+        });
+
         Speech("owner stopped is no speech", () =>
         {
             var view = VoiceView(WatcherProcessLatch.Stopped, keepsFailing: false);
@@ -339,14 +375,15 @@ internal sealed partial class CheckRunner
         return (engine, owner, finishes);
     }
 
-    private static SystemsCopy.View VoiceView(WatcherProcessLatch latch, bool keepsFailing)
+    private static SystemsCopy.View VoiceView(WatcherProcessLatch latch, bool keepsFailing, bool listeningDown = false)
     {
         var now = DateTimeOffset.Parse("2026-10-16T12:00:00Z");
         return SystemsCopy.Rows(new SystemsFacts(
             true, false, false, WatcherProcessLatch.Running, null, false,
             true, "idle", "2026-10-16T12:00:00Z", now, true, false,
             OwnerLatch: latch,
-            OwnerKeepsFailing: keepsFailing))[4];
+            OwnerKeepsFailing: keepsFailing,
+            ListeningDown: listeningDown))[4];
     }
 
     private sealed class ScriptedOwner : ISpeechOwner
@@ -364,6 +401,31 @@ internal sealed partial class CheckRunner
         public event Action? LatchChanged;
 
         public event Action<string>? LineReceived;
+
+        public bool TrySendListen(
+            string type,
+            string? captureId = null,
+            string? kind = null,
+            string? reason = null,
+            string? wakeId = null,
+            string? replyId = null,
+            string? clarifyId = null)
+        {
+            _ = kind;
+            _ = reason;
+            _ = wakeId;
+            _ = replyId;
+            _ = clarifyId;
+            Sent.Add((type, captureId ?? ""));
+            if (type == "open_capture" && Auto == "capture")
+            {
+                LineReceived?.Invoke(
+                    "{\"v\":1,\"generation\":\"" + Generation + "\",\"type\":\"capture_ack\",\"capture_id\":\""
+                    + captureId + "\",\"result\":\"accepted\"}");
+            }
+
+            return true;
+        }
 
         public bool TrySend(string type, string id, string? text = null, string? purpose = null)
         {
@@ -460,6 +522,16 @@ internal sealed partial class CheckRunner
         public Task<ChatSocket.RpcReply> StopCaptureAsync(string? sessionId) =>
             Task.FromResult(new ChatSocket.RpcReply(false, null, null, null, null));
 
+        public void BindCapture(string kind, string? wakeId, string? replyId, string? clarifyId)
+        {
+            _ = kind;
+            _ = wakeId;
+            _ = replyId;
+            _ = clarifyId;
+        }
+
+        public string? ActiveCaptureId => null;
+
         public Task<ChatSocket.RpcReply> ArmWakeAsync(string surface, string? sessionId, TimeSpan timeout) =>
             Task.FromResult(new ChatSocket.RpcReply(false, null, null, null, null));
 
@@ -530,6 +602,16 @@ internal sealed partial class CheckRunner
         }
 
         public Task<ChatSocket.RpcReply> StopCaptureAsync(string? sessionId) => Task.FromResult(ReadyStatus());
+
+        public void BindCapture(string kind, string? wakeId, string? replyId, string? clarifyId)
+        {
+            _ = kind;
+            _ = wakeId;
+            _ = replyId;
+            _ = clarifyId;
+        }
+
+        public string? ActiveCaptureId => null;
 
         public Task<ChatSocket.RpcReply> ArmWakeAsync(string surface, string? sessionId, TimeSpan timeout) =>
             Task.FromResult(ReadyStatus());

@@ -258,6 +258,7 @@ sealed class VoiceController
     private Func<bool>? _playbackBoutActive;
     private Func<string, bool>? _clarifyCaptureStillValid;
     private string _accumulatedReply = "";
+    private string _leadEchoOpening = "";
     // P2-WAKE: echo compares against recent spoken words across turns, not only the latest reply — P2-D12
     private string _echoHaystack = "";
     private int _countedWords;
@@ -2229,6 +2230,12 @@ sealed class VoiceController
             _ = _lifecycle.MarkStartSent(lifecycleGen);
         }
 
+        _speech.BindCapture(kind.ToString(), null, null, boundClarify);
+        if (kind is CaptureKind.FollowUp or CaptureKind.Clarify)
+        {
+            _leadEchoOpening = _accumulatedReply;
+        }
+
         var reply = await RecordAsync(ActionStart, allowResync: true, requiredGeneration).ConfigureAwait(false);
         if (requiredGeneration is int afterAwait && afterAwait != Volatile.Read(ref _followUpGeneration))
         {
@@ -2470,6 +2477,18 @@ sealed class VoiceController
         AdmissionVerdict verdict;
         TransitionResult tr;
         var text = transcript.Text?.Trim() ?? "";
+        CaptureKind leadKind;
+        lock (_lifecycleGate)
+        {
+            leadKind = _lifecycle.Snapshot().Kind;
+        }
+
+        if (leadKind is CaptureKind.FollowUp or CaptureKind.Clarify)
+        {
+            var matched = LeadEcho.Match(text, _leadEchoOpening);
+            WriteTimeline($"lead_echo_match={matched} capture={_speech.ActiveCaptureId}");
+        }
+
         var echoEligible = _followUpCaptureStarted || _followUpEchoPending;
         var isEcho = text.Length > 0 && echoEligible && IsEchoOfLastReply(text);
         lock (_lifecycleGate)

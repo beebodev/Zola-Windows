@@ -142,6 +142,16 @@ internal sealed class HermesSpeechEngine : ISpeechEngine, IDisposable
         });
     }
 
+    public void BindCapture(string kind, string? wakeId, string? replyId, string? clarifyId)
+    {
+        _ = kind;
+        _ = wakeId;
+        _ = replyId;
+        _ = clarifyId;
+    }
+
+    public string? ActiveCaptureId => null;
+
     public Task<ChatSocket.RpcReply> ArmWakeAsync(string surface, string? sessionId, TimeSpan timeout)
     {
         return _chat.InvokeAsync(

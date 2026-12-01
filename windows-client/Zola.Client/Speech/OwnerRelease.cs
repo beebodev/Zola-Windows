@@ -14,6 +14,10 @@ public static class OwnerRelease
     public const string VoiceDownNotice =
         "My voice isn't working right now — I'll answer here in text.";
 
+    public const string ListeningDownState = "Listening is down";
+
+    public const string ListeningDownNotice = "I can't hear you right now. You can still type.";
+
     public static OwnerReleaseKind Classify(
         string? outcome,
         bool safeToListenSeen,

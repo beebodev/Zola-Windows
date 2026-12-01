@@ -3,6 +3,7 @@ using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Zola.Client.Speech;
 using Zola.Client.Supervision;
 
@@ -115,6 +116,64 @@ public sealed class SpeechOwnerProcess : ISpeechOwner
             "stop" => new { v = 1, type, generation, id },
             _ => new { v = 1, type, generation },
         };
+        return TrySendRaw(Line(body));
+    }
+
+    public bool TrySendListen(
+        string type,
+        string? captureId = null,
+        string? kind = null,
+        string? reason = null,
+        string? wakeId = null,
+        string? replyId = null,
+        string? clarifyId = null)
+    {
+        string? generation;
+        lock (_gate)
+        {
+            generation = Generation;
+            if (!IsReady || generation is null || _writer is null)
+            {
+                return false;
+            }
+        }
+
+        var body = new JsonObject
+        {
+            ["v"] = 1,
+            ["type"] = type,
+            ["generation"] = generation,
+        };
+        if (captureId is not null)
+        {
+            body["capture_id"] = captureId;
+        }
+
+        if (kind is not null)
+        {
+            body["kind"] = kind;
+        }
+
+        if (reason is not null)
+        {
+            body["reason"] = reason;
+        }
+
+        if (wakeId is not null)
+        {
+            body["wake_id"] = wakeId;
+        }
+
+        if (replyId is not null)
+        {
+            body["reply_id"] = replyId;
+        }
+
+        if (clarifyId is not null)
+        {
+            body["clarify_id"] = clarifyId;
+        }
+
         return TrySendRaw(Line(body));
     }
 
