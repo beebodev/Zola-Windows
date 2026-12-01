@@ -318,8 +318,15 @@ _ole32.PropVariantClear.argtypes = [c_void_p]
 
 
 def com_init_thread() -> None:
-    """Join the MTA on the calling thread (call at the top of every worker thread)."""
-    ctypes.oledll.ole32.CoInitializeEx(None, 0)  # S_FALSE (already init) is not an error
+    """Join the MTA on the calling thread (call at the top of every worker thread).
+
+    A thread comtypes already put in an apartment stays there. WASAPI works in that apartment.
+    """
+    try:
+        ctypes.oledll.ole32.CoInitializeEx(None, 0)  # S_FALSE (already init) is not an error
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != -2147417850:
+            raise
 
 
 def co_task_mem_free(ptr) -> None:

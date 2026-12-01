@@ -15,7 +15,7 @@
 |-------|--------|-------|
 | 1 Setup | done | Progress-doc commit `326045c` on `sp1-t2` from `origin/main` @ `e7f0ed9` |
 | 2 Design and install plan | done | Verdicts recorded. Commit message `docs(SP1-T2): Phase 2 design and verdicts` |
-| 3 Install and owner listening | not started | |
+| 3 Install and owner listening | STOP | Clean rerun worst contiguous decay 1.441 s, above 400 ms. No pre-roll floor proposed. Tail not changed. Feat commit not made. |
 | 4 Client wiring and Hermes disarm | not started | |
 | 5 Review fixes | not started | |
 | 6 Dev smoke, run 1 | not started | Brian present |
@@ -515,3 +515,308 @@ Searched this progress doc and the Phase 2 command output for key-like tokens (a
 ### Spike folder listing at the end of Phase 2
 
 Recomputed with the Phase 1 method after this section was written. File count **6595**. Fingerprint `018c69e8a11d3dd8f2fa9a3902686499988135f696c5d7a0542e81dbece0d018`. **Unchanged.** `hermes-agent` still detached at `345cd2b057a452236de401d3534b8502a7465e8d`, porcelain empty. Live checkout still `main` @ `e7f0ed9`, porcelain empty.
+
+## Phase 3 review — not a pass (Brian, 2026-12-01)
+
+NOTE FOR THE RECORD (Brian, verbatim in substance): during the first tone run he didn't know it was running and was not quiet. Stable Zola was also running. Run 1's two outliers are unexplained. They are not evidence for or against the tail.
+
+The listening feat commit stays unmade until the STOP after the rerun below.
+
+## Phase 3 — STOP on the tone measurement
+
+The listening code is in the worktree and the owner suite passed. The acoustic measurement did not clear the 220 ms tail, so `CLOCK_MARGIN_NS` is still unset and the feat commit was not made. The 220 ms tail was not lengthened.
+
+### Install
+
+Owner venv only. Resolver result: `sherpa-onnx==2.0.1`, `sherpa-onnx-core==2.0.1`, `onnxruntime==1.32.0`. Transitive packages that came with those pins: `flatbuffers==25.12.19`, `protobuf==7.36.2`. `sentencepiece` was not installed. The keyword line is the BPE token sequence Hermes already produces for the configured phrase, written into the spotter at runtime.
+
+Models were copied, not downloaded, to `%LOCALAPPDATA%\ZolaSpeechModels` with `manifest.json`. 14 files, hashes checked after the copy, then marked read-only. The wake files came from the stable profile's wakewords cache and nothing else in that profile was read. The manifest test hashes the real folder and fails if it does not match.
+
+### Profile
+
+`zola-architecture/identity/VOICE_CONFIG.md` `wake_word.enabled` is now `false`. The first look used `%LOCALAPPDATA%\hermes\profiles\zola-dev\config.yaml`, which is not the dev profile. The dev build's profile is `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev`. See the review section for the one-key edit. `New-DevProfile -Replace` was not run. The stable profile was not opened.
+
+### Owner suite
+
+54 tests passed, 0 failed, 2.606 s. `tools/test-gate/floors.json` `speech_owner.min_passed` is 54. The full gate was not run. The pre-roll test uses an injected margin. It does not treat the room measurement as a bound.
+
+### Tone bursts
+
+Owner harness, not Zola, not Cartesia. 24 bursts of a 40 ms 1 kHz tone on the owner render stream. Session volume set to 0.25. System master volume was not changed. Capture was the default mic, RAW accepted, 16 kHz. Stable Zola was running, so the room was not isolated.
+
+The detector is energy in a 1 kHz band, threshold 8 times the preamble median. A burst counts as past the tail when the last window above that threshold is later than drain + 220 ms.
+
+| Item | Value |
+|------|-------|
+| Bursts heard | 24 of 24 |
+| Median gap, drain to last above-band window | 200.836 ms |
+| Worst gap | 870.677 ms |
+| Median overshoot past drain + 220 ms | −19.164 ms |
+| Worst overshoot | 650.677 ms |
+| Bursts still above the band after drain + 220 ms | 2 |
+| Capture QPC pairing spread | 26.754 ms (3192 packets) |
+| Render QPC pairing spread | 0.087 ms (552 reads) |
+
+Two bursts are past the tail. That is the T1 tail finding from the Phase 2 verdict. `clock_margin` was not filled in.
+
+### Wake offset
+
+KWS on the seven approved local recordings, hashes checked before the run. Detections: 0 on every file. Paused: 0. Continuous: 0. The paused cut is a gap of 400 ms or more from the phrase-token end to the next token start. No detection reached that comparison. Offsets were not invented. The detector-end start rule stays provisional until a later approval.
+
+### Memory and S3 time
+
+Recording process, Silero + KWS + S3 held, S1 not loaded in that process:
+
+| Item | Bytes |
+|------|------:|
+| RSS after load, before the files | 783351808 |
+| RSS peak while the finals ran | 949608448 |
+| RSS after the files | 937349120 |
+
+A second process held Silero, KWS, S1, and S3 and slept 3 s. RSS 894455808. Process CPU over that sleep was 0.198 of one core.
+
+S3 time is per VAD segment (0.3 s silence, 0.16 s minimum speech), not per file. Times only.
+
+| File | Seconds | Finals | Median s | Worst s | Sum s |
+|------|--------:|-------:|---------:|--------:|------:|
+| LINES-1 mic_raw | 123.088 | 18 | 0.215 | 0.490 | 3.938 |
+| LINES-1 mic | 123.070 | 19 | 0.169 | 0.466 | 3.885 |
+| LINES-2 mic_raw | 223.158 | 36 | 0.132 | 0.370 | 5.778 |
+| LINES-2 mic | 223.130 | 35 | 0.171 | 0.354 | 6.588 |
+| PHASE3-1 mic_raw | 793.148 | 38 | 0.279 | 0.575 | 11.086 |
+| PHASE3-2 mic_raw | 292.118 | 60 | 0.250 | 0.925 | 19.278 |
+| PHASE3-3 mic_raw | 291.958 | 45 | 0.217 | 0.901 | 12.707 |
+
+### What is not in this phase
+
+The client behaviour check (scripted session, zero `wake.*` and `voice.record`) is still Phase 4. Mapping `capture_accepting` onto the existing listening transition is accepted for T2 and is not wired yet. It is noted for T3.
+
+### Spike folder and other trees
+
+Recomputed after the tone run and the recording measurement. File count 6595. Fingerprint `018c69e8a11d3dd8f2fa9a3902686499988135f696c5d7a0542e81dbece0d018`. Unchanged. `hermes-agent` still `345cd2b057a452236de401d3534b8502a7465e8d`, porcelain empty. Live checkout still `main` @ `e7f0ed9`, porcelain empty.
+
+### Key-string search
+
+Searched this progress doc for key-like tokens. 0 hits. No key file was opened. Cartesia characters sent: 0.
+
+## Phase 3 review measurements (2026-12-01)
+
+The feat commit is still unmade. T1's 220 ms tail and `safe_to_listen` were not changed. No pre-roll floor is proposed.
+
+### Tone rerun
+
+Brian was told on screen before any beep, and asked to close stable Zola and stay silent. `Test-ZolaRunningForGate` then reported none. Owner harness only. 50 bursts at session volume 0.25, then 20 at 0.40. 40 ms, 1 kHz, at least 1.5 s apart. System master volume was not changed. Capture RAW, 16 kHz.
+
+Contiguous decay is the end of the above-threshold run that starts at the burst, allowing gaps under 20 ms. Later runs are isolated events. Window 10 ms, hop 5 ms.
+
+| Volume | Heard | Isolated events | Median s | p90 s | Worst s |
+|--------|------:|----------------:|---------:|------:|--------:|
+| 0.25 | 50 of 50 | 62 | 1.421200 | 1.431269 | 1.440957 |
+| 0.40 | 20 of 20 | 0 | 1.421078 | 1.421283 | 1.431207 |
+
+Worst contiguous decay is 1.441 s, which is past 400 ms. Stop. No floor value is proposed. `CLOCK_MARGIN_NS` stays unset. `_first_kept` is unchanged.
+
+The 1.42 s figure sits on the 1.5 s spacing. Three extra bursts, same volume 0.25, locate the energy. Drain is 58–59 ms after the write. The mic peak is 112–122 ms after that drain. After the peak, one burst was still above the threshold at 1.2 s, and the other two had loud returns at 0.4–1.2 s. Those returns are the isolated events. This rerun does not repeat run 1's ~200 ms median.
+
+Delay split, from the driver and from those three bursts. The 40 ms tone is not part of decay minus drain, because drain is the clock time of the last tone frame. `GetStreamLatency` reported 0. Device period is 10 ms (minimum 3 ms). The client buffer is 48000 frames, 2.0 s at 24 kHz. That is the buffer size requested, not the measured delay. Write-to-drain is ~59 ms, so about 19 ms of that is after the 40 ms tone, in line with two device periods. The mic peak is ~120 ms after the clock. That remainder is the path the stream-latency call did not report: hardware buffer, any APO, the speaker, the air, and capture. The analysis window can add up to 10 ms. The render endpoint property that disables enhancements is absent (type empty). It was read and not changed, so enhancements are not marked disabled.
+
+### Which time the pre-roll compares
+
+`_first_kept` compares the engine's `request_ns` and `playback_end_ns` with the capture packet's `t0_ns`. Both engine times are `now_ns()` (perf_counter). `playback_end_ns` is stamped in `engine.py` when drain is observed. Packet `t0_ns` is the device QPC from `GetBuffer`, except a timestamp-error packet, which uses arrival minus duration. Arrival jitter is `mapping_lag_ns`. It is not an input to `_first_kept`. The spread of perf_counter against QPC on this run was 10.4 µs (min −9800 ns, max 600 ns). That is the uncertainty of the clocks the rule actually compares. The 26.8 ms arrival spread is not part of it.
+
+### Wake audio
+
+On the seven approved recordings, every file is already 16 kHz. S3 over each file's VAD segments found the phrase in 0 segments (18, 19, 36, 35, 38, 60, 45 segments). After `read_wav` stopped resampling and the spotter was given the file's own rate, keyword detections were 0 on every file. The earlier miss was not linear interpolation.
+
+New recording, outside the repo, not committed. `%LOCALAPPDATA%\ZolaSpeechFixtures\wake_brian_2026-12-01.wav`. SHA-256 `f05aee38c36ec6935637cb60772d7b3ca9fca05664ce61f60e4295b464c73d09`. Duration 86.998 s. Owner capture, 16 kHz, RAW. No transcript was written.
+
+| Set | Detections | Leading name after the detector cut | Following word lost | Detector minus phrase-token time | Next-word time minus detector |
+|-----|------------:|-------------------------------------:|--------------------:|----------------------------------:|------------------------------:|
+| Paused | 9 of 10 | 0 of 9 | 0 of 9 (2 too short to score) | median 0.480 s, worst 0.500 s | median −0.240 s, worst −0.260 s |
+| Continuous | 3 of 10 | 0 of 3 | 3 of 3 | median 0.500 s, worst 0.580 s | median −0.340 s, worst −0.420 s |
+
+The detector-end cut did not leave a leading name. On the continuous detections it dropped the following word every time. The next word's token time is a median 340 ms before the detector end (worst 420 ms). Proposed for approval, not applied: start about 450 ms before the detector end, then drop a leading name if the first tokens are the name. The detector-end rule stays provisional until that approval.
+
+### Dev profile
+
+Dev serve does not use the stable profile. `ClientPaths` sets the dev profile name to `zola-dev` and the folder to `hermes-dev`, so the directory is `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev` (`ClientPaths.cs` lines 28–37). `HermesProcessManager` passes that name as `-p` and sets `HERMES_HOME` to that directory (lines 244–245 and 253). No dev process was running. The one-key edit was applied there. Before: `wake_word.enabled` true. After: false. One line differed (line 33). Backup beside the file: `config.yaml.20261201-102309.bak`. The stable profile was not opened.
+
+### Idle CPU
+
+Owner process, keyword spotter only, 60 s at the live 16 kHz rate. Silence fed to the spotter: 0.109 of one core. Room audio from the owner capture path: 0.886 of one core. Hermes serve was not running (one-build detector none, no serve process). No earlier serve CPU figure was found in the client logs, so there is no comparison. The spotter is constructed with `num_threads=1` and provider `cpu`. The constructor has no intra-op spinning argument. Nothing was changed.
+
+### Owner suite
+
+54 tests passed, 0 failed, 2.183 s. The pre-roll test is unchanged because no floor was proposed.
+
+### Spike folder
+
+Same method as Phase 1. File count 6595. Fingerprint `018c69e8a11d3dd8f2fa9a3902686499988135f696c5d7a0542e81dbece0d018`. Unchanged.
+
+### Key-string search
+
+Searched this progress doc again after this section. 0 hits. No key file was opened. Cartesia characters sent: 0.
+
+## Wake bar (Brian, 2026-12-01)
+
+Brian, verbatim: "in most cases, I have to use the wake word more than once in the current set up. This can't be worse than that."
+
+That sets the T2 wake bar. The owner must be at least as good as today on every measure. The item 3 stop still stands: no pre-roll floor was proposed, and the 220 ms tail is unchanged. The live target is still at least 9 of 10. Matching today's misses is not a pass.
+
+### Why a repeat shows up in today's logs
+
+Read-only. Stable client `voice-timeline.log` and stable serve `agent.log` (profile `zola`). Window: 2026-11-17 10:53 local through the last client line, 2026-12-01 10:20 local. Fields only. No transcript text.
+
+Serve logged `wake.detected: emitting` 8 times. The client logged `wake.detected` 8 times. Each pair is the same event: the clocks differ by 0.003–0.012 s. All 8 client detections were followed by a Wake capture `Settled → Starting`. None was `wake ignored`. None was `gate refuse: wake.detected`. No second `wake.detected` followed within 10 s, on the client or on the serve. Accepted 8. Ignored by client state 0.
+
+A true acoustic miss writes no event. These logs cannot count those. That half is the recording measurement: the seven approved files had 0 detections, and the new recording was 9 of 10 paused and 3 of 10 continuous.
+
+Client-state ignores are not a large share of this window, so this is not an item-9 stop and no state was changed. The ignore line, when it happens, is `VoiceController.cs` 4431–4435, and the state word comes from `DescribeBusyState` at 4478–4505 (`text`, `capture`, `turn`, `speaking`, `follow-up`, `not-resting`). Lock and sleep refuse earlier at 4426–4428 (`gate refuse: wake.detected`, written at 1627). `Resting` is 497–511. None of those ignore lines are in this window.
+
+### Was the detector listening during Resting?
+
+Same window. Counts and times only. Resting is the client snapshot (`mode=voice`, available, session, backend, and not turn, speaking, capture, or follow-up). A Resting snapshot is held until the next snapshot. If that next snapshot is still Voice mode, the hold counts. If the next snapshot is text mode, the hold is not counted, because the log does not say when Voice mode ended. Holds are clipped to times the presence view was presenting (gaps up to 60 s).
+
+The client UI was presenting for 530989 s. Confirmed Resting in Voice mode was 64523 s. The detector was confirmed listening for 64469 s of that. The other 54 s are below.
+
+Confirmed listening is a serve `wake word: listening` line, or a start/resume reply that follows one. The client logged no `wake.status` line in this window. In-window calls, client and serve agreeing: `wake.start` started 10, `wake.resume` resumed 10, `wake.pause` paused 4. Serve also logged opening the microphone 58 times, listening 58 times, and stream closed 53 times. No client `wake.stop` line. Serve process start or restart: 6.
+
+Six gaps are longer than 5 s where Resting was confirmed and the detector was not listening. Together they are 36.9 s. Nothing was changed.
+
+| Start (local) | Length s | Detector | Last wake call |
+|---|---:|---|---|
+| 2026-11-18 12:39:55 | 6.5 | stopped | client `wake.resume` resumed, 16786 s earlier |
+| 2026-11-18 12:40:26 | 5.7 | paused | serve `wake.pause` paused, at the gap start |
+| 2026-11-18 12:40:37 | 7.4 | stopped | client `wake.resume` resumed, 5.3 s earlier |
+| 2026-11-30 07:35:34 | 5.8 | stopped | serve process restart, 1.8 s earlier |
+| 2026-12-01 08:27:20 | 5.4 | stopped | serve process restart, 1.5 s earlier |
+| 2026-12-01 09:54:12 | 6.0 | stopped | client `wake.start` started, 5.0 s earlier |
+
+One stretch is not in the Resting total. At 2026-11-18 12:42:12 the listener thread logged `stream closed` with no pause reply, and the last voice snapshot was Resting. The next voice line is 161742 s later and is text mode, so the moment Voice mode ended is not in the log. The presence view kept presenting for 160509 s of that stretch. The next serve `wake word: listening` line is 2026-11-23 08:15:36. That is a detector-down stretch whose Resting time cannot be scored. It is not one of the six gaps above.
+
+During the Resting time that can be scored, the detector was listening except for those 54 s. A miss in that time is a miss while the detector was listening. That half is the recording measurement.
+
+### Item 9 accepted (Brian, 2026-12-01)
+
+Conclusion, accepted: during scored Resting the detector was listening 99.9% of the time (64469 s of 64523 s). Today's repeats are acoustic misses. Items 3–5 are the deciding measurements: the tone rerun, the wake recording, and the dev profile. No pre-roll floor was proposed. The wake start rule stays the proposal from the recording. The dev profile key is already false.
+
+The stretch 2026-11-18 12:42:12 → 2026-11-23 08:15:36 is recorded as evidence for the owner's explicit `mic_state` / reopen design. The listener thread logged `stream closed` with no pause reply, and the next `wake word: listening` line is about 4.5 days later. Nothing in the client timeline marked the detector down. Nothing was changed for this stretch.
+
+## Phase 3c measurements (2026-12-01)
+
+New measurements. No listening commit. Nothing from this section was applied to the endpoint, the wake start, or the spotter threshold.
+
+### Where the tone returns come from
+
+Brian was told first. The one-build detector reported nothing running. Ten 40 ms 1 kHz bursts at session volume 0.25. Loopback of the render endpoint and the mic ran together. Band level is a 50 ms window at 1 kHz, every 10 ms, in dB relative to that burst's mic peak. A return is a later run above the threshold after the beep has fallen. The threshold is the higher of that channel's own noise floor + 10 dB and that channel's own peak − 40 dB. Noise was measured with the render stream open and playing silence. `raw_applied` 1. Both streams opened at 16 kHz.
+
+The beep is in the loopback on all 10 bursts, and in the mic on all 10. Loopback returns: 0. Mic returns: one burst, three short crossings at 980, 1050 and 1110 ms, about 25 dB below that burst's mic peak, while the loopback at those times was −74 to −81 dB. The returns are capture-side. They are not a render-path replay. Brian had already said each beep was one clean beep in the room.
+
+Median level, dB relative to the mic peak:
+
+| ms after drain | Loopback | Mic |
+|---------------:|---------:|----:|
+| 0 | 11.1 | −61.0 |
+| 100 | −54.1 | −7.8 |
+| 200 | −77.8 | −20.9 |
+| 400 | −79.1 | −55.6 |
+| 800 | −85.8 | −58.2 |
+| 1200 | −78.0 | −63.0 |
+
+The tone has left the render path by 100 ms. The mic hears it then, and the median mic level is 56 dB down by 400 ms. The full series is `C:\Users\test\Dev\zola-spikes\sp1-t2-measure\loopback_levels.txt`.
+
+### Functional leak
+
+Zira only, no Cartesia, session volume 0.25. The detector stayed on through each line and the 1.5 s after drain. A pass that reset the detector at drain is discarded: it never saw the start of the line. Trailing synthesizer silence was removed so drain is the end of the rendered speech.
+
+| Line | Play s | VAD end after drain s | Tokens after drain + 220 ms |
+|-----:|-------:|----------------------:|----------------------------:|
+| 0 | 1.51 | 0.167 | 0 |
+| 1 | 1.21 | 0 | 0 |
+| 2 | 1.26 | 0.928 | 3 |
+| 3 | 1.31 | 0.692 | 2 |
+| 4 | 1.08 | 0 | 0 |
+| 5 | 1.49 | 0 | 0 |
+| 6 | 1.21 | 0 | 0 |
+| 7 | 1.29 | 0 | 0 |
+| 8 | 1.28 | 0 | 0 |
+| 9 | 1.69 | 0 | 0 |
+| 10 | 1.23 | 0 | 0 |
+| 11 | 1.29 | 0 | 0 |
+| 12 | 1.37 | 0 | 0 |
+| 13 | 1.34 | 0 | 0 |
+| 14 | 1.45 | 0 | 0 |
+| 15 | 1.52 | 0 | 0 |
+| 16 | 1.36 | 0 | 0 |
+| 17 | 1.40 | 0 | 0 |
+| 18 | 1.29 | 0 | 0 |
+| 19 | 1.08 | 0 | 0 |
+
+Median 0.000 s. p90 0.167 s (nearest rank). Worst 0.928 s. Worst is past 400 ms, so no `PREROLL_FLOOR` is proposed. Two lines produced tokens after drain + 220 ms (3 and 2). No token text was written.
+
+### Today's wake word, and the sweep
+
+Hermes's own sherpa engine, from the Hermes venv, read-only. Nothing was written under hermes-agent. Same model files as the owner, same keyword line, sensitivity 0.6 (threshold 0.29). Paused 9 of 10, continuous 3 of 10, at both an 80 ms frame and a 100 ms frame. The owner at 0.29 is the same 9 of 10 and 3 of 10. The owner is not worse on either set.
+
+Lowering the owner threshold does not recover the misses. False fires on the seven approved files are 0 at every threshold. False fires in 10 minutes of live room audio (not saved) are 0 at every threshold. The room pass captured 600.0 s and decoded it in 69.4 s with nothing left queued.
+
+| Threshold | Paused | Continuous | False, seven files | False, 10 min room |
+|----------:|-------:|-----------:|-------------------:|-------------------:|
+| 0.29 | 9 of 10 | 3 of 10 | 0 | 0 |
+| 0.25 | 9 of 10 | 3 of 10 | 0 | 0 |
+| 0.20 | 9 of 10 | 3 of 10 | 0 | 0 |
+| 0.15 | 9 of 10 | 3 of 10 | 0 | 0 |
+
+### Wake start, simulated
+
+No floor was available, and this recording has no playback, so the floor did not move any cut. Counts are scored detections only (a following word of at least 3 letters). "Absent" means that word is not in the result. "Not first" means it is in the result but not at the start. Nothing was applied.
+
+| Threshold | Rule | Paused residue | Paused not first | Paused absent | Continuous residue | Continuous not first | Continuous absent | Wrong trim |
+|----------:|------|---------------:|-----------------:|--------------:|-------------------:|---------------------:|------------------:|-----------:|
+| 0.29 | a, −450 ms + trim | 0 of 7 | 0 of 7 | 0 | 0 of 3 | 0 of 3 | 0 | 0 |
+| 0.29 | b, −1.0 s + trim | 0 of 7 | 7 of 7 | 0 | 0 of 3 | 3 of 3 | 0 | 0 |
+| 0.29 | c, −1.0 s, no trim | 7 of 7 | 7 of 7 | 0 | 3 of 3 | 3 of 3 | 0 | 0 |
+
+The 0.25, 0.20 and 0.15 rows are the same counts. Rule a leaves no name and keeps the next word first. Rule b still contains the next word, but audio from before the phrase is now in front of it. Rule c leaves the name on every scored detection.
+
+Recommendation, not applied: rule a with threshold 0.29. It matches Hermes on both sets, and a lower threshold adds no detections. The seven missed continuous lines and the one missed paused line are not a threshold problem down to 0.15.
+
+### CPU
+
+S1 does not run while idle. The streaming partial is fed only after a capture is confirmed (`session.py` 162–163). Idle listening feeds the keyword spotter only.
+
+The earlier 0.886 of one core was not faster-than-real-time decode. On a 20 s file the spotter's decode time is 0.019 of the audio. The room pass above is the same shape. The old room loop did not sleep when it was due audio and the queue was empty, so the process time includes that spin (`measure_idle.py` 27–33 and 62–71).
+
+Live feed, real time, owner process only. Quiet room: 0.072 of one core, decode 0.047 of the audio, 60.0 s of audio in 60.0 s of wall. Normal room: 0.091 of one core, decode 0.045 of the audio, again 60.0 s in 60.0 s. A packet or two was still queued at the end of each minute. That is not faster-than-real-time feeding.
+
+Stable serve, wake armed, measured while that Zola was up: 0.052 of one core on the running serve process. Its parent launcher used 0.000. The log line at the handoff was `listening` at 2026-12-01 13:32:49. The first lookup missed the process id; this minute is the measurement.
+
+| Process | CPU / wall | Decode per audio second |
+|---|---:|---:|
+| Owner, quiet, live mic | 0.072 | 0.047 |
+| Owner, normal room, live mic | 0.091 | 0.045 |
+| Stable serve, wake armed | 0.052 | — |
+| Earlier owner room figure | 0.886 | spin, not decode |
+
+## Implement and tune (Brian, 2026-12-01)
+
+Brian, verbatim: "Maybe we just need to implement and tune from there."
+
+The 3d measurement block is dropped. The values below are provisional, unvalidated, and tunable. The live smoke is what validates them. This overrides the 400 ms stop for Phase 3 only, on Brian's direction. The functional-leak result stays an open question for the smoke: 2 of 20 Zira lines were heard 0.69–0.93 s after drain.
+
+| Constant | Value | Where |
+|---|---|---|
+| `PREROLL_FLOOR_NS` | 220 ms + 10.4 µs (`220_010_400`) | `listen_config.py`, used by `_first_kept`. The margin is inside the floor and is not added again. |
+| `WAKE_START_BEFORE_NS` | 450 ms | Wake captures start at the detector end minus this, and not earlier than the floor. A leading hey/zola is dropped from the wake final only. |
+| `KEYWORDS_THRESHOLD` | 0.29 | Today's mapping of sensitivity 0.6. |
+
+Each is logged at owner start in `listen_config`.
+
+Owner suite after these constants: 55 passed, 0 failed. The suite floor is 55. The gate, run on this dirty tree, passed every suite it runs (client checks 360, stable scripts 54, dev tools 16, workspace 583, memory 174, tools 44, tts 9, phone 72, owner 55, kotlin 98, gate self 34). Overall was DIRTY because the tree was not committed yet. `assemble_debug` is promote-only and did not run. No G-FIX-LOG entry. The capture path does not spin.
+
+The owner's capture-to-keyword path does not spin. The mic callback only queues (`runtime.py` `offer_packet`). The pump sleeps 5 ms between passes (`owner.py` `_pump`). On an empty queue, `ListenRuntime._drain` returns (`get_nowait`, then `queue.Empty`). The keyword spotter runs only for a packet that was queued. No fix.
+
+### Key-string search
+
+Searched this progress doc after this section. 0 hits. No key file was opened. Cartesia characters sent: 0.
+

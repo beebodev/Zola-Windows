@@ -1,8 +1,13 @@
-colorama==0.4.6
+﻿colorama==0.4.6
 comtypes==1.5.0
+flatbuffers==25.12.19
 iniconfig==2.3.1
 numpy==2.5.5
+onnxruntime==1.32.0
 packaging==26.4
 pluggy==1.7.0
+protobuf==7.36.2
 pytest==8.3.5
+sherpa-onnx==2.0.1
+sherpa-onnx-core==2.0.1
 websockets==17.4

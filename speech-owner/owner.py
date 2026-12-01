@@ -188,7 +188,7 @@ def _run(role: str, data_root: Path, key: str) -> int:
     def listener(record: dict) -> None:
         fields = {
             field: value for field, value in record.items()
-            if field not in ("event", "id", "t_ns")
+            if field not in ("event", "id", "t_ns", "text")
         }
         log.log(record["event"], reply_id=record.get("id"), t_ns=record.get("t_ns"), **fields)
         line = wire_line(record)
@@ -196,6 +196,17 @@ def _run(role: str, data_root: Path, key: str) -> int:
             outbound.put(line.encode("utf-8"))
 
     engine.listener = listener
+    from listener.models import models_root
+    from listener.runtime import config_fields, start_listening
+
+    log.log("listen_config", **config_fields())
+    runtime, down = start_listening()
+    if runtime is None:
+        log.log("listening_down", reason=down, path=str(models_root()))
+    else:
+        engine.listen = runtime
+        if runtime.capture is not None:
+            log.log("mic_open", device_ref=runtime.capture.device_id, raw=int(bool(runtime.capture.raw_applied)))
     stop = threading.Event()
     threading.Thread(target=lambda: _pump(engine, stop), name="speech-owner-pump", daemon=True).start()
     handle = create_pipe(PIPE_NAMES[role])
@@ -203,6 +214,11 @@ def _run(role: str, data_root: Path, key: str) -> int:
         _serve(handle, engine, outbound, generation, role, stop)
     finally:
         stop.set()
+        if engine.listen is not None and getattr(engine.listen, "capture", None) is not None:
+            try:
+                engine.listen.capture.close()
+            except Exception:
+                pass
         log.log("shutdown", chars=engine.chars_total)
         log.close()
         try:

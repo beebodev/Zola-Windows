@@ -17,6 +17,7 @@ from typing import Any, Callable, Optional
 
 import numpy as np
 
+from ipc import LISTEN_TYPES
 from spoken import SpokenStream, speak_line_text
 
 RATE = 24000
@@ -94,6 +95,11 @@ class ReplyEngine:
         self.text_cap = text_cap
         self.listener = listener
         self.events: list[dict] = []
+        self.listen = None
+        self.listen_inbox: list[dict] = []
+        self.render_marks: list[int] = []
+        self.playback_marks: list[int] = []
+        self.on_render_submit = self._mark_render
         self.chars_total = 0
         self.item: Optional[_Item] = None
         self.queued: Optional[_Item] = None
@@ -116,6 +122,9 @@ class ReplyEngine:
                 self._emit("stale_generation", id=_ident(msg))
                 return
             kind = msg.get("type")
+            if kind in LISTEN_TYPES:
+                self.listen_inbox.append(msg)
+                return
             if kind == "begin_reply":
                 self._begin(str(msg["reply_id"]))
             elif kind == "text_delta":
@@ -203,6 +212,7 @@ class ReplyEngine:
             self._fail_locked("cartesia")
 
     def pump(self) -> None:
+        self._drain_listen()
         self._pull_idle()
         self._perform_sends()
         self._write_audio()
@@ -303,6 +313,8 @@ class ReplyEngine:
             except Exception:
                 self._fail("device")
                 return
+            if written > 0:
+                self._mark_render(self.now_ns())
             with self._lock:
                 if self.item and self.item.id == item_id and not self.item.terminal:
                     frames = written
@@ -373,6 +385,7 @@ class ReplyEngine:
         if not item.drained:
             item.drained = True
             item.drain_ns = self.now_ns()
+            self.playback_marks.append(item.drain_ns)
             self._emit("playback_finished", id=item.id)
         if item.drain_ns is not None and self.now_ns() - item.drain_ns >= TAIL_NS:
             self._emit("safe_to_listen", id=item.id)
@@ -712,19 +725,57 @@ class ReplyEngine:
             self._mouth_last_ns = play_ns
             self._emit("mouth", id=item_id, level=round(level, 4))
 
+    def _mark_render(self, t_ns: int) -> None:
+        with self._lock:
+            self.render_marks.append(int(t_ns))
+
+    def _drain_listen(self) -> None:
+        with self._lock:
+            batch = self.listen_inbox
+            self.listen_inbox = []
+            renders = self.render_marks
+            self.render_marks = []
+            ends = self.playback_marks
+            self.playback_marks = []
+            ctrl = self.listen
+        if ctrl is None:
+            for msg in batch:
+                if msg.get("type") == "open_capture":
+                    self._emit(
+                        "capture_ack", id=msg.get("capture_id"), result="refused", reason="listening_down",
+                    )
+            return
+        for t in ends:
+            ctrl.note_playback_end(t)
+        for t in renders:
+            ctrl.note_render(t)
+        now = self.now_ns()
+        for msg in batch:
+            stamped = dict(msg)
+            if stamped.get("type") == "open_capture":
+                stamped["request_ns"] = now
+            ctrl.handle(stamped)
+        for ev in ctrl.poll():
+            event = ev.pop("event")
+            self._emit(event, **ev)
+
     def _emit(self, event: str, stamp_ns: Optional[int] = None, **fields: Any) -> None:
         record = {
             "event": event,
             "t_ns": self.now_ns() if stamp_ns is None else stamp_ns,
             "generation": self.generation,
         }
+        text = fields.get("text")
         for key, value in fields.items():
             if key == "text":
                 continue
             record[key] = value
         self.events.append(record)
         if self.listener is not None:
-            self.listener(dict(record))
+            outgoing = dict(record)
+            if isinstance(text, str):
+                outgoing["text"] = text
+            self.listener(outgoing)
 
 
 def _ident(msg: dict) -> Optional[str]:

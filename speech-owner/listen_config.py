@@ -1,0 +1,28 @@
+# One place for the listening holds. Logged at owner start. Tunable after the smoke.
+# Endpoint timing is Brian's Phase 2 verdict (c), recorded in the progress doc.
+
+PROVISIONAL_SILENCE_S = 0.3
+FIRST_HOLD_S = 1.8
+RESUME_HOLD_S = 2.5
+CAPTURE_PRE_ROLL_S = 0.5
+ENDPOINT_ONSET_PAD_S = 0.3
+ENDPOINT_POST_PAD_S = 0.2
+PLAYBACK_TAIL_S = 0.220
+MAX_CAPTURE_S = 120.0
+NO_SPEECH_S = 15.0
+WAKE_HOLD_S = 2.0
+WAKE_COOLDOWN_S = 2.0
+MIN_SPEECH_S = 0.16
+SAMPLE_RATE = 16000
+MAX_CANDIDATE_CHARS = 8000
+AUDIO_QUEUE_FRAMES = 32
+VAD_WINDOW = 512
+
+# Provisional, unvalidated, tunable after the smoke (Brian, 2026-12-01).
+# The floor is the 220 ms tail plus the measured 10.4 µs clock spread.
+# Do not add the margin a second time.
+CLOCK_MARGIN_NS = 10_400
+PREROLL_FLOOR_NS = 220_000_000 + CLOCK_MARGIN_NS
+WAKE_START_BEFORE_NS = 450_000_000
+# Today's Hermes sensitivity 0.6, mapped the same way Hermes maps it.
+KEYWORDS_THRESHOLD = 0.05 + 0.4 * 0.6
