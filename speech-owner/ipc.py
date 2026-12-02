@@ -35,7 +35,7 @@ _CAPTURE_KINDS = {"Wake", "Manual", "FollowUp", "EchoReopen", "Clarify"}
 _WIRE = {
     "accepted", "speaking_started", "playback_finished", "safe_to_listen", "released", "mouth", "owner_error",
     "capture_ack", "wake_detected", "capture_accepting", "capture_candidate",
-    "capture_ended", "capture_failed", "mic_state", "listening_down",
+    "capture_ended", "capture_failed", "mic_state", "listening_down", "noise_dropped",
 }
 LISTEN_TYPES = {"open_capture", "cancel_capture", "wake_arm", "wake_disarm", "wake_pause", "wake_resume"}
 
@@ -151,6 +151,11 @@ def wire_line(record: dict) -> Optional[str]:
         body["device_ref"] = record.get("device_ref") or ""
     elif event == "listening_down":
         body["reason"] = record.get("reason") or ""
+    elif event == "noise_dropped":
+        body["capture_id"] = record.get("id") or record.get("capture") or ""
+        body["dur"] = record.get("dur")
+        body["peak"] = record.get("peak")
+        body["tokens"] = record.get("tokens")
     else:
         body["id"] = record.get("id")
     return json.dumps(body, ensure_ascii=True) + "\n"

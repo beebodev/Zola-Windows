@@ -17,6 +17,7 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
     private string? _replyId;
     private string? _lineId;
     private bool _clarifyPending;
+    private bool _replyWanted;
     private bool _safeSeenForReply;
     private bool _boutOpen;
     private bool _audible;
@@ -161,6 +162,7 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
 
     public bool BeginReply(bool wanted)
     {
+        _replyWanted = wanted;
         if (!wanted)
         {
             return true;
@@ -207,15 +209,40 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
 
     public void TextDelta(string text)
     {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
         string? id;
+        bool reopen;
         lock (_gate)
         {
             id = _replyId;
+            // Silent-reply clarify preempt clears _replyId (Handoff). Reopen once the clarify
+            // line is gone so post-answer deltas still speak on a fresh begin_reply.
+            reopen = id is null
+                && _replyWanted
+                && !_clarifyPending
+                && _lineId is null;
         }
 
-        if (id is null || string.IsNullOrEmpty(text))
+        if (id is null)
         {
-            return;
+            if (!reopen || !BeginReply(true))
+            {
+                return;
+            }
+
+            lock (_gate)
+            {
+                id = _replyId;
+            }
+
+            if (id is null)
+            {
+                return;
+            }
         }
 
         _owner?.TrySend("text_delta", id, text);
@@ -227,6 +254,7 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
         lock (_gate)
         {
             id = _replyId;
+            _replyWanted = false;
         }
 
         if (id is null || _owner is null)
@@ -276,6 +304,17 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
     }
 
     public string? ActiveCaptureId => _activeCaptureId;
+
+    public string? ActiveLineId
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _lineId;
+            }
+        }
+    }
 
     public Task<ChatSocket.RpcReply> StartCaptureAsync(string? sessionId)
     {
@@ -697,11 +736,31 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
                 case "listening_down":
                     NoteListeningDown();
                     break;
+                case "noise_dropped":
+                    OnNoiseDropped(root);
+                    break;
                 case "owner_ready":
                     OnOwnerReady(generation, root);
                     break;
             }
         }
+    }
+
+    private void OnNoiseDropped(JsonElement root)
+    {
+        var capture = Field(root, "capture_id") ?? "";
+        var dur = root.TryGetProperty("dur", out var durEl) && durEl.TryGetInt32(out var durMs) ? durMs : 0;
+        var peak = root.TryGetProperty("peak", out var peakEl) && peakEl.TryGetDouble(out var peakVal)
+            ? peakVal
+            : 0.0;
+        var tokens = root.TryGetProperty("tokens", out var tokensEl) && tokensEl.TryGetInt32(out var tokenCount)
+            ? tokenCount
+            : 0;
+        Raise(() => OwnerTimeline?.Invoke(
+            "noise_dropped dur=" + dur
+            + " peak=" + peak.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)
+            + " tokens=" + tokens
+            + " capture=" + capture));
     }
 
     private void CompleteDecision(string? id, bool accepted)

@@ -77,6 +77,8 @@ internal sealed class HermesSpeechEngine : ISpeechEngine, IDisposable
     {
     }
 
+    public string? ActiveLineId => null;
+
     public void StopOwner(string id)
     {
     }

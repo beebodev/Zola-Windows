@@ -439,14 +439,19 @@ class ReplyEngine:
             self._emit("owner_error", id=line_id, kind="busy")
             return
         if purpose == "clarify" and busy and self.item and self.item.kind == "reply":
-            if self.queued is not None:
-                self._emit("owner_error", id=line_id, kind="busy")
+            # Queue only behind a reply that is already speaking / has text.
+            # A silent begin_reply (no chars yet) must not hold the card mute.
+            if self._reply_holds_clarify(self.item):
+                if self.queued is not None:
+                    self._emit("owner_error", id=line_id, kind="busy")
+                    return
+                queued = _Item(line_id, "line")
+                queued.text = text
+                self.queued = queued
+                self._emit("accepted", id=line_id)
                 return
-            queued = _Item(line_id, "line")
-            queued.text = text
-            self.queued = queued
-            self._emit("accepted", id=line_id)
-            return
+            self._cancel_locked("clarify")
+            busy = self.item is not None and not self.item.terminal
         if busy:
             self._emit("owner_error", id=line_id, kind="busy")
             return
@@ -460,6 +465,10 @@ class ReplyEngine:
             self.item.outq.append(cleaned)
         else:
             self.item.gen_done = True
+
+    def _reply_holds_clarify(self, item: _Item) -> bool:
+        """True when the open reply is already speaking or has text/audio in flight."""
+        return bool(item.started or item.chars_in > 0 or item.outq or item.received > 0)
 
     def _delta(self, reply_id: str, text: str) -> None:
         item = self.item

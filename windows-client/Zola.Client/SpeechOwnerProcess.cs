@@ -218,7 +218,7 @@ public sealed class SpeechOwnerProcess : ISpeechOwner
     {
         var pipeName = "Zola.SpeechOwner." + Role;
         NamedPipeClientStream? pipe = null;
-        for (var attempt = 0; attempt < 50; attempt++)
+        for (var attempt = 0; attempt < SupervisionConstants.SpeechOwnerPipeConnectAttempts; attempt++)
         {
             if (gen != _childGen || process.HasExited)
             {
@@ -228,7 +228,7 @@ public sealed class SpeechOwnerProcess : ISpeechOwner
             try
             {
                 pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
-                pipe.Connect(200);
+                pipe.Connect(SupervisionConstants.SpeechOwnerPipeConnectTimeoutMs);
                 break;
             }
             catch (TimeoutException)

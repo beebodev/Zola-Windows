@@ -1661,7 +1661,8 @@ public sealed partial class MainWindow : Window
     private void OnRequestClosed(string id, ServerRequestBroker.CloseOutcome outcome)
     {
         // P4-ASK: closing the card abandons pending speak/capture for that id — P4-D13
-        _voice.AbandonPendingQuestionIfId(id, "request_closed");
+        // Drop any queued/playing clarify line before it can speak after the answer.
+        _voice.AbandonPendingQuestionIfId(id, ClarifyLineDropReason(outcome));
 
         if (!_requestCards.TryGetValue(id, out var card))
         {
@@ -1681,6 +1682,12 @@ public sealed partial class MainWindow : Window
         _noAnswerPanelOpenedIds.Remove(id);
         UpdateChrome();
     }
+
+    private static string ClarifyLineDropReason(ServerRequestBroker.CloseOutcome outcome) => outcome switch
+    {
+        ServerRequestBroker.CloseOutcome.Answered => "answered",
+        _ => "cancelled",
+    };
 
     private static string DefaultCloseRecord(ServerRequestBroker.CloseOutcome outcome) => outcome switch
     {

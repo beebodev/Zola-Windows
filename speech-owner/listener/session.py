@@ -23,9 +23,7 @@ from listen_config import (
     MIN_SPEECH_S,
     NO_SPEECH_S,
     NOISE_FILTER_MODE,
-    NOISE_MAX_TOKENS_WEAK,
-    NOISE_MIN_VAD_SPEECH_S,
-    NOISE_WEAK_SPEECH_S,
+    NOISE_MIN_PEAK_VAD,
     PREROLL_FLOOR_NS,
     PROVISIONAL_SILENCE_S,
     RESUME_HOLD_S,
@@ -615,12 +613,12 @@ class ListenSession:
         return len([part for part in text.strip().split() if part])
 
     def _noise_verdict(self, cap: _Capture, text: str) -> tuple[bool, str]:
-        speech_s = float(cap.speech_samples) / float(SAMPLE_RATE)
-        tokens = self._token_count(text)
-        if speech_s < float(NOISE_WEAK_SPEECH_S) and tokens <= int(NOISE_MAX_TOKENS_WEAK):
-            return True, "weak"
-        if speech_s < float(NOISE_MIN_VAD_SPEECH_S):
-            return True, "min_speech"
+        # Peak is the enforce gate. Duration constants stay named for config/logging;
+        # they are not needed alongside peak for cough vs Yes/No/Bebo separation.
+        _ = text
+        peak = float(cap.peak_vad)
+        if peak < float(NOISE_MIN_PEAK_VAD):
+            return True, "peak"
         return False, "none"
 
     def _candidate_event(self, cap: _Capture, text: str, t_commit: int, excess: int) -> dict:
@@ -648,12 +646,15 @@ class ListenSession:
             return False
         tokens = self._token_count(text)
         dur_ms = self._speech_ms(cap)
+        peak = round(float(cap.peak_vad), 4)
+        # noise_dropped dur=<ms> peak=<p> tokens=<n> capture=<id>
         self.events.append({
             "event": "noise_dropped",
             "id": cap.capture_id,
             "dur": dur_ms,
+            "peak": peak,
             "tokens": tokens,
-            "peak_vad": round(float(cap.peak_vad), 4),
+            "capture": cap.capture_id,
             "would_drop": 1,
             "noise_rule": rule,
             "mode": NOISE_FILTER_MODE,

@@ -22,8 +22,11 @@ VAD_WINDOW = 512
 CAPTURE_BUFFER_S = 1.0
 # After mic_lost, try to reopen at least this often while Windows still reports a default input.
 MIC_REOPEN_S = 2.0
-# P3 noise filter (shadow until the Phase 7 STOP approves the thresholds).
-NOISE_FILTER_MODE = "shadow"
+# Noise filter. Peak floor is the enforce gate (Phase 7 re-test).
+# NOISE_MIN_VAD_SPEECH_S is kept as a named constant for logging/secondary checks;
+# peak alone separates coughs from Yes/No/Bebo in the re-test.
+NOISE_FILTER_MODE = "enforce"
+NOISE_MIN_PEAK_VAD = 0.95
 NOISE_MIN_VAD_SPEECH_S = 0.300
 NOISE_MAX_TOKENS_WEAK = 1
 NOISE_WEAK_SPEECH_S = 0.192

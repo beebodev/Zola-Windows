@@ -20,7 +20,7 @@
 | 5 Review fixes | not started | |
 | 6 Dev smoke, run 1 | not started | Brian present |
 | 7 Smoke fixes and targeted rerun | not started | |
-| 8 Commit, merge and closeout | not started | Only on "proceed to commit and merge" |
+| 8 Commit, merge and closeout | in progress | Proceed after 7b items 1–3 |
 
 ---
 
@@ -1179,5 +1179,82 @@ Proposed enforce rule when approved: drop if `peak_vad < NOISE_MIN_PEAK_VAD`. Th
 ### Phase 7 STOP
 
 Re-test complete. Noise filter stays **shadow**. Awaiting Brian on `NOISE_MIN_PEAK_VAD = 0.95` (or another peak floor) before any enforce.
+
+## Phase 7b — N1–N4 fixes (pre re-test)
+
+### N2 root cause (cite)
+
+One Brian kill became `keeps_failing` because the 10 s pipe-connect budget killed slow model-load restarts inside the 10 min / 4-attempt window:
+
+- `RestartPolicy.NoteRestartAttempt`: attempt count `> RestartLimit(3)` → terminal (`RestartPolicy.cs` 99–105).
+- `SpeechOwnerProcess.ConnectAndReadAsync`: was `50 × Connect(200)` ≈ **10 s**, then `KillChild` if still loading (`SpeechOwnerProcess.cs` 221–252).
+- Supervisor log 10:28–10:33: `restart` 1→2→3 then `keeps_failing restarts=4 generation=4`.
+- Wake did not re-arm: no successful `owner_ready` / `listening_ready` before terminal, so `OnOwnerListeningReadyAsync` → `ArmWakeAsync` never ran (`VoiceController.cs` 4047–4056). Path itself is fine when listening_ready arrives.
+
+### N3 root cause (cite) — bug, not a deliberate product rule
+
+`srq-0bebaf926f03` (2026-12-02 ~10:43):
+
+| Wall | What |
+|---|---|
+| 10:43:14.722 | `received` / `shown` clarify (`server-requests.log`) |
+| 10:43:14.751 | card `clarify quiet` |
+| 10:43:14.783 | `question_spoken` (accept only — not audible yet) |
+| ~same | owner: reply `0bbed7fb` accepted, clarify `b3fa1a02` accepted **queued** behind reply |
+| ~+67 s | reply `speaking_started` → released |
+| then | clarify `speaking_started` → `safe_to_listen` → released (51 chars / 97920 frames) |
+| 10:44:08.455 | mouse `answered` len=4 |
+| 10:44:08.461 | `question_abandoned reason=request_closed` — **no** owner `stop` |
+
+What held speech: deliberate owner queue behind an active reply (`engine.py` `_speak_line` 441–449). What let it speak after answer: `AbandonPendingQuestionIfId` cleared the client token but never `StopOwner` on the queued/playing line (`VoiceController.cs` Abandon path). 0 Clarify captures because capture opens only after question release, and abandon cancelled before that.
+
+Stable last 14 days: **no** clarify requests (`server-requests.log` last clarify 2026-11-09). Older stable clarifies show timely `question_spoken` + release; the queue-behind-reply rule is shared; the missing stop-on-answer was the bug.
+
+### N4 timing split (re-test window)
+
+speech_end → submit = (candidate `t_ns` − `t_speech_end`) + `transcript_to_submit_ms`.
+
+| Cohort | n | median | worst |
+|---|---:|---:|---:|
+| Clean hold (1.8 s) | 11 | **1877 ms** | **3161 ms** |
+| Resume hold (2.5 s) | 2 | **2611 ms** | **2662 ms** |
+
+**3161 ms** = Wake `4255a375` (84 chars): clean 1.8 s hold + **~1.16 s STT excess** (`stt_excess_ticks=1.12e9`) → event lag 2964 ms + client submit **197 ms**.
+
+### G-FIX-LOG
+
+- **N1.** `NOISE_FILTER_MODE="enforce"`, `NOISE_MIN_PEAK_VAD=0.95`. Peak is the only drop gate. `NOISE_MIN_VAD_SPEECH_S` kept as a named constant — **not needed** alongside peak for cough vs Yes/No/Bebo. Drops log `noise_dropped dur=<ms> peak=<p> tokens=<n> capture=<id>` (owner JSONL + client timeline). Tests: three cough peaks dropped; Yes/No/Bebo kept.
+- **N2.** `SpeechOwnerPipeConnectAttempts=300` / `TimeoutMs=200` (60 s). Behaviour check: `one owner restart stays under keeps_failing`. Existing `owner ready re-arms wake` kept.
+- **N3.** Track clarify line id; on answer/cancel/expire `StopOwner` + `clarify_line_dropped reason=…`. Race after accept also drops. Capture still opens on question release / safe_to_listen; mouse answer cuts line + capture. Tests: `answered clarify stops the owner line before it plays`; owner `test_stop_drops_queued_clarify_before_it_plays`.
+- **N3 follow-on (g2 re-test).** Mouse-cut clarify before reply-release arm left `_followUpArmed` wait with no bout-seen → wake stayed paused → `Mic: off`. Fix: `_forcedStopBeforeArm` → skip follow-up on complete and resume wake (`forced-before-arm-complete`). Silent post-answer: clarify preempt Handoff cleared `_replyId`, so later deltas no-op’d; `TextDelta` reopens `begin_reply` once clarify line is gone. Tests: `forced stop before reply arm skips follow-up and rests`; `text during clarify after preempt does not reopen reply`; `text after clarify preempt reopens begin_reply`.
+
+`live constructor does not wrap Hermes` now reads `OwnerSpeechEngine.Live.cs` via `RepoRoot()` (same as other source checks), not the process cwd.
+
+### Phase 7b short re-test
+
+| Item | Result |
+|---|---|
+| **a** mic Don’t allow / Allow + wake | pass |
+| **c** owner kill + wake, no Voice↔Text | pass (60 s pipe). Kill→`restart` 11:06:45.55 → `job_assigned` restarts=1 → `wake.start` ok 11:06:56.81 ≈ **11.3 s** to wake armed; Brian woke without Voice↔Text |
+| **g** voice clarify answer | pass (ask → Clarify capture → admit; post-answer speak after reopen fix) |
+| **g2** mouse while asking | pass (stop + `clarify_line_dropped`; post-answer speak; `wake.resume` → Hey Zola) |
+| coughs + Yes | Brian verbatim: **"The coughs passed in the final run. None of my coughs were picked up."** Enforce drops: peak **0.8262** / **0.566**, `mode=enforce`. **0** coughs admitted. Yes-class admit `len=4` kept (`peak_vad` 0.9988 on clarify). |
+
+### Noise / timing / design — known issues for lore closeout
+
+| KI | Record |
+|---|---|
+| Noise gate watch | A noise whose peak VAD is ≥ **0.95** would not be dropped by this gate; none seen so far. Tune `NOISE_MIN_PEAK_VAD` if one appears. |
+| speech_end → submit | Worst clean-hold **3161 ms** (> 2.6 s mark) from ~1.16 s S3 excess on a long capture; median **1877 ms** meets the mark. Tune later (e.g. incremental S3). |
+| Clarify behind reply | A clarify question queues behind the reply in progress and is spoken only after it drains (by design, N3(a)); on a long reply that is a long wait. |
+| Already filed | After Stop, wake waits until the reply finishes generating; tool approvals open as cards on voice turns; `_closedCaptureIds` grows (T3). |
+
+### Experience check (T2 / run 1)
+
+Brian, verbatim: "Hey Zola is more responsive. She does not hear herself. I can answer right away and she gets my first word. She waits for pauses, but there is a limit. She picks up on background noises as words if I'm not actively speaking."
+
+### Phase 7b STOP → Phase 8
+
+N1–N4 + follow-ons verified. Diff: `C:\Users\test\Dev\zola-spikes\prompts\SP1-T2_Phase7b.diff`. Proceed to commit and merge per Brian 2026-12-02.
 
 

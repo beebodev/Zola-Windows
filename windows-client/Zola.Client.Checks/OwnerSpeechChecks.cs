@@ -67,7 +67,12 @@ internal sealed partial class CheckRunner
 
         Speech("live constructor does not wrap Hermes", () =>
         {
-            var live = File.ReadAllText(Path.Combine("windows-client", "Zola.Client", "Speech", "OwnerSpeechEngine.Live.cs"));
+            var live = File.ReadAllText(Path.Combine(
+                RepoRoot(),
+                "windows-client",
+                "Zola.Client",
+                "Speech",
+                "OwnerSpeechEngine.Live.cs"));
             return !live.Contains("HermesSpeechEngine", StringComparison.Ordinal)
                 && !live.Contains("voice.record", StringComparison.Ordinal)
                 && !live.Contains("InvokeAsync", StringComparison.Ordinal);
@@ -159,6 +164,86 @@ internal sealed partial class CheckRunner
             return finishes.Count == 1 && finishes[0] == PlaybackFinishReason.Natural;
         });
 
+        Speech("clarify preempt of silent reply does not Forced-finish the line", () =>
+        {
+            var (engine, owner, finishes) = Scripted("accept");
+            if (!engine.BeginReply(true))
+            {
+                return false;
+            }
+
+            var replyId = owner.Sent[0].Id;
+            engine.ExpectClarify();
+            var spoken = engine.SpeakLineAsync("Could you say that another way?", purpose: "clarify")
+                .GetAwaiter().GetResult();
+            if (!spoken.Ok)
+            {
+                return false;
+            }
+
+            // Owner cut the silent reply for clarify (partial) — must not Forced the clarify bout.
+            owner.Emit("released", replyId, "partial", 0);
+            if (finishes.Count != 0)
+            {
+                return false;
+            }
+
+            owner.Emit("safe_to_listen", owner.Sent[^1].Id);
+            return finishes.Count == 1 && finishes[0] == PlaybackFinishReason.Natural;
+        });
+
+        Speech("text during clarify after preempt does not reopen reply", () =>
+        {
+            var (engine, owner, _) = Scripted("accept");
+            if (!engine.BeginReply(true))
+            {
+                return false;
+            }
+
+            var replyId = owner.Sent[0].Id;
+            engine.ExpectClarify();
+            if (!engine.SpeakLineAsync("Could you say that another way?", purpose: "clarify")
+                    .GetAwaiter().GetResult().Ok)
+            {
+                return false;
+            }
+
+            owner.Emit("released", replyId, "partial", 0);
+            engine.TextDelta("too early");
+            return owner.Sent.FindAll(row => row.Type == "begin_reply").Count == 1
+                && !owner.Sent.Exists(row => row.Type == "text_delta");
+        });
+
+        Speech("text after clarify preempt reopens begin_reply", () =>
+        {
+            var (engine, owner, finishes) = Scripted("accept");
+            if (!engine.BeginReply(true))
+            {
+                return false;
+            }
+
+            var replyId = owner.Sent[0].Id;
+            engine.ExpectClarify();
+            if (!engine.SpeakLineAsync("Could you say that another way?", purpose: "clarify")
+                    .GetAwaiter().GetResult().Ok)
+            {
+                return false;
+            }
+
+            owner.Emit("released", replyId, "partial", 0);
+            var lineId = owner.Sent.Find(row => row.Type == "speak_line").Id;
+            owner.Emit("safe_to_listen", lineId);
+            owner.Emit("released", lineId, "completed", 1);
+            if (finishes.Count != 1 || finishes[0] != PlaybackFinishReason.Natural)
+            {
+                return false;
+            }
+
+            engine.TextDelta("I'll remember that for you.");
+            return owner.Sent.FindAll(row => row.Type == "begin_reply").Count == 2
+                && owner.Sent.Exists(row => row.Type == "text_delta");
+        });
+
         Speech("stop raises one Forced", () => OneForced("partial"));
         Speech("failed raises one Forced", () => OneForced("failed"));
         Speech("uncertain raises one Forced", () => OneForced("uncertain"));
@@ -216,6 +301,7 @@ internal sealed partial class CheckRunner
         Speech("natural follow-up opens after the quiet rule", () => FollowUpAfterQuiet());
         Speech("open owner bout at complete uses the quiet rule", () => FollowUpWhileBoutOpen());
         Speech("forced follow-up never opens", () => FollowUpNever(PlaybackFinishReason.Forced));
+        Speech("forced stop before reply arm skips follow-up and rests", () => ForcedBeforeArmSkipsFollowUp());
         Speech("follow-up stays blocked while clarify is pending", () => FollowUpBlocked());
         Speech("owner not ready does not open the estimate follow-up", () => MissedReplyDoesNotOpen());
         Speech("qpc nanoseconds do not overflow the tick multiply", () => QpcStampDoesNotOverflow());
@@ -326,6 +412,25 @@ internal sealed partial class CheckRunner
         speech.RaiseFinished(reason);
         Thread.Sleep(1100);
         return speech.Captures == 0;
+    }
+
+    private static bool ForcedBeforeArmSkipsFollowUp()
+    {
+        var speech = new RecordingSpeech();
+        var voice = OpenVoice(speech, monitor: true);
+        if (voice is null)
+        {
+            return false;
+        }
+
+        voice.SetCaptureGate(true, true, true);
+        voice.OnTurnStarted();
+        speech.RaiseStarted();
+        speech.RaiseFinished(PlaybackFinishReason.Forced);
+        voice.OnTurnCompleted("complete");
+        voice.SetCaptureGate(true, true, false);
+        Thread.Sleep(200);
+        return speech.Captures == 0 && voice.Resting;
     }
 
     private static bool FollowUpBlocked()
@@ -622,6 +727,53 @@ internal sealed partial class CheckRunner
                 && armed.Ok
                 && owner.Sent.Exists(item => item.Type == "wake_arm")
                 && life.Snapshot().IsAccepting;
+        });
+
+        Speech("one owner restart stays under keeps_failing", () =>
+        {
+            var policy = new RestartPolicy();
+            var first = policy.NoteRestartAttempt(Phase5Now);
+            return first == RestartChoice.BackoffThenSpawn
+                && !policy.IsTerminal
+                && policy.AttemptsInWindow(Phase5Now) == 1
+                && SupervisionConstants.SpeechOwnerPipeConnectAttempts * SupervisionConstants.SpeechOwnerPipeConnectTimeoutMs
+                    >= 60_000;
+        });
+
+        Speech("answered clarify stops the owner line before it plays", () =>
+        {
+            var speech = new RecordingSpeech();
+            var voice = OpenVoice(speech, monitor: true);
+            if (voice is null)
+            {
+                return false;
+            }
+
+            var view = new ServerRequestBroker.ClarifyView
+            {
+                SessionId = "sess-checks",
+                Question = "Which door?",
+                Choices = new[] { "left", "right" },
+            };
+            var speak = voice.SpeakQuestionAsync("srq-clarify-1", view);
+            Thread.Sleep(50);
+            voice.AbandonPendingQuestionIfId("srq-clarify-1", "answered");
+            speak.GetAwaiter().GetResult();
+            return speech.Stopped.Contains("line-clarify-1")
+                && voice.TimelineForChecks.Exists(line =>
+                    line.StartsWith("clarify_line_dropped reason=answered", StringComparison.Ordinal))
+                && !voice.QuestionSpeaking;
+        });
+
+        Speech("noise_dropped timeline uses dur peak tokens capture", () =>
+        {
+            var owner = new ScriptedOwner { Auto = "capture" };
+            var engine = new OwnerSpeechEngine(capture: null, owner, listenOnOwner: true);
+            string? line = null;
+            engine.OwnerTimeline += text => line = text;
+            owner.Push(
+                "{\"v\":1,\"generation\":\"g1\",\"type\":\"noise_dropped\",\"capture_id\":\"c-noise\",\"dur\":180,\"peak\":0.84,\"tokens\":1}");
+            return line == "noise_dropped dur=180 peak=0.84 tokens=1 capture=c-noise";
         });
 
         Speech("clarify capture binds the open id and a stale id is dropped", () =>
@@ -975,6 +1127,8 @@ internal sealed partial class CheckRunner
         {
         }
 
+        public string? ActiveLineId => null;
+
         public void StopOwner(string id)
         {
         }
@@ -1053,8 +1207,14 @@ internal sealed partial class CheckRunner
 
         public void ExpectClarify() => Blocked = true;
 
+        public string? ActiveLineId { get; set; } = "line-clarify-1";
+
+        public List<string> Stopped { get; } = new();
+
         public void StopOwner(string id)
         {
+            Stopped.Add(id);
+            ActiveLineId = null;
         }
 
         public void RaiseStarted() => PlaybackStarted?.Invoke();

@@ -45,6 +45,22 @@ class AmpVad:
         return 0.9 if self.is_speech(window) else 0.05
 
 
+class PeakVad:
+    """Scripted peak for noise-filter checks. Speech windows report a fixed peak."""
+
+    def __init__(self, peak: float) -> None:
+        self._peak = float(peak)
+
+    def reset(self) -> None:
+        return None
+
+    def is_speech(self, window: np.ndarray) -> bool:
+        return float(np.max(np.abs(window))) > 0.02
+
+    def speech_prob(self, window: np.ndarray) -> float:
+        return self._peak if self.is_speech(window) else 0.05
+
+
 class ScriptFinal:
     def __init__(self, text: str | None = None):
         self.calls = 0
@@ -719,26 +735,45 @@ class ListenTests(unittest.TestCase):
         self.assertFalse(runtime._lost)
         self.assertIsNone(session.cap)
 
-    def test_noise_shadow_logs_without_dropping(self) -> None:
-        session = ListenSession(AmpVad(), ScriptFinal("Yes"))
-        _open(session, 0, kind="FollowUp")
-        # Confirm speech (~192 ms) then silence through the hold — under the 300 ms noise floor.
-        t = _feed(session, 6, 8000, 0)
-        _feed(session, int(FIRST_HOLD_S * SAMPLE_RATE // VAD_WINDOW) + 4, 0, t)
-        events = session.poll()
-        kinds = [e["event"] for e in events]
-        self.assertIn("noise_dropped", kinds)
-        self.assertIn("capture_candidate", kinds)
-        dropped = [e for e in events if e["event"] == "noise_dropped"][0]
-        self.assertEqual(dropped["mode"], "shadow")
-        self.assertLess(dropped["dur"], 300)
-        self.assertEqual(dropped["would_drop"], 1)
-        self.assertIn(dropped["noise_rule"], ("weak", "min_speech"))
-        candidate = [e for e in events if e["event"] == "capture_candidate"][0]
-        self.assertIn("t_speech_end", candidate)
-        self.assertIn("vad_speech_ms", candidate)
-        self.assertEqual(candidate["would_drop"], 1)
-        self.assertGreaterEqual(candidate["peak_vad"], 0.0)
+    def test_noise_enforce_drops_cough_peaks(self) -> None:
+        from listen_config import NOISE_FILTER_MODE, NOISE_MIN_PEAK_VAD, NOISE_MIN_VAD_SPEECH_S
+
+        self.assertEqual(NOISE_FILTER_MODE, "enforce")
+        self.assertEqual(NOISE_MIN_PEAK_VAD, 0.95)
+        self.assertIsInstance(NOISE_MIN_VAD_SPEECH_S, float)
+        # Three cough profiles from the Phase 7 re-test (peak ≤ 0.900).
+        for peak, label in ((0.825, "cough_a"), (0.842, "cough_b"), (0.900, "cough_c")):
+            session = ListenSession(PeakVad(peak), ScriptFinal(label))
+            _open(session, 0, kind="FollowUp", capture_id=label)
+            t = _feed(session, 10, 8000, 0)
+            _feed(session, int(FIRST_HOLD_S * SAMPLE_RATE // VAD_WINDOW) + 4, 0, t)
+            events = session.poll()
+            kinds = [e["event"] for e in events]
+            self.assertIn("noise_dropped", kinds, label)
+            self.assertNotIn("capture_candidate", kinds, label)
+            dropped = [e for e in events if e["event"] == "noise_dropped"][0]
+            self.assertEqual(dropped["mode"], "enforce", label)
+            self.assertEqual(dropped["noise_rule"], "peak", label)
+            self.assertEqual(dropped["capture"], label)
+            self.assertIn("dur", dropped)
+            self.assertIn("peak", dropped)
+            self.assertIn("tokens", dropped)
+            self.assertLess(float(dropped["peak"]), NOISE_MIN_PEAK_VAD, label)
+
+    def test_noise_enforce_keeps_yes_no_bebo_peaks(self) -> None:
+        # Yes / No / Bebo peaks from the Phase 7 re-test (peak ≥ 0.994).
+        for peak, label in ((0.994, "Yes"), (0.996, "No"), (0.999, "Bebo")):
+            session = ListenSession(PeakVad(peak), ScriptFinal(label))
+            _open(session, 0, kind="FollowUp", capture_id=label)
+            t = _feed(session, 10, 8000, 0)
+            _feed(session, int(FIRST_HOLD_S * SAMPLE_RATE // VAD_WINDOW) + 4, 0, t)
+            events = session.poll()
+            kinds = [e["event"] for e in events]
+            self.assertNotIn("noise_dropped", kinds, label)
+            self.assertIn("capture_candidate", kinds, label)
+            candidate = [e for e in events if e["event"] == "capture_candidate"][0]
+            self.assertEqual(candidate["would_drop"], 0, label)
+            self.assertGreaterEqual(float(candidate["peak_vad"]), 0.95, label)
 
 
 class WakeModelTests(unittest.TestCase):

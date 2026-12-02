@@ -98,6 +98,10 @@ sealed class VoiceController
     private const string AbandonReasonSpeechOff = "speech_off";
     private const string AbandonReasonVoiceGated = "voice_gated";
     private const string AbandonReasonTtsFailed = "tts_failed";
+    private const string ClarifyDropAnswered = "answered";
+    private const string ClarifyDropCancelled = "cancelled";
+    private const string ClarifyDropExpired = "expired";
+    private const string LogClarifyLineDroppedPrefix = "clarify_line_dropped reason=";
     private const string CaptureSkipTokenStale = "token_stale";
     private const string CaptureSkipNotOpen = "not_open";
     private const string CaptureSkipWrongSession = "wrong_session";
@@ -247,6 +251,7 @@ sealed class VoiceController
     private string? _closedClarifyCaptureId;
     // P4-ASK: one pending-question token (id + generation) for speak → release → capture — P4-D13
     private string? _pendingQuestionId;
+    private string? _pendingClarifyLineId;
     private int _pendingQuestionGeneration;
     private bool _questionSpeaking;
     private bool _questionBoutArmed;
@@ -287,6 +292,9 @@ sealed class VoiceController
     private bool _speechStoppedThisTurn;
     private bool _ownerMissedReply;
     private bool _naturalStopBeforeArm;
+
+    // Forced finish before reply-release arm (e.g. mouse-cut clarify). Skip hang-wait on complete.
+    private bool _forcedStopBeforeArm;
     // P2-WAKE / P4-FEEDBACK: single-flight wake reconcile + pending coalesce — P2-D12 / P4-FB-STOP
     private int _wakeReconcileBusy;
     private int _wakeReconcilePending;
@@ -615,6 +623,12 @@ sealed class VoiceController
         if (reason == PlaybackFinishReason.Forced)
         {
             CancelFollowUp("owner_forced");
+            // Before reply-release arm, CancelFollowUp is a no-op on the wait; remember so
+            // OnTurnCompleted does not arm a bout-seen wait that never resolves (mic stays off).
+            if (!_replyReleaseArmed)
+            {
+                _forcedStopBeforeArm = true;
+            }
         }
         else if (!_replyReleaseArmed)
         {
@@ -633,6 +647,9 @@ sealed class VoiceController
             _ownerBoutOpen = true;
             StateChanged?.Invoke();
         }
+
+        // A new bout after a Forced-before-arm cut (post-clarify reopen) supersedes the skip.
+        _forcedStopBeforeArm = false;
 
         if (_questionBoutArmed)
         {
@@ -697,7 +714,8 @@ sealed class VoiceController
     public void AbandonPendingQuestion(string reason)
     {
         var id = _pendingQuestionId;
-        if (id is null && !_questionSpeaking)
+        var hadLine = _pendingClarifyLineId is not null || _questionSpeaking;
+        if (id is null && !hadLine)
         {
             return;
         }
@@ -707,6 +725,7 @@ sealed class VoiceController
             WriteTimeline(LogQuestionAbandonedPrefix + id + " reason=" + reason);
         }
 
+        DropClarifyOwnerLine(ClarifyLineDropReason(reason));
         ClearPendingQuestionToken();
         EndQuestionSpeaking();
     }
@@ -729,6 +748,35 @@ sealed class VoiceController
         // Keep ids until Invalidate→CancelFollowUp; AbandonReasonRequestClosed suppresses no-answer panel.
         StashClosedClarifyCapture(captureId);
         _ = InvalidateAndStopCaptureAsync(AbandonReasonRequestClosed);
+    }
+
+    private void DropClarifyOwnerLine(string dropReason)
+    {
+        var lineId = _pendingClarifyLineId ?? _speech.ActiveLineId;
+        _pendingClarifyLineId = null;
+        if (string.IsNullOrEmpty(lineId))
+        {
+            return;
+        }
+
+        _speech.StopOwner(lineId);
+        WriteTimeline(LogClarifyLineDroppedPrefix + dropReason);
+    }
+
+    private static string ClarifyLineDropReason(string reason)
+    {
+        if (string.Equals(reason, ClarifyDropAnswered, StringComparison.Ordinal)
+            || string.Equals(reason, AbandonReasonRequestClosed, StringComparison.Ordinal))
+        {
+            return ClarifyDropAnswered;
+        }
+
+        if (string.Equals(reason, ClarifyDropExpired, StringComparison.Ordinal))
+        {
+            return ClarifyDropExpired;
+        }
+
+        return ClarifyDropCancelled;
     }
 
     private void StashClosedClarifyCapture(string? id)
@@ -810,6 +858,14 @@ sealed class VoiceController
             return;
         }
 
+        _pendingClarifyLineId = _speech.ActiveLineId;
+        if (!IsPendingQuestionCurrent(id, tokenGeneration))
+        {
+            // Mouse/answer won the race while speak_line was queued behind a reply.
+            DropClarifyOwnerLine(ClarifyDropAnswered);
+            return;
+        }
+
         RememberSpokenEcho(echoHaystack);
         WriteTimeline(LogQuestionSpokenPrefix + id + " chars=" + spoken.Length);
         var ttsReturnedAt = DateTimeOffset.Now;
@@ -830,6 +886,7 @@ sealed class VoiceController
     private void ClearPendingQuestionToken()
     {
         _pendingQuestionId = null;
+        _pendingClarifyLineId = null;
         Interlocked.Increment(ref _pendingQuestionGeneration);
         _questionBoutArmed = false;
         _questionBoutStarted = false;
@@ -2008,6 +2065,7 @@ sealed class VoiceController
         // P4-FEEDBACK: new turn clears Stop-this-turn freeze so the estimate can run again — P4-FB-STOP
         _speechStoppedThisTurn = false;
         _naturalStopBeforeArm = false;
+        _forcedStopBeforeArm = false;
         // P7-VOICEAUTH: turn start cancels any outstanding Hermes capture (sync flags, async stop) — P7-D02
         var needsStop = InvalidateCapture(CancelReasonTurnStart);
         if (needsStop)
@@ -2103,6 +2161,18 @@ sealed class VoiceController
                 _ownerMissedReply = false;
                 CancelFollowUp("owner_not_ready");
                 SetSpeaking(false);
+                return;
+            }
+
+            // Forced cut before arm (mouse answer mid-clarify): never open follow-up; resume wake.
+            if (_forcedStopBeforeArm)
+            {
+                _forcedStopBeforeArm = false;
+                SetSpeaking(false);
+                _turnCompletedAt = DateTimeOffset.Now;
+                RememberSpokenEcho(_accumulatedReply);
+                WriteTimeline(StopSpeakingStepPrefix + "follow_up_skipped reason=forced_before_arm");
+                _ = ReconcileWakeRestingAsync("forced-before-arm-complete");
                 return;
             }
 

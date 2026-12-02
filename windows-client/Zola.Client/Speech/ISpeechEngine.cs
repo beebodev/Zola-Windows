@@ -26,6 +26,9 @@ internal interface ISpeechEngine
 
     void ExpectClarify();
 
+    /// <summary>Line id of the active/queued speak_line, if any.</summary>
+    string? ActiveLineId { get; }
+
     bool FollowUpBlocked { get; }
 
     Task<ChatSocket.RpcReply> SetVoiceOutputAsync(bool on);

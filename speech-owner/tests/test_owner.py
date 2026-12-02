@@ -505,14 +505,39 @@ class OwnerTests(unittest.TestCase):
         self.assertEqual(_events(engine, "safe_to_listen")[0]["id"], "r1")
 
     def test_begin_and_queued_line_are_accepted(self) -> None:
-        engine, _clock, _transport, _renderer = _engine_with()
+        engine, _clock, transport, _renderer = _engine_with()
         engine.handle(_begin("r1"))
         self.assertEqual([row["id"] for row in _events(engine, "accepted")], ["r1"])
         engine.handle(_line("p1", "proactive", "This proactive line is refused."))
         self.assertEqual(_events(engine, "owner_error")[-1]["kind"], "busy")
         self.assertEqual([row["id"] for row in _events(engine, "accepted")], ["r1"])
+        # Silent pending reply does not hold clarify — preempt and speak now.
+        engine.handle(_line("c1", "clarify", "Could you say that another way please?"))
+        self.assertEqual(_release(engine, "r1")["outcome"], "partial")
+        self.assertEqual([row["id"] for row in _events(engine, "accepted")], ["r1", "c1"])
+        for _ in range(4):
+            engine.pump()
+        self.assertIn("Could you say that another way please?", transport.transcripts)
+
+    def test_clarify_queues_only_behind_speaking_reply(self) -> None:
+        engine, _clock, transport, _renderer = _engine_with()
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "This reply is already speaking when the card opens."))
         engine.handle(_line("c1", "clarify", "Could you say that another way please?"))
         self.assertEqual([row["id"] for row in _events(engine, "accepted")], ["r1", "c1"])
+        self.assertNotIn("Could you say that another way please?", transport.transcripts)
+
+    def test_stop_drops_queued_clarify_before_it_plays(self) -> None:
+        engine, _clock, transport, _renderer = _engine_with()
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "This reply is still speaking when the card is answered."))
+        engine.handle(_line("c1", "clarify", "Could you say that another way please?"))
+        self.assertEqual([row["id"] for row in _events(engine, "accepted")], ["r1", "c1"])
+        engine.handle({"v": 1, "type": "stop", "id": "c1", "generation": engine.generation})
+        released = [row for row in _events(engine, "released") if row["id"] == "c1"]
+        self.assertEqual(len(released), 1)
+        self.assertEqual(released[0]["reason"], "stop")
+        self.assertNotIn("Could you say that another way please?", transport.transcripts)
 
     def test_supersede_cancel_clarify_queue_proactive_busy(self) -> None:
         engine, _clock, transport, renderer = _engine_with()
