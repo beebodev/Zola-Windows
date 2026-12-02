@@ -8,13 +8,17 @@ from pathlib import Path
 
 import numpy as np
 
-from listen_config import AUDIO_QUEUE_FRAMES, CLOCK_MARGIN_NS, SAMPLE_RATE
+from common.clock import now_ns
+from listen_config import AUDIO_QUEUE_FRAMES, CLOCK_MARGIN_NS, MIC_REOPEN_S, SAMPLE_RATE
 from listener.kws import KeywordSpotter
 from listener.models import ModelManifestError, check_manifest, models_root
 from listener.session import ListenSession
 from listener.stt import ParakeetFinal, StreamingZipformer
 from listener.vad import SileroVad
 from wasapi.capture import CaptureOpenError, MicCapture
+
+
+_MIC_REOPEN_NS = int(MIC_REOPEN_S * 1_000_000_000)
 
 
 class _ThreadFinal:
@@ -80,12 +84,17 @@ class _Resample:
 
 
 class ListenRuntime:
-    def __init__(self, session: ListenSession, capture: MicCapture | None = None):
+    def __init__(self, session: ListenSession, capture: MicCapture | None = None, *, mic_factory=None):
         self.session = session
         self.capture = capture
         self.queue: queue.Queue = queue.Queue(AUDIO_QUEUE_FRAMES)
         self.drops = 0
         self._device_ref = ""
+        self._mic_factory = mic_factory or (lambda on_packet, on_fault: MicCapture(on_packet, on_fault=on_fault))
+        self._lost = False
+        self._last_reopen_ns = 0
+        self._notify = None
+        self._reopen_force = False
 
     def offer_packet(self, packet) -> None:
         try:
@@ -112,10 +121,33 @@ class ListenRuntime:
     def note_render(self, t_ns: int) -> None:
         self.session.note_render(t_ns)
 
+    def attach_notifications(self) -> bool:
+        try:
+            from wasapi.notify import DeviceWatcher
+        except Exception:
+            return False
+        watcher = DeviceWatcher(lambda kind, detail: self.offer_fault("device_available", f"{kind}:{detail}"))
+        if not watcher.start():
+            return False
+        self._notify = watcher
+        return True
+
+    def close(self) -> None:
+        if self._notify is not None:
+            try:
+                self._notify.stop()
+            except Exception:
+                pass
+            self._notify = None
+        self._close_mic()
+
     def poll(self) -> list[dict]:
-        mic = self.capture
-        if mic is not None:
-            mic.poll_default()
+        if self._lost:
+            self._maybe_reopen()
+        else:
+            mic = self.capture
+            if mic is not None:
+                mic.poll_default()
         self._drain()
         return self.session.poll()
 
@@ -130,10 +162,11 @@ class ListenRuntime:
                 continue
             if isinstance(item, tuple) and item and item[0] == "fault":
                 reason = item[1]
-                if reason == "device_change":
-                    self.session.device_changed()
-                else:
-                    self.session.mic_lost()
+                if reason == "device_available":
+                    self._reopen_force = True
+                    self._maybe_reopen()
+                    continue
+                self._note_lost(reason)
                 continue
             if hasattr(item, "to_captured"):
                 item = item.to_captured()
@@ -147,6 +180,72 @@ class ListenRuntime:
                 device_frames=item.n_frames,
                 dropped=self.drops,
             )
+
+    def _note_lost(self, reason: str) -> None:
+        if reason == "device_change":
+            self.session.device_changed()
+        elif not self._lost:
+            # Only the first transition logs mic_state lost. Later polls used to spam it.
+            self.session.mic_lost()
+        elif self.session.cap is not None and not self.session.cap.done:
+            self.session.mic_lost()
+        self._close_mic()
+        self._lost = True
+        self._last_reopen_ns = 0
+
+    def _close_mic(self) -> None:
+        mic = self.capture
+        self.capture = None
+        if mic is None:
+            return
+        try:
+            mic.close()
+        except Exception:
+            pass
+
+    def _default_available(self) -> bool:
+        try:
+            from wasapi import comdefs as C
+
+            C.com_init_thread()
+            enum = C.create_enumerator()
+            device = C.get_default_endpoint(C.eCapture, C.eConsole, enum)
+            current = C.device_id(device)
+            return bool(current)
+        except Exception:
+            return False
+
+    def _maybe_reopen(self) -> None:
+        if not self._lost:
+            return
+        now = now_ns()
+        if not self._reopen_force and self._last_reopen_ns and now - self._last_reopen_ns < _MIC_REOPEN_NS:
+            return
+        self._reopen_force = False
+        self._last_reopen_ns = now
+        if not self._default_available():
+            return
+        self._reopen()
+
+    def _reopen(self) -> None:
+        self._close_mic()
+
+        def on_packet(packet) -> None:
+            self.offer_packet(packet)
+
+        def on_fault(reason: str, detail: str) -> None:
+            self.offer_fault(reason, detail)
+
+        try:
+            mic = self._mic_factory(on_packet, on_fault)
+            mic.open()
+            mic.start()
+        except Exception:
+            return
+        self.capture = mic
+        self._device_ref = mic.device_id
+        self._lost = False
+        self.session.mic_open(mic.device_id, reopened=True)
 
 
 def start_listening(root: Path | None = None) -> tuple[ListenRuntime | None, str]:
@@ -183,6 +282,7 @@ def start_listening(root: Path | None = None) -> tuple[ListenRuntime | None, str
     runtime.capture = mic
     runtime._device_ref = mic.device_id
     session.mic_open(mic.device_id)
+    runtime.attach_notifications()
     return runtime, ""
 
 
@@ -197,7 +297,12 @@ def config_fields() -> dict:
         NUM_TRAILING_BLANKS,
         MAX_CAPTURE_S,
         CAPTURE_BUFFER_S,
+        MIC_REOPEN_S,
         NO_SPEECH_S,
+        NOISE_FILTER_MODE,
+        NOISE_MIN_VAD_SPEECH_S,
+        NOISE_MAX_TOKENS_WEAK,
+        NOISE_WEAK_SPEECH_S,
         PLAYBACK_TAIL_S,
         PREROLL_FLOOR_NS,
         PROVISIONAL_SILENCE_S,
@@ -224,4 +329,9 @@ def config_fields() -> dict:
         "wake_hold_s": WAKE_HOLD_S,
         "clock_margin_ns": int(CLOCK_MARGIN_NS),
         "capture_buffer_s": CAPTURE_BUFFER_S,
+        "mic_reopen_s": MIC_REOPEN_S,
+        "noise_filter_mode": NOISE_FILTER_MODE,
+        "noise_min_vad_speech_s": NOISE_MIN_VAD_SPEECH_S,
+        "noise_max_tokens_weak": NOISE_MAX_TOKENS_WEAK,
+        "noise_weak_speech_s": NOISE_WEAK_SPEECH_S,
     }

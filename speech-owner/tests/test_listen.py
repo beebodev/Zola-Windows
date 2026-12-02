@@ -593,6 +593,145 @@ class ListenTests(unittest.TestCase):
         self.assertAlmostEqual(fields["keywords_threshold"], 0.29)
         self.assertEqual(fields["num_trailing_blanks"], 1)
         self.assertEqual(fields["wake_start_before_ns"], 450_000_000)
+        self.assertEqual(fields["capture_buffer_s"], 1.0)
+        self.assertEqual(fields["mic_reopen_s"], 2.0)
+        self.assertEqual(fields["noise_filter_mode"], "shadow")
+
+    def test_mic_loss_reopens_when_default_returns(self) -> None:
+        from common.clock import now_ns
+        from listener.runtime import ListenRuntime
+        from wasapi.capture import CaptureOpenError
+
+        class FakeMic:
+            available = False
+            instances: list = []
+
+            def __init__(self, on_packet, on_fault=None):
+                self.on_packet = on_packet
+                self.on_fault = on_fault
+                self.device_id = "dev-" + str(len(FakeMic.instances))
+                self.native_rate = SAMPLE_RATE
+                self.position_rate = SAMPLE_RATE
+                self.buffer_frames = 1600
+                self.buffer_hns_requested = 10_000_000
+                self.mmcss_task = "Pro Audio"
+                self.raw_applied = True
+                self.closed = False
+                FakeMic.instances.append(self)
+
+            def open(self) -> None:
+                if not FakeMic.available:
+                    raise CaptureOpenError("no_mic", "denied")
+                self.closed = False
+
+            def start(self) -> None:
+                return None
+
+            def close(self) -> None:
+                self.closed = True
+
+            def poll_default(self) -> None:
+                return None
+
+        session = ListenSession(AmpVad(), ScriptFinal("ok"))
+        session.command({"type": "wake_arm"})
+        runtime = ListenRuntime(
+            session,
+            mic_factory=lambda on_packet, on_fault: FakeMic(on_packet, on_fault),
+        )
+        FakeMic.available = True
+        runtime._reopen()
+        self.assertFalse(runtime._lost)
+        self.assertEqual(session.poll()[-1]["state"], "reopened")
+        armed = session.armed
+        FakeMic.available = False
+        runtime.offer_fault("mic_lost", "endpoint")
+        events = runtime.poll()
+        self.assertTrue(runtime._lost)
+        self.assertEqual([e["state"] for e in events if e.get("event") == "mic_state"][-1], "lost")
+        FakeMic.available = True
+        runtime._last_reopen_ns = 0
+        runtime._reopen_force = True
+        # Bypass the live default-endpoint check; the fake controls availability.
+        runtime._default_available = lambda: True  # type: ignore[method-assign]
+        recovered = runtime.poll()
+        self.assertFalse(runtime._lost)
+        states = [e["state"] for e in recovered if e.get("event") == "mic_state"]
+        self.assertIn("reopened", states)
+        self.assertEqual(session.armed, armed)
+        self.assertGreaterEqual(len(FakeMic.instances), 2)
+
+    def test_mic_loss_mid_capture_fails_then_reopens(self) -> None:
+        from listener.runtime import ListenRuntime
+        from wasapi.capture import CaptureOpenError
+
+        class FakeMic:
+            available = True
+            instances: list = []
+
+            def __init__(self, on_packet, on_fault=None):
+                self.on_packet = on_packet
+                self.on_fault = on_fault
+                self.device_id = "mid-" + str(len(FakeMic.instances))
+                self.native_rate = SAMPLE_RATE
+                self.position_rate = SAMPLE_RATE
+                self.buffer_frames = 1600
+                self.buffer_hns_requested = 10_000_000
+                self.mmcss_task = ""
+                self.raw_applied = True
+                FakeMic.instances.append(self)
+
+            def open(self) -> None:
+                if not FakeMic.available:
+                    raise CaptureOpenError("no_mic", "denied")
+
+            def start(self) -> None:
+                return None
+
+            def close(self) -> None:
+                return None
+
+            def poll_default(self) -> None:
+                return None
+
+        session = ListenSession(AmpVad(), ScriptFinal("ok"))
+        runtime = ListenRuntime(
+            session,
+            mic_factory=lambda on_packet, on_fault: FakeMic(on_packet, on_fault),
+        )
+        runtime._reopen()
+        _open(session, 0)
+        runtime.offer_fault("mic_lost", "endpoint")
+        events = runtime.poll()
+        self.assertEqual(
+            [e["reason"] for e in events if e.get("event") == "capture_failed"],
+            ["mic_lost"],
+        )
+        self.assertTrue(runtime._lost)
+        FakeMic.available = True
+        runtime._last_reopen_ns = 0
+        runtime._reopen_force = True
+        runtime._default_available = lambda: True  # type: ignore[method-assign]
+        runtime.poll()
+        self.assertFalse(runtime._lost)
+        self.assertIsNone(session.cap)
+
+    def test_noise_shadow_logs_without_dropping(self) -> None:
+        session = ListenSession(AmpVad(), ScriptFinal("Yes"))
+        _open(session, 0, kind="FollowUp")
+        # Confirm speech (~192 ms) then silence through the hold — under the 300 ms noise floor.
+        t = _feed(session, 6, 8000, 0)
+        _feed(session, int(FIRST_HOLD_S * SAMPLE_RATE // VAD_WINDOW) + 4, 0, t)
+        events = session.poll()
+        kinds = [e["event"] for e in events]
+        self.assertIn("noise_dropped", kinds)
+        self.assertIn("capture_candidate", kinds)
+        dropped = [e for e in events if e["event"] == "noise_dropped"][0]
+        self.assertEqual(dropped["mode"], "shadow")
+        self.assertLess(dropped["dur"], 300)
+        candidate = [e for e in events if e["event"] == "capture_candidate"][0]
+        self.assertIn("t_speech_end", candidate)
+        self.assertIn("vad_speech_ms", candidate)
 
 
 class WakeModelTests(unittest.TestCase):

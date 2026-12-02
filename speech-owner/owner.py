@@ -233,11 +233,18 @@ def _run(role: str, data_root: Path, key: str) -> int:
         _serve(handle, engine, outbound, generation, role, stop, listening_ready=runtime is not None)
     finally:
         stop.set()
-        if engine.listen is not None and getattr(engine.listen, "capture", None) is not None:
-            try:
-                engine.listen.capture.close()
-            except Exception:
-                pass
+        if engine.listen is not None:
+            closer = getattr(engine.listen, "close", None)
+            if callable(closer):
+                try:
+                    closer()
+                except Exception:
+                    pass
+            elif getattr(engine.listen, "capture", None) is not None:
+                try:
+                    engine.listen.capture.close()
+                except Exception:
+                    pass
         log.log("shutdown", chars=engine.chars_total)
         log.close()
         try:

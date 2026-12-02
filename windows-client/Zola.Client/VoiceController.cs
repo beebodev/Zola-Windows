@@ -356,6 +356,7 @@ sealed class VoiceController
         if (speech is OwnerSpeechEngine ownerEngine)
         {
             ownerEngine.OwnerTimeline += WriteTimeline;
+            ownerEngine.ListeningReady += () => _ = OnOwnerListeningReadyAsync();
         }
         _chat.BeforeReplaceAsync = DisarmWakeAsync;
         // P7-VOICEAUTH: 1 Hz Tick drives listening/settle/latch timeouts — P7-D03
@@ -4041,6 +4042,25 @@ sealed class VoiceController
     private void WriteWakeResumeSkipped(string reason)
     {
         WriteTimeline(LogWakeResumeSkippedPrefix + reason + FormatWakeRestingSnapshot());
+    }
+
+    private async Task OnOwnerListeningReadyAsync()
+    {
+        // New owner generation: re-send the wake state the gate wants and clear WakeUnavailable.
+        if (Mode != ModeVoice || SystemLocked || SystemSuspended)
+        {
+            return;
+        }
+
+        var pauseAfter = !Resting;
+        await ArmWakeAsync().ConfigureAwait(false);
+        if (pauseAfter && WakeArmed && !WakePaused)
+        {
+            var generation = Volatile.Read(ref _connectionGeneration);
+            await PauseWakeAsync("owner-ready", generation).ConfigureAwait(false);
+        }
+
+        StateChanged?.Invoke();
     }
 
     public async Task ArmWakeAsync(bool fromGateOpen = false)

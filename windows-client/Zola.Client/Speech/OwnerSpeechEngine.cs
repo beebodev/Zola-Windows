@@ -26,6 +26,7 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
     private TaskCompletionSource<string>? _captureAck;
     private string? _captureAckId;
     private string? _activeCaptureId;
+    private string? _cancelPendingId;
     private bool _captureAccepted;
     private bool _acceptingQueued;
     private bool _candidateEmitted;
@@ -96,6 +97,9 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
     internal bool FollowUpFromReply { get; private set; }
 
     public event Action? ListeningDownChanged;
+
+    /// <summary>Raised when a new owner generation reports <c>listening_ready</c>.</summary>
+    public event Action? ListeningReady;
 
     internal event Action<string>? OwnerTimeline;
 
@@ -297,9 +301,17 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
             return Task.FromResult(new ChatSocket.RpcReply(true, null, null, null, null, Stopped: true));
         }
 
-        CloseCapture(id);
+        // Keep the id active until capture_ended so CaptureLifecycle can settle on idle.
+        // A pre-close used to drop the ended event and wait for recover_timeout (~30 s).
+        lock (_gate)
+        {
+            _cancelPendingId = id;
+        }
+
         if (_owner is null || !_owner.TrySendListen("cancel_capture", id, reason: "cancel"))
         {
+            CloseCapture(id);
+            Raise(() => VoiceStatusChanged?.Invoke("idle"));
             return Task.FromResult(new ChatSocket.RpcReply(false, "owner_down", null, null, null));
         }
 
@@ -784,6 +796,11 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
                 return;
             }
 
+            if (id is not null && string.Equals(id, _cancelPendingId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
             if (!string.Equals(id, _activeCaptureId, StringComparison.Ordinal) || _candidateEmitted || !_captureAccepted)
             {
                 return;
@@ -800,13 +817,31 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
     {
         lock (_gate)
         {
-            if (!string.Equals(id, _activeCaptureId, StringComparison.Ordinal))
+            var active = string.Equals(id, _activeCaptureId, StringComparison.Ordinal);
+            var cancelling = string.Equals(id, _cancelPendingId, StringComparison.Ordinal);
+            if (!active && !cancelling)
             {
                 return;
             }
 
-            _activeCaptureId = null;
+            if (cancelling && id is not null)
+            {
+                _closedCaptureIds.Add(id);
+            }
+
+            if (active)
+            {
+                _activeCaptureId = null;
+            }
+
+            if (cancelling)
+            {
+                _cancelPendingId = null;
+            }
+
             _captureAccepted = false;
+            _candidateEmitted = false;
+            _acceptingQueued = false;
         }
 
         Raise(() => VoiceStatusChanged?.Invoke("idle"));
@@ -855,6 +890,11 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
         if (ready)
         {
             NoteListeningReady();
+            if (changed)
+            {
+                // VoiceController re-arms from the gate. Without this, a new generation stayed unarmed.
+                Raise(() => ListeningReady?.Invoke());
+            }
         }
         else
         {
@@ -886,6 +926,11 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
                 _candidateEmitted = false;
                 _acceptingQueued = false;
             }
+
+            if (string.Equals(_cancelPendingId, id, StringComparison.Ordinal))
+            {
+                _cancelPendingId = null;
+            }
         }
 
         wait?.TrySetResult("refused");
@@ -897,13 +942,19 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
         var raiseIdle = false;
         lock (_gate)
         {
-            raiseIdle = _activeCaptureId is not null || _captureAck is not null || _acceptingQueued || _captureAccepted;
+            raiseIdle = _activeCaptureId is not null || _captureAck is not null || _acceptingQueued || _captureAccepted || _cancelPendingId is not null;
             if (_activeCaptureId is not null)
             {
                 _closedCaptureIds.Add(_activeCaptureId);
             }
 
+            if (_cancelPendingId is not null)
+            {
+                _closedCaptureIds.Add(_cancelPendingId);
+            }
+
             _activeCaptureId = null;
+            _cancelPendingId = null;
             _captureAccepted = false;
             _candidateEmitted = false;
             _acceptingQueued = false;

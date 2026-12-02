@@ -918,3 +918,195 @@ Dev build started from the worktree. Owner role dev, pipe `\\.\pipe\Zola.SpeechO
 
 **After the change, live mic, room quiet.** Buffer requested 2,000,000 hns (200 ms), granted 3,200 frames, 200.0 ms, mix rate 48,000, MMCSS `Pro Audio`. Idle 2 minutes, wake armed, no capture: 1 `DATA_DISCONTINUITY`, 0 `TIMESTAMP_ERROR`, 0 drops. That one flag was during idle, so no capture was open and it did not fail one. Twenty wake-shaped opens, 3 s each: 0 discontinuity flags, 0 timestamp errors, 0 drops, 0 `capture_failed`, 0 `gap_before_speech`.
 
+## Phase 6 — dev smoke, run 1, resumed after the capture fix
+
+The spoken smoke was run again from step 1 on the fixed dev build, Brian present. The smoke was not re-run after R1 and R2 below. Dev Zola closed at 9:51:09. Stable was up at 9:51:15, role `stable`, tag `fix-s51m`.
+
+**R1.** The gap rule is approved. Brian, verbatim: "Approve (Recommended)". A discontinuity, a timestamp error, or a position jump before the first VAD speech window logs `gap_before_speech`, drops the pre-roll, and keeps the capture. A gap at or after that window still fails with `capture_failed` reason `discontinuity` and is not stitched.
+
+**R2.** The shared-mode buffer request is 1.0 s (`CAPTURE_BUFFER_S`). The smoke below ran at the 200 ms request. That grant was 3,200 frames, 200.0 ms. The 1.0 s request was not measured again.
+
+Owner generations in this resumed run: `75ee479c68f6ba28` (steps 1–7 and the first mic loss), `8c98ed17cb770338` (mic loss during a capture, after a restart), `631ae177a7e7cd87` (false-wake check, mic button, owner kill), `e7440613567e6580` (the owner the supervisor started after the kill). Knobs on each start: score 3.0, paths 8, threshold 0.29, trailing blanks 1, `capture_buffer_s` 0.2. QPC was 10,000,000 on both clocks earlier the same morning and was not measured again after the restarts. `clock_margin_ns` logged 10400.
+
+### Serve
+
+Two methods, both from `tools/speech/Watch-ServeMic.ps1`.
+
+The capability-access store has one Python row, the owner interpreter (`cpython-3.12.14`). Serve's interpreter (`cpython-3.12`) has no row. A missing row is not recorded, not proof the mic stayed closed. The owner's row can also keep a stop time from an earlier session while a live poll still sees the session.
+
+The capture-session poll, about four times a second, was `capture_session=false` on every watched serve process (launcher and the real Python, across the restarts). The same poll on the owner Python was `capture_session=true`, which is the positive control. A poll by itself is not a pass. The script was restarted onto the new serve pids after each dev restart. The owner started by the kill was not in a watcher.
+
+The timeline line `SERVE MIC OPEN listening=true capture_session=false` is the owner's wake-armed flag written against the serve launcher pid. `listening=true` there is not a serve capture.
+
+### Owner network, and the listener-socket check
+
+The connection log is `netstat` every 500 ms for a named set of pids. It has no DNS names. This PC's own address in those lines is `10.0.2.157`.
+
+On the speaking owner, the remote addresses were `18.172.170.7`, `18.172.170.11`, `18.172.170.46`, and `18.172.170.49`. The short generation that died on mic loss had no remote address in the log, which matches a capture that failed before a reply. Serve's Python also reached `104.18.14.59`, `104.18.15.59`, `104.18.32.47`, `104.18.6.160`, `172.217.114.4`, `172.217.115.4`, `172.217.116.4`, `172.64.155.209`, `34.107.249.55`, and `35.245.250.27`. The log cannot say which of the owner's addresses is the speech service by name.
+
+Listener sockets, separately: the `listener` package imports and calls no socket API. The connection log is per process, so it cannot show that the listener thread opened nothing.
+
+### Admission
+
+Every transcript admit in the timeline for this run came from a capture that settled on `signal=transcript` (Wake, FollowUp, or Manual). There is no `voice.transcript` admission line. The cancels that were watched (Text mode, the mic-button stop before one restart, and the owner kill) produced no candidate and no admit. Hermes drop lines: `hermes_transcript_dropped` 0, `hermes_wake_dropped` 0.
+
+`lead_echo_match` was logged 20 times, from 8:35:46 through 9:10:02. Each value was 0. None was 2 or more.
+
+### Step 1 — wake from idle
+
+10 of 10. Paused, then the time question: 5 of 5. One breath, the date question: 5 of 5.
+
+Keyword end to `capture_accepting`, paused: 50.2, 63.3, 41.2, 29.7, 47.8 ms. One breath: 36.4, 51.5, 31.7, 44.0, 33.3 ms.
+
+Leading wake-word residue: 0 paused, 0 one-breath. First word after the phrase lost: 0 paused, 0 one-breath. The first one-breath capture was 16 characters against a 20-character script; the first word was kept. The other four were 20 characters.
+
+No false wake in this step.
+
+### Step 2 — immediate answers
+
+Opening word kept: 10 of 10. No miss, so no heard word is recorded.
+
+Drain rule fired to follow-up `capture_accepting`, 46 follow-ups in the run: median 20 ms, worst 42 ms. Brian stopped (capture stop) to turn submitted, 48 turns: median 470 ms, worst 1015 ms. The bar was 2.0 s median and 2.6 s worst.
+
+One pair also admitted two short follow-ups. Brian, verbatim: "The two extra lines were actually chair squeeks that Zola picked up as words."
+
+### Step 3 — mid-thought pauses
+
+Splits: 0 of 3. Each pause stayed one capture and ended on an endpoint. The pause length was not logged. The hold covered it, so there is no VAD-gap measurement for any of the three. The third line missed its first word. Heard word: "Can't".
+
+### Step 4 — clarify
+
+Gap. Hermes did not ask. No Clarify capture opened on the first try or the second. The second try was heard as follow-ups, Brian answered, and the turn after that used 4 tools with `approval=0` and produced a draft. Nothing was sent.
+
+### Step 5 — spoken send
+
+Run. The stored approval is three words, "Approved", "send", "it". One email left the dev test account. Brian confirmed it arrived and that the From address is the test account. The turn log stayed `approval=0`; the send went through the spoken follow-up, `gmail_send_draft`.
+
+### Step 6 — stop, then wake
+
+Stop cut the speech at 9:01:49. The release is `partial`, reason `stop`, 2341 characters, 463166 of 511440 frames played. The text turn finished at 9:02:07. No wake landed between the stop and that finish. The next wake worked at 9:02:16.
+
+Brian, verbatim: "After stopping, I cannot wake her again unless she has finished the previous response in text. She stops speaking right away when I hit stop, but if the previous response is still generating text, it must finish before I can use the wake word again."
+
+A second `partial` / `stop` on the same generation released 84 characters, 120215 of 134400 frames played.
+
+### Step 7 — text mode during listening
+
+The first switch was too early. Brian, verbatim: "I accidentally hit text before she finished speaking." That switch was at 9:06:47, while speech was still playing, and the follow-up never opened. Nothing from that stretch was submitted.
+
+The redo opened the follow-up at 9:08:59 and cancelled it at 9:09:00, reason `mode-text`. The spoken line was not submitted. The wake at 9:09:10 was rejected, reason `busy`. The cancelled capture settled on `recover_timeout` at 9:09:30. The wake after that, at 9:09:44, worked.
+
+### Step 8 — mic loss
+
+First attempt, mic lost while idle, around 9:12:44. Three `mic_state` `lost` lines, no capture open, so no `capture_failed`. The owner did not open the mic again. Brian, verbatim: "I adjusted the mic settings, but Zola doesn't seem to be hearing the wake command now."
+
+After a restart, the story capture failed with `capture_failed` reason `mic_lost`, `dropped=0`. No candidate. The mic stayed `lost` for another 27 seconds (28 lines) and did not reopen, while Windows showed the same array allowed. The following wake was not heard. There was no client hang. Recovery time: no recovery. Brian, verbatim: "She seems to not be able to recover when the mic is lost."
+
+### Step 9 — false wakes
+
+The scripted wake for the long reply was 9:26:49. The follow-up closed idle at 9:28:44. The next capture was the mic button at 9:39:35. False wakes in the long reply: 0. False wakes in the quiet after it: 0. Brian, verbatim: "No wakes." No other `wake.detected` in this run falls outside a scripted line. The 9:09:10 detection is the step 7 wake that was rejected busy, not a false wake.
+
+### Step 10 — mic button
+
+Manual capture, no wake, endpoint, 28 characters, submitted, follow-up then idle. A clarify panel opened during the turn (`srq-bec0e543fe17`). The follow-up after the answer was an ordinary follow-up, not a Clarify capture.
+
+### Step 11 — unprompted line
+
+None played. No capture opened for one.
+
+### Owner kill
+
+The dev owner was killed while the capture was Accepting (opened 9:41:10). No candidate, and the last stored user turn was still the mic-button line. The client noticed at 9:41:26, settled that capture idle, and logged wake status `listening=False` `available=False`. The supervisor logged `restart` at 9:41:26 (`restarts=1`) and `job_assigned` at 9:41:28, inside the 2 second backoff and the 10 minute window. The new owner opened the mic. Wake was not armed again.
+
+Brian, verbatim: "Voice shows unavailable in the systems row. Wake Word shows as unavailable." The recovery line was not heard. The voice-down sentence is shown when the owner stays stopped. This latch returned to running, and the row stayed unavailable because the wake status was unavailable.
+
+### Drops, clock, CPU, memory
+
+`gap_before_speech`: 0 in this run. No times. `capture_failed` reason `discontinuity`: 0 after the fix. The only `capture_failed` in the resumed run is the step 8 `mic_lost`. No `overrun` event in the owner log.
+
+The `dropped` field on `capture_ended` is the cumulative queue counter, added again on every packet. Early captures in the run show 0. Later values in the tens of millions are not a sample count. Per-capture sample drops were not logged separately.
+
+STT time is not tabulated per final. The stopped-to-submitted figure above includes it. Clock-mapping uncertainty stays the measured 10.4 µs (`clock_margin_ns` 10400). It was not measured again this smoke.
+
+Owner idle CPU at paths 8 was not measured. The mic was open for the whole smoke. Set next to the earlier live-mic figures, which were paths 4: quiet 0.072 of one core, normal room 0.091. Owner and client CPU during conversation, and client memory against the 900 MB gate, were not measured.
+
+### Gaps
+
+Default-device change was not tested. This PC has one active input in use. That path can only be tested with fakes. The 1.0 s buffer grant was not measured, because R2 was applied after the smoke. Post-kill owner traffic was outside the connection watcher.
+
+### Experience
+
+Brian, verbatim: "Hey Zola is more responsive. She does not hear herself. I can answer right away and she gets my first word. She waits for pauses, but there is a limit. She picks up on background noises as words if I'm not actively speaking."
+
+Cartesia characters on released replies in this resumed run: 12044. That sum includes the two `partial` / `stop` releases.
+
+### Key-string search
+
+Searched this progress doc after the Phase 6 report. 0 hits. No key file was opened.
+
+## Phase 6 run-1 review
+
+Brian's experience words (verbatim): "Hey Zola is more responsive. She does not hear herself. I can answer right away and she gets my first word. She waits for pauses, but there is a limit. She picks up on background noises as words if I'm not actively speaking."
+
+**PASSED:** wake 10/10 (5 paused, 5 one-breath), 0 false wakes; opening word 10/10; mid-thought splits 0/3; lead_echo all 0; serve never opened a capture (within the stated method limits); spoken send approval worked, email from the dev test account.
+
+**BRIAN'S DECISION — Stop.** Keep today's behaviour (cuts her voice only; the wake word waits until the reply text finishes). Verbatim: "Keep today's Stop". Known issue for later: "After Stop, the wake word is unavailable until the reply finishes generating."
+
+## Phase 7 — smoke fixes
+
+### P6 — clarify on the mic-button turn (srq-bec0e543fe17) — decision needed
+
+Fields only. Not a T2 listening regression. Do not fix silently.
+
+- The open request was `method=approval`, not `clarify` (`server-requests.log`). The owner spoke the ordinary reply. No `speak_line` with `purpose=clarify`.
+- No Clarify capture opened. The reply's `safe_to_listen` opened a FollowUp (`voice-timeline` gen=4). Cause: approval routing, not an id mismatch and not a missing purpose on a clarify line.
+- Brian's action was the broker approval choice `once`. Final state: `Answered`. No spoken answer was admitted as a clarify response.
+- Stable and T1 already split approval (card) from clarify (spoken + Clarify capture). The clarify path in `VoiceController.SpeakQuestionAsync` / `OpenClarifyAnswerCaptureAsync` is unchanged. Dev logs show a working clarify on 2026-11-30. Stable `voice-timeline` has no clarify since 2026-11-18; stable `server-requests` ends 2026-11-09.
+
+**STOP for a decision on P6.** The rest of Phase 7 (P1–P5) continues.
+
+### G-FIX-LOG
+
+**P1. Mic loss recovery (owner).** Before this fix, `mic_lost` only failed the active capture and logged forever. The only open was `start_listening` → `session.mic_open` (`listener/runtime.py` at 41af3ed lines 136 and 185). There was no reopen path and no `IMMNotificationClient`. Now: `DeviceWatcher` (`wasapi/notify.py`) watches `OnDeviceStateChanged` / `OnDefaultDeviceChanged`; `_maybe_reopen` retries at least every `MIC_REOPEN_S` (2.0 s); reopen sends `mic_state(reopened)` and keeps the session arm/pause flags. Tests: `test_mic_loss_reopens_when_default_returns`, `test_mic_loss_mid_capture_fails_then_reopens` (fail-first on the fake device).
+
+**P2. Wake re-arm after owner restart (client).** Before: `OnOwnerReady` called `LoseCapture` and `NoteListeningReady` but never told the gate to re-arm (`OwnerSpeechEngine.OnOwnerReady` at 41af3ed ~852–857). Wake status stayed `available=False`, so Voice/Wake rows stayed unavailable. Now: a new generation with `listening_ready` raises `ListeningReady`; `VoiceController.OnOwnerListeningReadyAsync` sends `wake_arm` (and `wake_pause` when not Resting) and refreshes the rows. Test: `owner ready re-arms wake for a new generation`.
+
+**P3. Noise as words — measure and shadow only.** Brian, verbatim: "She picks up on background noises as words if I'm not actively speaking." Chair squeaks in run-1 (gen `75ee479c68f6ba28`):
+
+| Class | capture | n_chars | first word | VAD speech | peak VAD | S3 | tokens | capture wall |
+|---|---|---:|---|---|---|---|---|---:|
+| chair squeak | `9568863c…` | 4 | Yes. | — | — | — | — | 4.934 s |
+| chair squeak | `2d20b0e7…` | 16 | It's | — | — | — | — | 4.131 s |
+| short real | `d6c4dc8c…` | 5 | Bebo. | — | — | — | — | 3.163 s |
+| short real | `3563976a…` | 17 | No, | — | — | — | — | 3.425 s |
+| short real | `60ef71cf…` | 18 | Approved, | — | — | — | — | 4.320 s |
+
+Run-1 did not log VAD speech duration, peak probability, S3 duration, or token count (owner stripped `text` and discarded S3 seconds). Capture wall includes the endpoint hold, so it cannot separate a squeak from "Bebo." A bare "No." / intentional "Yes." one-word duration is not available as VAD speech in this run; the only 4-char "Yes." was the squeak.
+
+**P3 proposal (STOP — do not enforce yet):**
+
+```
+NOISE_FILTER_MODE = "shadow"          # flip to "enforce" only after approval
+NOISE_MIN_VAD_SPEECH_S = 0.300        # ≥ 300 ms continuous VAD (Hermes confirm 0.3 s)
+NOISE_WEAK_SPEECH_S = 0.192           # six 32 ms windows
+NOISE_MAX_TOKENS_WEAK = 1             # weak + ≤1 token → noise_dropped
+```
+
+Rule when enforced: drop if `vad_speech < NOISE_MIN_VAD_SPEECH_S`, or if `vad_speech < NOISE_WEAK_SPEECH_S` and `tokens ≤ NOISE_MAX_TOKENS_WEAK`. Discarded candidates log `noise_dropped dur=<ms> tokens=<n>`. Mechanism is built with those named constants; mode stays `shadow` so run-1-class one-word answers still admit while the re-test collects `vad_speech_ms` / `token_count` / `t_speech_end`.
+
+**P4. Text-mode cancel settles now.** Root: `StopCaptureAsync` called `CloseCapture(id)` before `cancel_capture` (41af3ed `OwnerSpeechEngine.cs` line 300), so the owner's `capture_ended(reason=cancel)` was ignored and `CaptureLifecycle` waited for `recover_timeout` (~30 s; smoke 09:09:00 → 09:09:30). Wake at 09:09:10 was `busy`. Fix: keep the id until `capture_ended`, set `_cancelPendingId`, settle on idle immediately; drop late candidates. Same path for lock and the mic button. Tests: `cancel ends accepting without recover timeout`, `text mode and lock during accepting drop the capture`, `cancel then late candidate dropped`.
+
+**P5. Measure properly.** `capture_candidate` / `capture_ended` now carry `t_speech_end` and `vad_speech_ms`. Run-1 lacked those stamps, so stopped→submitted from final VAD speech end cannot be re-computed yet — use the re-test. Idle CPU at paths 8 (60 s mic hold) and client memory vs the 900 MB cold-rest gate: not measured in run-1; measure on the re-test.
+
+**R2.** `CAPTURE_BUFFER_S = 1.0`. Grant and `gap_before_speech` / discontinuity counts: report from the re-test (run-1 smoked at 0.200 s).
+
+Suites on this tree: speech_owner 63/63; client checks coverage 382/382 (speech 100/100), floor 382.
+
+### Phase 7 STOP — before the targeted re-test
+
+1. P3 thresholds stay shadow until Brian approves the proposal above.
+2. P6 stays decision-needed (approval card, not a T2 clarify break).
+3. Known issue (Stop): "After Stop, the wake word is unavailable until the reply finishes generating." Brian: "Keep today's Stop".
+4. Ready for Brian to open the Phase 7 dev build and run a–g.
+
+

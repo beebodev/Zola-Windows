@@ -22,6 +22,10 @@ from listen_config import (
     MAX_CAPTURE_S,
     MIN_SPEECH_S,
     NO_SPEECH_S,
+    NOISE_FILTER_MODE,
+    NOISE_MAX_TOKENS_WEAK,
+    NOISE_MIN_VAD_SPEECH_S,
+    NOISE_WEAK_SPEECH_S,
     PREROLL_FLOOR_NS,
     PROVISIONAL_SILENCE_S,
     RESUME_HOLD_S,
@@ -91,6 +95,7 @@ class _Capture:
     dropped: int = 0
     last_device_end: int | None = None
     speech_seen: bool = False
+    speech_samples: int = 0
 
 
 class ListenSession:
@@ -202,8 +207,9 @@ class ListenSession:
         if self.cap is not None and not self.cap.done:
             self._fail("mic_lost")
 
-    def mic_open(self, device_ref: str) -> None:
-        self.events.append({"event": "mic_state", "state": "open", "device_ref": device_ref})
+    def mic_open(self, device_ref: str, *, reopened: bool = False) -> None:
+        state = "reopened" if reopened else "open"
+        self.events.append({"event": "mic_state", "state": state, "device_ref": device_ref})
 
     def device_changed(self) -> None:
         if self.cap is not None and not self.cap.done:
@@ -392,6 +398,7 @@ class ListenSession:
             return
         if speech:
             cap.speech_seen = True
+            cap.speech_samples += VAD_WINDOW
             if not cap.in_speech:
                 cap.speech_run_index = index * VAD_WINDOW
                 cap.in_speech = True
@@ -462,14 +469,9 @@ class ListenSession:
             cap.ready_text = got[1]
         excess = now_ns - cap.due_ns
         text = self._candidate_text(cap)
-        self.events.append({
-            "event": "capture_candidate",
-            "id": cap.capture_id,
-            "text": text,
-            "n_chars": len(text),
-            "t_commit": str(cap.due_ns),
-            "stt_excess_ticks": int(max(0, excess)),
-        })
+        if self._drop_noise(cap, text):
+            return
+        self.events.append(self._candidate_event(cap, text, cap.due_ns, excess))
         self._end("endpoint")
 
     def _hit_cap(self) -> None:
@@ -493,14 +495,9 @@ class ListenSession:
             return
         cap.ready_text = got[1]
         text = self._candidate_text(cap)
-        self.events.append({
-            "event": "capture_candidate",
-            "id": cap.capture_id,
-            "text": text,
-            "n_chars": len(text),
-            "t_commit": str(self._audio_end()),
-            "stt_excess_ticks": 0,
-        })
+        if self._drop_noise(cap, text):
+            return
+        self.events.append(self._candidate_event(cap, text, self._audio_end(), 0))
         self._end("max_length")
 
     def _slice(self, to_end: bool = False) -> tuple[np.ndarray, int]:
@@ -530,27 +527,26 @@ class ListenSession:
         cap.ready_text = got[1]
         text = self._candidate_text(cap)
         excess = self._audio_end() - cap.due_ns
-        self.events.append({
-            "event": "capture_candidate",
-            "id": cap.capture_id,
-            "text": text,
-            "n_chars": len(text),
-            "t_commit": str(cap.due_ns),
-            "stt_excess_ticks": int(max(0, excess)),
-        })
+        if self._drop_noise(cap, text):
+            return
+        self.events.append(self._candidate_event(cap, text, cap.due_ns, excess))
         self._end("max_length")
 
     def _end(self, reason: str) -> None:
         cap = self.cap
         assert cap is not None
         cap.done = True
-        self.events.append({
+        ended = {
             "event": "capture_ended",
             "id": cap.capture_id,
             "reason": reason,
             "dropped": cap.dropped,
             "silent_packets": cap.silent_packets,
-        })
+            "vad_speech_ms": self._speech_ms(cap),
+        }
+        if cap.speech_seen:
+            ended["t_speech_end"] = str(self._index_ns(cap.last_speech_index))
+        self.events.append(ended)
         self.cap = None
 
     def _note_gap_before_speech(self, t0: int, gap_len: int) -> None:
@@ -606,6 +602,47 @@ class ListenSession:
                 "id": self.wake.wake_id,
                 "t_keyword_end": str(end_ns),
             })
+
+    def _speech_ms(self, cap: _Capture) -> int:
+        return int(round(1000.0 * float(cap.speech_samples) / float(SAMPLE_RATE)))
+
+    def _token_count(self, text: str) -> int:
+        return len([part for part in text.strip().split() if part])
+
+    def _candidate_event(self, cap: _Capture, text: str, t_commit: int, excess: int) -> dict:
+        speech_end = self._index_ns(cap.last_speech_index) if cap.speech_seen else int(t_commit)
+        return {
+            "event": "capture_candidate",
+            "id": cap.capture_id,
+            "text": text,
+            "n_chars": len(text),
+            "t_commit": str(t_commit),
+            "t_speech_end": str(speech_end),
+            "vad_speech_ms": self._speech_ms(cap),
+            "token_count": self._token_count(text),
+            "stt_excess_ticks": int(max(0, excess)),
+        }
+
+    def _drop_noise(self, cap: _Capture, text: str) -> bool:
+        """Shadow or enforce the noise rule. Reject path ends the capture without a candidate."""
+        speech_s = float(cap.speech_samples) / float(SAMPLE_RATE)
+        tokens = self._token_count(text)
+        weak = speech_s < float(NOISE_WEAK_SPEECH_S) and tokens <= int(NOISE_MAX_TOKENS_WEAK)
+        short = speech_s < float(NOISE_MIN_VAD_SPEECH_S)
+        if not (weak or short):
+            return False
+        dur_ms = self._speech_ms(cap)
+        self.events.append({
+            "event": "noise_dropped",
+            "id": cap.capture_id,
+            "dur": dur_ms,
+            "tokens": tokens,
+            "mode": NOISE_FILTER_MODE,
+        })
+        if NOISE_FILTER_MODE != "enforce":
+            return False
+        self._end("noise")
+        return True
 
     def _index_ns(self, index: int) -> int:
         cap = self.cap

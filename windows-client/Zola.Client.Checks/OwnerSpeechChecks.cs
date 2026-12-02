@@ -434,17 +434,18 @@ internal sealed partial class CheckRunner
                 return false;
             }
 
+            owner.Auto = "ended_on_cancel";
             var heard = 0;
             engine.VoiceTranscriptReceived += (_, _) => heard++;
             life.Cancel("cancel", Phase5Now);
             engine.StopCaptureAsync(null).GetAwaiter().GetResult();
             Candidate(owner, id, "late");
-            var verdict = TranscriptAdmission.Decide(
-                Facts("late"), life.Snapshot(), false, false, false, false, false);
+            var snap = life.Snapshot();
             return heard == 0
                 && owner.Sent.Exists(item => item.Type == "cancel_capture" && item.Id == id)
-                && verdict is AdmissionVerdict.Drop drop
-                && drop.Reason == AdmissionReasons.Cancelled;
+                && engine.ActiveCaptureId is null
+                && snap.State == CaptureState.Settled
+                && !snap.IsAccepting;
         });
 
         Speech("capture_failed settles unsent", () =>
@@ -555,6 +556,7 @@ internal sealed partial class CheckRunner
                 return false;
             }
 
+            owner.Auto = "ended_on_cancel";
             var accepting = life.Snapshot();
             var text = TranscriptAdmission.Decide(Facts("x"), accepting, false, false, false, true, false);
             var locked = TranscriptAdmission.Decide(Facts("x"), accepting, false, false, true, false, false);
@@ -563,12 +565,63 @@ internal sealed partial class CheckRunner
             life.Cancel("mode-text", Phase5Now);
             engine.StopCaptureAsync(null).GetAwaiter().GetResult();
             Candidate(owner, id, "after");
+            var settled = life.Snapshot();
             return text is AdmissionVerdict.Drop textDrop
                 && textDrop.Reason == AdmissionReasons.ModeText
                 && locked is AdmissionVerdict.Drop gateDrop
                 && gateDrop.Reason == AdmissionReasons.Gated
                 && heard == 0
-                && engine.ActiveCaptureId is null;
+                && engine.ActiveCaptureId is null
+                && settled.State == CaptureState.Settled
+                && !settled.IsAccepting;
+        });
+
+        Speech("cancel ends accepting without recover timeout", () =>
+        {
+            if (!OpenBout(out var engine, out var owner, out var life, out var id))
+            {
+                return false;
+            }
+
+            owner.Auto = "ended_on_cancel";
+            life.Cancel("mode-text", Phase5Now);
+            engine.StopCaptureAsync(null).GetAwaiter().GetResult();
+            var settled = life.Snapshot();
+            return owner.Sent.Exists(item => item.Type == "cancel_capture" && item.Id == id)
+                && engine.ActiveCaptureId is null
+                && settled.State == CaptureState.Settled
+                && !settled.HasOutstanding;
+        });
+
+        Speech("owner ready re-arms wake for a new generation", () =>
+        {
+            var owner = new ScriptedOwner { Auto = "capture" };
+            var engine = new OwnerSpeechEngine(capture: null, owner, listenOnOwner: true);
+            var readyHits = 0;
+            engine.ListeningReady += () => readyHits++;
+            _ = engine.ArmWakeAsync("gui", null, TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
+            owner.Sent.Clear();
+            owner.Generation = "g2";
+            owner.Push(
+                "{\"v\":1,\"generation\":\"g2\",\"type\":\"owner_ready\",\"listening_ready\":true}");
+            // VoiceController owns the gate re-arm; the engine must raise ListeningReady once.
+            var armed = engine.ArmWakeAsync("gui", null, TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
+            var life = new CaptureLifecycle();
+            engine.VoiceStatusChanged += state => life.ApplyStatus(state, Phase5Now);
+            engine.WakeDetected += (_, _, _) =>
+            {
+                var begin = life.BeginStart(CaptureKind.Wake, null, Phase5Now);
+                life.MarkStartSent(begin.Snapshot.Generation);
+                _ = engine.StartCaptureAsync("s").GetAwaiter().GetResult();
+            };
+            owner.Push(
+                "{\"v\":1,\"generation\":\"g2\",\"type\":\"wake_detected\",\"wake_id\":\"w1\"}");
+            var id = engine.ActiveCaptureId ?? "";
+            owner.Push(CaptureLine("capture_accepting", "g2", id));
+            return readyHits == 1
+                && armed.Ok
+                && owner.Sent.Exists(item => item.Type == "wake_arm")
+                && life.Snapshot().IsAccepting;
         });
 
         Speech("clarify capture binds the open id and a stale id is dropped", () =>
@@ -835,6 +888,13 @@ internal sealed partial class CheckRunner
                 LineReceived?.Invoke(
                     "{\"v\":1,\"generation\":\"" + Generation + "\",\"type\":\"capture_ack\",\"capture_id\":\""
                     + captureId + "\",\"result\":\"busy\"}");
+            }
+
+            if (type == "cancel_capture" && captureId is not null && Auto is "capture" or "accept" or "ended_on_cancel")
+            {
+                LineReceived?.Invoke(
+                    "{\"v\":1,\"generation\":\"" + Generation + "\",\"type\":\"capture_ended\",\"capture_id\":\""
+                    + captureId + "\",\"reason\":\"cancel\"}");
             }
 
             return true;
