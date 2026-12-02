@@ -45,7 +45,8 @@ wake_word:
 
 - `stt.provider`: `local` selects faster-whisper and disables the cloud fallback (`P2-D02`).
 - `stt.local.model`: `base` is the starting on-device model. This machine has no CUDA, so it runs on CPU (`P2-D02`, `P2-D09`).
-Zola's voice is Cartesia Julia (British; voice 273f9ef7-9fc2-4def-88bb-ab108c6249ca, model sonic-3.6-2026-08-27), spoken by the Zola speech owner, a separate supervised process, never by Hermes. Hermes text-to-speech is held off at all times, and the provider above is a fail-closed stub so nothing can fall back to another voice. If Cartesia or the speech owner is unavailable, her voice fails closed and the app says so in text; there is no backup voice (SP-D16). Verification codes are read only by the local Zira voice, never by Julia (R1). The Cartesia key lives in the running build's own secrets folder and is never written here.
+- Zola's voice is Cartesia Julia (British; voice 273f9ef7-9fc2-4def-88bb-ab108c6249ca, model sonic-3.6-2026-08-27), spoken by the Zola speech owner, a separate supervised process, never by Hermes. Hermes text-to-speech is held off at all times, and the provider above is a fail-closed stub so nothing can fall back to another voice. If Cartesia or the speech owner is unavailable, her voice fails closed and the app says so in text; there is no backup voice (SP-D16). Verification codes are read only by the local Zira voice, never by Julia (R1). The Cartesia key lives in the running build's own secrets folder and is never written here.
+- Verification codes never use this voice. When Brian explicitly asks for a code, it is spoken in the local Windows voice Microsoft Zira, from memory, with no file and no network, so the value never reaches a cloud voice, the Hermes speech files or a log (`R1`, amended by ARCH-36; Brian: "I'm going with Zira."). See `DESIGN_DECISIONS.md`, R1.
 - `voice.silence_duration`: `1.5` seconds of quiet after speech ends a capture. The Hermes default of 3.0 is too slow for a conversation (`P2-D09`).
 - `voice.barge_in`: `false` (`P4-D28`, applied under `P4-D25` / P4-ASK Option A). Was `true` under `P2-D09`; talking over her no longer interrupts (Cancel / "Hey Zola" after she finishes still work).
 - `voice.stop_phrases`: `["stop"]` ends the voice exchange when that is the whole utterance (`P2-D09`).
@@ -184,7 +185,7 @@ The keyword model is not a pip package. `_ensure_sherpa_model` downloads it with
 
 ## Tuning log
 
-Superseded — kept for the record; none of these settings are in use (SP-D09, SP-D16).
+Partly superseded — the Hermes voice, Edge and Deepgram entries are no longer in use (SP-D09, SP-D16); the echo-guard notes still apply.
 
 | Tunable | Current value | Date | Smoke-test result |
 |---|---|---|---|

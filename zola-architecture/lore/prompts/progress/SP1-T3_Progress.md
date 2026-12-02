@@ -16,8 +16,8 @@
 | 1 Setup | done | Progress-doc commit `efe8c9e` on `sp1-t3` from `origin/main` @ `d63b37d` |
 | 2 Inventory and removal plan | done | Approved 2026-12-02; commit `55d884e` |
 | 3 Client removals | done | Commit `c3ad895`; monitor kept (comparison + KillOwnedPlayers only) |
-| 4 Deepgram, profile and identity | **STOP** | Plugin deleted; suite retired; fail-closed TTS; identity wording applied; SOUL unchanged |
-| 5 Review fixes | not started | |
+| 4 Deepgram, profile and identity | done | Commit `226c91b`; plugin deleted; suite retired; fail-closed TTS |
+| 5 Review fixes | in progress | W1/W2 voice-config wording (Brian: "Approve both") |
 | 6 Dev smoke | not started | Brian present |
 | 7 Smoke fixes | not started | |
 | 8 Commit, merge and closeout | not started | Only on "proceed to commit and merge" |
@@ -462,7 +462,7 @@ Applied Phase 2 approvals items **6** and **7** exactly.
 | Stable profile / AppData script | **Untouched** (still Deepgram/Pandora) — deletion is a promotion step |
 | Guard rows (Deepgram key path) | **Retained by design** |
 | Primary TTS-off | Client `voice.toggle` unchanged |
-| `Sync-DevPluginTree` | No longer requires/copies `zola_tts`; still syncs workspace/memory/tools; skips phone + hold guard |
+| `Sync-DevPluginTree` | No longer requires/copies `zola_tts`; still syncs workspace/memory/tools; skips phone + hold guard. **Outside original G-SCOPE** (`tools/dev/`); approved at Phase 4 review as a necessary follow-on to plugin deletion |
 | DevTools check | Old: `sync copies deepgram into zola-tts…` → **Updated**: `sync copies workspace plugins and does not copy zola_tts phone or the hold guard` |
 
 ### Identity (item 7)
@@ -497,3 +497,14 @@ Client checks: **398** passed. Floor `client_checks` 395 → **398**.
 `C:\Users\test\Dev\zola-spikes\prompts\SP1-T3_Phase4.diff` (written at STOP).
 
 **STOP.**
+
+---
+
+## Phase 5 — Review fixes
+
+Brian (verbatim: "Approve both"):
+
+- **W1:** Restored Zira verification-code bullet after the Cartesia Julia paragraph; only change from the pre-Phase-4 text is "never reaches Deepgram" → "never reaches a cloud voice". Julia paragraph kept; both are list items.
+- **W2:** Tuning-log header replaced with: `Partly superseded — the Hermes voice, Edge and Deepgram entries are no longer in use (SP-D09, SP-D16); the echo-guard notes still apply.` Other three Superseded headers unchanged.
+
+`Sync-DevPluginTree` / `Test-DevTools` change in `tools/dev/` recorded as outside the original G-SCOPE list, approved at Phase 4 review.
