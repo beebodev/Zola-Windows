@@ -15,8 +15,8 @@
 |-------|--------|-------|
 | 1 Setup | done | Progress-doc commit `efe8c9e` on `sp1-t3` from `origin/main` @ `d63b37d` |
 | 2 Inventory and removal plan | done | Approved 2026-12-02; commit `55d884e` |
-| 3 Client removals | **STOP** | HermesSpeechEngine deleted; quiet/estimate openers removed; monitor kept (comparison + KillOwnedPlayers only) |
-| 4 Deepgram, profile and identity | not started | |
+| 3 Client removals | done | Commit `c3ad895`; monitor kept (comparison + KillOwnedPlayers only) |
+| 4 Deepgram, profile and identity | **STOP** | Plugin deleted; suite retired; fail-closed TTS; identity wording applied; SOUL unchanged |
 | 5 Review fixes | not started | |
 | 6 Dev smoke | not started | Brian present |
 | 7 Smoke fixes | not started | |
@@ -444,3 +444,56 @@ All suites PASS at floors. Overall exit **3** = dirty working tree only (not a s
 Key-string search: **0**. Cartesia characters: **0**. No key file opened.
 
 **STOP** — awaiting developer review before Phase 4.
+
+---
+
+## Phase 4 — Deepgram, profile and identity (STOP)
+
+Applied Phase 2 approvals items **6** and **7** exactly.
+
+### Deepgram / Hermes TTS (item 6)
+
+| Action | Result |
+|--------|--------|
+| Repo `hermes-plugins/zola_tts/` | **Deleted** |
+| Gate suite `zola_tts` | **Retired** from `Suites.psd1` + `floors.json` (reason: SP-D16, plugin removed; floor 9 → suite retired) |
+| Template yaml (`VOICE_CONFIG.md`) | `tts.provider: zola_fail_closed`; command `cmd /c exit 1`; deepgram + Edge **removed** from active config |
+| Dev profile | Backup `config.yaml.bak-SP1-T3-20261202-130054`; same fail-closed TTS; before/after at `SP1-T3_Phase4_dev-profile.diff` |
+| Stable profile / AppData script | **Untouched** (still Deepgram/Pandora) — deletion is a promotion step |
+| Guard rows (Deepgram key path) | **Retained by design** |
+| Primary TTS-off | Client `voice.toggle` unchanged |
+| `Sync-DevPluginTree` | No longer requires/copies `zola_tts`; still syncs workspace/memory/tools; skips phone + hold guard |
+| DevTools check | Old: `sync copies deepgram into zola-tts…` → **Updated**: `sync copies workspace plugins and does not copy zola_tts phone or the hold guard` |
+
+### Identity (item 7)
+
+| Item | Result |
+|------|--------|
+| `SOUL.md` | **No change** |
+| `VOICE_CONFIG.md` lines 53–56 prose | Replaced verbatim with Brian's Cartesia Julia paragraph |
+| Superseded headers | Added to Sonia section, command-provider section, Edge/ffplay block, and under Tuning log (4× exact line) |
+| Tuning log append | `2026-11-16: Cartesia Julia chosen blind (SP-D09). 2026-12: Deepgram/Pandora retired (SP-D16).` |
+| Yaml 11–23 | Follows item 6 |
+| Lines 57–61, 127–142 | Unchanged |
+
+### Checks added
+
+- `hermes tts template is fail-closed without deepgram or edge`
+- `fail-closed tts command exits non-zero`
+- `zola_tts gate suite is retired`
+
+Client checks: **398** passed. Floor `client_checks` 395 → **398**.
+
+### Search
+
+- Forbidden executable Hermes voice/wake RPCs: **0**
+- Allowed: `voice.toggle` only
+- Plugin path absent
+- Deepgram/Pandora/`zola_tts` remaining hits: guard rows, promotion tooling, historical VOICE_CONFIG sections, retirement comment — retained by design / until promotion
+- Key-string search: **0**. Cartesia characters: **0**. `SOUL.md` clean.
+
+### Diff
+
+`C:\Users\test\Dev\zola-spikes\prompts\SP1-T3_Phase4.diff` (written at STOP).
+
+**STOP.**

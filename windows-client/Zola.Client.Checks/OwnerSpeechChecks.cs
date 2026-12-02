@@ -75,6 +75,53 @@ internal sealed partial class CheckRunner
                 && !live.Contains("InvokeAsync", StringComparison.Ordinal);
         });
 
+        Speech("hermes tts template is fail-closed without deepgram or edge", () =>
+        {
+            var text = File.ReadAllText(Path.Combine(RepoRoot(), "zola-architecture", "identity", "VOICE_CONFIG.md"));
+            var fence = text.IndexOf("```yaml", StringComparison.Ordinal);
+            var end = text.IndexOf("```", fence + 3, StringComparison.Ordinal);
+            if (fence < 0 || end < 0)
+            {
+                return false;
+            }
+
+            var yaml = text.Substring(fence, end - fence);
+            return yaml.Contains("provider: zola_fail_closed", StringComparison.Ordinal)
+                && yaml.Contains("cmd /c exit 1", StringComparison.Ordinal)
+                && !yaml.Contains("deepgram", StringComparison.OrdinalIgnoreCase)
+                && !yaml.Contains("\n  edge:", StringComparison.Ordinal)
+                && text.Contains("Cartesia Julia", StringComparison.Ordinal)
+                && !File.Exists(Path.Combine(RepoRoot(), "hermes-plugins", "zola_tts", "deepgram_tts.py"));
+        });
+
+        Speech("fail-closed tts command exits non-zero", () =>
+        {
+            var start = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = "/c exit 1",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var process = System.Diagnostics.Process.Start(start);
+            if (process is null)
+            {
+                return false;
+            }
+
+            process.WaitForExit(5000);
+            return process.ExitCode != 0;
+        });
+
+        Speech("zola_tts gate suite is retired", () =>
+        {
+            var suites = File.ReadAllText(Path.Combine(RepoRoot(), "tools", "test-gate", "Suites.psd1"));
+            var floors = File.ReadAllText(Path.Combine(RepoRoot(), "tools", "test-gate", "floors.json"));
+            return !suites.Contains("Name             = 'zola_tts'", StringComparison.Ordinal)
+                && !floors.Contains("\"zola_tts\"", StringComparison.Ordinal)
+                && suites.Contains("zola_tts suite retired", StringComparison.Ordinal);
+        });
+
         Speech("brief restart shows no voice-down notice", () =>
             !VoiceDownNoticeApplies(WatcherProcessLatch.Restarting, keepsFailing: false));
 

@@ -2,7 +2,7 @@
   "version": 1,
   "suites": {
     "client_checks": {
-      "min_passed": 395,
+      "min_passed": 398,
       "allowed_skips": [
       ]
     },
@@ -28,11 +28,6 @@
     },
     "zola_tools": {
       "min_passed": 44,
-      "allowed_skips": [
-      ]
-    },
-    "zola_tts": {
-      "min_passed": 9,
       "allowed_skips": [
       ]
     },

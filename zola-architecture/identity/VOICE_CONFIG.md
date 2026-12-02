@@ -3,24 +3,19 @@ P2-VOICE: record the live profile speech and voice keys — P2-D09
 Zola's speech-to-text, spoken-reply voice, and capture timing live in the Hermes profile outside this repo, at `%LOCALAPPDATA%\hermes\profiles\zola\config.yaml`. Reapply this block to restore them. Hermes deep-merges each section over its defaults, so keys that are not listed stay at their defaults. `hermes serve` reads the file on launch.
 
 ```yaml
-# P2-VOICE: local speech-to-text, Edge replies, and a shorter end-of-speech pause — P2-D09
+# P2-VOICE: local speech-to-text and a shorter end-of-speech pause — P2-D09; TTS fail-closed stub — SP-D16
 stt:
   provider: local
   local:
     model: base
-# P9-FIX-TTS: Deepgram command provider; the Edge block stays in the file — P9-D14
+# SP1-T3: Hermes TTS fail-closed stub; conversational voice is Cartesia via the owner — SP-D16
 tts:
-  provider: deepgram
-  edge:
-    voice: en-GB-SoniaNeural
-    speed: 0.95
+  provider: zola_fail_closed
   providers:
-    deepgram:
+    zola_fail_closed:
       type: command
-      command: '"C:\Users\test\Dev\hermes-agent\.venv\Scripts\python.exe" "C:\Users\test\AppData\Local\hermes\profiles\zola\zola-tts\deepgram_tts.py" "{input_path}" "{output_path}" "{model}" "{speed}"'
+      command: 'cmd /c exit 1'
       output_format: mp3
-      model: aura-2-pandora-en
-      speed: 0.95
 agent:
   clarify_timeout: 300
 approvals:
@@ -50,10 +45,7 @@ wake_word:
 
 - `stt.provider`: `local` selects faster-whisper and disables the cloud fallback (`P2-D02`).
 - `stt.local.model`: `base` is the starting on-device model. This machine has no CUDA, so it runs on CPU (`P2-D02`, `P2-D09`).
-- `tts.provider`: `deepgram` (`P9-D14`). The Edge block remains in the live file and is not the active provider.
-- `tts.providers.deepgram`: command provider. The script is `%LOCALAPPDATA%\hermes\profiles\zola\zola-tts\deepgram_tts.py`. Model `aura-2-pandora-en`. Speed `0.95`. Output `mp3`.
-- The key file is `%LOCALAPPDATA%\ZolaClient\secrets\deepgram_api_key`. The key is not in `config.yaml` and not in this document.
-- Verification codes never use this voice. When Brian explicitly asks for a code, it is spoken in the local Windows voice Microsoft Zira, from memory, with no file and no network, so the value never reaches Deepgram, the Hermes speech files or a log (`R1`, amended by ARCH-36; Brian: "I'm going with Zira."). See `DESIGN_DECISIONS.md`, R1.
+Zola's voice is Cartesia Julia (British; voice 273f9ef7-9fc2-4def-88bb-ab108c6249ca, model sonic-3.6-2026-08-27), spoken by the Zola speech owner, a separate supervised process, never by Hermes. Hermes text-to-speech is held off at all times, and the provider above is a fail-closed stub so nothing can fall back to another voice. If Cartesia or the speech owner is unavailable, her voice fails closed and the app says so in text; there is no backup voice (SP-D16). Verification codes are read only by the local Zira voice, never by Julia (R1). The Cartesia key lives in the running build's own secrets folder and is never written here.
 - `voice.silence_duration`: `1.5` seconds of quiet after speech ends a capture. The Hermes default of 3.0 is too slow for a conversation (`P2-D09`).
 - `voice.barge_in`: `false` (`P4-D28`, applied under `P4-D25` / P4-ASK Option A). Was `true` under `P2-D09`; talking over her no longer interrupts (Cancel / "Hey Zola" after she finishes still work).
 - `voice.stop_phrases`: `["stop"]` ends the voice exchange when that is the whole utterance (`P2-D09`).
@@ -88,6 +80,8 @@ Applied under `agent:` beside `reasoning_effort`. No serve restart required; Her
 
 ## Voice: Sonia at 0.95 (P4-VOICE Round 1) — historical
 
+Superseded — kept for the record; none of these settings are in use (SP-D09, SP-D16).
+
 **Historical.** Superseded on 2026-10-12 by `P9-D14`: the live voice is Deepgram Aura-2 Pandora at 0.95 (see the opening block). The Edge keys are still in `config.yaml` but are not the active provider.
 
 P4-VOICE: provisional spoken voice until live trial verdict — P4-D19
@@ -106,6 +100,8 @@ Diff vs first backup: Sonia + speed. Speed A/B: `1.1` → `0.95` only. Serve res
 **Live-trial verdict (2026-10-01):** Keep Sonia. 1.1 too fast. Speed A/B labels A=1.0, B=1.05, C=0.95 — **picked C (0.95)**. Deeper via Phase 6 pitch A/B (`0 / −2 / −4 / −6 Hz`). Husky texture (breathiness) not possible with Edge — future premium-voice item. Phase 6 command `--rate` must be `-5%` (literal duplicate of `tts.edge.speed` — both must change together).
 
 ## Command provider pitch baseline (P4-VOICE Round 3) — historical
+
+Superseded — kept for the record; none of these settings are in use (SP-D09, SP-D16).
 
 **Historical.** The "final provider" below describes 2026-10-01. Since `P9-D14` (2026-10-12) the provider is Deepgram.
 
@@ -162,6 +158,8 @@ Before the Phase 2 requirements probe, `sounddevice`, `numpy`, and `faster_whisp
 
 Loading the `base` model through `tools.transcription_local._load_local_whisper_model` took 12.805 seconds and chose device `cpu`, compute type `int8_float32`.
 
+Superseded — kept for the record; none of these settings are in use (SP-D09, SP-D16).
+
 P2-SPEAK: Edge writes mp3, and Windows playback looks up ffplay on PATH — P2-D03
 
 `ffplay` version `9.0.2-full_build-www.gyan.dev`. Installed with `winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements`. Resolved path: `%LOCALAPPDATA%\Microsoft\WinGet\Links\ffplay.exe`, linking to `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.2-full_build\bin\ffplay.exe`. Requires restart of client/serve after install. A process that is already running keeps its old PATH.
@@ -185,6 +183,8 @@ The keyword model is not a pip package. `_ensure_sherpa_model` downloads it with
 `pypinyin==0.55.0` is required by `sherpa_onnx.text2token` but missing from Hermes's `wake.sherpa` dependency list. Installed with the approved command `C:\Users\test\Dev\hermes-agent\.venv\Scripts\python.exe -m pip install 'pypinyin==0.55.0'`. `pip check` after that install: `No broken requirements found.`
 
 ## Tuning log
+
+Superseded — kept for the record; none of these settings are in use (SP-D09, SP-D16).
 
 | Tunable | Current value | Date | Smoke-test result |
 |---|---|---|---|
@@ -229,3 +229,5 @@ The first six-run fit kept `EstimatedWordsPerSecond = 2.5` and charged `PerSente
 Smoke then failed on a long reply: follow-up at 14:35:28 captured `and less you explicitly share or connect them.` (75% of those words were already in the last 20). `FollowUpMarginSeconds` was raised 2.0 → 3.0 so the reopened listen window does not time out first. Echo containment is 0.60, with a 4-word phrase match, so that tail is dropped even when Whisper splits a word. The timing estimate alone does not guarantee a clean start on long replies; the echo guard is load-bearing. Ignored tails reopen follow-up capture up to `EchoReopenLimit` (3) times. Developer reported smoke test passed after that reopen and confirmed no trailing speech became user input.
 
 P2-WAKE smoke leaked Zola's spoken time (`2026.` and `408 p.m. Pacific Daylight Time.`) because echo compared only the latest reply, and the clock counted `4:08` / `p.m.` as one word each so follow-up opened on her tail. Final rule: rolling 20-word digit-stripped haystack; drop a follow-up only when an in-order run (at most one unmatched word) is ≥ 3 words, ≥ 0.60 of the transcript, and ends within `max(3, ceil(0.25 × transcript words))` of her last spoken words. Clock uses SpokenDigitWeight, SpokenAbbrevWords, and SpokenAcronymPerLetter. Developer reported the full Phase 5 checklist passed 2026-09-24: 0 false wakes in 10 min at sensitivity 0.6 (in front of the laptop); (a) France follow-up submitted; (b) time tail not captured; (c) Super Bowl list tail not captured. The offline `17` vs `seven` echo did not reproduce live.
+
+2026-11-16: Cartesia Julia chosen blind (SP-D09). 2026-12: Deepgram/Pandora retired (SP-D16).

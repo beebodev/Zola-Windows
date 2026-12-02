@@ -94,20 +94,7 @@
             ScriptRelative   = ''
             Command          = @()
         }
-        @{
-            Name             = 'zola_tts'
-            WorkingDirectory = 'hermes-plugins\zola_tts'
-            Kind             = 'unittest'
-            TimeoutSec       = 60
-            NeedsZolaClosed  = $false
-            PromoteOnly      = $false
-            NeedsPythonPath  = $true
-            NeedsAndroid     = $false
-            DiscoverS        = 'tests'
-            DiscoverT        = '.'
-            ScriptRelative   = ''
-            Command          = @()
-        }
+        # SP1-T3: zola_tts suite retired — SP-D16, plugin removed; floor 9 → suite retired
         @{
             Name             = 'zola_phone'
             WorkingDirectory = 'hermes-plugins\zola_phone'
