@@ -41,6 +41,9 @@ class AmpVad:
     def is_speech(self, window: np.ndarray) -> bool:
         return float(np.max(np.abs(window))) > 0.02
 
+    def speech_prob(self, window: np.ndarray) -> float:
+        return 0.9 if self.is_speech(window) else 0.05
+
 
 class ScriptFinal:
     def __init__(self, text: str | None = None):
@@ -729,9 +732,13 @@ class ListenTests(unittest.TestCase):
         dropped = [e for e in events if e["event"] == "noise_dropped"][0]
         self.assertEqual(dropped["mode"], "shadow")
         self.assertLess(dropped["dur"], 300)
+        self.assertEqual(dropped["would_drop"], 1)
+        self.assertIn(dropped["noise_rule"], ("weak", "min_speech"))
         candidate = [e for e in events if e["event"] == "capture_candidate"][0]
         self.assertIn("t_speech_end", candidate)
         self.assertIn("vad_speech_ms", candidate)
+        self.assertEqual(candidate["would_drop"], 1)
+        self.assertGreaterEqual(candidate["peak_vad"], 0.0)
 
 
 class WakeModelTests(unittest.TestCase):

@@ -96,6 +96,7 @@ class _Capture:
     last_device_end: int | None = None
     speech_seen: bool = False
     speech_samples: int = 0
+    peak_vad: float = 0.0
 
 
 class ListenSession:
@@ -387,7 +388,11 @@ class ListenSession:
             window = fresh[i * VAD_WINDOW:(i + 1) * VAD_WINDOW]
             index = cap.vad_index
             cap.vad_index = index + 1
-            self._on_window(index, bool(self.vad.is_speech(window)))
+            speech = bool(self.vad.is_speech(window))
+            prob = float(getattr(self.vad, "speech_prob", lambda _w: 1.0 if speech else 0.0)(window))
+            if prob > cap.peak_vad:
+                cap.peak_vad = prob
+            self._on_window(index, speech)
             if cap.done:
                 break
         cap.vad_carry = fresh[windows * VAD_WINDOW:].copy()
@@ -609,8 +614,18 @@ class ListenSession:
     def _token_count(self, text: str) -> int:
         return len([part for part in text.strip().split() if part])
 
+    def _noise_verdict(self, cap: _Capture, text: str) -> tuple[bool, str]:
+        speech_s = float(cap.speech_samples) / float(SAMPLE_RATE)
+        tokens = self._token_count(text)
+        if speech_s < float(NOISE_WEAK_SPEECH_S) and tokens <= int(NOISE_MAX_TOKENS_WEAK):
+            return True, "weak"
+        if speech_s < float(NOISE_MIN_VAD_SPEECH_S):
+            return True, "min_speech"
+        return False, "none"
+
     def _candidate_event(self, cap: _Capture, text: str, t_commit: int, excess: int) -> dict:
         speech_end = self._index_ns(cap.last_speech_index) if cap.speech_seen else int(t_commit)
+        would_drop, rule = self._noise_verdict(cap, text)
         return {
             "event": "capture_candidate",
             "id": cap.capture_id,
@@ -619,24 +634,28 @@ class ListenSession:
             "t_commit": str(t_commit),
             "t_speech_end": str(speech_end),
             "vad_speech_ms": self._speech_ms(cap),
+            "peak_vad": round(float(cap.peak_vad), 4),
             "token_count": self._token_count(text),
+            "would_drop": int(would_drop),
+            "noise_rule": rule,
             "stt_excess_ticks": int(max(0, excess)),
         }
 
     def _drop_noise(self, cap: _Capture, text: str) -> bool:
         """Shadow or enforce the noise rule. Reject path ends the capture without a candidate."""
-        speech_s = float(cap.speech_samples) / float(SAMPLE_RATE)
-        tokens = self._token_count(text)
-        weak = speech_s < float(NOISE_WEAK_SPEECH_S) and tokens <= int(NOISE_MAX_TOKENS_WEAK)
-        short = speech_s < float(NOISE_MIN_VAD_SPEECH_S)
-        if not (weak or short):
+        would_drop, rule = self._noise_verdict(cap, text)
+        if not would_drop:
             return False
+        tokens = self._token_count(text)
         dur_ms = self._speech_ms(cap)
         self.events.append({
             "event": "noise_dropped",
             "id": cap.capture_id,
             "dur": dur_ms,
             "tokens": tokens,
+            "peak_vad": round(float(cap.peak_vad), 4),
+            "would_drop": 1,
+            "noise_rule": rule,
             "mode": NOISE_FILTER_MODE,
         })
         if NOISE_FILTER_MODE != "enforce":

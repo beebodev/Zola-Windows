@@ -1054,16 +1054,16 @@ Brian's experience words (verbatim): "Hey Zola is more responsive. She does not 
 
 ## Phase 7 — smoke fixes
 
-### P6 — clarify on the mic-button turn (srq-bec0e543fe17) — decision needed
+### P6 — clarify on the mic-button turn (srq-bec0e543fe17) — known issue
 
-Fields only. Not a T2 listening regression. Do not fix silently.
+Fields only. Not a T2 listening regression. Not fixed here. Out of T2 scope.
 
 - The open request was `method=approval`, not `clarify` (`server-requests.log`). The owner spoke the ordinary reply. No `speak_line` with `purpose=clarify`.
 - No Clarify capture opened. The reply's `safe_to_listen` opened a FollowUp (`voice-timeline` gen=4). Cause: approval routing, not an id mismatch and not a missing purpose on a clarify line.
 - Brian's action was the broker approval choice `once`. Final state: `Answered`. No spoken answer was admitted as a clarify response.
 - Stable and T1 already split approval (card) from clarify (spoken + Clarify capture). The clarify path in `VoiceController.SpeakQuestionAsync` / `OpenClarifyAnswerCaptureAsync` is unchanged. Dev logs show a working clarify on 2026-11-30. Stable `voice-timeline` has no clarify since 2026-11-18; stable `server-requests` ends 2026-11-09.
 
-**STOP for a decision on P6.** The rest of Phase 7 (P1–P5) continues.
+**Known issue (pre-existing):** "On a voice turn, a Hermes tool approval (method=approval) opens as a card instead of being asked by voice." Brian prefers voice approvals over cards. The live clarify path stays an open gap.
 
 ### G-FIX-LOG
 
@@ -1104,9 +1104,9 @@ Suites on this tree: speech_owner 63/63; client checks coverage 382/382 (speech 
 
 ### Phase 7 STOP — before the targeted re-test
 
-1. P3 thresholds stay shadow until Brian approves the proposal above.
-2. P6 stays decision-needed (approval card, not a T2 clarify break).
+1. P3 thresholds stay shadow until Brian approves final values from the re-test.
+2. P6 recorded as a pre-existing known issue (approval card vs voice). Out of T2 scope.
 3. Known issue (Stop): "After Stop, the wake word is unavailable until the reply finishes generating." Brian: "Keep today's Stop".
-4. Ready for Brian to open the Phase 7 dev build and run a–g.
+4. Re-test measurement fields: `vad_speech_ms`, `peak_vad`, `token_count`, `n_chars`, `would_drop`, `noise_rule` on candidates; `t_speech_end` for stopped→submitted. Brian opens the Phase 7 worktree build (G-NO-RESTART).
 
 
