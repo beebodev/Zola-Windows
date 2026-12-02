@@ -42,7 +42,8 @@ class AmpVad:
         return float(np.max(np.abs(window))) > 0.02
 
     def speech_prob(self, window: np.ndarray) -> float:
-        return 0.9 if self.is_speech(window) else 0.05
+        # Above NOISE_MIN_PEAK_VAD (0.95) so enforce mode keeps ordinary fixtures.
+        return 0.99 if self.is_speech(window) else 0.05
 
 
 class PeakVad:
@@ -614,7 +615,8 @@ class ListenTests(unittest.TestCase):
         self.assertEqual(fields["wake_start_before_ns"], 450_000_000)
         self.assertEqual(fields["capture_buffer_s"], 1.0)
         self.assertEqual(fields["mic_reopen_s"], 2.0)
-        self.assertEqual(fields["noise_filter_mode"], "shadow")
+        self.assertEqual(fields["noise_filter_mode"], "enforce")
+        self.assertAlmostEqual(fields["noise_min_peak_vad"], 0.95)
 
     def test_mic_loss_reopens_when_default_returns(self) -> None:
         from common.clock import now_ns
