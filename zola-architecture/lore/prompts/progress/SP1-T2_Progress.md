@@ -1109,4 +1109,75 @@ Suites on this tree: speech_owner 63/63; client checks coverage 382/382 (speech 
 3. Known issue (Stop): "After Stop, the wake word is unavailable until the reply finishes generating." Brian: "Keep today's Stop".
 4. Re-test measurement fields: `vad_speech_ms`, `peak_vad`, `token_count`, `n_chars`, `would_drop`, `noise_rule` on candidates; `t_speech_end` for stopped→submitted. Brian opens the Phase 7 worktree build (G-NO-RESTART).
 
+## Phase 7 — targeted re-test a–g
+
+Dev build from the worktree, Brian present. Commits under test: `9bb1663` / `f13a745`. Owner gens: `e322c515090eb2c5`, then after kill/restart `6c0334598e5e04c8`. `NOISE_FILTER_MODE=shadow` throughout. Diff: `C:\Users\test\Dev\zola-spikes\prompts\SP1-T2_Phase7.diff`.
+
+### R2 / gaps / measures
+
+| Item | Result |
+|---|---|
+| Buffer grant | **16000 frames / 1000.0 ms** (requested 1.0 s) |
+| `gap_before_speech` | **0** |
+| `capture_failed` discontinuity | **0** |
+| Idle CPU paths 8 (60 s) | **0.094** of one core |
+| Client memory | cold-rest WS **681.7 MB**; later **498 MB** (gate **900 MB**) |
+| speech_end → submit (15 turns) | median **1884 ms**, worst **3161 ms** |
+
+### a–g
+
+| Step | Verdict | Notes |
+|---|---|---|
+| **a** | Pass (wake) | App mic toggle cancelled Manual immediately; wake admitted. No `mic_lost` on this try (button, not Windows mute). |
+| **b** | **Pass (P1)** | Mid-capture `mic_lost` → `capture_failed` → `mic_state=reopened` → recovery wake admitted. |
+| **c** | Recovered w/ caveat | Kill mid-capture OK; supervisor hit `keeps_failing` (dual-owner race). Client restart required. Wake stayed down until **Voice→Text→Voice**; recovery line admitted as **Manual**, not Wake. |
+| **d** | 3 coughs admitted | Chair/keyboard: `no_speech` (not heard). Brian: only coughs picked up. |
+| **e** | **Pass** | Yes / No / Bebo all submitted; all `would_drop=0`. |
+| **f** | **Pass (P4)** | `mode-text` cancel → Settled in **~19 ms**; wake **~4.4 s** after voice re-arm. |
+| **g** | Card-only answer | `srq-0bebaf926f03` **method=clarify**; `question_spoken` 51 chars; UI `clarify quiet shape=single choices=4`. **0** Clarify captures. Answered via card (`answered` len=4); `question_abandoned` `request_closed`. Brian: cannot answer verbally. |
+
+### d — noise captures (shadow)
+
+| Class | id | chars | vad_ms | peak | tokens | would_drop | rule |
+|---|---|---:|---:|---:|---:|---|---|
+| cough | `b7196fd4` | 7 | 320 | 0.825 | 2 | no | none |
+| cough | `1adea285` | 2 | 480 | 0.842 | 1 | no | none |
+| cough | `e0e18978` | 5 | 832 | 0.900 | 1 | no | none |
+
+### e — one-word answers (shadow)
+
+| Word | id | chars | vad_ms | peak | tokens | would_drop |
+|---|---|---:|---:|---:|---:|---|
+| Yes. | `c8406455` | 4 | 544 | 0.9985 | 1 | **no** |
+| No. | `659118a0` | 3 | 608 | 0.9942 | 1 | **no** |
+| Bebo. | `62f15e43` | 5 | 416 | 0.9987 | 1 | **no** |
+
+### Final NOISE_* proposal (do **not** enforce yet)
+
+Today’s duration rules **cannot** separate this run: Bebo is **416 ms** VAD, inside the cough band (320–832 ms). All six had `would_drop=0` under current shadow constants.
+
+Peak VAD **does** separate them: coughs ≤ **0.900**, answers ≥ **0.994**.
+
+```
+NOISE_FILTER_MODE = "shadow"     # leave shadow until approved
+NOISE_MIN_PEAK_VAD = 0.95        # drop if peak_vad < this
+# keep for logging / optional secondary:
+NOISE_MIN_VAD_SPEECH_S = 0.300
+NOISE_WEAK_SPEECH_S = 0.192
+NOISE_MAX_TOKENS_WEAK = 1
+```
+
+Proposed enforce rule when approved: drop if `peak_vad < NOISE_MIN_PEAK_VAD`. That would mark would_drop on all three coughs and none of Yes/No/Bebo in this run. Duration-only values that drop every cough and keep every real answer: **none**.
+
+### Known issues (unchanged)
+
+- Stop: wake unavailable until reply text finishes. Brian: "Keep today's Stop".
+- P6: "On a voice turn, a Hermes tool approval (method=approval) opens as a card instead of being asked by voice."
+- Clarify answer path: even when `method=clarify` and the question is spoken, choices can be card-only with no Clarify capture (g this run).
+- After owner kill → `keeps_failing`, wake re-arm may need Voice↔Text toggle (c).
+
+### Phase 7 STOP
+
+Re-test complete. Noise filter stays **shadow**. Awaiting Brian on `NOISE_MIN_PEAK_VAD = 0.95` (or another peak floor) before any enforce.
+
 
