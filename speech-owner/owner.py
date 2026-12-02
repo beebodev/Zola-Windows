@@ -214,7 +214,18 @@ def _run(role: str, data_root: Path, key: str) -> int:
     else:
         engine.listen = runtime
         if runtime.capture is not None:
-            log.log("mic_open", device_ref=runtime.capture.device_id, raw=int(bool(runtime.capture.raw_applied)))
+            mic = runtime.capture
+            granted_ms = mic.buffer_frames / mic.native_rate * 1000.0 if mic.native_rate else 0.0
+            log.log(
+                "mic_open",
+                device_ref=mic.device_id,
+                raw=int(bool(mic.raw_applied)),
+                buffer_requested_hns=mic.buffer_hns_requested,
+                buffer_frames=mic.buffer_frames,
+                buffer_ms=round(granted_ms, 3),
+                position_rate=mic.position_rate,
+                mmcss=mic.mmcss_task,
+            )
     stop = threading.Event()
     threading.Thread(target=lambda: _pump(engine, stop), name="speech-owner-pump", daemon=True).start()
     handle = create_pipe(PIPE_NAMES[role])

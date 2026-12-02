@@ -9,6 +9,7 @@ import os
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
+import threading
 import time
 from pathlib import Path
 
@@ -46,6 +47,29 @@ def _text(result) -> str:
     return str(getattr(result, "text", result)).strip()
 
 
+class SpareStream:
+    """A live stream plus one already built, so reset does not build on the caller."""
+
+    def __init__(self, factory):
+        self._factory = factory
+        self._lock = threading.Lock()
+        self.stream = factory()
+        self._spare = factory()
+
+    def reset(self) -> None:
+        with self._lock:
+            spare = self._spare
+            self._spare = None
+        self.stream = self._factory() if spare is None else spare
+        threading.Thread(target=self._refill, name="speech-owner-s1", daemon=True).start()
+
+    def _refill(self) -> None:
+        built = self._factory()
+        with self._lock:
+            if self._spare is None:
+                self._spare = built
+
+
 class StreamingZipformer:
     """S1. Partials stay in the owner. Decoder stays fp32."""
 
@@ -73,19 +97,18 @@ class StreamingZipformer:
             decoding_method="greedy_search",
             provider="cpu",
         )
-        self._stream = None
+        self._streams = SpareStream(self._rec.create_stream)
 
     def reset(self) -> None:
-        self._stream = self._rec.create_stream()
+        self._streams.reset()
 
     def accept(self, samples: np.ndarray) -> str:
-        if self._stream is None:
-            self.reset()
+        stream = self._streams.stream
         x = _as_f32(samples)
-        self._stream.accept_waveform(SAMPLE_RATE, x)
-        while self._rec.is_ready(self._stream):
-            self._rec.decode_stream(self._stream)
-        return _text(self._rec.get_result(self._stream))
+        stream.accept_waveform(SAMPLE_RATE, x)
+        while self._rec.is_ready(stream):
+            self._rec.decode_stream(stream)
+        return _text(self._rec.get_result(stream))
 
 
 class ParakeetFinal:

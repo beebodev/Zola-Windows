@@ -17,6 +17,8 @@ SAMPLE_RATE = 16000
 MAX_CANDIDATE_CHARS = 8000
 AUDIO_QUEUE_FRAMES = 32
 VAD_WINDOW = 512
+# Shared-mode capture buffer requested from WASAPI. The grant is logged at mic open.
+CAPTURE_BUFFER_S = 0.200
 
 # Provisional, unvalidated, tunable after the smoke (Brian, 2026-12-01).
 # The floor is the 220 ms tail plus the measured 10.4 µs clock spread.

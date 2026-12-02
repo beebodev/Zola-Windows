@@ -260,19 +260,66 @@ class ListenTests(unittest.TestCase):
 
     def test_discontinuity_is_not_filled(self) -> None:
         _open(self.session, 0)
-        self.session.push(_samples(4, 8000), 0, discontinuity=True)
+        t = _feed(self.session, 4, 8000, 0)
+        self.session.push(_samples(4, 8000), t, discontinuity=True, device_frames=4 * VAD_WINDOW)
         events = self.session.poll()
         failed = events[-1]
         self.assertEqual(failed["reason"], "discontinuity")
         self.assertIn("gap_start", failed)
         self.assertNotIn("capture_candidate", _kinds(events))
 
+    def test_gap_before_speech_is_not_a_failed_capture(self) -> None:
+        """A flag before VAD speech start keeps the capture. A later one still fails it."""
+        pre = _samples(4, 0)
+        self.session.push(pre, 0)
+        opened_at = pre.size * NS // SAMPLE_RATE
+        _open(self.session, opened_at)
+        silent = _samples(2, 0)
+        self.session.push(silent, opened_at, timestamp_error=True, device_frames=silent.size)
+        events = self.session.poll()
+        gaps = [event for event in events if event["event"] == "gap_before_speech"]
+        self.assertEqual(len(gaps), 1)
+        self.assertEqual(gaps[0]["len"], silent.size)
+        self.assertEqual(gaps[0]["preroll_lost"], pre.size)
+        self.assertNotIn("capture_failed", _kinds(events))
+        t = opened_at + silent.size * NS // SAMPLE_RATE
+        t = _feed(self.session, 8, 8000, t)
+        speech = _samples(2, 8000)
+        self.session.push(speech, t, discontinuity=True, device_frames=speech.size)
+        failed = self.session.poll()
+        self.assertEqual(failed[-1]["event"], "capture_failed")
+        self.assertEqual(failed[-1]["reason"], "discontinuity")
+        self.assertNotIn("capture_candidate", _kinds(failed))
+
     def test_position_jump_fails_the_capture(self) -> None:
         _open(self.session, 0)
-        self.session.push(_samples(4, 0), 0, device_position=0, device_frames=4 * VAD_WINDOW)
-        self.session.push(_samples(4, 0), 4 * VAD_WINDOW * NS // SAMPLE_RATE, device_position=99999, device_frames=4 * VAD_WINDOW)
+        pcm = _samples(4, 8000)
+        self.session.push(pcm, 0, device_position=0, device_frames=pcm.size)
+        t = pcm.size * NS // SAMPLE_RATE
+        self.session.push(pcm, t, device_position=99999, device_frames=pcm.size)
         events = self.session.poll()
         self.assertEqual(events[-1]["reason"], "discontinuity")
+
+    def test_mix_rate_position_step_is_contiguous(self) -> None:
+        from wasapi.capture import client_position
+
+        self.assertEqual(client_position(47520, SAMPLE_RATE, 48000), 15840)
+        self.assertEqual(client_position(48000, SAMPLE_RATE, 48000) - 15840, 160)
+        _open(self.session, 0)
+        pcm = _samples(1, 8000)
+        # 512 client frames are 1536 frames at the 48 kHz mix rate.
+        pos = 0
+        t = 0
+        for i in range(4):
+            scaled = client_position(pos, SAMPLE_RATE, 48000)
+            self.assertEqual(scaled, i * pcm.size)
+            self.session.push(pcm, t, device_position=scaled, device_frames=pcm.size)
+            t += pcm.size * NS // SAMPLE_RATE
+            pos += pcm.size * 3
+        self.assertNotIn("capture_failed", _kinds(self.session.poll()))
+        skipped = client_position(pos + pcm.size * 3, SAMPLE_RATE, 48000)
+        self.session.push(pcm, t, device_position=skipped, device_frames=pcm.size)
+        self.assertEqual(self.session.poll()[-1]["reason"], "discontinuity")
 
     def test_silent_flag_is_not_a_gap(self) -> None:
         _open(self.session, 0)
@@ -466,6 +513,76 @@ class ListenTests(unittest.TestCase):
             ListenSession(AmpVad(), ScriptFinal())
         finally:
             socket.socket = real
+
+    def test_consumer_stall_at_open_is_not_a_discontinuity(self) -> None:
+        import threading
+        import time
+        from types import SimpleNamespace
+
+        from listener.runtime import ListenRuntime
+
+        session = ListenSession(AmpVad(), ScriptFinal(), partial=Partial())
+        runtime = ListenRuntime(session)
+        stop = threading.Event()
+        offered = {"n": 0}
+
+        def produce() -> None:
+            t = 0
+            step = VAD_WINDOW * NS // SAMPLE_RATE
+            while not stop.is_set():
+                pcm = _samples(1, 0)
+                runtime.offer_packet(SimpleNamespace(
+                    pcm=pcm,
+                    t0_ns=t,
+                    n_frames=pcm.size,
+                    discontinuity=False,
+                    timestamp_error=False,
+                    silent=False,
+                    device_position=None,
+                ))
+                offered["n"] += 1
+                t += step
+                time.sleep(0.01)
+
+        thread = threading.Thread(target=produce, daemon=True)
+        thread.start()
+        time.sleep(0.05)
+        before = offered["n"]
+        _open(session, 0)
+        time.sleep(0.15)
+        self.assertGreater(offered["n"], before)
+        events: list[dict] = []
+        end = time.perf_counter() + 0.30
+        while time.perf_counter() < end:
+            events.extend(runtime.poll())
+            time.sleep(0.01)
+        stop.set()
+        thread.join(timeout=1.0)
+        failed = [
+            event for event in events
+            if event.get("event") == "capture_failed" and event.get("reason") == "discontinuity"
+        ]
+        self.assertEqual(failed, [])
+
+    def test_s1_reset_builds_the_spare_off_the_caller(self) -> None:
+        import threading
+        import time
+
+        from listener.stt import SpareStream
+
+        idents: list[int] = []
+
+        def factory():
+            idents.append(threading.get_ident())
+            return object()
+
+        slot = SpareStream(factory)
+        main = threading.get_ident()
+        self.assertEqual(idents, [main, main])
+        slot.reset()
+        time.sleep(0.1)
+        self.assertEqual(sum(1 for item in idents if item == main), 2)
+        self.assertEqual(len(idents), 3)
 
     def test_wake_knobs_are_the_boost_row(self) -> None:
         from listener.runtime import config_fields

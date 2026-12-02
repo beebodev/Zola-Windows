@@ -90,6 +90,7 @@ class _Capture:
     silent_packets: int = 0
     dropped: int = 0
     last_device_end: int | None = None
+    speech_seen: bool = False
 
 
 class ListenSession:
@@ -168,10 +169,15 @@ class ListenSession:
         cap.dropped += int(dropped)
         if silent:
             cap.silent_packets += 1
-        if timestamp_error or discontinuity or self._position_jump(device_position, device_frames):
+        jumped = self._position_jump(device_position, device_frames)
+        if timestamp_error or discontinuity or jumped:
             gap_len = int(device_frames or samples.size)
-            self._fail("discontinuity", gap_start=str(t0), gap_len=gap_len)
-            return
+            if cap.speech_seen:
+                self._fail("discontinuity", gap_start=str(t0), gap_len=gap_len)
+                return
+            if jumped and device_position is not None:
+                cap.last_device_end = int(device_position) + int(device_frames or 0)
+            self._note_gap_before_speech(t0, gap_len)
         kept = self._trim_to_kept(samples, t0)
         if kept is None:
             return
@@ -340,7 +346,13 @@ class ListenSession:
             return
         expected = cap.buf_t0 + cap.buf.size * _NS // SAMPLE_RATE
         if t0 > expected + _sec(0.02):
-            self._fail("discontinuity", gap_start=str(expected), gap_len=int((t0 - expected) * SAMPLE_RATE // _NS))
+            gap_len = int((t0 - expected) * SAMPLE_RATE // _NS)
+            if cap.speech_seen:
+                self._fail("discontinuity", gap_start=str(expected), gap_len=gap_len)
+                return
+            self._note_gap_before_speech(t0, gap_len)
+            cap.buf = pcm.copy()
+            cap.buf_t0 = t0
             return
         cap.buf = np.concatenate([cap.buf, pcm])
 
@@ -379,6 +391,7 @@ class ListenSession:
         if cap is None or cap.done:
             return
         if speech:
+            cap.speech_seen = True
             if not cap.in_speech:
                 cap.speech_run_index = index * VAD_WINDOW
                 cap.in_speech = True
@@ -539,6 +552,24 @@ class ListenSession:
             "silent_packets": cap.silent_packets,
         })
         self.cap = None
+
+    def _note_gap_before_speech(self, t0: int, gap_len: int) -> None:
+        """A hole before the first speech window. Keep the packet after it. Do not stitch."""
+        cap = self.cap
+        assert cap is not None
+        lost = int(cap.buf.size)
+        cap.buf = np.zeros(0, dtype=np.int16)
+        cap.buf_t0 = int(t0)
+        cap.first_kept_ns = int(t0)
+        cap.vad_carry = np.zeros(0, dtype=np.float32)
+        cap.vad_index = 0
+        cap.in_speech = False
+        self.events.append({
+            "event": "gap_before_speech",
+            "id": cap.capture_id,
+            "len": int(gap_len),
+            "preroll_lost": lost,
+        })
 
     def _fail(self, reason: str, **extra) -> None:
         cap = self.cap

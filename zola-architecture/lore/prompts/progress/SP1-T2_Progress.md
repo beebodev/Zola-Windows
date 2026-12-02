@@ -894,3 +894,27 @@ Release build succeeded. The only warning is the pre-existing CS8604 at `VoiceCo
 
 Searched this progress doc after this section. 0 hits. No key file was opened. Cartesia characters sent: 0.
 
+## Note for T3
+
+`_closedCaptureIds` grows without bound. Each closed capture adds one id. The set is tiny per capture. Trim old ids later. No change in T2.
+
+## Phase 6 — dev smoke, run 1
+
+Started. The one-build detector reports none (`Local\ZolaClient` and `Local\ZolaPhone` are free). Live email remains confirmed: sender Bebo, recipient bkbailey76@gmail.com. Step 4 answer stays "It's for Brian. Tell him the smoke test went well." Draft only.
+
+Dev build started from the worktree. Owner role dev, pipe `\\.\pipe\Zola.SpeechOwner.dev`, data root `ZolaClient-dev`, key file present. Logged knobs: score 3.0, paths 8, threshold 0.29, trailing blanks 1. Mic opened. The first owner generation restarted once during model load; the live generation opened the mic. Both QPC frequencies are 10,000,000. Serve pids 29960 and 21296 had no capture session. The probe did see the owner's session. Startup timeline line: `SERVE MIC OPEN listening=true capture_session=false pid=29960`. That `listening=true` is the owner's wake armed flag.
+
+**Step 2 try 1, stopped.** Brian, 2026-12-02: "It seems to hear me say Hey Zola, but it never starts listening." Five wakes in that attempt. Each one was accepted, reached Accepting, then `capture_failed` reason `discontinuity`, `dropped=0`, `gap_len=160` (one 10 ms packet). Keyword end to `capture_accepting`: 57, 38, 41, 38, 40 ms. Accepting then settled on idle within a few milliseconds, and wake resumed. No candidate, nothing submitted, no remote connection. The spoken steps after this are not run until this is reviewed. No fix in this phase.
+
+### G-FIX-LOG — capture read thread and gap rule
+
+**What broke.** Every wake in step 1 failed the capture on the second live packet: `capture_failed` reason `discontinuity`, `dropped=0`, `gap_len=160`. The log collapses a WASAPI flag, a timestamp hole, and a device-position jump into that one reason.
+
+**Evidence, before the change.** The smoke log cannot name the flag. A 2-minute idle harness on the live mic, wake armed, no capture, counted the flags separately: 0 `DATA_DISCONTINUITY`, 0 `TIMESTAMP_ERROR`, 0 queue drops, 12,000 packets of 160 frames. The device granted the requested 1.0 s buffer (16,000 frames at 16 kHz). The engine period is 10 ms, which is why `gap_len` is 160. Holding the GIL for 1.2 s still produced 0 flags (the queue did overrun). A wake-shaped open on the same mic then failed immediately with `gap_len=160` while both WASAPI flags stayed 0. The device position advances 480 frames per 10 ms packet. That is the 48 kHz mix rate. The check added the 16 kHz packet size, 160, so the second packet of every capture looked like a jump. `test_gap_before_speech_is_not_a_failed_capture` failed first: 0 `gap_before_speech` events, because a flag before speech already failed the capture.
+
+**Change.** Device position is scaled from the mix rate into stream frames before the session sees it (`position_rate` 48000 on this machine). The read thread does GetBuffer, copies the packet bytes, ReleaseBuffer, and queues the copy. Sample conversion, KWS, VAD, S1, S3, logging, and IPC stay off that thread. The once-a-second default-device check moved to the owner pump. The shared-mode buffer request is 200 ms. MMCSS is taken on the read thread; this run joined `Pro Audio`. S1 builds its stream and a spare at owner start, and capture open swaps in the spare. A discontinuity, timestamp error, or position jump before the capture's first VAD speech start logs `gap_before_speech len=<n>` with `preroll_lost`, drops the pre-roll on the far side of the hole, and keeps going. A gap at or after the first speech window still fails with `capture_failed` reason `discontinuity` and is not stitched.
+
+**Test.** `test_gap_before_speech_is_not_a_failed_capture` (timestamp error before speech, discontinuity inside speech), `test_mix_rate_position_step_is_contiguous`, `test_consumer_stall_at_open_is_not_a_discontinuity` (150 ms stall at open), `test_s1_reset_builds_the_spare_off_the_caller`. Owner suite 60 passed. Floor 60.
+
+**After the change, live mic, room quiet.** Buffer requested 2,000,000 hns (200 ms), granted 3,200 frames, 200.0 ms, mix rate 48,000, MMCSS `Pro Audio`. Idle 2 minutes, wake armed, no capture: 1 `DATA_DISCONTINUITY`, 0 `TIMESTAMP_ERROR`, 0 drops. That one flag was during idle, so no capture was open and it did not fail one. Twenty wake-shaped opens, 3 s each: 0 discontinuity flags, 0 timestamp errors, 0 drops, 0 `capture_failed`, 0 `gap_before_speech`.
+

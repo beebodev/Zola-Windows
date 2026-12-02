@@ -113,6 +113,9 @@ class ListenRuntime:
         self.session.note_render(t_ns)
 
     def poll(self) -> list[dict]:
+        mic = self.capture
+        if mic is not None:
+            mic.poll_default()
         self._drain()
         return self.session.poll()
 
@@ -132,6 +135,8 @@ class ListenRuntime:
                 else:
                     self.session.mic_lost()
                 continue
+            if hasattr(item, "to_captured"):
+                item = item.to_captured()
             self.session.push(
                 item.pcm,
                 item.t0_ns,
@@ -191,6 +196,7 @@ def config_fields() -> dict:
         MAX_ACTIVE_PATHS,
         NUM_TRAILING_BLANKS,
         MAX_CAPTURE_S,
+        CAPTURE_BUFFER_S,
         NO_SPEECH_S,
         PLAYBACK_TAIL_S,
         PREROLL_FLOOR_NS,
@@ -217,4 +223,5 @@ def config_fields() -> dict:
         "no_speech_s": NO_SPEECH_S,
         "wake_hold_s": WAKE_HOLD_S,
         "clock_margin_ns": int(CLOCK_MARGIN_NS),
+        "capture_buffer_s": CAPTURE_BUFFER_S,
     }
