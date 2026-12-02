@@ -15,7 +15,7 @@
 |-------|--------|-------|
 | 1 Setup | done | Progress-doc commit `cf6cde3` on `sp1-t4` from `origin/main` @ `3d8824b` |
 | 2 Investigation | done | Approved 2026-12-02; flush design + (A)/(B) verbatim; Text-mode (B) known issue |
-| 3 Implement | — | |
+| 3 Implement | STOP | Commit pending below; artifact `SP1-T4_Phase3.diff` |
 | 4 Review fixes | — | |
 | 5 T4 smoke + release verification | — | Brian present |
 | 6 Smoke fixes | — | only if needed |
@@ -152,7 +152,49 @@ Wire from `OnToolStarted` only when the speech engine still holds that voice rep
 
 ## Phase 3 — Implement (STOP)
 
-*(filled during Phase 3)*
+### SOUL wording
+
+- **(A)** and **(B)** applied verbatim to `zola-architecture/identity/SOUL.md` (existing wrap style).
+- Dev sync: backup `SOUL.md.bak-SP1-T4-20261202-151241` under `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev\`; copied identity over it; before/after diff = (A)+(B) only.
+- Dev SHA-256 after: `7edaf252b77b2c759e484854398d5a90d763a32cae3fc7d705838a9c73956077` (= identity).
+- Stable SHA-256 unchanged: `11e84261d6379c97164163e4927f6d60fb07d34070d03cf3004ccaa28da65ac5`.
+
+### Flush at tool.start
+
+| Layer | Mechanism |
+|-------|-----------|
+| Owner IPC | `flush` + `reply_id` (`ipc.py`) |
+| Owner engine | `_flush_held`: `SpokenStream.flush()` into `outq`; no `end_called`; wrong id / ended / non-reply ignored |
+| Client send | `SpeechOwnerProcess.TrySend("flush", …)` |
+| Client trigger | `MainWindow.OnToolStarted` → `OwnerSpeechEngine.FlushOnToolStart()` only while `_replyWanted && _replyId` (none in Text mode; none after `EndTurn`) |
+
+No hard-coded phrase. Empty buffer → nothing synthesized.
+
+### Tests
+
+| Suite | New | Total |
+|-------|-----|-------|
+| `speech_owner` | 3 flush tests | **69** |
+| `client_checks` | 3 tool.start flush tests | **407** |
+
+Floors: `client_checks` 404→407; `speech_owner` 66→69.
+
+### Gate (dirty tip; Zola may be running)
+
+All suites PASS. Overall **DIRTY exit=3** (uncommitted Phase 3 changes — expected before this commit).  
+`client_checks` 407 · `stable_scripts` 54 · `dev_tools` 16 · `zola_workspace` 583 · `zola_memory` 174 · `zola_tools` 44 · `zola_phone` 72 · `speech_owner` 69 · `kotlin_unit` 98 · `gate_self` 34.
+
+Cartesia characters sent this phase: **0** (no live synthesis; owner tests use FakeTransport).
+
+### Known issue (unchanged)
+
+> Zola's model cannot tell a spoken turn from a typed one, so her out-loud speaking rules (including (B)) also shape typed replies. Fix later with a per-turn spoken/typed note (small track).
+
+Brian: *"Apply (B), log the gap (Recommended)"*.
+
+### Artifact
+
+`SP1-T4_Phase3.diff` (from `origin/main`…HEAD after the feat commit).
 
 ---
 

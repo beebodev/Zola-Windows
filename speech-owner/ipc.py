@@ -18,6 +18,7 @@ _TYPES = {
     "begin_reply": ("reply_id",),
     "text_delta": ("reply_id", "text"),
     "reply_complete": ("reply_id",),
+    "flush": ("reply_id",),
     "speak_line": ("line_id", "purpose", "text"),
     "stop": ("id",),
     "shutdown": (),
