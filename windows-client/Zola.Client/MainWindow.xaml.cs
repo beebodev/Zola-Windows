@@ -23,7 +23,7 @@ public sealed partial class MainWindow : Window
 {
     private readonly HermesProcessManager _backend;
     private readonly ChatSocket _chat;
-    // SP1-T1: the owner speaks. HermesSpeechEngine stays inside it for capture and wake — SP-D17
+    // SP1-T3: the owner speaks and listens; HermesSpeechEngine retired — SP-D17
     private readonly OwnerSpeechEngine _speechEngine;
     private readonly SpeechOwnerProcess? _speechOwner;
     private bool _voiceDownNoticeShown;
@@ -948,7 +948,18 @@ public sealed partial class MainWindow : Window
     private void OnSpeechOwnerLatch()
     {
         PaintSystems();
-        if (_speechOwner is null || _voiceDownNoticeShown)
+        if (_speechOwner is null)
+        {
+            return;
+        }
+
+        // K2: Systems Voice row RESTARTING is T1 behaviour; mirror it on the timeline for smoke.
+        if (_speechOwner.Latch == WatcherProcessLatch.Restarting && !_speechOwner.KeepsFailing)
+        {
+            _voice.NoteSystemsVoiceRestarting();
+        }
+
+        if (_voiceDownNoticeShown)
         {
             return;
         }

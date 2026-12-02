@@ -1,0 +1,8 @@
+smoke_start=2026-12-02T13:50:09.0034486-08:00
+client_pid=25576
+serve_child_pid=33412
+serve_launcher_pid=33748
+role=dev
+pipe=\\.\pipe\Zola.SpeechOwner.dev
+exe=C:\Users\test\Dev\zola-windows-sp1-t3\windows-client\Zola.Client\bin\Release\net9.0-windows10.0.19041.0\Zola.Client.exe
+commit=4a0fccf

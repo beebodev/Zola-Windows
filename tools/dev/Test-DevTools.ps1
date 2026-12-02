@@ -187,7 +187,7 @@ Assert-That 'a live profile target is not a safe dev destination' {
     }
 }
 
-Assert-That 'sync copies deepgram into zola-tts and does not copy zola_phone or the hold guard' {
+Assert-That 'sync copies workspace plugins and does not copy zola_tts phone or the hold guard' {
     $root = New-Fixture
     try {
         New-Item -ItemType Directory -Force -Path (Join-Path $root 'hermes-dev\profiles\zola-dev') | Out-Null
@@ -197,9 +197,10 @@ Assert-That 'sync copies deepgram into zola-tts and does not copy zola_phone or 
         if (-not $result.Ok) { return $false }
         $dev = Join-Path $root 'hermes-dev\profiles\zola-dev'
         $tts = Join-Path $dev 'zola-tts\deepgram_tts.py'
-        $repo = Join-Path $from 'hermes-plugins\zola_tts\deepgram_tts.py'
+        $workspace = Join-Path $dev 'plugins\zola_workspace'
         $canary = [IO.File]::ReadAllText((Join-Path $root 'hermes\profiles\zola\canary.txt'))
-        return (Test-Path -LiteralPath $tts) -and ((Get-FileHash -LiteralPath $tts).Hash -eq (Get-FileHash -LiteralPath $repo).Hash) -and -not (Test-Path (Join-Path $dev 'plugins\zola_phone')) -and -not (Test-Path (Join-Path $dev 'plugins\zola_memory\l6_hold_guard.py')) -and (([IO.File]::ReadAllText((Join-Path $dev 'auth.json'))) -eq 'do-not-touch') -and ($canary -eq 'live-canary') -and (@($result.Copied) -notcontains 'plugins/zola_phone')
+        # SP1-T3: repo zola_tts removed (SP-D16); sync must not recreate Deepgram under zola-tts.
+        return (-not (Test-Path -LiteralPath $tts)) -and (Test-Path -LiteralPath $workspace) -and -not (Test-Path (Join-Path $dev 'plugins\zola_phone')) -and -not (Test-Path (Join-Path $dev 'plugins\zola_memory\l6_hold_guard.py')) -and (([IO.File]::ReadAllText((Join-Path $dev 'auth.json'))) -eq 'do-not-touch') -and ($canary -eq 'live-canary') -and (@($result.Copied) -notcontains 'plugins/zola_phone') -and (@($result.Copied) -notcontains 'zola-tts/deepgram_tts.py')
     } finally {
         Remove-Item -LiteralPath $root -Recurse -Force
     }

@@ -1,0 +1,44 @@
+2026-12-02T14:03:32.7772823-08:00 wake.resume reason=follow-up-end
+2026-12-02T14:03:49.0233954-08:00 wake reconcile noop reason=!WakeArmed mode=text avail=true session=true backend=true turn=false speaking=false capture=false armed=false started=false seen=false paused=false gated=false
+2026-12-02T14:03:49.0265501-08:00 wake reconcile noop reason=!WakeArmed mode=text avail=true session=true backend=true turn=true speaking=false capture=false armed=false started=false seen=false paused=false gated=false
+2026-12-02T14:03:49.0382747-08:00 wake reconcile noop reason=!WakeArmed mode=text avail=true session=true backend=true turn=true speaking=false capture=false armed=false started=false seen=false paused=false gated=false
+2026-12-02T14:03:49.0385116-08:00 wake reconcile noop reason=!WakeArmed mode=text avail=true session=true backend=true turn=true speaking=false capture=false armed=false started=false seen=false paused=false gated=false
+2026-12-02T14:03:52.4448880-08:00 wake.start attempt=1 duration=0s ok=True started=True reason= error=
+2026-12-02T14:03:52.4452790-08:00 wake.model duration=0s tokens=C:\Users\test\AppData\Local\hermes-dev\profiles\zola-dev\cache\wakewords\sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01\tokens.txt
+2026-12-02T14:03:52.4497622-08:00 SERVE MIC OPEN listening=true capture_session=false pid=33748
+2026-12-02T14:03:54.2877383-08:00 wake.pause reason=follow-up-armed
+2026-12-02T14:03:54.2881839-08:00 turn_ui_finalized turn=13 status=complete time=2026-12-02T14:03:54.2881248-08:00
+2026-12-02T14:03:54.2886785-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=false speaking=false capture=false armed=true started=false seen=false paused=true gated=false
+2026-12-02T14:04:08.8370001-08:00 start=2026-12-02T14:03:49.0384824-08:00 complete=2026-12-02T14:03:54.2872459-08:00 estimatedEnd=2026-12-02T14:05:28.6711999-08:00 delay=0s fireOrCancel=mode-text followUpStarted=False words=6
+2026-12-02T14:04:08.8375734-08:00 wake.resume reason=follow-up-end
+2026-12-02T14:04:09.2933448-08:00 turn_timing turn=13 kind=typed transcript_to_submit_ms= submit_to_first_delta_ms=4928 first_delta_to_first_sentence_ms= submit_to_first_sentence_ms= submit_to_complete_ms=5251 first_sentence_to_first_audio_ms= submit_to_first_audio_ms= tools=1 approval=0
+2026-12-02T14:04:09.9563883-08:00 wake.start attempt=1 duration=0s ok=True started=True reason= error=
+2026-12-02T14:04:09.9570103-08:00 wake.model duration=0s tokens=C:\Users\test\AppData\Local\hermes-dev\profiles\zola-dev\cache\wakewords\sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01\tokens.txt
+2026-12-02T14:04:09.9595035-08:00 SERVE MIC OPEN listening=true capture_session=false pid=33748
+2026-12-02T14:04:12.5310224-08:00 wake.detected phrase= profile=
+2026-12-02T14:04:12.5315935-08:00 capture lifecycle gen=17 kind=Wake from=Settled to=Starting signal=start
+2026-12-02T14:04:12.5546011-08:00 capture lifecycle gen=17 kind=Wake from=Starting to=Accepting signal=listening
+2026-12-02T14:04:16.0667513-08:00 transcript len=16 filtered=false stop=false nospeech=false bound=none capture_start=2026-12-02T14:04:12.5315425-08:00 capture_stop=2026-12-02T14:04:16.0665917-08:00 duration_s=3.513
+2026-12-02T14:04:16.0671477-08:00 capture lifecycle gen=17 kind=Wake from=Accepting to=Settled signal=transcript
+2026-12-02T14:04:16.0673233-08:00 transcript admit gen=17 kind=Wake clarify=none len=16 owner_window=start=2026-12-02T14:04:12.5315425-08:00;stop=
+2026-12-02T14:04:16.0674677-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=false speaking=false capture=true armed=false started=false seen=false paused=true gated=false
+2026-12-02T14:04:16.0677932-08:00 wake.resume reason=capture-idle
+2026-12-02T14:04:16.0688885-08:00 wake.pause reason=turn-start
+2026-12-02T14:04:16.0934111-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=true speaking=false capture=false armed=false started=false seen=false paused=true gated=false
+2026-12-02T14:04:16.0937064-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=true speaking=false capture=false armed=false started=false seen=false paused=true gated=false
+2026-12-02T14:04:16.2683191-08:00 reply_tts ok=true tts=false
+2026-12-02T14:04:20.2432704-08:00 turn_timing turn=14 kind=voice transcript_to_submit_ms=25 submit_to_first_delta_ms=3814 first_delta_to_first_sentence_ms= submit_to_first_sentence_ms= submit_to_complete_ms=4151 first_sentence_to_first_audio_ms= submit_to_first_audio_ms=172 tools=1 approval=0
+2026-12-02T14:04:20.2435987-08:00 follow_up_release seeded_active_bout=true
+2026-12-02T14:04:20.2438055-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=true speaking=true capture=false armed=true started=false seen=false paused=true gated=false
+2026-12-02T14:04:20.2441251-08:00 turn_ui_finalized turn=14 status=complete time=2026-12-02T14:04:20.2440812-08:00
+2026-12-02T14:04:20.2448660-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=false speaking=true capture=false armed=true started=false seen=false paused=true gated=false
+2026-12-02T14:04:24.3167072-08:00 follow_up_release rule=monitor complete=2026-12-02T14:04:20.2435193-08:00 estimatedEnd=2026-12-02T14:04:23.6065804-08:00 bout_stop=2026-12-02T14:04:24.3163633-08:00 fire=2026-12-02T14:04:24.3163731-08:00 seen=false
+2026-12-02T14:04:24.3176851-08:00 follow_up_open qpc_ns=746945809209200
+2026-12-02T14:04:24.3189963-08:00 start=2026-12-02T14:04:16.0936306-08:00 complete=2026-12-02T14:04:20.2435193-08:00 estimatedEnd=2026-12-02T14:04:23.6065804-08:00 delay=0s fireOrCancel=2026-12-02T14:04:24.3185539-08:00 followUpStarted=True words=8
+2026-12-02T14:04:24.3198833-08:00 capture lifecycle gen=18 kind=FollowUp from=Settled to=Starting signal=start
+2026-12-02T14:04:24.3376940-08:00 capture lifecycle gen=18 kind=FollowUp from=Starting to=Accepting signal=listening
+2026-12-02T14:04:28.7922777-08:00 noise_dropped dur=1280 peak=0.7275 tokens=0 capture=2f32848a-0438-43ee-a168-0b8f3ebc20af
+2026-12-02T14:04:28.8017415-08:00 capture lifecycle gen=18 kind=FollowUp from=Accepting to=Settled signal=idle
+2026-12-02T14:04:28.8022120-08:00 start=2026-12-02T14:04:16.0936306-08:00 complete=2026-12-02T14:04:20.2435193-08:00 estimatedEnd=2026-12-02T14:04:23.6065804-08:00 delay=0s fireOrCancel=follow-up-idle followUpStarted=False words=8
+2026-12-02T14:04:28.8037932-08:00 wake.resume reason=follow-up-end
+2026-12-02T14:04:28.8041068-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=false speaking=false capture=false armed=false started=false seen=false paused=false gated=false

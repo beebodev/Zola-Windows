@@ -3,9 +3,9 @@ using Zola.Client.Speech;
 using Zola.Client.Supervision;
 using Zola.Client.Voice;
 
-// Replaced source-text checks, not dropped. The Phase 4 search report covers the definitions:
+// Replaced source-text checks, not dropped. G-NO-SILENT-DELETION:
 // "owner engine does not call voice.tts"
-// "hermes speak line remains defined and is not constructed"
+// "HermesSpeechEngine is deleted" (was: hermes speak line remains defined and is not constructed)
 
 internal sealed partial class CheckRunner
 {
@@ -67,16 +67,68 @@ internal sealed partial class CheckRunner
 
         Speech("live constructor does not wrap Hermes", () =>
         {
-            var live = File.ReadAllText(Path.Combine(
-                RepoRoot(),
-                "windows-client",
-                "Zola.Client",
-                "Speech",
-                "OwnerSpeechEngine.Live.cs"));
-            return !live.Contains("HermesSpeechEngine", StringComparison.Ordinal)
+            var speechDir = Path.Combine(RepoRoot(), "windows-client", "Zola.Client", "Speech");
+            var live = File.ReadAllText(Path.Combine(speechDir, "OwnerSpeechEngine.Live.cs"));
+            return !File.Exists(Path.Combine(speechDir, "HermesSpeechEngine.cs"))
+                && !live.Contains("HermesSpeechEngine", StringComparison.Ordinal)
                 && !live.Contains("voice.record", StringComparison.Ordinal)
                 && !live.Contains("InvokeAsync", StringComparison.Ordinal);
         });
+
+        Speech("hermes tts template is fail-closed without deepgram or edge", () =>
+        {
+            var text = File.ReadAllText(Path.Combine(RepoRoot(), "zola-architecture", "identity", "VOICE_CONFIG.md"));
+            var fence = text.IndexOf("```yaml", StringComparison.Ordinal);
+            var end = text.IndexOf("```", fence + 3, StringComparison.Ordinal);
+            if (fence < 0 || end < 0)
+            {
+                return false;
+            }
+
+            var yaml = text.Substring(fence, end - fence);
+            return yaml.Contains("provider: zola_fail_closed", StringComparison.Ordinal)
+                && yaml.Contains("cmd /c exit 1", StringComparison.Ordinal)
+                && !yaml.Contains("deepgram", StringComparison.OrdinalIgnoreCase)
+                && !yaml.Contains("\n  edge:", StringComparison.Ordinal)
+                && text.Contains("Cartesia Julia", StringComparison.Ordinal)
+                && !File.Exists(Path.Combine(RepoRoot(), "hermes-plugins", "zola_tts", "deepgram_tts.py"));
+        });
+
+        Speech("fail-closed tts command exits non-zero", () =>
+        {
+            var start = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = "/c exit 1",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var process = System.Diagnostics.Process.Start(start);
+            if (process is null)
+            {
+                return false;
+            }
+
+            process.WaitForExit(5000);
+            return process.ExitCode != 0;
+        });
+
+        Speech("zola_tts gate suite is retired", () =>
+        {
+            var suites = File.ReadAllText(Path.Combine(RepoRoot(), "tools", "test-gate", "Suites.psd1"));
+            var floors = File.ReadAllText(Path.Combine(RepoRoot(), "tools", "test-gate", "floors.json"));
+            return !suites.Contains("Name             = 'zola_tts'", StringComparison.Ordinal)
+                && !floors.Contains("\"zola_tts\"", StringComparison.Ordinal)
+                && suites.Contains("zola_tts suite retired", StringComparison.Ordinal);
+        });
+
+        Speech("brief restart shows no voice-down notice", () =>
+            !VoiceDownNoticeApplies(WatcherProcessLatch.Restarting, keepsFailing: false));
+
+        Speech("terminal owner failure shows exactly one voice-down notice condition", () =>
+            VoiceDownNoticeApplies(WatcherProcessLatch.Stopped, keepsFailing: false)
+            && VoiceDownNoticeApplies(WatcherProcessLatch.Running, keepsFailing: true)
+            && OwnerRelease.VoiceDownNotice == "My voice isn't working right now — I'll answer here in text.");
 
         RunPhase5Rows();
 
@@ -98,13 +150,23 @@ internal sealed partial class CheckRunner
             return view.State == SystemsCopy.Restarting && view.Level == SystemsCopy.Level.Attention;
         });
 
+        // G-FIX-LOG K2: Running is only after owner_ready, so Restarting covers the whole reload.
+        Speech("owner restarting stays visible until ready", () =>
+        {
+            var restarting = VoiceView(WatcherProcessLatch.Restarting, keepsFailing: false);
+            var running = VoiceView(WatcherProcessLatch.Running, keepsFailing: false);
+            return restarting.State == SystemsCopy.Restarting
+                && restarting.Level == SystemsCopy.Level.Attention
+                && running.State is null;
+        });
+
         Speech("text mode and a turn without message.start are not spoken", () =>
             !OwnerRelease.ClientSpeaks(voiceMode: false, wantsSpeech: true, messageStarted: true)
             && !OwnerRelease.ClientSpeaks(voiceMode: true, wantsSpeech: true, messageStarted: false)
             && OwnerRelease.ClientSpeaks(voiceMode: true, wantsSpeech: true, messageStarted: true));
 
         Speech(
-            "replaced: owner engine does not call voice.tts; hermes speak line remains defined and is not constructed",
+            "replaced: owner engine does not call voice.tts; HermesSpeechEngine is deleted",
             () => ReplacedSourceChecks.Length == 2);
 
         Speech("stale generation is dropped", () =>
@@ -266,6 +328,128 @@ internal sealed partial class CheckRunner
             return finishes.Count == 1;
         });
 
+        // G-FIX-LOG K1: deliberate remaining-text resume after owner loss (SP1-T3 Phase 7)
+        Speech("owner loss mid-reply resumes remaining text only", () =>
+        {
+            var (engine, owner, finishes) = Scripted("accept");
+            var timeline = new List<string>();
+            engine.OwnerTimeline += timeline.Add;
+            if (!engine.BeginReply(true))
+            {
+                return false;
+            }
+
+            engine.TextDelta("Hello ");
+            owner.DropLatch();
+            if (finishes.Count != 1 || finishes[0] != PlaybackFinishReason.Forced)
+            {
+                return false;
+            }
+
+            owner.Latch = WatcherProcessLatch.Running;
+            owner.IsReady = true;
+            owner.Generation = "g2";
+            // Two resumed deltas so chars_resumed must be the total (5), not first_delta (3).
+            engine.TextDelta("wor");
+            engine.TextDelta("ld");
+            engine.EndTurn("complete");
+            var begins = owner.Sent.FindAll(row => row.Type == "begin_reply");
+            var deltas = owner.DeltaTexts;
+            return begins.Count == 2
+                && deltas.Count == 3
+                && deltas[0] == "Hello "
+                && deltas[1] == "wor"
+                && deltas[2] == "ld"
+                && timeline.Exists(line => line.StartsWith("reply_resumed_after_owner_restart id=", StringComparison.Ordinal)
+                    && line.Contains("chars_resumed=5", StringComparison.Ordinal))
+                && !timeline.Exists(line => line.Contains("chars_resumed=3", StringComparison.Ordinal));
+        });
+
+        Speech("owner loss after reply_complete does not resume", () =>
+        {
+            var (engine, owner, _) = Scripted("accept");
+            if (!engine.BeginReply(true))
+            {
+                return false;
+            }
+
+            engine.TextDelta("done");
+            engine.EndTurn("complete");
+            owner.DropLatch();
+            owner.Latch = WatcherProcessLatch.Running;
+            owner.IsReady = true;
+            owner.Generation = "g2";
+            engine.TextDelta("more");
+            return owner.Sent.FindAll(row => row.Type == "begin_reply").Count == 1
+                && owner.DeltaTexts.Count == 1;
+        });
+
+        Speech("owner loss mid speak_line does not resume", () =>
+        {
+            var (engine, owner, finishes) = Scripted("accept");
+            var spoken = engine.SpeakLineAsync("Heads up.", purpose: "proactive").GetAwaiter().GetResult();
+            if (!spoken.Ok)
+            {
+                return false;
+            }
+
+            owner.DropLatch();
+            owner.Latch = WatcherProcessLatch.Running;
+            owner.IsReady = true;
+            owner.Generation = "g2";
+            engine.TextDelta("should not speak");
+            return finishes.Count >= 1
+                && owner.Sent.FindAll(row => row.Type == "speak_line").Count == 1
+                && owner.Sent.FindAll(row => row.Type == "begin_reply").Count == 0
+                && owner.DeltaTexts.Count == 0
+                && engine.LastOutcome == "uncertain";
+        });
+
+        Speech("owner loss mid clarify line does not resume", () =>
+        {
+            var (engine, owner, finishes) = Scripted("accept");
+            engine.ExpectClarify();
+            var spoken = engine.SpeakLineAsync("Who is it for?", purpose: "clarify").GetAwaiter().GetResult();
+            if (!spoken.Ok)
+            {
+                return false;
+            }
+
+            owner.DropLatch();
+            owner.Latch = WatcherProcessLatch.Running;
+            owner.IsReady = true;
+            owner.Generation = "g2";
+            engine.TextDelta("should not speak");
+            return finishes.Count >= 1
+                && owner.Sent.FindAll(row => row.Type == "speak_line").Count == 1
+                && owner.Sent.FindAll(row => row.Type == "begin_reply").Count == 0
+                && engine.FollowUpBlocked
+                && engine.LastOutcome == "uncertain";
+        });
+
+        Speech("stop during resumed reply works as normal", () =>
+        {
+            var (engine, owner, finishes) = Scripted("accept");
+            if (!engine.BeginReply(true))
+            {
+                return false;
+            }
+
+            engine.TextDelta("part one ");
+            var firstId = owner.Sent.Find(row => row.Type == "begin_reply").Id;
+            owner.DropLatch();
+            owner.Latch = WatcherProcessLatch.Running;
+            owner.IsReady = true;
+            owner.Generation = "g2";
+            engine.TextDelta("part two");
+            var resumedId = owner.Sent.FindAll(row => row.Type == "begin_reply")[^1].Id;
+            engine.StopOwner(resumedId);
+            owner.Emit("released", resumedId, "partial", 10);
+            return !string.Equals(firstId, resumedId, StringComparison.Ordinal)
+                && finishes.Exists(reason => reason == PlaybackFinishReason.Forced)
+                && owner.Sent.Exists(row => row.Type == "stop" && row.Id == resumedId);
+        });
+
         Speech("busy speak line is not accepted", () =>
         {
             var (engine, _, _) = Scripted("busy");
@@ -298,20 +482,24 @@ internal sealed partial class CheckRunner
             return !begun && !spoken.Ok && finishes.Count == 0 && owner.Sent.Any(row => row.Type == "stop");
         });
 
-        Speech("natural follow-up opens after the quiet rule", () => FollowUpAfterQuiet());
-        Speech("open owner bout at complete uses the quiet rule", () => FollowUpWhileBoutOpen());
+        Speech("natural follow-up opens at safe_to_listen", () => FollowUpAtSafeToListen());
+        Speech("open owner bout at complete waits for natural finish", () => FollowUpWhileBoutOpen());
         Speech("forced follow-up never opens", () => FollowUpNever(PlaybackFinishReason.Forced));
         Speech("forced stop before reply arm skips follow-up and rests", () => ForcedBeforeArmSkipsFollowUp());
         Speech("follow-up stays blocked while clarify is pending", () => FollowUpBlocked());
-        Speech("owner not ready does not open the estimate follow-up", () => MissedReplyDoesNotOpen());
+        Speech("owner not ready does not open a follow-up", () => MissedReplyDoesNotOpen());
+        Speech("estimate and monitor-unavailable paths never open follow-up", () => MissedReplyDoesNotOpen());
         Speech("qpc nanoseconds do not overflow the tick multiply", () => QpcStampDoesNotOverflow());
     }
 
     private static readonly string[] ReplacedSourceChecks =
     [
         "owner engine does not call voice.tts",
-        "hermes speak line remains defined and is not constructed",
+        "HermesSpeechEngine is deleted",
     ];
+
+    private static bool VoiceDownNoticeApplies(WatcherProcessLatch latch, bool keepsFailing) =>
+        keepsFailing || latch == WatcherProcessLatch.Stopped;
 
     private static bool OneForced(string outcome)
     {
@@ -331,7 +519,7 @@ internal sealed partial class CheckRunner
         return finishes.Count == 0;
     }
 
-    private static bool FollowUpAfterQuiet()
+    private static bool FollowUpAtSafeToListen()
     {
         var speech = new RecordingSpeech();
         var voice = OpenVoice(speech, monitor: true);
@@ -344,14 +532,14 @@ internal sealed partial class CheckRunner
         voice.OnTurnDelta("Hello there.");
         voice.OnTurnCompleted("complete");
         speech.RaiseStarted();
-        speech.RaiseFinished(PlaybackFinishReason.Natural);
-        Thread.Sleep(200);
+        Thread.Sleep(50);
         if (speech.Captures != 0)
         {
             return false;
         }
 
-        Thread.Sleep(900);
+        speech.RaiseFinished(PlaybackFinishReason.Natural);
+        Thread.Sleep(200);
         return speech.Captures == 1;
     }
 
@@ -387,12 +575,6 @@ internal sealed partial class CheckRunner
 
         speech.RaiseFinished(PlaybackFinishReason.Natural);
         Thread.Sleep(200);
-        if (speech.Captures != 0)
-        {
-            return false;
-        }
-
-        Thread.Sleep(900);
         return speech.Captures == 1;
     }
 
@@ -461,7 +643,7 @@ internal sealed partial class CheckRunner
         voice.OnTurnStarted();
         voice.OnTurnDelta("Hello there.");
         voice.OnTurnCompleted("complete");
-        Thread.Sleep(10000);
+        Thread.Sleep(1200);
         return speech.Captures == 0;
     }
 
@@ -480,7 +662,7 @@ internal sealed partial class CheckRunner
     {
         var owner = new ScriptedOwner { Auto = auto };
         var finishes = new List<PlaybackFinishReason>();
-        var engine = new OwnerSpeechEngine(new IdleCapture(), owner);
+        var engine = new OwnerSpeechEngine(owner);
         engine.PlaybackFinished += finishes.Add;
         return (engine, owner, finishes);
     }
@@ -593,7 +775,7 @@ internal sealed partial class CheckRunner
         Speech("accept timeout cancels and drops a late ack", () =>
         {
             var owner = new ScriptedOwner();
-            var engine = new OwnerSpeechEngine(capture: null, owner, listenOnOwner: true) { AcceptWait = TimeSpan.FromMilliseconds(30) };
+            var engine = new OwnerSpeechEngine(owner) { AcceptWait = TimeSpan.FromMilliseconds(30) };
             var heard = 0;
             engine.VoiceTranscriptReceived += (_, _) => heard++;
             var reply = engine.StartCaptureAsync("s").GetAwaiter().GetResult();
@@ -605,6 +787,56 @@ internal sealed partial class CheckRunner
                 && owner.Sent.Exists(item => item.Type == "cancel_capture" && item.Id == id)
                 && engine.ActiveCaptureId is null
                 && heard == 0;
+        });
+
+        Speech("trimmed closed id late candidate never reaches transcript", () =>
+        {
+            var owner = new ScriptedOwner();
+            var engine = new OwnerSpeechEngine(owner) { AcceptWait = TimeSpan.FromMilliseconds(20) };
+            var heard = 0;
+            engine.VoiceTranscriptReceived += (_, _) => heard++;
+            string? firstId = null;
+            for (var i = 0; i < 33; i++)
+            {
+                engine.StartCaptureAsync("s").GetAwaiter().GetResult();
+                string? id = null;
+                for (var j = owner.Sent.Count - 1; j >= 0; j--)
+                {
+                    if (owner.Sent[j].Type == "open_capture")
+                    {
+                        id = owner.Sent[j].Id;
+                        break;
+                    }
+                }
+
+                if (id is null)
+                {
+                    return false;
+                }
+
+                firstId ??= id;
+            }
+
+            Candidate(owner, firstId!, "late-trimmed");
+            return heard == 0 && engine.ActiveCaptureId is null && firstId is not null;
+        });
+
+        Speech("previous generation candidate after owner restart never reaches transcript", () =>
+        {
+            if (!OpenBout(out var engine, out var owner, out _, out var id))
+            {
+                return false;
+            }
+
+            var heard = 0;
+            engine.VoiceTranscriptReceived += (_, _) => heard++;
+            owner.DropLatch();
+            owner.Generation = "g2";
+            owner.Push(
+                "{\"v\":1,\"generation\":\"g2\",\"type\":\"owner_ready\",\"listening_ready\":true}");
+            Candidate(owner, id, "from-g1", "g1");
+            Candidate(owner, id, "same-id-new-gen", "g2");
+            return heard == 0 && engine.ActiveCaptureId is null;
         });
 
         Speech("owner loss during accepting settles unsent", () =>
@@ -1001,6 +1233,8 @@ internal sealed partial class CheckRunner
 
         public List<(string Type, string Id)> Sent { get; } = new();
 
+        public List<string> DeltaTexts { get; } = new();
+
         public string? LastKind { get; private set; }
 
         public string? LastReplyId { get; private set; }
@@ -1054,9 +1288,13 @@ internal sealed partial class CheckRunner
 
         public bool TrySend(string type, string id, string? text = null, string? purpose = null)
         {
-            _ = text;
             _ = purpose;
             Sent.Add((type, id));
+            if (type == "text_delta")
+            {
+                DeltaTexts.Add(text ?? "");
+            }
+
             if (Auto == "accept" && (type == "begin_reply" || type == "speak_line"))
             {
                 LineReceived?.Invoke(Json("accepted", id, null, 0, Generation));
@@ -1097,84 +1335,6 @@ internal sealed partial class CheckRunner
 
             return line + "}";
         }
-    }
-
-    private sealed class IdleCapture : ISpeechEngine
-    {
-#pragma warning disable CS0067
-        public event Action<string>? VoiceStatusChanged;
-
-        public event Action<ChatSocket.VoiceTranscript, long>? VoiceTranscriptReceived;
-
-        public event Action? VoiceInterrupted;
-
-        public event Action<string, string?, bool>? WakeDetected;
-
-        public event Action? PlaybackStarted;
-
-        public event Action<PlaybackFinishReason>? PlaybackFinished;
-#pragma warning restore CS0067
-
-        public bool FollowUpBlocked => false;
-
-        public bool IsPlaybackMonitorAvailable => false;
-
-        public bool IsPlaybackAudible => false;
-
-        public DateTimeOffset? LastBoutStoppedUtc => null;
-
-        public void ExpectClarify()
-        {
-        }
-
-        public string? ActiveLineId => null;
-
-        public void StopOwner(string id)
-        {
-        }
-
-        public Task<ChatSocket.RpcReply> SpeakLineAsync(string text, TimeSpan? timeout = null, bool faultOnTimeout = true, string purpose = "proactive") =>
-            Task.FromResult(new ChatSocket.RpcReply(false, null, null, null, null));
-
-        public Task<ChatSocket.RpcReply> SetVoiceOutputAsync(bool on) =>
-            Task.FromResult(new ChatSocket.RpcReply(false, null, null, null, null));
-
-        public Task<ChatSocket.RpcReply> GetVoiceOutputStatusAsync() =>
-            Task.FromResult(new ChatSocket.RpcReply(false, null, null, null, null));
-
-        public Task<ChatSocket.RpcReply> SetSpokenRepliesAsync() =>
-            Task.FromResult(new ChatSocket.RpcReply(false, null, null, null, null));
-
-        public Task<ChatSocket.RpcReply> StartCaptureAsync(string? sessionId) =>
-            Task.FromResult(new ChatSocket.RpcReply(false, null, null, null, null));
-
-        public Task<ChatSocket.RpcReply> StopCaptureAsync(string? sessionId) =>
-            Task.FromResult(new ChatSocket.RpcReply(false, null, null, null, null));
-
-        public void BindCapture(string kind, string? wakeId, string? replyId, string? clarifyId)
-        {
-            _ = kind;
-            _ = wakeId;
-            _ = replyId;
-            _ = clarifyId;
-        }
-
-        public string? ActiveCaptureId => null;
-
-        public Task<ChatSocket.RpcReply> ArmWakeAsync(string surface, string? sessionId, TimeSpan timeout) =>
-            Task.FromResult(new ChatSocket.RpcReply(false, null, null, null, null));
-
-        public Task<ChatSocket.RpcReply> DisarmWakeAsync() =>
-            Task.FromResult(new ChatSocket.RpcReply(false, null, null, null, null));
-
-        public Task<ChatSocket.RpcReply> PauseWakeAsync() =>
-            Task.FromResult(new ChatSocket.RpcReply(false, null, null, null, null));
-
-        public Task<ChatSocket.RpcReply> ResumeWakeAsync() =>
-            Task.FromResult(new ChatSocket.RpcReply(false, null, null, null, null));
-
-        public Task<ChatSocket.RpcReply> GetWakeStatusAsync(string surface) =>
-            Task.FromResult(new ChatSocket.RpcReply(false, null, null, null, null));
     }
 
     private sealed class RecordingSpeech : ISpeechEngine

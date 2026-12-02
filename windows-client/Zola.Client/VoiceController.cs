@@ -28,7 +28,7 @@ sealed class VoiceController
     public const string StateTranscribing = "transcribing";
     public const string StateIdle = "idle";
 
-    // SP1-T0: Hermes RPC method/param strings live in HermesSpeechEngine; VC keeps action tokens for Toggle/Record helpers — SP-D18
+    // SP1-T3: Hermes voice RPCs retired except voice.toggle; VC keeps action tokens for Toggle helpers — SP-D17
     private const string ActionStatus = "status";
     private const string ActionOn = "on";
     private const string ActionOff = "off";
@@ -54,21 +54,15 @@ sealed class VoiceController
     private const double EstimatedWordsPerSecond = 2.5;
     internal const double FirstSentenceLatencySeconds = 3.3;
     private const double PerSentenceOverheadSeconds = 0.5;
-    // P4-VOICE: cover worst estimatedEnd lead (4.33 s on six-pack); fail late not early — P4-D22
-    private const double FollowUpMarginSeconds = 5.0;
-    private const double FollowUpMaxDelaySeconds = 90;
     private const double MaxEstimatedSpeechSeconds = 300;
     // P4-VOICE: bout-startup safety window; ≥1.5× worst Edge first-audio (~3.49 s → 5.3) — P4-D22
     private const double StartupWindowSeconds = 5.3;
-    // P4-ASK: no-bout startup window before estimate fallback — P4-D13
+    // SP1-T3: initial owner-bout observation window; a late bout is still awaited — SP-D17
     private const double QuestionBoutStartupWindowSeconds = StartupWindowSeconds;
-    // P4-FEEDBACK: reply follow-up release — quiet after natural bout; startup from message.complete — P4-D18
-    // P4-FEEDBACK: 0.5 s (was 1.2); bout stop already ~0.49 s debounce; bridged sentence gaps max 441 ms — P4-D18 amendment 2 / Probe2
-    private const double FollowUpPostBoutQuietSeconds = 0.5;
+    // SP1-T3: reply follow-up release waits for owner safe_to_listen — SP-D17
     private const double ReplyBoutStartupWindowSeconds = StartupWindowSeconds;
     private const string LogFollowUpReleasePrefix = "follow_up_release rule=";
     private const string FollowUpRuleMonitor = "monitor";
-    private const string FollowUpRuleForcedEstimate = "forced_estimate";
     private const string FollowUpRuleMonitorUnavailable = "monitor_unavailable";
     // P5-WAKE: one structured record per silent wake reconcile / resume exit — P5-D02
     private const string LogWakeReconcileNoopPrefix = "wake reconcile noop reason=";
@@ -87,9 +81,7 @@ sealed class VoiceController
     private const string LogQuestionRefusePrefix = "question_refuse reason=";
     private const string LogQuestionCaptureSkipPrefix = "question_capture_skipped id=";
     private const string QuestionRuleMonitor = "monitor";
-    private const string QuestionRuleNoBoutEstimate = "no_bout_estimate";
     private const string QuestionRuleMonitorUnavailable = "monitor_unavailable";
-    private const string QuestionRuleForcedEstimate = "forced_release_estimate";
     private const string AbandonReasonNewerClarify = "newer_clarify";
     private const string AbandonReasonRequestClosed = "request_closed";
     private const string AbandonReasonSessionChange = "session_change";
@@ -204,11 +196,9 @@ sealed class VoiceController
     private const string CancelReasonModeText = "mode-text";
     private const string CancelReasonVoiceInterrupted = "voice.interrupted";
     private const string CancelReasonVoiceTranscript = "voice.transcript";
-    private const string LogHandbackTimeoutQuestionFormat =
-        "question_release handback_timeout rule={0}";
     private const string NoticeCaptureBusy = "Still listening…";
 
-    // P2-WAKE: wake reasons and timings are named constants; RPC method strings live in HermesSpeechEngine — P2-D04 / SP-D18
+    // P2-WAKE: wake reasons and timings are named constants; owner wake intents replace Hermes wake.* — P2-D04 / SP-D17
     private const string SurfaceGui = "gui";
     private const string ReasonOwned = "owned";
     private const string ReasonUnavailable = "unavailable";
@@ -305,7 +295,6 @@ sealed class VoiceController
     private bool _replyBoutActive;
     private TaskCompletionSource<bool>? _replyBoutStartedTcs;
     private TaskCompletionSource<bool>? _replyBoutStoppedTcs;
-    private CancellationTokenSource? _replyQuietCts;
     // P4-FEEDBACK: capture window for transcript logging (never text) — P4-D18
     private DateTimeOffset _captureWindowStart;
     private DateTimeOffset _captureWindowStop;
@@ -460,7 +449,7 @@ sealed class VoiceController
 
     // P2-SPEAK: Speaking is an estimate from the simulated playback clock, not measured audio — P2-D08
     // P4-ASK: also held true while QuestionSpeaking drives the Speaking display/monitor path — P4-D13
-    // P4-FEEDBACK: also held while reply follow-up release is armed (bout + quiet) — P4-D18
+    // SP1-T3: also held while reply follow-up release awaits owner safe_to_listen — SP-D17
     private bool _speakingEstimate;
     private bool _ownerBoutOpen;
     private bool _hermesTtsStuck;
@@ -668,10 +657,9 @@ sealed class VoiceController
             return;
         }
 
-        // P4-FEEDBACK: set active before cancel so a cancelled quiet delay cannot open mid-bout — P4-D18
+        // SP1-T3: owner bout start keeps the release closed until safe_to_listen — SP-D17
         _replyBoutSeen = true;
         _replyBoutActive = true;
-        CancelReplyQuietWait();
         if (_replyBoutStoppedTcs is null || _replyBoutStoppedTcs.Task.IsCompleted)
         {
             _replyBoutStoppedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -870,7 +858,7 @@ sealed class VoiceController
         WriteTimeline(LogQuestionSpokenPrefix + id + " chars=" + spoken.Length);
         var ttsReturnedAt = DateTimeOffset.Now;
         _clarifyQuestionText = spoken;
-        await WaitForQuestionReleaseThenCaptureAsync(id, tokenGeneration, spoken, ttsReturnedAt).ConfigureAwait(false);
+        await WaitForQuestionReleaseThenCaptureAsync(id, tokenGeneration, ttsReturnedAt).ConfigureAwait(false);
     }
 
     private void ArmQuestionBoutWait()
@@ -977,15 +965,6 @@ sealed class VoiceController
         WriteTimeline(line);
     }
 
-    private double EstimateQuestionPlaybackSeconds(string text)
-    {
-        var words = CountSpokenWords(text);
-        var sentences = Math.Max(1, CountSpokenSentences(text));
-        return FirstSentenceLatencySeconds
-            + (words / EstimatedWordsPerSecond)
-            + (sentences * PerSentenceOverheadSeconds);
-    }
-
     private bool IsPendingQuestionCurrent(string id, int tokenGeneration)
     {
         return tokenGeneration == Volatile.Read(ref _pendingQuestionGeneration)
@@ -995,7 +974,6 @@ sealed class VoiceController
     private async Task WaitForQuestionReleaseThenCaptureAsync(
         string id,
         int tokenGeneration,
-        string spoken,
         DateTimeOffset ttsReturnedAt)
     {
         try
@@ -1006,145 +984,65 @@ sealed class VoiceController
             }
 
             var monitorAvailable = _playbackMonitorAvailable?.Invoke() == true;
-            string rule;
             if (!monitorAvailable)
             {
-                rule = QuestionRuleMonitorUnavailable;
-                var estimateSeconds = EstimateQuestionPlaybackSeconds(spoken) + FollowUpMarginSeconds;
                 WriteTimeline(
-                    LogQuestionReleasePrefix + rule
+                    LogQuestionReleasePrefix + QuestionRuleMonitorUnavailable
                     + " id=" + id
-                    + " estimate_s=" + estimateSeconds.ToString("0.###")
+                    + " action=refuse"
                     + " tts_at=" + ttsReturnedAt.ToString("o"));
-                await Task.Delay(TimeSpan.FromSeconds(estimateSeconds)).ConfigureAwait(false);
+                return;
             }
-            else
+
+            var startedTcs = _questionBoutStartedTcs;
+            var startup = Task.Delay(TimeSpan.FromSeconds(QuestionBoutStartupWindowSeconds));
+            var startedWait = startedTcs?.Task ?? Task.FromResult(false);
+            await Task.WhenAny(startedWait, startup).ConfigureAwait(false);
+            if (!IsPendingQuestionCurrent(id, tokenGeneration))
             {
-                var startedTcs = _questionBoutStartedTcs;
-                var startup = Task.Delay(TimeSpan.FromSeconds(QuestionBoutStartupWindowSeconds));
-                var startedWait = startedTcs?.Task ?? Task.FromResult(false);
-                var winner = await Task.WhenAny(startedWait, startup).ConfigureAwait(false);
-                if (!IsPendingQuestionCurrent(id, tokenGeneration))
+                return;
+            }
+
+            // SP1-T3: no-bout startup is not an opener; continue waiting for a late owner bout — SP-D17
+            while (IsPendingQuestionCurrent(id, tokenGeneration) && !_questionBoutStarted)
+            {
+                var lateTcs = _questionBoutStartedTcs;
+                if (lateTcs is null)
                 {
                     return;
                 }
 
-                if (winner == startedWait && _questionBoutStarted)
+                if (lateTcs.Task.IsCompleted)
                 {
-                    // P4-ASK: rule 1 — bout started; exits are natural stop, forced estimate, or invalidation only — P4-D13
-                    var stoppedTcs = _questionBoutStoppedTcs
-                        ?? throw new InvalidOperationException("question bout stopped TCS missing while bout started");
-                    bool forced;
-                    try
-                    {
-                        forced = await stoppedTcs.Task.ConfigureAwait(false);
-                    }
-                    catch (TaskCanceledException)
-                    {
-                        return;
-                    }
-
-                    if (!IsPendingQuestionCurrent(id, tokenGeneration))
-                    {
-                        return;
-                    }
-
-                    if (forced)
-                    {
-                        // Forced release → unobservable; estimate from tts return unless abandoned.
-                        rule = QuestionRuleForcedEstimate;
-                        var elapsed = (DateTimeOffset.Now - ttsReturnedAt).TotalSeconds;
-                        var estimateSeconds = EstimateQuestionPlaybackSeconds(spoken) + FollowUpMarginSeconds;
-                        var remaining = Math.Max(0, estimateSeconds - elapsed);
-                        WriteTimeline(
-                            LogQuestionReleasePrefix + rule
-                            + " id=" + id
-                            + " remaining_s=" + remaining.ToString("0.###"));
-                        if (remaining > 0)
-                        {
-                            await Task.Delay(TimeSpan.FromSeconds(remaining)).ConfigureAwait(false);
-                        }
-                    }
-                    else
-                    {
-                        rule = QuestionRuleMonitor;
-                        WriteTimeline(
-                            LogQuestionReleasePrefix + rule
-                            + " id=" + id
-                            + " tts_at=" + ttsReturnedAt.ToString("o")
-                            + " released_at=" + DateTimeOffset.Now.ToString("o"));
-                    }
+                    // Completed without arming the bout flag — do not spin.
+                    return;
                 }
-                else
+
+                try
                 {
-                    // Rule 2: no bout within startup window — estimate; late bout inside estimate upgrades to rule 1.
-                    rule = QuestionRuleNoBoutEstimate;
-                    var estimateSeconds = EstimateQuestionPlaybackSeconds(spoken) + FollowUpMarginSeconds;
-                    WriteTimeline(
-                        LogQuestionReleasePrefix + rule
-                        + " id=" + id
-                        + " estimate_s=" + estimateSeconds.ToString("0.###")
-                        + " startup_s=" + QuestionBoutStartupWindowSeconds.ToString("0.###"));
-                    var estimateDelay = Task.Delay(TimeSpan.FromSeconds(estimateSeconds));
-                    while (true)
-                    {
-                        if (!IsPendingQuestionCurrent(id, tokenGeneration))
-                        {
-                            return;
-                        }
-
-                        if (_questionBoutStarted)
-                        {
-                            // P4-ASK: late bout → rule 1; wait for stop (never timer while active) — P4-D13
-                            var stoppedTcs = _questionBoutStoppedTcs
-                                ?? throw new InvalidOperationException("question bout stopped TCS missing while bout started");
-                            bool forced;
-                            try
-                            {
-                                forced = await stoppedTcs.Task.ConfigureAwait(false);
-                            }
-                            catch (TaskCanceledException)
-                            {
-                                return;
-                            }
-
-                            if (!IsPendingQuestionCurrent(id, tokenGeneration))
-                            {
-                                return;
-                            }
-
-                            if (forced)
-                            {
-                                var elapsed = (DateTimeOffset.Now - ttsReturnedAt).TotalSeconds;
-                                var remaining = Math.Max(0, estimateSeconds - elapsed);
-                                WriteTimeline(
-                                    LogQuestionReleasePrefix + QuestionRuleForcedEstimate
-                                    + " id=" + id
-                                    + " late_bout=1 remaining_s=" + remaining.ToString("0.###"));
-                                if (remaining > 0)
-                                {
-                                    await Task.Delay(TimeSpan.FromSeconds(remaining)).ConfigureAwait(false);
-                                }
-                            }
-                            else
-                            {
-                                WriteTimeline(
-                                    LogQuestionReleasePrefix + QuestionRuleMonitor
-                                    + " id=" + id
-                                    + " late_bout=1");
-                            }
-
-                            break;
-                        }
-
-                        if (estimateDelay.IsCompleted)
-                        {
-                            break;
-                        }
-
-                        await Task.WhenAny(estimateDelay, Task.Delay(50)).ConfigureAwait(false);
-                    }
+                    await lateTcs.Task.ConfigureAwait(false);
                 }
+                catch (TaskCanceledException)
+                {
+                    return;
+                }
+            }
+
+            if (!IsPendingQuestionCurrent(id, tokenGeneration) || !_questionBoutStarted)
+            {
+                return;
+            }
+
+            var stoppedTcs = _questionBoutStoppedTcs
+                ?? throw new InvalidOperationException("question bout stopped TCS missing while bout started");
+            bool forced;
+            try
+            {
+                forced = await stoppedTcs.Task.ConfigureAwait(false);
+            }
+            catch (TaskCanceledException)
+            {
+                return;
             }
 
             if (!IsPendingQuestionCurrent(id, tokenGeneration))
@@ -1152,16 +1050,17 @@ sealed class VoiceController
                 return;
             }
 
-            // P7-VOICEAUTH: D06 — estimate/fallback cannot open while bout active — P7-D06
-            if (rule is QuestionRuleNoBoutEstimate or QuestionRuleForcedEstimate
-                && !await HandBackActiveBoutOrAllowEstimateAsync(
-                    isQuestion: true,
-                    rule,
-                    () => IsPendingQuestionCurrent(id, tokenGeneration)).ConfigureAwait(false))
+            if (forced)
             {
+                WriteTimeline(LogQuestionReleasePrefix + "forced_refuse id=" + id);
                 return;
             }
 
+            WriteTimeline(
+                LogQuestionReleasePrefix + QuestionRuleMonitor
+                + " id=" + id
+                + " tts_at=" + ttsReturnedAt.ToString("o")
+                + " released_at=" + DateTimeOffset.Now.ToString("o"));
             await OpenClarifyAnswerCaptureAsync(id, tokenGeneration).ConfigureAwait(false);
         }
         finally
@@ -2193,7 +2092,7 @@ sealed class VoiceController
             _cancelReason = "";
             _followUpArmed = true;
             DisposeFollowUpTimer();
-            // P4-FEEDBACK: arm reply release (monitor + quiet, or estimate fallback) — P4-D18
+            // SP1-T3: arm reply release for owner safe_to_listen only — SP-D17
             ArmReplyFollowUpRelease();
             _ = RunReplyFollowUpReleaseAsync(generation);
             // P2-WAKE: an armed follow-up window is not Resting, so the detector stays paused — P2-D12
@@ -3242,7 +3141,6 @@ sealed class VoiceController
     private void ArmReplyFollowUpRelease()
     {
         var previous = Speaking;
-        CancelReplyQuietWait();
         // P4-FEEDBACK: arm before seed so a stop between check and seed still hits NotePlaybackBoutStopped — P4-D18
         _replyReleaseArmed = true;
         _replyBoutSeen = false;
@@ -3285,7 +3183,6 @@ sealed class VoiceController
     private void ClearReplyFollowUpRelease()
     {
         var previous = Speaking;
-        CancelReplyQuietWait();
         _replyReleaseArmed = false;
         _replyBoutSeen = false;
         _replyBoutActive = false;
@@ -3300,38 +3197,12 @@ sealed class VoiceController
         }
     }
 
-    private void CancelReplyQuietWait()
-    {
-        try
-        {
-            _replyQuietCts?.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-        }
-
-        _replyQuietCts?.Dispose();
-        _replyQuietCts = null;
-    }
-
-    private double EstimateFollowUpDelayFromCompleteSeconds()
-    {
-        var remaining = (_estimatedSpeechEnd - DateTimeOffset.Now).TotalSeconds;
-        var uncapped = Math.Max(0, remaining) + FollowUpMarginSeconds;
-        if (uncapped > FollowUpMaxDelaySeconds)
-        {
-            WriteTimeline($"WARN uncapped-follow-up-delay={uncapped:0.###}s capped={FollowUpMaxDelaySeconds}s");
-        }
-
-        return Math.Min(uncapped, FollowUpMaxDelaySeconds);
-    }
-
     private bool IsReplyReleaseCurrent(int generation)
     {
         return _replyReleaseArmed && generation == Volatile.Read(ref _followUpGeneration);
     }
 
-    // P4-FEEDBACK: open follow-up on monitor natural+quiet, or estimate fallbacks — P4-D18
+    // SP1-T3: open follow-up only on owner safe_to_listen (natural bout stop) — SP-D17
     private async Task RunReplyFollowUpReleaseAsync(int generation)
     {
         try
@@ -3344,27 +3215,15 @@ sealed class VoiceController
             var completeAt = _turnCompletedAt;
             var estimatedEnd = _estimatedSpeechEnd;
             var monitorAvailable = _playbackMonitorAvailable?.Invoke() == true;
-            string rule;
-
             if (!monitorAvailable)
             {
-                rule = FollowUpRuleMonitorUnavailable;
-                var delay = EstimateFollowUpDelayFromCompleteSeconds();
-                _timerDelaySeconds = delay;
                 WriteTimeline(
-                    LogFollowUpReleasePrefix + rule
+                    LogFollowUpReleasePrefix + FollowUpRuleMonitorUnavailable
                     + " complete=" + completeAt.ToString("o")
                     + " estimatedEnd=" + estimatedEnd.ToString("o")
-                    + " delay_s=" + delay.ToString("0.###")
+                    + " action=clear"
                     + " seen=" + (_followUpTranscriptSeen ? GateBoolTrue : GateBoolFalse));
-                await Task.Delay(TimeSpan.FromSeconds(delay)).ConfigureAwait(false);
-                if (!IsReplyReleaseCurrent(generation))
-                {
-                    return;
-                }
-
                 ClearReplyFollowUpRelease();
-                await OnFollowUpTimerAsync(generation).ConfigureAwait(false);
                 return;
             }
 
@@ -3461,134 +3320,26 @@ sealed class VoiceController
 
             if (forced)
             {
-                var remaining = Math.Max(0, (estimatedEnd - DateTimeOffset.Now).TotalSeconds);
-                _timerDelaySeconds = remaining;
                 WriteTimeline(
-                    LogFollowUpReleasePrefix + FollowUpRuleForcedEstimate
+                    LogFollowUpReleasePrefix + "forced_refuse"
                     + " complete=" + completeAt.ToString("o")
                     + " estimatedEnd=" + estimatedEnd.ToString("o")
-                    + " remaining_s=" + remaining.ToString("0.###")
                     + " seen=" + (_followUpTranscriptSeen ? GateBoolTrue : GateBoolFalse));
-                if (remaining > 0)
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(remaining)).ConfigureAwait(false);
-                }
-
-                if (!IsReplyReleaseCurrent(generation))
-                {
-                    return;
-                }
-
-                // P7-VOICEAUTH: D06 hand-back for forced_estimate — P7-D06
-                if (!await HandBackActiveBoutOrAllowEstimateAsync(
-                    isQuestion: false,
-                    FollowUpRuleForcedEstimate,
-                    () => IsReplyReleaseCurrent(generation)).ConfigureAwait(false))
-                {
-                    return;
-                }
-
                 ClearReplyFollowUpRelease();
-                await OnFollowUpTimerAsync(generation).ConfigureAwait(false);
                 return;
             }
 
-            // Natural stop — quiet window; a new bout restarts the wait.
-            var boutStoppedAt = DateTimeOffset.Now;
-            while (IsReplyReleaseCurrent(generation))
-            {
-                CancelReplyQuietWait();
-                _replyBoutStartedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                var boutDuringQuiet = _replyBoutStartedTcs.Task;
-                var quietCts = new CancellationTokenSource();
-                _replyQuietCts = quietCts;
-                Task quietTask;
-                try
-                {
-                    quietTask = Task.Delay(TimeSpan.FromSeconds(FollowUpPostBoutQuietSeconds), quietCts.Token);
-                }
-                catch (ObjectDisposedException)
-                {
-                    return;
-                }
-
-                await Task.WhenAny(quietTask, boutDuringQuiet).ConfigureAwait(false);
-                if (!IsReplyReleaseCurrent(generation))
-                {
-                    return;
-                }
-
-                // P4-FEEDBACK: open only on a fully elapsed quiet with no bout; cancelled delay must not open — P4-D18
-                if (quietTask.Status != TaskStatus.RanToCompletion || _replyBoutActive)
-                {
-                    // P4-FEEDBACK: sentence gap beat debounce — log gap for Probe telemetry — P4-D18 amendment 2
-                    var gapMs = Math.Max(0, (DateTimeOffset.Now - boutStoppedAt).TotalMilliseconds);
-                    WriteTimeline(
-                        "follow_up_release quiet_restart gap_ms="
-                        + gapMs.ToString("0", System.Globalization.CultureInfo.InvariantCulture));
-                    // Cancelled quiet, or bout started during quiet — wait for that bout's stop.
-                    break;
-                }
-
-                WriteTimeline(
-                    LogFollowUpReleasePrefix + FollowUpRuleMonitor
-                    + " complete=" + completeAt.ToString("o")
-                    + " estimatedEnd=" + estimatedEnd.ToString("o")
-                    + " bout_stop=" + DateTimeOffset.Now.ToString("o")
-                    + " quiet_s=" + FollowUpPostBoutQuietSeconds.ToString("0.###")
-                    + " fire=" + DateTimeOffset.Now.ToString("o")
-                    + " seen=" + (_followUpTranscriptSeen ? GateBoolTrue : GateBoolFalse));
-                ClearReplyFollowUpRelease();
-                await OnFollowUpTimerAsync(generation).ConfigureAwait(false);
-                return;
-            }
-        }
-    }
-
-    // P7-VOICEAUTH: if monitor reports an active bout, wait for stop (≤120s) instead of estimate-open — P7-D06
-    // Returns false when the caller must not open a capture (timeout or invalidated).
-    private async Task<bool> HandBackActiveBoutOrAllowEstimateAsync(
-        bool isQuestion,
-        string rule,
-        Func<bool> stillCurrent)
-    {
-        if (_playbackMonitorAvailable?.Invoke() != true || _playbackBoutActive?.Invoke() != true)
-        {
-            return true;
-        }
-
-        WriteTimeline(
-            string.Format(
-                isQuestion ? CaptureConstants.LogHandbackQuestionFormat : CaptureConstants.LogHandbackFollowUpFormat,
-                rule));
-
-        var stoppedTcs = isQuestion ? _questionBoutStoppedTcs : _replyBoutStoppedTcs;
-        if (stoppedTcs is null)
-        {
             WriteTimeline(
-                string.Format(
-                    isQuestion ? LogHandbackTimeoutQuestionFormat : CaptureConstants.LogHandbackTimeoutFormat,
-                    rule));
-            return false;
+                LogFollowUpReleasePrefix + FollowUpRuleMonitor
+                + " complete=" + completeAt.ToString("o")
+                + " estimatedEnd=" + estimatedEnd.ToString("o")
+                + " bout_stop=" + DateTimeOffset.Now.ToString("o")
+                + " fire=" + DateTimeOffset.Now.ToString("o")
+                + " seen=" + (_followUpTranscriptSeen ? GateBoolTrue : GateBoolFalse));
+            ClearReplyFollowUpRelease();
+            await OnFollowUpTimerAsync(generation).ConfigureAwait(false);
+            return;
         }
-
-        var timeout = Task.Delay(TimeSpan.FromSeconds(CaptureConstants.D06HandbackMaxSeconds));
-        var winner = await Task.WhenAny(stoppedTcs.Task, timeout).ConfigureAwait(false);
-        if (!stillCurrent())
-        {
-            return false;
-        }
-
-        if (winner == timeout || _playbackBoutActive?.Invoke() == true)
-        {
-            WriteTimeline(
-                string.Format(
-                    isQuestion ? LogHandbackTimeoutQuestionFormat : CaptureConstants.LogHandbackTimeoutFormat,
-                    rule));
-            return false;
-        }
-
-        return true;
     }
 
     private void ResetSelfInterruptCount()
@@ -3891,6 +3642,9 @@ sealed class VoiceController
     }
 
     internal List<string> TimelineForChecks { get; } = new();
+
+    // K2: Core Systems Voice row RESTARTING — logged so smoke can see the latch window.
+    internal void NoteSystemsVoiceRestarting() => WriteTimeline("systems_voice state=RESTARTING");
 
     private void WriteTimeline(string line)
     {

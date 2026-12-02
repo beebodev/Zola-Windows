@@ -335,8 +335,9 @@ function Sync-DevPluginTree {
         if ($key -like 'plugins/zola_phone/*' -or $key -eq 'plugins/zola_phone') { continue }
         $selected[$key] = $files[$key]
     }
-    if (-not $selected.Contains('zola-tts/deepgram_tts.py')) {
-        return [pscustomobject]@{ Ok = $false; Reason = 'refusing: deepgram_tts.py was not in the comparison set' }
+    # SP1-T3: hermes-plugins/zola_tts removed (SP-D16). Do not require or sync Deepgram TTS.
+    foreach ($ttsKey in @($selected.Keys | Where-Object { $_ -like 'zola-tts/*' -or $_ -eq 'zola-tts' })) {
+        $selected.Remove($ttsKey)
     }
     $destRoots = @(
         (Join-Path $roots.DevProfile 'plugins\zola_workspace'),

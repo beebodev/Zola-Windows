@@ -210,7 +210,7 @@ public sealed class SpeechOwnerProcess : ISpeechOwner
             gen,
             Environment.ProcessId,
             process.Id.ToString());
-        SetLatch(WatcherProcessLatch.Running);
+        // K2: stay Restarting until owner_ready — do not paint Running while models still load.
         _ = ConnectAndReadAsync(gen, process);
     }
 
@@ -331,6 +331,7 @@ public sealed class SpeechOwnerProcess : ISpeechOwner
                     IsReady = true;
                 }
 
+                SetLatch(WatcherProcessLatch.Running);
                 Ready?.Invoke();
                 LineReceived?.Invoke(line);
                 return;
