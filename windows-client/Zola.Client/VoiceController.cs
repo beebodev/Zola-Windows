@@ -3643,6 +3643,9 @@ sealed class VoiceController
 
     internal List<string> TimelineForChecks { get; } = new();
 
+    // K2: Core Systems Voice row RESTARTING — logged so smoke can see the latch window.
+    internal void NoteSystemsVoiceRestarting() => WriteTimeline("systems_voice state=RESTARTING");
+
     private void WriteTimeline(string line)
     {
         TimelineForChecks.Add(line);

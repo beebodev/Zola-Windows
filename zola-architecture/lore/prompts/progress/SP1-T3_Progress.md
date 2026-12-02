@@ -17,10 +17,10 @@
 | 2 Inventory and removal plan | done | Approved 2026-12-02; commit `55d884e` |
 | 3 Client removals | done | Commit `c3ad895`; monitor kept (comparison + KillOwnedPlayers only) |
 | 4 Deepgram, profile and identity | done | Commit `226c91b`; plugin deleted; suite retired; fail-closed TTS |
-| 5 Review fixes | in progress | W1/W2 voice-config wording (Brian: "Approve both") |
-| 6 Dev smoke | not started | Brian present |
-| 7 Smoke fixes | not started | |
-| 8 Commit, merge and closeout | not started | Only on "proceed to commit and merge" |
+| 5 Review fixes | done | Commit `4a0fccf` W1/W2; gate suites PASS (dirty-only exit 3 before commit) |
+| 6 Dev smoke | done | Report below; artifact `sp1-t3-smoke/PHASE6_SMOKE_REPORT.md` |
+| 7 Smoke fixes | done | K1+K2+K1b-log; K3 no-op; re-test pass; Brian go-ahead for Phase 8 |
+| 8 Commit, merge and closeout | in progress | "proceed to commit and merge" |
 
 ---
 
@@ -508,3 +508,95 @@ Brian (verbatim: "Approve both"):
 - **W2:** Tuning-log header replaced with: `Partly superseded — the Hermes voice, Edge and Deepgram entries are no longer in use (SP-D09, SP-D16); the echo-guard notes still apply.` Other three Superseded headers unchanged.
 
 `Sync-DevPluginTree` / `Test-DevTools` change in `tools/dev/` recorded as outside the original G-SCOPE list, approved at Phase 4 review.
+
+Commit `4a0fccf` `fix(SP1-T3): review fixes — voice config wording`. Gate suites PASS (dirty exit 3 only before that commit).
+
+**STOP** was not used here — proceeded to Phase 6 per Brian.
+
+---
+
+## Phase 6 — Dev smoke (Brian present)
+
+**Tip:** `4a0fccf` · started ~13:49 local 2026-12-02 · Watch-ServeMic on serve child 33412.
+
+### Startup
+One-build none. Dev Release from worktree: role=`dev`, pipe `\\.\pipe\Zola.SpeechOwner.dev`, wake models present, mic open, UI listening.
+
+### Results (fields)
+- Self-admissions: **0**
+- lead_echo_match: **0×7, 1×1** (none ≥2)
+- noise_dropped: **4** (ambient / silent follow-ups)
+- Step 3 silent-noise: **nothing submitted**
+- Short answers submitted: Monday works / No / It's for Brian… — **3/3**
+- Follow-up `safe_to_listen→capture_accepting`: n=15, **median 17.8 ms, worst 22.9 ms** (T2 drain→accepting median 20 / worst 42; T2 quiet ~514 ms gone)
+- Opening word kept on immediate answers (Brian-audible)
+- Mid-thought split: **0/1**
+- Clarify: asked aloud → answer bound → draft tools=3 approval=0; capture kind was **FollowUp** not Clarify (same T2)
+- Stop: `released outcome=partial reason=stop`; turn interrupted; silent
+- Text mode: no voice submit; wake works after (date admit)
+- Unprompted line: none — skipped
+- G-HERMES-TTS-OFF: `reply_tts ok=true tts=false` ×16; forbidden calls 0; serve capture_session **0** (Watch-ServeMic; poll-only not a pass)
+- Owner-kill: quiet briefly at 14:05:28; restart ~2s; mic/pipe ~12s; **no conversation notice**; Restarting label not seen in display-state; **new owner then resumed the long reply** (`estimated-speech=631.8s`) until Stop/natural end; `are you back?` worked with no mode toggle
+- Client WS ~550–700 MB; owner ~949 MB at end; Cartesia released chars ≈4920
+- G-STABLE-INTACT: stable `tts.provider: deepgram` intact; Brian confirmed Deepgram voice (started 14:07:24, tag `fix-s51m`)
+
+### Coverage
+re-run: rows 1–13, 19, 21 as approved. unverified: default-device live; S3 / Stop-until-text / tool cards (oos).
+
+### Experience check
+- Quoted words *"She still uses the Deepgram voice. She still hears her own voice unlike the T2 build."* — Brian (verbatim): **"That was the stable build."** Describes pre-T1 stable; expected. Not the T3/dev experience check.
+- Dev-build experience check (*"Did anything feel different from the T2 build?"*), Brian verbatim: **"Nothing felt different from the T2 build except the owner kill continued after recovery. I don't have a problem with that."**
+
+### Owner-kill resume — approved behaviour
+Brian (verbatim): *"In all honestly, the kill felt like a blip and she picked up where she left off from. I don't see that as a bad thing."*
+
+→ Resuming the in-progress reply after an owner restart is **APPROVED**. It replaces the T1 "interrupted reply is never re-spoken" rule **for replies only**.
+
+### Artifact
+`zola-architecture/lore/prompts/progress/sp1-t3-smoke/PHASE6_SMOKE_REPORT.md`
+
+**STOP** lifted for Phase 7 per Brian.
+
+---
+
+## Phase 7 — Smoke fixes (G-FIX-LOG)
+
+### Brian — go-ahead and experience (verbatim)
+- Phase 8 go-ahead: *"proceed to commit and merge."*
+- Dev experience: *"Nothing felt different from the T2 build except the owner kill continued after recovery. I don't have a problem with that."*
+- Resume decision: *"In all honestly, the kill felt like a blip and she picked up where she left off from. I don't see that as a bad thing."* → **APPROVED** (replaces T1 “never re-speak” **for replies only**).
+
+### K3 — Clarify-as-FollowUp (line 5)
+Turn 9 (`14:01:08`) `tools=0`; no `srq` / clarify request in voice-timeline, tool-events, or server-requests. Hermes asked inside the reply text. Capture opened as FollowUp because no clarify request was sent.
+
+**Record:** Hermes behaviour, not a client bug. **No code change.**
+
+### K1 — Mechanism (before fix)
+On owner latch leaving `Running`, `OnOwnerLatch` → `FailOpenBout()` clears `_replyId` / `_lineId` but leaves `_replyWanted` (`OwnerSpeechEngine.cs` FailOpenBout / OnOwnerLatch). Later `TextDelta` hits the T2 clarify-reopen path (`TextDelta` reopen when `id is null && _replyWanted && !_clarifyPending && _lineId is null`) and calls `BeginReply` again, forwarding **only new chunks** — accidental resume of remaining stream text.
+
+### K2 — Restarting not visible ~12 s
+`SpeechOwnerProcess.Spawn` set `Latch=Running` as soon as the child process started (before `owner_ready`). Restarting lasted only the backoff (~2 s); the remaining ~10 s to mic-ready looked like Running. Systems Voice row uses `OwnerLatch == Restarting` (`SystemsCopy`).
+
+### G-FIX-LOG
+| Id | Change | Fail-first check | Fix |
+|----|--------|------------------|-----|
+| K1 | Deliberate reply resume after owner loss | `owner loss mid-reply resumes remaining text only` (+ complete / speak_line / clarify / stop) | `_replyResumePending`; remaining `TextDelta` only; `reply_resumed_after_owner_restart`; clarify pending kept; lines not resumed |
+| K2 | Voice row Restarting for whole reload | `owner restarting stays visible until ready` | Latch stays Restarting until `owner_ready`; timeline `systems_voice state=RESTARTING` |
+| K3 | Clarify-as-FollowUp | (log inspection) | No code — Hermes asked in reply text (`tools=0`, no srq) |
+| K1-log | `chars_resumed` = total after resume (not first delta) | same K1 check with two resumed deltas; reject `chars_resumed=3` | emit log at `EndTurn` with accumulated `_resumedCharsSent` |
+
+Client checks: **404** passed. Floor `client_checks` 398 → **404**.
+
+### Targeted re-test (Brian)
+- **Kill 1** (after `message.complete`) → **not resumed** (K1b) + RESTARTING visible. Correct.
+- **Kill 2** (mid-stream) → RESTARTING; `reply_resumed_after_owner_restart … chars_resumed=7` (first-delta value at the time); continued speaking (~2683 chars released after resume); no conversation line; FollowUp opened after natural end; `are you back?` worked (admitted on follow-up, no mode toggle).
+
+### Notes (no behaviour change)
+- **`chars_resumed=7` vs ~2683 spoken after resume:** the Phase 7 re-test log field measured the first resumed delta only. Fixed under G-FIX-LOG **K1-log** so `chars_resumed` is the total characters sent after the resume (logged at `EndTurn`).
+- **"Hey Zola" during an open follow-up** stays in the transcript (trim applies to Wake captures only). Known behaviour; no change.
+
+### Artifact
+`sp1-t3-smoke/PHASE7_RETEST_REPORT.md`  
+Diff: `C:\Users\test\Dev\zola-spikes\prompts\SP1-T3_Phase7.diff`
+
+**STOP** lifted for Phase 8 per Brian.

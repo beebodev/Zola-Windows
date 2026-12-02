@@ -1,0 +1,27 @@
+2026-12-02T13:58:33.5759699-08:00 wake.detected phrase= profile=
+2026-12-02T13:58:33.5769317-08:00 capture lifecycle gen=9 kind=Wake from=Settled to=Starting signal=start
+2026-12-02T13:58:33.6011716-08:00 capture lifecycle gen=9 kind=Wake from=Starting to=Accepting signal=listening
+2026-12-02T13:58:37.7615242-08:00 transcript len=31 filtered=false stop=false nospeech=false bound=none capture_start=2026-12-02T13:58:33.5766508-08:00 capture_stop=2026-12-02T13:58:37.7613964-08:00 duration_s=4.162
+2026-12-02T13:58:37.7618197-08:00 capture lifecycle gen=9 kind=Wake from=Accepting to=Settled signal=transcript
+2026-12-02T13:58:37.7619713-08:00 transcript admit gen=9 kind=Wake clarify=none len=31 owner_window=start=2026-12-02T13:58:33.5766508-08:00;stop=
+2026-12-02T13:58:37.7621119-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=false speaking=false capture=true armed=false started=false seen=false paused=true gated=false
+2026-12-02T13:58:37.7625005-08:00 wake.resume reason=capture-idle
+2026-12-02T13:58:37.7703235-08:00 wake.pause reason=turn-start
+2026-12-02T13:58:37.7960039-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=true speaking=false capture=false armed=false started=false seen=false paused=true gated=false
+2026-12-02T13:58:37.7964989-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=true speaking=false capture=false armed=false started=false seen=false paused=true gated=false
+2026-12-02T13:58:37.8108525-08:00 reply_tts ok=true tts=false
+2026-12-02T13:58:40.9565161-08:00 turn_timing turn=7 kind=voice transcript_to_submit_ms=33 submit_to_first_delta_ms=1214 first_delta_to_first_sentence_ms=651 submit_to_first_sentence_ms=1865 submit_to_complete_ms=3162 first_sentence_to_first_audio_ms=0 submit_to_first_audio_ms=5 tools=0 approval=0
+2026-12-02T13:58:40.9569596-08:00 follow_up_release seeded_active_bout=true
+2026-12-02T13:58:40.9571968-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=true speaking=true capture=false armed=true started=false seen=false paused=true gated=false
+2026-12-02T13:58:40.9577627-08:00 turn_ui_finalized turn=7 status=complete time=2026-12-02T13:58:40.9576545-08:00
+2026-12-02T13:58:40.9594827-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=false speaking=true capture=false armed=true started=false seen=false paused=true gated=false
+2026-12-02T13:58:57.5507278-08:00 follow_up_release rule=monitor complete=2026-12-02T13:58:40.9568185-08:00 estimatedEnd=2026-12-02T13:58:59.6964194-08:00 bout_stop=2026-12-02T13:58:57.5504013-08:00 fire=2026-12-02T13:58:57.5504023-08:00 seen=false
+2026-12-02T13:58:57.5518710-08:00 follow_up_open qpc_ns=746619043531500
+2026-12-02T13:58:57.5525478-08:00 start=2026-12-02T13:58:37.7964195-08:00 complete=2026-12-02T13:58:40.9568185-08:00 estimatedEnd=2026-12-02T13:58:59.6964194-08:00 delay=0s fireOrCancel=2026-12-02T13:58:57.5524463-08:00 followUpStarted=True words=39
+2026-12-02T13:58:57.5532224-08:00 capture lifecycle gen=10 kind=FollowUp from=Settled to=Starting signal=start
+2026-12-02T13:58:57.5676094-08:00 capture lifecycle gen=10 kind=FollowUp from=Starting to=Accepting signal=listening
+2026-12-02T13:59:00.3938886-08:00 noise_dropped dur=224 peak=0.6414 tokens=1 capture=9acdb484-4e23-4865-8e0a-cc988c3679a2
+2026-12-02T13:59:00.3952840-08:00 capture lifecycle gen=10 kind=FollowUp from=Accepting to=Settled signal=idle
+2026-12-02T13:59:00.3955947-08:00 start=2026-12-02T13:58:37.7964195-08:00 complete=2026-12-02T13:58:40.9568185-08:00 estimatedEnd=2026-12-02T13:58:59.6964194-08:00 delay=0s fireOrCancel=follow-up-idle followUpStarted=False words=39
+2026-12-02T13:59:00.4085592-08:00 wake.resume reason=follow-up-end
+2026-12-02T13:59:00.4090367-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=false speaking=false capture=false armed=false started=false seen=false paused=false gated=false

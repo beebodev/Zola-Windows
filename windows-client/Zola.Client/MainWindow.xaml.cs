@@ -948,7 +948,18 @@ public sealed partial class MainWindow : Window
     private void OnSpeechOwnerLatch()
     {
         PaintSystems();
-        if (_speechOwner is null || _voiceDownNoticeShown)
+        if (_speechOwner is null)
+        {
+            return;
+        }
+
+        // K2: Systems Voice row RESTARTING is T1 behaviour; mirror it on the timeline for smoke.
+        if (_speechOwner.Latch == WatcherProcessLatch.Restarting && !_speechOwner.KeepsFailing)
+        {
+            _voice.NoteSystemsVoiceRestarting();
+        }
+
+        if (_voiceDownNoticeShown)
         {
             return;
         }

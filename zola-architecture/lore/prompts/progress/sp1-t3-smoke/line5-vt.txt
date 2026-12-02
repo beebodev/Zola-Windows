@@ -1,0 +1,64 @@
+2026-12-02T14:00:50.6242210-08:00 wake.detected phrase= profile=
+2026-12-02T14:00:50.6247830-08:00 capture lifecycle gen=13 kind=Wake from=Settled to=Starting signal=start
+2026-12-02T14:00:50.6473004-08:00 capture lifecycle gen=13 kind=Wake from=Starting to=Accepting signal=listening
+2026-12-02T14:01:00.8746530-08:00 transcript len=93 filtered=false stop=false nospeech=false bound=none capture_start=2026-12-02T14:00:50.6245918-08:00 capture_stop=2026-12-02T14:01:00.8744784-08:00 duration_s=10.228
+2026-12-02T14:01:00.8750333-08:00 capture lifecycle gen=13 kind=Wake from=Accepting to=Settled signal=transcript
+2026-12-02T14:01:00.8753452-08:00 transcript admit gen=13 kind=Wake clarify=none len=93 owner_window=start=2026-12-02T14:00:50.6245918-08:00;stop=
+2026-12-02T14:01:00.8755526-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=false speaking=false capture=true armed=false started=false seen=false paused=true gated=false
+2026-12-02T14:01:00.8783874-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=true speaking=false capture=true armed=false started=false seen=false paused=true gated=false
+2026-12-02T14:01:00.9173472-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=true speaking=false capture=false armed=false started=false seen=false paused=true gated=false
+2026-12-02T14:01:01.1418442-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=true speaking=false capture=false armed=false started=false seen=false paused=true gated=false
+2026-12-02T14:01:01.1422228-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=true speaking=false capture=false armed=false started=false seen=false paused=true gated=false
+2026-12-02T14:01:01.2028663-08:00 reply_tts ok=true tts=false
+2026-12-02T14:01:08.6300920-08:00 turn_timing turn=9 kind=voice transcript_to_submit_ms=229 submit_to_first_delta_ms=6782 first_delta_to_first_sentence_ms= submit_to_first_sentence_ms= submit_to_complete_ms=7525 first_sentence_to_first_audio_ms= submit_to_first_audio_ms=74 tools=0 approval=0
+2026-12-02T14:01:08.6310959-08:00 follow_up_release seeded_active_bout=true
+2026-12-02T14:01:08.6318567-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=true speaking=true capture=false armed=true started=false seen=false paused=true gated=false
+2026-12-02T14:01:08.6328518-08:00 turn_ui_finalized turn=9 status=complete time=2026-12-02T14:01:08.6327206-08:00
+2026-12-02T14:01:08.6349811-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=false speaking=true capture=false armed=true started=false seen=false paused=true gated=false
+2026-12-02T14:01:16.2300803-08:00 follow_up_release rule=monitor complete=2026-12-02T14:01:08.6307793-08:00 estimatedEnd=2026-12-02T14:01:20.8866309-08:00 bout_stop=2026-12-02T14:01:16.2298393-08:00 fire=2026-12-02T14:01:16.2298406-08:00 seen=false
+2026-12-02T14:01:16.2309883-08:00 follow_up_open qpc_ns=746757722659500
+2026-12-02T14:01:16.2322785-08:00 start=2026-12-02T14:01:01.1421738-08:00 complete=2026-12-02T14:01:08.6307793-08:00 estimatedEnd=2026-12-02T14:01:20.8866309-08:00 delay=0s fireOrCancel=2026-12-02T14:01:16.2320094-08:00 followUpStarted=True words=30
+2026-12-02T14:01:16.2348494-08:00 capture lifecycle gen=14 kind=FollowUp from=Settled to=Starting signal=start
+2026-12-02T14:01:16.2532883-08:00 capture lifecycle gen=14 kind=FollowUp from=Starting to=Accepting signal=listening
+2026-12-02T14:01:23.5107591-08:00 lead_echo_match=0 capture=cc054752-03e8-45c5-b5eb-7090df98c511
+2026-12-02T14:01:23.5113597-08:00 transcript len=56 filtered=false stop=false nospeech=false bound=none capture_start=2026-12-02T14:01:16.2342977-08:00 capture_stop=2026-12-02T14:01:23.5112077-08:00 duration_s=7.264
+2026-12-02T14:01:23.5116057-08:00 capture lifecycle gen=14 kind=FollowUp from=Accepting to=Settled signal=transcript
+2026-12-02T14:01:23.5118267-08:00 transcript admit gen=14 kind=FollowUp clarify=none len=56 owner_window=start=2026-12-02T14:01:16.2342977-08:00;stop=
+2026-12-02T14:01:23.5120246-08:00 start=2026-12-02T14:01:01.1421738-08:00 complete=2026-12-02T14:01:08.6307793-08:00 estimatedEnd=2026-12-02T14:01:20.8866309-08:00 delay=0s fireOrCancel=voice.transcript followUpStarted=False words=30
+2026-12-02T14:01:23.5122084-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=false speaking=false capture=true armed=false started=false seen=false paused=true gated=false
+2026-12-02T14:01:23.5290686-08:00 wake.resume reason=capture-idle
+2026-12-02T14:01:23.5345056-08:00 wake.pause reason=turn-start
+2026-12-02T14:01:23.6466192-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=true speaking=false capture=false armed=false started=false seen=false paused=true gated=false
+2026-12-02T14:01:23.6471909-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=true speaking=false capture=false armed=false started=false seen=false paused=true gated=false
+2026-12-02T14:01:23.7044561-08:00 reply_tts ok=true tts=false
+2026-12-02T14:01:38.5296317-08:00 turn_timing turn=10 kind=voice transcript_to_submit_ms=134 submit_to_first_delta_ms=13777 first_delta_to_first_sentence_ms=453 submit_to_first_sentence_ms=14230 submit_to_complete_ms=14883 first_sentence_to_first_audio_ms=0 submit_to_first_audio_ms=9 tools=3 approval=0
+2026-12-02T14:01:38.5312284-08:00 follow_up_release seeded_active_bout=true
+2026-12-02T14:01:38.5320108-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=true speaking=true capture=false armed=true started=false seen=false paused=true gated=false
+2026-12-02T14:01:38.5330250-08:00 turn_ui_finalized turn=10 status=complete time=2026-12-02T14:01:38.5328736-08:00
+2026-12-02T14:01:38.5349910-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=false speaking=true capture=false armed=true started=false seen=false paused=true gated=false
+2026-12-02T14:01:53.1479287-08:00 follow_up_release rule=monitor complete=2026-12-02T14:01:38.5309413-08:00 estimatedEnd=2026-12-02T14:01:49.6231014-08:00 bout_stop=2026-12-02T14:01:53.1475688-08:00 fire=2026-12-02T14:01:53.1475701-08:00 seen=false
+2026-12-02T14:01:53.1490504-08:00 follow_up_open qpc_ns=746794640676500
+2026-12-02T14:01:53.1511477-08:00 start=2026-12-02T14:01:23.6471201-08:00 complete=2026-12-02T14:01:38.5309413-08:00 estimatedEnd=2026-12-02T14:01:49.6231014-08:00 delay=0s fireOrCancel=2026-12-02T14:01:53.1508799-08:00 followUpStarted=True words=23
+2026-12-02T14:01:53.1523923-08:00 capture lifecycle gen=15 kind=FollowUp from=Settled to=Starting signal=start
+2026-12-02T14:01:53.1661388-08:00 capture lifecycle gen=15 kind=FollowUp from=Starting to=Accepting signal=listening
+2026-12-02T14:01:58.0810424-08:00 lead_echo_match=0 capture=4e517e21-d4ca-4d4e-a0ae-245a88f1619b
+2026-12-02T14:01:58.0814563-08:00 transcript len=10 filtered=false stop=false nospeech=false bound=none capture_start=2026-12-02T14:01:53.1522079-08:00 capture_stop=2026-12-02T14:01:58.0814051-08:00 duration_s=4.918
+2026-12-02T14:01:58.0816813-08:00 capture lifecycle gen=15 kind=FollowUp from=Accepting to=Settled signal=transcript
+2026-12-02T14:01:58.0819739-08:00 transcript admit gen=15 kind=FollowUp clarify=none len=10 owner_window=start=2026-12-02T14:01:53.1522079-08:00;stop=
+2026-12-02T14:01:58.0821957-08:00 start=2026-12-02T14:01:23.6471201-08:00 complete=2026-12-02T14:01:38.5309413-08:00 estimatedEnd=2026-12-02T14:01:49.6231014-08:00 delay=0s fireOrCancel=voice.transcript followUpStarted=False words=23
+2026-12-02T14:01:58.0824610-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=false speaking=false capture=true armed=false started=false seen=false paused=true gated=false
+2026-12-02T14:01:58.0843115-08:00 wake.resume reason=capture-idle
+2026-12-02T14:01:58.0865175-08:00 wake.pause reason=turn-start
+2026-12-02T14:01:58.1090172-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=true speaking=false capture=false armed=false started=false seen=false paused=true gated=false
+2026-12-02T14:01:58.1094933-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=true speaking=false capture=false armed=false started=false seen=false paused=true gated=false
+2026-12-02T14:01:58.1288128-08:00 reply_tts ok=true tts=false
+2026-12-02T14:01:59.8511284-08:00 turn_timing turn=11 kind=voice transcript_to_submit_ms=25 submit_to_first_delta_ms=1575 first_delta_to_first_sentence_ms= submit_to_first_sentence_ms= submit_to_complete_ms=1744 first_sentence_to_first_audio_ms= submit_to_first_audio_ms=6 tools=0 approval=0
+2026-12-02T14:01:59.8523520-08:00 follow_up_release seeded_active_bout=true
+2026-12-02T14:01:59.8533665-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=true speaking=true capture=false armed=true started=false seen=false paused=true gated=false
+2026-12-02T14:01:59.8571187-08:00 turn_ui_finalized turn=11 status=complete time=2026-12-02T14:01:59.8565812-08:00
+2026-12-02T14:01:59.8615581-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=false speaking=true capture=false armed=true started=false seen=false paused=true gated=false
+2026-12-02T14:02:01.3240539-08:00 follow_up_release rule=monitor complete=2026-12-02T14:01:59.8520003-08:00 estimatedEnd=2026-12-02T14:02:02.7094061-08:00 bout_stop=2026-12-02T14:02:01.3237370-08:00 fire=2026-12-02T14:02:01.3237394-08:00 seen=false
+2026-12-02T14:02:01.3247690-08:00 follow_up_open qpc_ns=746802816377000
+2026-12-02T14:02:01.3256051-08:00 start=2026-12-02T14:01:58.1094062-08:00 complete=2026-12-02T14:01:59.8520003-08:00 estimatedEnd=2026-12-02T14:02:02.7094061-08:00 delay=0s fireOrCancel=2026-12-02T14:02:01.3254088-08:00 followUpStarted=True words=2
+2026-12-02T14:02:01.3267760-08:00 capture lifecycle gen=16 kind=FollowUp from=Settled to=Starting signal=start
+2026-12-02T14:02:01.3384758-08:00 capture lifecycle gen=16 kind=FollowUp from=Starting to=Accepting signal=listening

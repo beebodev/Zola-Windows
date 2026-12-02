@@ -2,7 +2,7 @@
   "version": 1,
   "suites": {
     "client_checks": {
-      "min_passed": 398,
+      "min_passed": 404,
       "allowed_skips": [
       ]
     },

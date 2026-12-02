@@ -17,6 +17,10 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
     private string? _lineId;
     private bool _clarifyPending;
     private bool _replyWanted;
+    private bool _replyResumePending;
+    private int _replyCharsSent;
+    private int _resumedCharsSent;
+    private bool _resumeLogPending;
     private bool _safeSeenForReply;
     private bool _boutOpen;
     private bool _audible;
@@ -174,11 +178,24 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
 
         var id = Guid.NewGuid().ToString("D");
         var wait = Arm(id);
+        var resuming = false;
         lock (_gate)
         {
+            resuming = _replyResumePending;
             _replyId = id;
             _lineId = null;
             _safeSeenForReply = false;
+            if (resuming)
+            {
+                _resumedCharsSent = 0;
+                _resumeLogPending = true;
+            }
+            else
+            {
+                _replyCharsSent = 0;
+                _resumedCharsSent = 0;
+                _resumeLogPending = false;
+            }
         }
 
         if (!_owner.TrySend("begin_reply", id))
@@ -187,6 +204,11 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
             lock (_gate)
             {
                 _replyId = null;
+                if (resuming)
+                {
+                    _replyResumePending = false;
+                    _resumeLogPending = false;
+                }
             }
 
             return false;
@@ -200,6 +222,10 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
         lock (_gate)
         {
             _boutOpen = true;
+            if (resuming)
+            {
+                _replyResumePending = false;
+            }
         }
 
         PlaybackStarted?.Invoke();
@@ -215,11 +241,13 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
 
         string? id;
         bool reopen;
+        bool resume;
         lock (_gate)
         {
             id = _replyId;
-            // Silent-reply clarify preempt clears _replyId (Handoff). Reopen once the clarify
-            // line is gone so post-answer deltas still speak on a fresh begin_reply.
+            resume = _replyResumePending;
+            // Deliberate owner-loss resume (K1) and silent-reply clarify preempt reopen (T2):
+            // only when a reply is still wanted, no line is playing, and clarify is not holding the mic.
             reopen = id is null
                 && _replyWanted
                 && !_clarifyPending
@@ -244,16 +272,45 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
             }
         }
 
-        _owner?.TrySend("text_delta", id, text);
+        if (_owner is null || !_owner.TrySend("text_delta", id, text))
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            _replyCharsSent += text.Length;
+            // K1b / G-FIX-LOG: accumulate every resumed delta; log total at EndTurn (not first chunk only).
+            if (_resumeLogPending || resume)
+            {
+                _resumedCharsSent += text.Length;
+            }
+        }
     }
 
     public void EndTurn(string outcome)
     {
         string? id;
+        string? resumeLog = null;
         lock (_gate)
         {
             id = _replyId;
             _replyWanted = false;
+            _replyResumePending = false;
+            if (_resumeLogPending)
+            {
+                _resumeLogPending = false;
+                if (id is not null)
+                {
+                    resumeLog = "reply_resumed_after_owner_restart id=" + id
+                        + " chars_resumed=" + _resumedCharsSent.ToString();
+                }
+            }
+        }
+
+        if (resumeLog is not null)
+        {
+            Raise(() => OwnerTimeline?.Invoke(resumeLog));
         }
 
         if (id is null || _owner is null)
@@ -1131,11 +1188,19 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
                 return;
             }
 
+            // K1: a still-wanted reply may resume remaining TextDelta on the next owner generation.
+            // speak_line / clarify lines do not resume; clarify pending stays so the card holds.
+            var replyInFlight = _replyWanted && _replyId is not null;
             _boutOpen = false;
             _audible = false;
-            _clarifyPending = false;
             _replyId = null;
             _lineId = null;
+            _linePurpose = null;
+            if (replyInFlight)
+            {
+                _replyResumePending = true;
+            }
+
             _lastStopped = DateTimeOffset.UtcNow;
             LastOutcome = "uncertain";
         }

@@ -1,0 +1,6 @@
+2026-12-02T14:24:41.3563838-08:00 start=2026-12-02T14:24:25.8453925-08:00 complete=2026-12-02T14:24:39.0664550-08:00 estimatedEnd=2026-12-02T14:26:26.4453924-08:00 delay=0s fireOrCancel=owner_forced followUpStarted=False words=257
+2026-12-02T14:24:41.3582609-08:00 wake reconcile noop reason=converged mode=voice avail=true session=true backend=true turn=false speaking=true capture=false armed=false started=false seen=false paused=true gated=false
+2026-12-02T14:24:41.3613484-08:00 systems_voice state=RESTARTING
+2026-12-02T14:24:43.3695899-08:00 systems_voice state=RESTARTING
+2026-12-02T14:24:50.8009704-08:00 wake.start attempt=1 duration=0s ok=True started=True reason= error=
+2026-12-02T14:24:50.8013355-08:00 wake.model duration=0s tokens=C:\Users\test\AppData\Local\hermes-dev\profiles\zola-dev\cache\wakewords\sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01\tokens.txt

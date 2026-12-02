@@ -150,6 +150,16 @@ internal sealed partial class CheckRunner
             return view.State == SystemsCopy.Restarting && view.Level == SystemsCopy.Level.Attention;
         });
 
+        // G-FIX-LOG K2: Running is only after owner_ready, so Restarting covers the whole reload.
+        Speech("owner restarting stays visible until ready", () =>
+        {
+            var restarting = VoiceView(WatcherProcessLatch.Restarting, keepsFailing: false);
+            var running = VoiceView(WatcherProcessLatch.Running, keepsFailing: false);
+            return restarting.State == SystemsCopy.Restarting
+                && restarting.Level == SystemsCopy.Level.Attention
+                && running.State is null;
+        });
+
         Speech("text mode and a turn without message.start are not spoken", () =>
             !OwnerRelease.ClientSpeaks(voiceMode: false, wantsSpeech: true, messageStarted: true)
             && !OwnerRelease.ClientSpeaks(voiceMode: true, wantsSpeech: true, messageStarted: false)
@@ -316,6 +326,128 @@ internal sealed partial class CheckRunner
 
             owner.DropLatch();
             return finishes.Count == 1;
+        });
+
+        // G-FIX-LOG K1: deliberate remaining-text resume after owner loss (SP1-T3 Phase 7)
+        Speech("owner loss mid-reply resumes remaining text only", () =>
+        {
+            var (engine, owner, finishes) = Scripted("accept");
+            var timeline = new List<string>();
+            engine.OwnerTimeline += timeline.Add;
+            if (!engine.BeginReply(true))
+            {
+                return false;
+            }
+
+            engine.TextDelta("Hello ");
+            owner.DropLatch();
+            if (finishes.Count != 1 || finishes[0] != PlaybackFinishReason.Forced)
+            {
+                return false;
+            }
+
+            owner.Latch = WatcherProcessLatch.Running;
+            owner.IsReady = true;
+            owner.Generation = "g2";
+            // Two resumed deltas so chars_resumed must be the total (5), not first_delta (3).
+            engine.TextDelta("wor");
+            engine.TextDelta("ld");
+            engine.EndTurn("complete");
+            var begins = owner.Sent.FindAll(row => row.Type == "begin_reply");
+            var deltas = owner.DeltaTexts;
+            return begins.Count == 2
+                && deltas.Count == 3
+                && deltas[0] == "Hello "
+                && deltas[1] == "wor"
+                && deltas[2] == "ld"
+                && timeline.Exists(line => line.StartsWith("reply_resumed_after_owner_restart id=", StringComparison.Ordinal)
+                    && line.Contains("chars_resumed=5", StringComparison.Ordinal))
+                && !timeline.Exists(line => line.Contains("chars_resumed=3", StringComparison.Ordinal));
+        });
+
+        Speech("owner loss after reply_complete does not resume", () =>
+        {
+            var (engine, owner, _) = Scripted("accept");
+            if (!engine.BeginReply(true))
+            {
+                return false;
+            }
+
+            engine.TextDelta("done");
+            engine.EndTurn("complete");
+            owner.DropLatch();
+            owner.Latch = WatcherProcessLatch.Running;
+            owner.IsReady = true;
+            owner.Generation = "g2";
+            engine.TextDelta("more");
+            return owner.Sent.FindAll(row => row.Type == "begin_reply").Count == 1
+                && owner.DeltaTexts.Count == 1;
+        });
+
+        Speech("owner loss mid speak_line does not resume", () =>
+        {
+            var (engine, owner, finishes) = Scripted("accept");
+            var spoken = engine.SpeakLineAsync("Heads up.", purpose: "proactive").GetAwaiter().GetResult();
+            if (!spoken.Ok)
+            {
+                return false;
+            }
+
+            owner.DropLatch();
+            owner.Latch = WatcherProcessLatch.Running;
+            owner.IsReady = true;
+            owner.Generation = "g2";
+            engine.TextDelta("should not speak");
+            return finishes.Count >= 1
+                && owner.Sent.FindAll(row => row.Type == "speak_line").Count == 1
+                && owner.Sent.FindAll(row => row.Type == "begin_reply").Count == 0
+                && owner.DeltaTexts.Count == 0
+                && engine.LastOutcome == "uncertain";
+        });
+
+        Speech("owner loss mid clarify line does not resume", () =>
+        {
+            var (engine, owner, finishes) = Scripted("accept");
+            engine.ExpectClarify();
+            var spoken = engine.SpeakLineAsync("Who is it for?", purpose: "clarify").GetAwaiter().GetResult();
+            if (!spoken.Ok)
+            {
+                return false;
+            }
+
+            owner.DropLatch();
+            owner.Latch = WatcherProcessLatch.Running;
+            owner.IsReady = true;
+            owner.Generation = "g2";
+            engine.TextDelta("should not speak");
+            return finishes.Count >= 1
+                && owner.Sent.FindAll(row => row.Type == "speak_line").Count == 1
+                && owner.Sent.FindAll(row => row.Type == "begin_reply").Count == 0
+                && engine.FollowUpBlocked
+                && engine.LastOutcome == "uncertain";
+        });
+
+        Speech("stop during resumed reply works as normal", () =>
+        {
+            var (engine, owner, finishes) = Scripted("accept");
+            if (!engine.BeginReply(true))
+            {
+                return false;
+            }
+
+            engine.TextDelta("part one ");
+            var firstId = owner.Sent.Find(row => row.Type == "begin_reply").Id;
+            owner.DropLatch();
+            owner.Latch = WatcherProcessLatch.Running;
+            owner.IsReady = true;
+            owner.Generation = "g2";
+            engine.TextDelta("part two");
+            var resumedId = owner.Sent.FindAll(row => row.Type == "begin_reply")[^1].Id;
+            engine.StopOwner(resumedId);
+            owner.Emit("released", resumedId, "partial", 10);
+            return !string.Equals(firstId, resumedId, StringComparison.Ordinal)
+                && finishes.Exists(reason => reason == PlaybackFinishReason.Forced)
+                && owner.Sent.Exists(row => row.Type == "stop" && row.Id == resumedId);
         });
 
         Speech("busy speak line is not accepted", () =>
@@ -1101,6 +1233,8 @@ internal sealed partial class CheckRunner
 
         public List<(string Type, string Id)> Sent { get; } = new();
 
+        public List<string> DeltaTexts { get; } = new();
+
         public string? LastKind { get; private set; }
 
         public string? LastReplyId { get; private set; }
@@ -1154,9 +1288,13 @@ internal sealed partial class CheckRunner
 
         public bool TrySend(string type, string id, string? text = null, string? purpose = null)
         {
-            _ = text;
             _ = purpose;
             Sent.Add((type, id));
+            if (type == "text_delta")
+            {
+                DeltaTexts.Add(text ?? "");
+            }
+
             if (Auto == "accept" && (type == "begin_reply" || type == "speak_line"))
             {
                 LineReceived?.Invoke(Json("accepted", id, null, 0, Generation));
