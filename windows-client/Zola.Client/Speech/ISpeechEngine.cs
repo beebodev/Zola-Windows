@@ -8,12 +8,13 @@ internal enum PlaybackFinishReason
 }
 
 /// <summary>
-/// Intent-facing speech/wake seam. Hermes RPC names stay inside the engine implementation.
+/// Intent-facing speech/wake seam. Live implementation is OwnerSpeechEngine (SP-D17).
+/// voice.toggle remains the only Hermes voice RPC (hold TTS off).
 /// </summary>
 internal interface ISpeechEngine
 {
     /// <summary>
-    /// Speak one line via Hermes. Default timeout matches ChatSocket RPC (45s, fault).
+    /// Speak one line via the speech owner. Default timeout matches ChatSocket RPC (45s, fault).
     /// Proactive delivery passes the 2s snapshot timeout with faultOnTimeout true.
     /// </summary>
     Task<ChatSocket.RpcReply> SpeakLineAsync(

@@ -14,8 +14,8 @@
 | Phase | Status | Notes |
 |-------|--------|-------|
 | 1 Setup | done | Progress-doc commit `efe8c9e` on `sp1-t3` from `origin/main` @ `d63b37d` |
-| 2 Inventory and removal plan | done | Approved 2026-12-02; commit follows |
-| 3 Client removals | in progress | Items 1–5, 8, 10 |
+| 2 Inventory and removal plan | done | Approved 2026-12-02; commit `55d884e` |
+| 3 Client removals | **STOP** | HermesSpeechEngine deleted; quiet/estimate openers removed; monitor kept (comparison + KillOwnedPlayers only) |
 | 4 Deepgram, profile and identity | not started | |
 | 5 Review fixes | not started | |
 | 6 Dev smoke | not started | Brian present |
@@ -373,3 +373,74 @@ Developer approvals, recorded verbatim where marked:
 13. File list accepted.
 
 Phase 2 inventory + approvals commit: `docs(SP1-T3): Phase 2 inventory and approvals`.
+
+---
+
+## Phase 3 — Client removals (STOP)
+
+Applied approved items **1–5, 8, 10**. Deepgram / identity (6–7) wait for Phase 4.
+
+### What changed
+
+| Item | Result |
+|------|--------|
+| FollowUp release | Opens at natural owner bout stop (`safe_to_listen`); **0.5 s quiet removed** |
+| Estimate openers | Removed for FollowUp and Clarify (unavailable / forced / no-bout no longer open) |
+| EchoReopen | Own 0.5 s delay **kept** |
+| `TtsPlaybackMonitor` | **Kept**. Only consumers: presence comparison logging; `KillOwnedPlayers` failsafe. No listen authority |
+| `HermesSpeechEngine` | **Deleted** |
+| `voice.toggle` | Kept on/off/status/tts (only allowed Hermes voice RPC) |
+| `ISpeechEngine` | Still returns `ChatSocket.RpcReply` |
+| `_closedCaptureIds` | Clear on owner generation change; bound **32**; authority remains generation + active-id |
+| Restart notice | Checks added: brief Restarting → no notice; Stopped/keeps-failing → notice condition |
+
+### G-ONE-PATH search (executable)
+
+| Group | Result |
+|-------|--------|
+| Forbidden `InvokeAsync("voice.record"\|"voice.tts"\|wake.*)` | **0** |
+| `HermesSpeechEngine.cs` | **absent** |
+| Allowed `InvokeAsync("voice.toggle")` | `OwnerSpeechEngine.cs:411` only |
+| Retained text | Comments / timeline format strings still name `voice.record` / `wake.*` historically — not executable |
+| Tests | Owner checks assert no wake/record RPC in scripted session; live ctor asserts Hermes file gone |
+
+### Checks (G-NO-SILENT-DELETION)
+
+| Check | Old | New / removed | Reason |
+|-------|-----|---------------|--------|
+| `natural follow-up opens after the quiet rule` | Natural + ~0.5 s quiet → capture | **Updated** → `natural follow-up opens at safe_to_listen` (capture within ~200 ms of natural finish; none before) | SP-D17 |
+| `open owner bout at complete uses the quiet rule` | Finish + quiet | **Updated** → waits for natural finish, then opens without quiet | SP-D17 |
+| `owner not ready does not open the estimate follow-up` | 10 s estimate window, 0 captures | **Updated** → `owner not ready does not open a follow-up` (short wait; refuse path) | estimate opener gone |
+| `estimate and monitor-unavailable paths never open follow-up` | (was estimate assertion) | **Added** (same refuse path) | owner-based replacement for estimate checks |
+| `forced follow-up never opens` | unchanged | unchanged | — |
+| `live constructor does not wrap Hermes` | no Hermes in Live.cs | **Updated** — also requires `HermesSpeechEngine.cs` absent | class deleted |
+| replaced source pair | hermes speak line defined | **Updated** → `HermesSpeechEngine is deleted` | G-NO-SILENT-DELETION |
+| `brief restart shows no voice-down notice` | — | **Added** | item 10 |
+| `terminal owner failure shows exactly one voice-down notice condition` | — | **Added** | item 10 |
+| `trimmed closed id late candidate never reaches transcript` | — | **Added** | G-STALE + bound 32 |
+| `previous generation candidate after owner restart never reaches transcript` | — | **Added** | G-STALE |
+| duplicate / cancel / accept-timeout late paths | already present | unchanged | G-STALE suite |
+
+Client checks: **395** passed, 0 failed (was floor 390).
+
+### Floors
+
+| Suite | Before → after | Reason |
+|-------|----------------|--------|
+| `client_checks` | 390 → **395** | New owner-release / G-STALE / restart-notice checks (SP1-T3 Phase 3) |
+
+### Gate (dirty tree expected before commit)
+
+All suites PASS at floors. Overall exit **3** = dirty working tree only (not a suite failure).
+
+`speech_owner` 66/66 · `zola_tts` still 9/9 (Phase 4 retires it).
+
+### Diff
+
+`C:\Users\test\Dev\zola-spikes\prompts\SP1-T3_Phase3.diff` (~60 KB).
+
+### Key / cost
+
+Key-string search: **0**. Cartesia characters: **0**. No key file opened.
+
+**STOP** — awaiting developer review before Phase 4.
