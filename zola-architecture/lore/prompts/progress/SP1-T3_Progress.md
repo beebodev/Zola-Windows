@@ -20,7 +20,7 @@
 | 5 Review fixes | done | Commit `4a0fccf` W1/W2; gate suites PASS (dirty-only exit 3 before commit) |
 | 6 Dev smoke | done | Report below; artifact `sp1-t3-smoke/PHASE6_SMOKE_REPORT.md` |
 | 7 Smoke fixes | done | K1+K2+K1b-log; K3 no-op; re-test pass; Brian go-ahead for Phase 8 |
-| 8 Commit, merge and closeout | in progress | "proceed to commit and merge" |
+| 8 Commit, merge and closeout | done | Merge `342206e`, tag `sp1-t3`; stable Deepgram intact |
 
 ---
 
@@ -600,3 +600,25 @@ Client checks: **404** passed. Floor `client_checks` 398 → **404**.
 Diff: `C:\Users\test\Dev\zola-spikes\prompts\SP1-T3_Phase7.diff`
 
 **STOP** lifted for Phase 8 per Brian.
+
+---
+
+## Phase 8 — Commit, merge and closeout
+
+**Brian go-ahead (verbatim):** "proceed to commit and merge."
+
+| Step | Result |
+|------|--------|
+| Tip commit | `285c9d4` `fix(SP1-T3): deliberate reply resume after owner loss; Restarting until ready` |
+| Tip `-Promote` (Zola closed) | **PASS exit 0** — client_checks 404, stable_scripts 54, dev_tools 16, zola_workspace 583, zola_memory 174, zola_tools 44, zola_phone 72, speech_owner 66, kotlin_unit 98, assemble_debug 1, gate_self 34 · `zola_tts` suite retired (SP-D16) |
+| Merge | `342206e` `Merge branch 'sp1-t3'` from detached `origin/main` (`--no-ff`) |
+| Merged `-Promote` (Zola closed) | **PASS exit 0** — same suite counts |
+| Push | `origin/main` = `342206e` |
+| Tag | annotated `sp1-t3` → `342206e` |
+| Live checkout | `C:\Users\test\Dev\zola-windows` `git pull --ff-only` → `342206e` |
+| Stable after pull | Brian started `fix-s51m` @ 14:48:20; `tts.provider: deepgram` intact; speaking confirmed (voice-timeline turns @ 14:48–14:49). Brian (verbatim): *"She still uses the deepgram voice."* |
+| Worktree | removed |
+
+**No promotion.** Preconditions carry forward: privacy page names Cartesia; stable `wake_word` off at promotion; stable Deepgram provider and AppData script removed at promotion; models on stable.
+
+## Phase 8 complete
