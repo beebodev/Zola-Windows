@@ -90,11 +90,19 @@ class _AsyncTransport:
         future.result(timeout=30)
 
 
-def _serve(handle, engine: ReplyEngine, outbound, generation: str, role: str, stop: threading.Event) -> None:
+def _serve(
+    handle,
+    engine: ReplyEngine,
+    outbound,
+    generation: str,
+    role: str,
+    stop: threading.Event,
+    listening_ready: bool,
+) -> None:
     import queue
     # WriteFile before a client is connected returns ERROR_PIPE_LISTENING and the process exits.
     _connect_client(handle)
-    _kernel_write(handle, ready_line(generation, role, os.getpid()).encode("utf-8"))
+    _kernel_write(handle, ready_line(generation, role, os.getpid(), listening_ready).encode("utf-8"))
     buf = b""
     while not stop.is_set() and not engine.stop_requested:
         while True:
@@ -188,7 +196,7 @@ def _run(role: str, data_root: Path, key: str) -> int:
     def listener(record: dict) -> None:
         fields = {
             field: value for field, value in record.items()
-            if field not in ("event", "id", "t_ns")
+            if field not in ("event", "id", "t_ns", "text")
         }
         log.log(record["event"], reply_id=record.get("id"), t_ns=record.get("t_ns"), **fields)
         line = wire_line(record)
@@ -196,13 +204,47 @@ def _run(role: str, data_root: Path, key: str) -> int:
             outbound.put(line.encode("utf-8"))
 
     engine.listener = listener
+    from listener.models import models_root
+    from listener.runtime import config_fields, start_listening
+
+    log.log("listen_config", **config_fields())
+    runtime, down = start_listening()
+    if runtime is None:
+        log.log("listening_down", reason=down, path=str(models_root()))
+    else:
+        engine.listen = runtime
+        if runtime.capture is not None:
+            mic = runtime.capture
+            granted_ms = mic.buffer_frames / mic.native_rate * 1000.0 if mic.native_rate else 0.0
+            log.log(
+                "mic_open",
+                device_ref=mic.device_id,
+                raw=int(bool(mic.raw_applied)),
+                buffer_requested_hns=mic.buffer_hns_requested,
+                buffer_frames=mic.buffer_frames,
+                buffer_ms=round(granted_ms, 3),
+                position_rate=mic.position_rate,
+                mmcss=mic.mmcss_task,
+            )
     stop = threading.Event()
     threading.Thread(target=lambda: _pump(engine, stop), name="speech-owner-pump", daemon=True).start()
     handle = create_pipe(PIPE_NAMES[role])
     try:
-        _serve(handle, engine, outbound, generation, role, stop)
+        _serve(handle, engine, outbound, generation, role, stop, listening_ready=runtime is not None)
     finally:
         stop.set()
+        if engine.listen is not None:
+            closer = getattr(engine.listen, "close", None)
+            if callable(closer):
+                try:
+                    closer()
+                except Exception:
+                    pass
+            elif getattr(engine.listen, "capture", None) is not None:
+                try:
+                    engine.listen.capture.close()
+                except Exception:
+                    pass
         log.log("shutdown", chars=engine.chars_total)
         log.close()
         try:

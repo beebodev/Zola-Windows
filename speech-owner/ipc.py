@@ -21,10 +21,23 @@ _TYPES = {
     "speak_line": ("line_id", "purpose", "text"),
     "stop": ("id",),
     "shutdown": (),
+    "open_capture": ("capture_id", "kind"),
+    "cancel_capture": ("capture_id", "reason"),
+    "wake_arm": (),
+    "wake_disarm": (),
+    "wake_pause": (),
+    "wake_resume": (),
 }
+_OPTIONAL = {
+    "open_capture": ("clarify_id", "wake_id", "reply_id"),
+}
+_CAPTURE_KINDS = {"Wake", "Manual", "FollowUp", "EchoReopen", "Clarify"}
 _WIRE = {
     "accepted", "speaking_started", "playback_finished", "safe_to_listen", "released", "mouth", "owner_error",
+    "capture_ack", "wake_detected", "capture_accepting", "capture_candidate",
+    "capture_ended", "capture_failed", "mic_state", "listening_down", "noise_dropped",
 }
+LISTEN_TYPES = {"open_capture", "cancel_capture", "wake_arm", "wake_disarm", "wake_pause", "wake_resume"}
 
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
@@ -86,7 +99,12 @@ def parse_message(raw: bytes) -> tuple[Optional[dict], Optional[dict]]:
     for field in _TYPES[kind]:
         if not isinstance(obj.get(field), str):
             return None, {"kind": kind, "bytes": size, "id": ident}
+    for field in _OPTIONAL.get(kind, ()):
+        if field in obj and not isinstance(obj.get(field), str):
+            return None, {"kind": kind, "bytes": size, "id": ident}
     if kind == "speak_line" and obj.get("purpose") not in ("clarify", "proactive"):
+        return None, {"kind": kind, "bytes": size, "id": ident}
+    if kind == "open_capture" and obj.get("kind") not in _CAPTURE_KINDS:
         return None, {"kind": kind, "bytes": size, "id": ident}
     return obj, None
 
@@ -110,14 +128,49 @@ def wire_line(record: dict) -> Optional[str]:
         body["frames_submitted"] = record.get("frames_submitted")
         body["frames_played"] = record.get("frames_played")
         body["reason"] = record.get("reason") or ""
+    elif event == "capture_ack":
+        body["capture_id"] = record.get("id")
+        body["result"] = record.get("result")
+        body["reason"] = record.get("reason") or ""
+    elif event == "wake_detected":
+        body["wake_id"] = record.get("id")
+        body["t_keyword_end"] = record.get("t_keyword_end")
+    elif event == "capture_accepting":
+        body["capture_id"] = record.get("id")
+        body["t_audio_start"] = record.get("t_audio_start")
+    elif event == "capture_candidate":
+        body["capture_id"] = record.get("id")
+        body["text"] = record.get("text") or ""
+        body["n_chars"] = record.get("n_chars")
+        body["t_commit"] = record.get("t_commit")
+    elif event in ("capture_ended", "capture_failed"):
+        body["capture_id"] = record.get("id")
+        body["reason"] = record.get("reason") or ""
+    elif event == "mic_state":
+        body["state"] = record.get("state")
+        body["device_ref"] = record.get("device_ref") or ""
+    elif event == "listening_down":
+        body["reason"] = record.get("reason") or ""
+    elif event == "noise_dropped":
+        body["capture_id"] = record.get("id") or record.get("capture") or ""
+        body["dur"] = record.get("dur")
+        body["peak"] = record.get("peak")
+        body["tokens"] = record.get("tokens")
     else:
         body["id"] = record.get("id")
     return json.dumps(body, ensure_ascii=True) + "\n"
 
 
-def ready_line(generation: str, role: str, pid: int) -> str:
+def ready_line(generation: str, role: str, pid: int, listening_ready: bool = False) -> str:
     return json.dumps(
-        {"v": 1, "type": "owner_ready", "generation": generation, "pid": pid, "role": role},
+        {
+            "v": 1,
+            "type": "owner_ready",
+            "generation": generation,
+            "pid": pid,
+            "role": role,
+            "listening_ready": bool(listening_ready),
+        },
         ensure_ascii=True,
     ) + "\n"
 
@@ -179,7 +232,7 @@ def close_pipe(handle) -> None:
 
 
 def _string_id(obj: dict) -> Optional[str]:
-    for key in ("reply_id", "line_id", "id"):
+    for key in ("reply_id", "line_id", "id", "capture_id", "wake_id"):
         value = obj.get(key)
         if isinstance(value, str):
             return value

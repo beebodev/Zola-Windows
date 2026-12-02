@@ -14,6 +14,10 @@ public static class OwnerRelease
     public const string VoiceDownNotice =
         "My voice isn't working right now — I'll answer here in text.";
 
+    public const string ListeningDownState = "Listening is down";
+
+    public const string ListeningDownNotice = "I can't hear you right now. You can still type.";
+
     public static OwnerReleaseKind Classify(
         string? outcome,
         bool safeToListenSeen,
@@ -35,6 +39,13 @@ public static class OwnerRelease
             || string.Equals(outcome, "failed", StringComparison.Ordinal)
             || string.Equals(outcome, "uncertain", StringComparison.Ordinal))
         {
+            // Reply cut while a clarify line is pending (incl. silent-reply preempt):
+            // hand off — do not Forced-finish the clarify bout.
+            if (clarifyPending && idIsReply)
+            {
+                return OwnerReleaseKind.Handoff;
+            }
+
             return OwnerReleaseKind.Forced;
         }
 
@@ -58,6 +69,7 @@ public static class OwnerRelease
         new("clarify handoff", "completed", false, true, true, OwnerReleaseKind.Handoff),
         new("stop", "partial", false, false, true, OwnerReleaseKind.Forced),
         new("new turn", "partial", false, false, true, OwnerReleaseKind.Forced),
+        new("clarify preempt reply", "partial", false, true, true, OwnerReleaseKind.Handoff),
         new("cartesia", "failed", false, false, true, OwnerReleaseKind.Forced),
         new("device", "failed", false, false, true, OwnerReleaseKind.Forced),
         new("drain idle", "failed", false, false, true, OwnerReleaseKind.Forced),

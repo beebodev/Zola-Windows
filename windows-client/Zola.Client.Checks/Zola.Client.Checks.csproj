@@ -42,6 +42,7 @@
     <!-- P9-SPEAK: coordinator, phrases, echo, and HUD are pure — P9-D11 -->
     <Compile Include="..\Zola.Client\Speech\SpeechConstants.cs" Link="Speech\SpeechConstants.cs" />
     <Compile Include="..\Zola.Client\Speech\OwnerRelease.cs" Link="Speech\OwnerRelease.cs" />
+    <Compile Include="..\Zola.Client\Speech\LeadEcho.cs" Link="Speech\LeadEcho.cs" />
     <Compile Include="..\Zola.Client\Speech\ISpeechEngine.cs" Link="Speech\ISpeechEngine.cs" />
     <Compile Include="..\Zola.Client\Speech\ISpeechOwner.cs" Link="Speech\ISpeechOwner.cs" />
     <Compile Include="..\Zola.Client\Speech\OwnerSpeechEngine.cs" Link="Speech\OwnerSpeechEngine.cs" />

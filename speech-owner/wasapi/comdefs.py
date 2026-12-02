@@ -207,8 +207,8 @@ class IMMDeviceEnumerator(IUnknown):
         COMMETHOD([], HRESULT, "EnumAudioEndpoints", (["in"], c_int, "dataFlow"), (["in"], DWORD, "dwStateMask"), (["out"], POINTER(POINTER(IUnknown)), "ppDevices")),
         COMMETHOD([], HRESULT, "GetDefaultAudioEndpoint", (["in"], c_int, "dataFlow"), (["in"], c_int, "role"), (["out"], POINTER(POINTER(IMMDevice)), "ppEndpoint")),
         COMMETHOD([], HRESULT, "GetDevice", (["in"], c_wchar_p, "pwstrId"), (["out"], POINTER(POINTER(IMMDevice)), "ppDevice")),
-        COMMETHOD([], HRESULT, "RegisterEndpointNotificationCallback", (["in"], c_void_p, "pClient")),
-        COMMETHOD([], HRESULT, "UnregisterEndpointNotificationCallback", (["in"], c_void_p, "pClient")),
+        COMMETHOD([], HRESULT, "RegisterEndpointNotificationCallback", (["in"], POINTER(IUnknown), "pClient")),
+        COMMETHOD([], HRESULT, "UnregisterEndpointNotificationCallback", (["in"], POINTER(IUnknown), "pClient")),
     ]
 
 
@@ -318,8 +318,15 @@ _ole32.PropVariantClear.argtypes = [c_void_p]
 
 
 def com_init_thread() -> None:
-    """Join the MTA on the calling thread (call at the top of every worker thread)."""
-    ctypes.oledll.ole32.CoInitializeEx(None, 0)  # S_FALSE (already init) is not an error
+    """Join the MTA on the calling thread (call at the top of every worker thread).
+
+    A thread comtypes already put in an apartment stays there. WASAPI works in that apartment.
+    """
+    try:
+        ctypes.oledll.ole32.CoInitializeEx(None, 0)  # S_FALSE (already init) is not an error
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != -2147417850:
+            raise
 
 
 def co_task_mem_free(ptr) -> None:

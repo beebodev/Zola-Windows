@@ -3,40 +3,106 @@ using Zola.Client.Supervision;
 
 namespace Zola.Client.Speech;
 
-// SP1-T1: capture and wake stay on Hermes. Speech goes to the owner — SP-D17
+// SP1-T2: the live engine listens through the owner. Hermes mic and wake are not wrapped — SP-D12
 internal sealed partial class OwnerSpeechEngine : ISpeechEngine
 {
     internal static readonly TimeSpan DefaultAcceptWait = TimeSpan.FromSeconds(2);
 
-    private readonly ISpeechEngine _capture;
+    private readonly ISpeechEngine? _capture;
     private readonly ISpeechOwner? _owner;
+    private readonly bool _listenOnOwner;
+    private ChatSocket? _chat;
     private readonly SynchronizationContext? _sync;
     private readonly object _gate = new();
     private string? _replyId;
     private string? _lineId;
     private bool _clarifyPending;
+    private bool _replyWanted;
     private bool _safeSeenForReply;
     private bool _boutOpen;
     private bool _audible;
     private DateTimeOffset? _lastStopped;
     private TaskCompletionSource<bool>? _decision;
     private string? _decisionId;
+    private TaskCompletionSource<string>? _captureAck;
+    private string? _captureAckId;
+    private string? _activeCaptureId;
+    private string? _cancelPendingId;
+    private bool _captureAccepted;
+    private bool _acceptingQueued;
+    private bool _candidateEmitted;
+    private string? _bindKind;
+    private string? _bindWakeId;
+    private string? _bindReplyId;
+    private string? _bindClarifyId;
+    private string? _lastWakeId;
+    private string? _openedById;
+    private bool _wakeArmed;
+    private bool _wakePaused;
+    private string? _linePurpose;
+    private string? _seenGeneration;
+    private readonly HashSet<string> _closedCaptureIds = new(StringComparer.Ordinal);
 
-    internal OwnerSpeechEngine(ISpeechEngine capture, ISpeechOwner? owner)
+    internal OwnerSpeechEngine(ChatSocket chat, ISpeechOwner? owner)
+        : this(capture: null, owner, listenOnOwner: true)
+    {
+        _chat = chat;
+        chat.VoiceTranscriptReceived += OnHermesTranscript;
+        chat.WakeDetected += OnHermesWake;
+        chat.VoiceInterrupted += () => VoiceInterrupted?.Invoke();
+    }
+
+    private void OnHermesTranscript(ChatSocket.VoiceTranscript transcript, long epoch)
+    {
+        _ = transcript;
+        NoteHermesDrop("transcript", epoch);
+    }
+
+    private void OnHermesWake(string phrase, string? profile, bool startNew)
+    {
+        _ = phrase;
+        _ = profile;
+        _ = startNew;
+        NoteHermesDrop("wake", _chat?.CurrentConnectionEpoch ?? 0);
+    }
+
+    internal OwnerSpeechEngine(ISpeechEngine? capture, ISpeechOwner? owner, bool listenOnOwner = false)
     {
         _capture = capture;
         _owner = owner;
+        _listenOnOwner = listenOnOwner;
         _sync = SynchronizationContext.Current;
-        _capture.VoiceStatusChanged += state => VoiceStatusChanged?.Invoke(state);
-        _capture.VoiceTranscriptReceived += (transcript, epoch) => VoiceTranscriptReceived?.Invoke(transcript, epoch);
-        _capture.VoiceInterrupted += () => VoiceInterrupted?.Invoke();
-        _capture.WakeDetected += (phrase, profile, startNew) => WakeDetected?.Invoke(phrase, profile, startNew);
+        if (capture is not null && !listenOnOwner)
+        {
+            capture.VoiceStatusChanged += state => VoiceStatusChanged?.Invoke(state);
+            capture.VoiceTranscriptReceived += (transcript, epoch) => VoiceTranscriptReceived?.Invoke(transcript, epoch);
+            capture.WakeDetected += (phrase, profile, startNew) => WakeDetected?.Invoke(phrase, profile, startNew);
+            capture.VoiceInterrupted += () => VoiceInterrupted?.Invoke();
+        }
+
         if (_owner is not null)
         {
             _owner.LineReceived += OnOwnerLine;
             _owner.LatchChanged += OnOwnerLatch;
         }
     }
+
+    internal int DroppedHermesTranscripts { get; private set; }
+
+    internal void NoteDroppedHermesTranscript() => NoteHermesDrop("transcript", _chat?.CurrentConnectionEpoch ?? 0);
+
+    internal int DroppedHermesWakes { get; private set; }
+
+    public bool IsListeningDown { get; private set; }
+
+    internal bool FollowUpFromReply { get; private set; }
+
+    public event Action? ListeningDownChanged;
+
+    /// <summary>Raised when a new owner generation reports <c>listening_ready</c>.</summary>
+    public event Action? ListeningReady;
+
+    internal event Action<string>? OwnerTimeline;
 
     internal TimeSpan AcceptWait { get; set; } = DefaultAcceptWait;
 
@@ -96,6 +162,7 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
 
     public bool BeginReply(bool wanted)
     {
+        _replyWanted = wanted;
         if (!wanted)
         {
             return true;
@@ -142,15 +209,40 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
 
     public void TextDelta(string text)
     {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
         string? id;
+        bool reopen;
         lock (_gate)
         {
             id = _replyId;
+            // Silent-reply clarify preempt clears _replyId (Handoff). Reopen once the clarify
+            // line is gone so post-answer deltas still speak on a fresh begin_reply.
+            reopen = id is null
+                && _replyWanted
+                && !_clarifyPending
+                && _lineId is null;
         }
 
-        if (id is null || string.IsNullOrEmpty(text))
+        if (id is null)
         {
-            return;
+            if (!reopen || !BeginReply(true))
+            {
+                return;
+            }
+
+            lock (_gate)
+            {
+                id = _replyId;
+            }
+
+            if (id is null)
+            {
+                return;
+            }
         }
 
         _owner?.TrySend("text_delta", id, text);
@@ -162,6 +254,7 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
         lock (_gate)
         {
             id = _replyId;
+            _replyWanted = false;
         }
 
         if (id is null || _owner is null)
@@ -193,26 +286,218 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
         return SpeakLineCoreAsync(text, purpose, timeout ?? AcceptWait);
     }
 
-    public Task<ChatSocket.RpcReply> SetVoiceOutputAsync(bool on) => _capture.SetVoiceOutputAsync(on);
+    public Task<ChatSocket.RpcReply> SetVoiceOutputAsync(bool on) =>
+        _chat is null ? _capture!.SetVoiceOutputAsync(on) : ToggleAsync(on ? "on" : "off");
 
-    public Task<ChatSocket.RpcReply> GetVoiceOutputStatusAsync() => _capture.GetVoiceOutputStatusAsync();
+    public Task<ChatSocket.RpcReply> GetVoiceOutputStatusAsync() =>
+        _chat is null ? _capture!.GetVoiceOutputStatusAsync() : ToggleAsync("status");
 
-    public Task<ChatSocket.RpcReply> SetSpokenRepliesAsync() => _capture.SetSpokenRepliesAsync();
+    public Task<ChatSocket.RpcReply> SetSpokenRepliesAsync() =>
+        _chat is null ? _capture!.SetSpokenRepliesAsync() : ToggleAsync("tts");
 
-    public Task<ChatSocket.RpcReply> StartCaptureAsync(string? sessionId) => _capture.StartCaptureAsync(sessionId);
+    public void BindCapture(string kind, string? wakeId, string? replyId, string? clarifyId)
+    {
+        _bindKind = kind;
+        _bindWakeId = wakeId;
+        _bindReplyId = replyId;
+        _bindClarifyId = clarifyId;
+    }
 
-    public Task<ChatSocket.RpcReply> StopCaptureAsync(string? sessionId) => _capture.StopCaptureAsync(sessionId);
+    public string? ActiveCaptureId => _activeCaptureId;
 
-    public Task<ChatSocket.RpcReply> ArmWakeAsync(string surface, string? sessionId, TimeSpan timeout) =>
-        _capture.ArmWakeAsync(surface, sessionId, timeout);
+    public string? ActiveLineId
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _lineId;
+            }
+        }
+    }
 
-    public Task<ChatSocket.RpcReply> DisarmWakeAsync() => _capture.DisarmWakeAsync();
+    public Task<ChatSocket.RpcReply> StartCaptureAsync(string? sessionId)
+    {
+        if (!_listenOnOwner)
+        {
+            return _capture!.StartCaptureAsync(sessionId);
+        }
 
-    public Task<ChatSocket.RpcReply> PauseWakeAsync() => _capture.PauseWakeAsync();
+        return StartOwnerCaptureAsync(sessionId);
+    }
 
-    public Task<ChatSocket.RpcReply> ResumeWakeAsync() => _capture.ResumeWakeAsync();
+    public Task<ChatSocket.RpcReply> StopCaptureAsync(string? sessionId)
+    {
+        _ = sessionId;
+        if (!_listenOnOwner)
+        {
+            return _capture!.StopCaptureAsync(sessionId);
+        }
 
-    public Task<ChatSocket.RpcReply> GetWakeStatusAsync(string surface) => _capture.GetWakeStatusAsync(surface);
+        var id = _activeCaptureId;
+        if (id is null)
+        {
+            return Task.FromResult(new ChatSocket.RpcReply(true, null, null, null, null, Stopped: true));
+        }
+
+        // Keep the id active until capture_ended so CaptureLifecycle can settle on idle.
+        // A pre-close used to drop the ended event and wait for recover_timeout (~30 s).
+        lock (_gate)
+        {
+            _cancelPendingId = id;
+        }
+
+        if (_owner is null || !_owner.TrySendListen("cancel_capture", id, reason: "cancel"))
+        {
+            CloseCapture(id);
+            Raise(() => VoiceStatusChanged?.Invoke("idle"));
+            return Task.FromResult(new ChatSocket.RpcReply(false, "owner_down", null, null, null));
+        }
+
+        return Task.FromResult(new ChatSocket.RpcReply(true, null, null, null, null, Stopped: true));
+    }
+
+    public Task<ChatSocket.RpcReply> ArmWakeAsync(string surface, string? sessionId, TimeSpan timeout)
+    {
+        _ = surface;
+        _ = sessionId;
+        _ = timeout;
+        if (!_listenOnOwner)
+        {
+            return _capture!.ArmWakeAsync(surface, sessionId, timeout);
+        }
+
+        if (_owner is null || !_owner.TrySendListen("wake_arm"))
+        {
+            return Task.FromResult(new ChatSocket.RpcReply(false, "owner_down", null, null, null));
+        }
+
+        _wakeArmed = true;
+        _wakePaused = false;
+        return Task.FromResult(new ChatSocket.RpcReply(true, null, null, null, null, Started: true));
+    }
+
+    public Task<ChatSocket.RpcReply> DisarmWakeAsync()
+    {
+        if (!_listenOnOwner)
+        {
+            return _capture!.DisarmWakeAsync();
+        }
+
+        if (_owner is null || !_owner.TrySendListen("wake_disarm"))
+        {
+            return Task.FromResult(new ChatSocket.RpcReply(false, "owner_down", null, null, null));
+        }
+
+        _wakeArmed = false;
+        _wakePaused = false;
+        return Task.FromResult(new ChatSocket.RpcReply(true, null, null, null, null, Stopped: true));
+    }
+
+    public Task<ChatSocket.RpcReply> PauseWakeAsync()
+    {
+        if (!_listenOnOwner)
+        {
+            return _capture!.PauseWakeAsync();
+        }
+
+        if (_owner is null || !_owner.TrySendListen("wake_pause"))
+        {
+            return Task.FromResult(new ChatSocket.RpcReply(false, "owner_down", null, null, null));
+        }
+
+        _wakePaused = true;
+        return Task.FromResult(new ChatSocket.RpcReply(true, null, null, null, null, Paused: true));
+    }
+
+    public Task<ChatSocket.RpcReply> ResumeWakeAsync()
+    {
+        if (!_listenOnOwner)
+        {
+            return _capture!.ResumeWakeAsync();
+        }
+
+        if (_owner is null || !_owner.TrySendListen("wake_resume"))
+        {
+            return Task.FromResult(new ChatSocket.RpcReply(false, "owner_down", null, null, null));
+        }
+
+        _wakePaused = false;
+        return Task.FromResult(new ChatSocket.RpcReply(true, null, null, null, null, Resumed: true));
+    }
+
+    public Task<ChatSocket.RpcReply> GetWakeStatusAsync(string surface)
+    {
+        _ = surface;
+        if (!_listenOnOwner)
+        {
+            return _capture!.GetWakeStatusAsync(surface);
+        }
+
+        var listening = _wakeArmed && !_wakePaused;
+        return Task.FromResult(new ChatSocket.RpcReply(
+            true, null, null, null, null, Listening: listening, Available: _owner?.IsReady == true));
+    }
+
+    private Task<ChatSocket.RpcReply> ToggleAsync(string action) =>
+        _chat!.InvokeAsync("voice.toggle", new Dictionary<string, string?> { ["action"] = action });
+
+    private async Task<ChatSocket.RpcReply> StartOwnerCaptureAsync(string? sessionId)
+    {
+        if (_owner is null || !_owner.IsReady || IsListeningDown)
+        {
+            return new ChatSocket.RpcReply(false, "owner_down", null, null, null);
+        }
+
+        var id = Guid.NewGuid().ToString("D");
+        var kind = string.IsNullOrEmpty(_bindKind) ? "Manual" : _bindKind;
+        var wakeId = _bindWakeId ?? (kind == "Wake" ? _lastWakeId : null);
+        string? replyId = null;
+        if (kind is "FollowUp" or "Clarify")
+        {
+            replyId = _bindReplyId ?? _openedById;
+        }
+        var wait = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate)
+        {
+            _captureAck = wait;
+            _captureAckId = id;
+            _activeCaptureId = id;
+            _captureAccepted = false;
+            _candidateEmitted = false;
+        }
+
+        if (!_owner.TrySendListen("open_capture", id, kind, wakeId: wakeId, replyId: replyId, clarifyId: _bindClarifyId))
+        {
+            return new ChatSocket.RpcReply(false, "owner_down", null, null, null);
+        }
+
+        var finished = await Task.WhenAny(wait.Task, Task.Delay(AcceptWait)).ConfigureAwait(false);
+        if (finished != wait.Task)
+        {
+            CloseCapture(id);
+            _owner.TrySendListen("cancel_capture", id, reason: "accept_timeout");
+            return new ChatSocket.RpcReply(false, "accept_timeout", null, null, null);
+        }
+
+        var result = wait.Task.Result;
+        if (result == "accepted")
+        {
+            lock (_gate)
+            {
+                _captureAccepted = true;
+            }
+
+            return new ChatSocket.RpcReply(true, null, null, sessionId, null);
+        }
+
+        if (result == "busy")
+        {
+            return new ChatSocket.RpcReply(true, null, "busy", sessionId, null);
+        }
+
+        return new ChatSocket.RpcReply(false, "refused", null, sessionId, null);
+    }
 
     private async Task<ChatSocket.RpcReply> SpeakLineCoreAsync(string text, string purpose, TimeSpan timeout)
     {
@@ -227,6 +512,7 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
         lock (_gate)
         {
             _lineId = id;
+            _linePurpose = purpose;
             if (string.Equals(purpose, "clarify", StringComparison.Ordinal))
             {
                 _clarifyPending = true;
@@ -371,6 +657,7 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
         }
 
         FailOpenBout();
+        LoseCapture();
     }
 
     private void OnOwnerLine(string json)
@@ -389,6 +676,7 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
         {
             var root = doc.RootElement;
             var generation = root.TryGetProperty("generation", out var genEl) ? genEl.GetString() : null;
+            // Old-generation capture lines are dropped here, before any capture handler.
             if (!string.Equals(generation, _owner?.Generation, StringComparison.Ordinal))
             {
                 return;
@@ -429,8 +717,50 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
                 case "owner_error":
                     CompleteDecision(id, false);
                     break;
+                case "capture_ack":
+                    CompleteCaptureAck(Field(root, "capture_id") ?? id, Field(root, "result"));
+                    break;
+                case "capture_accepting":
+                    OnCaptureAccepting(Field(root, "capture_id") ?? id);
+                    break;
+                case "capture_candidate":
+                    OnCaptureCandidate(Field(root, "capture_id") ?? id, Field(root, "text"));
+                    break;
+                case "capture_ended":
+                case "capture_failed":
+                    OnCaptureClosed(Field(root, "capture_id") ?? id);
+                    break;
+                case "wake_detected":
+                    OnWake(Field(root, "wake_id") ?? id);
+                    break;
+                case "listening_down":
+                    NoteListeningDown();
+                    break;
+                case "noise_dropped":
+                    OnNoiseDropped(root);
+                    break;
+                case "owner_ready":
+                    OnOwnerReady(generation, root);
+                    break;
             }
         }
+    }
+
+    private void OnNoiseDropped(JsonElement root)
+    {
+        var capture = Field(root, "capture_id") ?? "";
+        var dur = root.TryGetProperty("dur", out var durEl) && durEl.TryGetInt32(out var durMs) ? durMs : 0;
+        var peak = root.TryGetProperty("peak", out var peakEl) && peakEl.TryGetDouble(out var peakVal)
+            ? peakVal
+            : 0.0;
+        var tokens = root.TryGetProperty("tokens", out var tokensEl) && tokensEl.TryGetInt32(out var tokenCount)
+            ? tokenCount
+            : 0;
+        Raise(() => OwnerTimeline?.Invoke(
+            "noise_dropped dur=" + dur
+            + " peak=" + peak.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)
+            + " tokens=" + tokens
+            + " capture=" + capture));
     }
 
     private void CompleteDecision(string? id, bool accepted)
@@ -451,6 +781,269 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
         wait?.TrySetResult(accepted);
     }
 
+    private static string? Field(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
+
+    private void CompleteCaptureAck(string? id, string? result)
+    {
+        TaskCompletionSource<string>? wait;
+        var accepted = string.Equals(result, "accepted", StringComparison.Ordinal);
+        lock (_gate)
+        {
+            if (id is not null && _closedCaptureIds.Contains(id))
+            {
+                return;
+            }
+
+            if (!string.Equals(id, _captureAckId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            wait = _captureAck;
+            _captureAck = null;
+            _captureAccepted = accepted;
+        }
+
+        wait?.TrySetResult(result ?? "refused");
+        if (accepted)
+        {
+            RaiseQueuedAccepting();
+        }
+    }
+
+    private void OnCaptureAccepting(string? id)
+    {
+        lock (_gate)
+        {
+            if (!string.Equals(id, _activeCaptureId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (!_captureAccepted)
+            {
+                _acceptingQueued = true;
+                return;
+            }
+        }
+
+        Raise(() => VoiceStatusChanged?.Invoke("listening"));
+    }
+
+    private void RaiseQueuedAccepting()
+    {
+        var raise = false;
+        lock (_gate)
+        {
+            raise = _acceptingQueued;
+            _acceptingQueued = false;
+        }
+
+        if (raise)
+        {
+            Raise(() => VoiceStatusChanged?.Invoke("listening"));
+        }
+    }
+
+    private void OnCaptureCandidate(string? id, string? text)
+    {
+        lock (_gate)
+        {
+            if (id is not null && _closedCaptureIds.Contains(id))
+            {
+                return;
+            }
+
+            if (id is not null && string.Equals(id, _cancelPendingId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (!string.Equals(id, _activeCaptureId, StringComparison.Ordinal) || _candidateEmitted || !_captureAccepted)
+            {
+                return;
+            }
+
+            _candidateEmitted = true;
+        }
+
+        var epoch = _chat?.CurrentConnectionEpoch ?? 0;
+        Raise(() => VoiceTranscriptReceived?.Invoke(new ChatSocket.VoiceTranscript(text ?? "", false, false, false), epoch));
+    }
+
+    private void OnCaptureClosed(string? id)
+    {
+        lock (_gate)
+        {
+            var active = string.Equals(id, _activeCaptureId, StringComparison.Ordinal);
+            var cancelling = string.Equals(id, _cancelPendingId, StringComparison.Ordinal);
+            if (!active && !cancelling)
+            {
+                return;
+            }
+
+            if (cancelling && id is not null)
+            {
+                _closedCaptureIds.Add(id);
+            }
+
+            if (active)
+            {
+                _activeCaptureId = null;
+            }
+
+            if (cancelling)
+            {
+                _cancelPendingId = null;
+            }
+
+            _captureAccepted = false;
+            _candidateEmitted = false;
+            _acceptingQueued = false;
+        }
+
+        Raise(() => VoiceStatusChanged?.Invoke("idle"));
+    }
+
+    private void OnWake(string? wakeId)
+    {
+        _lastWakeId = wakeId;
+        _wakePaused = true;
+        Raise(() => WakeDetected?.Invoke("", null, false));
+    }
+
+    private void NoteListeningDown()
+    {
+        if (IsListeningDown)
+        {
+            return;
+        }
+
+        IsListeningDown = true;
+        Raise(() => ListeningDownChanged?.Invoke());
+    }
+
+    private void NoteListeningReady()
+    {
+        if (!IsListeningDown)
+        {
+            return;
+        }
+
+        IsListeningDown = false;
+        Raise(() => ListeningDownChanged?.Invoke());
+    }
+
+    private void OnOwnerReady(string? generation, JsonElement root)
+    {
+        var ready = root.TryGetProperty("listening_ready", out var readyEl)
+            && readyEl.ValueKind == JsonValueKind.True;
+        var changed = !string.Equals(generation, _seenGeneration, StringComparison.Ordinal);
+        _seenGeneration = generation;
+        if (changed)
+        {
+            LoseCapture();
+        }
+
+        if (ready)
+        {
+            NoteListeningReady();
+            if (changed)
+            {
+                // VoiceController re-arms from the gate. Without this, a new generation stayed unarmed.
+                Raise(() => ListeningReady?.Invoke());
+            }
+        }
+        else
+        {
+            NoteListeningDown();
+        }
+    }
+
+    private void CloseCapture(string id)
+    {
+        TaskCompletionSource<string>? wait;
+        lock (_gate)
+        {
+            _closedCaptureIds.Add(id);
+            if (string.Equals(_captureAckId, id, StringComparison.Ordinal))
+            {
+                wait = _captureAck;
+                _captureAck = null;
+                _captureAckId = null;
+            }
+            else
+            {
+                wait = null;
+            }
+
+            if (string.Equals(_activeCaptureId, id, StringComparison.Ordinal))
+            {
+                _activeCaptureId = null;
+                _captureAccepted = false;
+                _candidateEmitted = false;
+                _acceptingQueued = false;
+            }
+
+            if (string.Equals(_cancelPendingId, id, StringComparison.Ordinal))
+            {
+                _cancelPendingId = null;
+            }
+        }
+
+        wait?.TrySetResult("refused");
+    }
+
+    private void LoseCapture()
+    {
+        TaskCompletionSource<string>? wait;
+        var raiseIdle = false;
+        lock (_gate)
+        {
+            raiseIdle = _activeCaptureId is not null || _captureAck is not null || _acceptingQueued || _captureAccepted || _cancelPendingId is not null;
+            if (_activeCaptureId is not null)
+            {
+                _closedCaptureIds.Add(_activeCaptureId);
+            }
+
+            if (_cancelPendingId is not null)
+            {
+                _closedCaptureIds.Add(_cancelPendingId);
+            }
+
+            _activeCaptureId = null;
+            _cancelPendingId = null;
+            _captureAccepted = false;
+            _candidateEmitted = false;
+            _acceptingQueued = false;
+            wait = _captureAck;
+            if (_captureAckId is not null)
+            {
+                _closedCaptureIds.Add(_captureAckId);
+            }
+
+            _captureAck = null;
+            _captureAckId = null;
+        }
+
+        wait?.TrySetResult("refused");
+        if (raiseIdle)
+        {
+            // idle is what CaptureLifecycle.ApplyIdle turns into Settled with nothing admitted.
+            Raise(() => VoiceStatusChanged?.Invoke("idle"));
+        }
+    }
+
+    internal void NoteHermesDrop(string kind, long epoch)
+    {
+        var count = kind == "wake" ? ++DroppedHermesWakes : ++DroppedHermesTranscripts;
+        var line = kind == "wake"
+            ? $"hermes_wake_dropped count={count} epoch={epoch}"
+            : $"hermes_transcript_dropped count={count} epoch={epoch}";
+        Raise(() => OwnerTimeline?.Invoke(line));
+    }
+
     private void OnSafeToListen(string? id)
     {
         bool opens;
@@ -462,7 +1055,14 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
                 return;
             }
 
+            var proactive = string.Equals(_linePurpose, "proactive", StringComparison.Ordinal)
+                && string.Equals(id, _lineId, StringComparison.Ordinal);
             _safeSeenForReply = string.Equals(id, _replyId, StringComparison.Ordinal);
+            FollowUpFromReply = !proactive && string.Equals(id, _replyId, StringComparison.Ordinal);
+            if (FollowUpFromReply || (!proactive && string.Equals(id, _lineId, StringComparison.Ordinal)))
+            {
+                _openedById = id;
+            }
             if (string.Equals(id, _lineId, StringComparison.Ordinal))
             {
                 _clarifyPending = false;

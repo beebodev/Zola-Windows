@@ -6,6 +6,9 @@ public static class SupervisionConstants
     public const int RestartLimit = 3;
     public const int RestartWindowMinutes = 10;
     public const int RestartBackoffSeconds = 2;
+    // Model load can exceed the old 10 s pipe budget; one kill must not cascade into keeps_failing.
+    public const int SpeechOwnerPipeConnectAttempts = 300;
+    public const int SpeechOwnerPipeConnectTimeoutMs = 200;
     public const int ReconnectAttemptLimit = 5;
     public const int ReconnectSpacingSeconds = 5;
     public const int ReconnectBudgetSeconds = 30;

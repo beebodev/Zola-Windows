@@ -27,6 +27,7 @@ public sealed partial class MainWindow : Window
     private readonly OwnerSpeechEngine _speechEngine;
     private readonly SpeechOwnerProcess? _speechOwner;
     private bool _voiceDownNoticeShown;
+    private bool _listeningDownNoticeShown;
     private readonly VoiceController _voice;
     private readonly ServerRequestBroker _requests;
     private readonly ZolaDisplayStateModel _display;
@@ -194,7 +195,9 @@ public sealed partial class MainWindow : Window
             _chat,
             _speechEngine,
             () => _backend.Generations.ProcessGeneration,
-            () => _backend.Policy.AttemptsInWindow(DateTimeOffset.Now));
+            () => _backend.Policy.AttemptsInWindow(DateTimeOffset.Now),
+            () => _backend.ServeProcessId,
+            CaptureSessionProbe.ServeHasCaptureSession);
         // P4-REQUEST: one broker owns open server requests — P4-D06
         _requests = new ServerRequestBroker(_chat);
         // P4-LOCK: one lock/sleep watcher, app-level — P4-D01
@@ -209,6 +212,7 @@ public sealed partial class MainWindow : Window
         _presence!.AttachDisplay(_display);
         _presence.AttachPlaybackMonitor(() => _backend.ServeProcessId);
         _speechEngine.MouthLevel += level => Dispatch(() => _presence?.NoteOwnerMouth(level));
+        _speechEngine.ListeningDownChanged += () => Dispatch(ShowListeningDown);
         if (_speechOwner is not null)
         {
             _speechOwner.Ready += () => Dispatch(() =>
@@ -959,6 +963,24 @@ public sealed partial class MainWindow : Window
         AddBubble("System", OwnerRelease.VoiceDownNotice, mine: false);
     }
 
+    private void ShowListeningDown()
+    {
+        PaintSystems();
+        if (!_speechEngine.IsListeningDown)
+        {
+            _listeningDownNoticeShown = false;
+            return;
+        }
+
+        if (_listeningDownNoticeShown)
+        {
+            return;
+        }
+
+        _listeningDownNoticeShown = true;
+        AddBubble("System", OwnerRelease.ListeningDownNotice, mine: false);
+    }
+
     private void PaintSystems()
     {
         if (SystemsHost is null)
@@ -989,7 +1011,8 @@ public sealed partial class MainWindow : Window
             _listenerPermission,
             _listenerBound,
             _speechOwner?.Latch ?? WatcherProcessLatch.Stopped,
-            _speechOwner?.KeepsFailing == true);
+            _speechOwner?.KeepsFailing == true,
+            _speechEngine.IsListeningDown);
         var rows = SystemsCopy.Rows(facts);
         ApplySystemRow(SystemsBackend, SystemsBackendLabel, SystemsBackendState, SystemsBackendDot, rows[0]);
         ApplySystemRow(SystemsWatcher, SystemsWatcherLabel, SystemsWatcherState, SystemsWatcherDot, rows[1]);
@@ -1638,7 +1661,8 @@ public sealed partial class MainWindow : Window
     private void OnRequestClosed(string id, ServerRequestBroker.CloseOutcome outcome)
     {
         // P4-ASK: closing the card abandons pending speak/capture for that id — P4-D13
-        _voice.AbandonPendingQuestionIfId(id, "request_closed");
+        // Drop any queued/playing clarify line before it can speak after the answer.
+        _voice.AbandonPendingQuestionIfId(id, ClarifyLineDropReason(outcome));
 
         if (!_requestCards.TryGetValue(id, out var card))
         {
@@ -1658,6 +1682,12 @@ public sealed partial class MainWindow : Window
         _noAnswerPanelOpenedIds.Remove(id);
         UpdateChrome();
     }
+
+    private static string ClarifyLineDropReason(ServerRequestBroker.CloseOutcome outcome) => outcome switch
+    {
+        ServerRequestBroker.CloseOutcome.Answered => "answered",
+        _ => "cancelled",
+    };
 
     private static string DefaultCloseRecord(ServerRequestBroker.CloseOutcome outcome) => outcome switch
     {

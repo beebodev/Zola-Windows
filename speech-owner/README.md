@@ -6,7 +6,9 @@ The process reads `--role` (`stable` or `dev`) and `--data-root` only. It reads 
 
 Pipes: `\\.\pipe\Zola.SpeechOwner.stable` and `\\.\pipe\Zola.SpeechOwner.dev`. Current user only.
 
-Environment (outside this repo): `%LOCALAPPDATA%\ZolaSpeechOwner\venv`, CPython 3.12.14. Create it with `setup.ps1`. Pins: websockets 17.4, numpy 2.5.5, comtypes 1.5.0, pytest 8.3.5. The freeze is `requirements.lock`.
+Environment (outside this repo): `%LOCALAPPDATA%\ZolaSpeechOwner\venv`, CPython 3.12.14. Create it with `setup.ps1`. Pins: websockets 17.4, numpy 2.5.5, comtypes 1.5.0, pytest 8.3.5, sherpa-onnx 2.0.1, sherpa-onnx-core 2.0.1, onnxruntime 1.32.0. The freeze is `requirements.lock`.
+
+Models (outside this repo): `%LOCALAPPDATA%\ZolaSpeechModels`, copy only, with `manifest.json`. The owner checks the hashes at start. A mismatch leaves listening down and speaking up. Mic audio stays in the owner process.
 
 ```text
 %LOCALAPPDATA%\ZolaSpeechOwner\venv\Scripts\python.exe owner.py --role dev --data-root %LOCALAPPDATA%\ZolaClient-dev

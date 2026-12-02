@@ -3,6 +3,7 @@ using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Zola.Client.Speech;
 using Zola.Client.Supervision;
 
@@ -118,6 +119,64 @@ public sealed class SpeechOwnerProcess : ISpeechOwner
         return TrySendRaw(Line(body));
     }
 
+    public bool TrySendListen(
+        string type,
+        string? captureId = null,
+        string? kind = null,
+        string? reason = null,
+        string? wakeId = null,
+        string? replyId = null,
+        string? clarifyId = null)
+    {
+        string? generation;
+        lock (_gate)
+        {
+            generation = Generation;
+            if (!IsReady || generation is null || _writer is null)
+            {
+                return false;
+            }
+        }
+
+        var body = new JsonObject
+        {
+            ["v"] = 1,
+            ["type"] = type,
+            ["generation"] = generation,
+        };
+        if (captureId is not null)
+        {
+            body["capture_id"] = captureId;
+        }
+
+        if (kind is not null)
+        {
+            body["kind"] = kind;
+        }
+
+        if (reason is not null)
+        {
+            body["reason"] = reason;
+        }
+
+        if (wakeId is not null)
+        {
+            body["wake_id"] = wakeId;
+        }
+
+        if (replyId is not null)
+        {
+            body["reply_id"] = replyId;
+        }
+
+        if (clarifyId is not null)
+        {
+            body["clarify_id"] = clarifyId;
+        }
+
+        return TrySendRaw(Line(body));
+    }
+
     private void Spawn(string python, string script)
     {
         var info = new ProcessStartInfo
@@ -159,7 +218,7 @@ public sealed class SpeechOwnerProcess : ISpeechOwner
     {
         var pipeName = "Zola.SpeechOwner." + Role;
         NamedPipeClientStream? pipe = null;
-        for (var attempt = 0; attempt < 50; attempt++)
+        for (var attempt = 0; attempt < SupervisionConstants.SpeechOwnerPipeConnectAttempts; attempt++)
         {
             if (gen != _childGen || process.HasExited)
             {
@@ -169,7 +228,7 @@ public sealed class SpeechOwnerProcess : ISpeechOwner
             try
             {
                 pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
-                pipe.Connect(200);
+                pipe.Connect(SupervisionConstants.SpeechOwnerPipeConnectTimeoutMs);
                 break;
             }
             catch (TimeoutException)
@@ -273,6 +332,7 @@ public sealed class SpeechOwnerProcess : ISpeechOwner
                 }
 
                 Ready?.Invoke();
+                LineReceived?.Invoke(line);
                 return;
             }
         }

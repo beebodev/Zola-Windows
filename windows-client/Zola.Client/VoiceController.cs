@@ -98,6 +98,10 @@ sealed class VoiceController
     private const string AbandonReasonSpeechOff = "speech_off";
     private const string AbandonReasonVoiceGated = "voice_gated";
     private const string AbandonReasonTtsFailed = "tts_failed";
+    private const string ClarifyDropAnswered = "answered";
+    private const string ClarifyDropCancelled = "cancelled";
+    private const string ClarifyDropExpired = "expired";
+    private const string LogClarifyLineDroppedPrefix = "clarify_line_dropped reason=";
     private const string CaptureSkipTokenStale = "token_stale";
     private const string CaptureSkipNotOpen = "not_open";
     private const string CaptureSkipWrongSession = "wrong_session";
@@ -247,6 +251,7 @@ sealed class VoiceController
     private string? _closedClarifyCaptureId;
     // P4-ASK: one pending-question token (id + generation) for speak → release → capture — P4-D13
     private string? _pendingQuestionId;
+    private string? _pendingClarifyLineId;
     private int _pendingQuestionGeneration;
     private bool _questionSpeaking;
     private bool _questionBoutArmed;
@@ -258,6 +263,8 @@ sealed class VoiceController
     private Func<bool>? _playbackBoutActive;
     private Func<string, bool>? _clarifyCaptureStillValid;
     private string _accumulatedReply = "";
+    private string _leadEchoOpening = "";
+    private string _clarifyQuestionText = "";
     // P2-WAKE: echo compares against recent spoken words across turns, not only the latest reply — P2-D12
     private string _echoHaystack = "";
     private int _countedWords;
@@ -285,6 +292,9 @@ sealed class VoiceController
     private bool _speechStoppedThisTurn;
     private bool _ownerMissedReply;
     private bool _naturalStopBeforeArm;
+
+    // Forced finish before reply-release arm (e.g. mouse-cut clarify). Skip hang-wait on complete.
+    private bool _forcedStopBeforeArm;
     // P2-WAKE / P4-FEEDBACK: single-flight wake reconcile + pending coalesce — P2-D12 / P4-FB-STOP
     private int _wakeReconcileBusy;
     private int _wakeReconcilePending;
@@ -322,6 +332,8 @@ sealed class VoiceController
 
     private readonly Func<long> _processGeneration;
     private readonly Func<int> _restartAttempts;
+    private readonly Func<int?>? _servePid;
+    private readonly Func<int, bool>? _serveHasCapture;
 
     private long _generationAtOutage = -1;
 
@@ -329,11 +341,15 @@ sealed class VoiceController
         ChatSocket chat,
         ISpeechEngine speech,
         Func<long>? processGeneration = null,
-        Func<int>? restartAttempts = null)
+        Func<int>? restartAttempts = null,
+        Func<int?>? servePid = null,
+        Func<int, bool>? serveHasCapture = null)
     {
         // P9-SUPERVISE: same-generation reconnect is the only time the live recorder is still running — P9-D02
         _processGeneration = processGeneration ?? (() => -1);
         _restartAttempts = restartAttempts ?? (() => 0);
+        _servePid = servePid;
+        _serveHasCapture = serveHasCapture;
         // P2-VOICE: chat for SessionId / BeforeReplace; speech owns voice/wake RPCs and events — P2-D01
         _chat = chat;
         _speech = speech;
@@ -345,6 +361,11 @@ sealed class VoiceController
         // SP1-T0: listen-release via seam events (subscribed before proactive in MainWindow) — SP-D18
         _speech.PlaybackStarted += OnSpeechPlaybackStarted;
         _speech.PlaybackFinished += OnSpeechPlaybackFinished;
+        if (speech is OwnerSpeechEngine ownerEngine)
+        {
+            ownerEngine.OwnerTimeline += WriteTimeline;
+            ownerEngine.ListeningReady += () => _ = OnOwnerListeningReadyAsync();
+        }
         _chat.BeforeReplaceAsync = DisarmWakeAsync;
         // P7-VOICEAUTH: 1 Hz Tick drives listening/settle/latch timeouts — P7-D03
         _lifecycleTickTimer = new Timer(
@@ -602,6 +623,12 @@ sealed class VoiceController
         if (reason == PlaybackFinishReason.Forced)
         {
             CancelFollowUp("owner_forced");
+            // Before reply-release arm, CancelFollowUp is a no-op on the wait; remember so
+            // OnTurnCompleted does not arm a bout-seen wait that never resolves (mic stays off).
+            if (!_replyReleaseArmed)
+            {
+                _forcedStopBeforeArm = true;
+            }
         }
         else if (!_replyReleaseArmed)
         {
@@ -620,6 +647,9 @@ sealed class VoiceController
             _ownerBoutOpen = true;
             StateChanged?.Invoke();
         }
+
+        // A new bout after a Forced-before-arm cut (post-clarify reopen) supersedes the skip.
+        _forcedStopBeforeArm = false;
 
         if (_questionBoutArmed)
         {
@@ -684,7 +714,8 @@ sealed class VoiceController
     public void AbandonPendingQuestion(string reason)
     {
         var id = _pendingQuestionId;
-        if (id is null && !_questionSpeaking)
+        var hadLine = _pendingClarifyLineId is not null || _questionSpeaking;
+        if (id is null && !hadLine)
         {
             return;
         }
@@ -694,6 +725,7 @@ sealed class VoiceController
             WriteTimeline(LogQuestionAbandonedPrefix + id + " reason=" + reason);
         }
 
+        DropClarifyOwnerLine(ClarifyLineDropReason(reason));
         ClearPendingQuestionToken();
         EndQuestionSpeaking();
     }
@@ -716,6 +748,35 @@ sealed class VoiceController
         // Keep ids until Invalidate→CancelFollowUp; AbandonReasonRequestClosed suppresses no-answer panel.
         StashClosedClarifyCapture(captureId);
         _ = InvalidateAndStopCaptureAsync(AbandonReasonRequestClosed);
+    }
+
+    private void DropClarifyOwnerLine(string dropReason)
+    {
+        var lineId = _pendingClarifyLineId ?? _speech.ActiveLineId;
+        _pendingClarifyLineId = null;
+        if (string.IsNullOrEmpty(lineId))
+        {
+            return;
+        }
+
+        _speech.StopOwner(lineId);
+        WriteTimeline(LogClarifyLineDroppedPrefix + dropReason);
+    }
+
+    private static string ClarifyLineDropReason(string reason)
+    {
+        if (string.Equals(reason, ClarifyDropAnswered, StringComparison.Ordinal)
+            || string.Equals(reason, AbandonReasonRequestClosed, StringComparison.Ordinal))
+        {
+            return ClarifyDropAnswered;
+        }
+
+        if (string.Equals(reason, ClarifyDropExpired, StringComparison.Ordinal))
+        {
+            return ClarifyDropExpired;
+        }
+
+        return ClarifyDropCancelled;
     }
 
     private void StashClosedClarifyCapture(string? id)
@@ -797,9 +858,18 @@ sealed class VoiceController
             return;
         }
 
+        _pendingClarifyLineId = _speech.ActiveLineId;
+        if (!IsPendingQuestionCurrent(id, tokenGeneration))
+        {
+            // Mouse/answer won the race while speak_line was queued behind a reply.
+            DropClarifyOwnerLine(ClarifyDropAnswered);
+            return;
+        }
+
         RememberSpokenEcho(echoHaystack);
         WriteTimeline(LogQuestionSpokenPrefix + id + " chars=" + spoken.Length);
         var ttsReturnedAt = DateTimeOffset.Now;
+        _clarifyQuestionText = spoken;
         await WaitForQuestionReleaseThenCaptureAsync(id, tokenGeneration, spoken, ttsReturnedAt).ConfigureAwait(false);
     }
 
@@ -816,6 +886,7 @@ sealed class VoiceController
     private void ClearPendingQuestionToken()
     {
         _pendingQuestionId = null;
+        _pendingClarifyLineId = null;
         Interlocked.Increment(ref _pendingQuestionGeneration);
         _questionBoutArmed = false;
         _questionBoutStarted = false;
@@ -1711,6 +1782,7 @@ sealed class VoiceController
                 await ArmWakeAsync().ConfigureAwait(false);
             }
 
+            await NoteServeMicAsync().ConfigureAwait(false);
             return;
         }
 
@@ -1720,7 +1792,44 @@ sealed class VoiceController
         {
             await ArmWakeAsync().ConfigureAwait(false);
         }
+
+        await NoteServeMicAsync().ConfigureAwait(false);
     }
+
+    internal async Task NoteServeMicAsync()
+    {
+        ChatSocket.RpcReply status;
+        try
+        {
+            status = await _speech.GetWakeStatusAsync(SurfaceGui).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            WriteTimeline("SERVE MIC OPEN wake_status_failed " + ex.Message);
+            return;
+        }
+
+        var listening = status.Listening == true;
+        var pid = _servePid?.Invoke();
+        var capture = pid is int id && _serveHasCapture?.Invoke(id) == true;
+        var pidText = pid?.ToString() ?? "";
+        if (!listening && !capture)
+        {
+            WriteTimeline($"serve_mic listening=false capture_session=false pid={pidText}");
+            return;
+        }
+
+        var listenText = listening ? "true" : "false";
+        var captureText = capture ? "true" : "false";
+        WriteTimeline($"SERVE MIC OPEN listening={listenText} capture_session={captureText} pid={pidText}");
+    }
+
+    internal void RememberReply(string text) => _accumulatedReply = text;
+
+    internal void RememberClarifyQuestion(string text) => _clarifyQuestionText = text;
+
+    internal string OpeningFor(CaptureKind kind) =>
+        kind == CaptureKind.Clarify ? _clarifyQuestionText : _accumulatedReply;
 
     // S51F-FIX: survives OutageGap clearing RecorderState before ShowSupervisionStatus — S51F-D04
     private readonly OutageAwaitingMark _outageAwaiting = new();
@@ -1956,6 +2065,7 @@ sealed class VoiceController
         // P4-FEEDBACK: new turn clears Stop-this-turn freeze so the estimate can run again — P4-FB-STOP
         _speechStoppedThisTurn = false;
         _naturalStopBeforeArm = false;
+        _forcedStopBeforeArm = false;
         // P7-VOICEAUTH: turn start cancels any outstanding Hermes capture (sync flags, async stop) — P7-D02
         var needsStop = InvalidateCapture(CancelReasonTurnStart);
         if (needsStop)
@@ -2051,6 +2161,18 @@ sealed class VoiceController
                 _ownerMissedReply = false;
                 CancelFollowUp("owner_not_ready");
                 SetSpeaking(false);
+                return;
+            }
+
+            // Forced cut before arm (mouse answer mid-clarify): never open follow-up; resume wake.
+            if (_forcedStopBeforeArm)
+            {
+                _forcedStopBeforeArm = false;
+                SetSpeaking(false);
+                _turnCompletedAt = DateTimeOffset.Now;
+                RememberSpokenEcho(_accumulatedReply);
+                WriteTimeline(StopSpeakingStepPrefix + "follow_up_skipped reason=forced_before_arm");
+                _ = ReconcileWakeRestingAsync("forced-before-arm-complete");
                 return;
             }
 
@@ -2227,6 +2349,12 @@ sealed class VoiceController
         lock (_lifecycleGate)
         {
             _ = _lifecycle.MarkStartSent(lifecycleGen);
+        }
+
+        _speech.BindCapture(kind.ToString(), null, null, boundClarify);
+        if (kind is CaptureKind.FollowUp or CaptureKind.Clarify)
+        {
+            _leadEchoOpening = OpeningFor(kind);
         }
 
         var reply = await RecordAsync(ActionStart, allowResync: true, requiredGeneration).ConfigureAwait(false);
@@ -2470,6 +2598,18 @@ sealed class VoiceController
         AdmissionVerdict verdict;
         TransitionResult tr;
         var text = transcript.Text?.Trim() ?? "";
+        CaptureKind leadKind;
+        lock (_lifecycleGate)
+        {
+            leadKind = _lifecycle.Snapshot().Kind;
+        }
+
+        if (leadKind is CaptureKind.FollowUp or CaptureKind.Clarify)
+        {
+            var matched = LeadEcho.Match(text, _leadEchoOpening);
+            WriteTimeline($"lead_echo_match={matched} capture={_speech.ActiveCaptureId}");
+        }
+
         var echoEligible = _followUpCaptureStarted || _followUpEchoPending;
         var isEcho = text.Length > 0 && echoEligible && IsEchoOfLastReply(text);
         lock (_lifecycleGate)
@@ -3750,8 +3890,11 @@ sealed class VoiceController
         return QpcStamp.ToNs(Stopwatch.GetTimestamp(), Stopwatch.Frequency);
     }
 
+    internal List<string> TimelineForChecks { get; } = new();
+
     private void WriteTimeline(string line)
     {
+        TimelineForChecks.Add(line);
         try
         {
             // PROC1-DEV: voice timeline follows the role's logs directory — PROC1-D4
@@ -3969,6 +4112,25 @@ sealed class VoiceController
     private void WriteWakeResumeSkipped(string reason)
     {
         WriteTimeline(LogWakeResumeSkippedPrefix + reason + FormatWakeRestingSnapshot());
+    }
+
+    private async Task OnOwnerListeningReadyAsync()
+    {
+        // New owner generation: re-send the wake state the gate wants and clear WakeUnavailable.
+        if (Mode != ModeVoice || SystemLocked || SystemSuspended)
+        {
+            return;
+        }
+
+        var pauseAfter = !Resting;
+        await ArmWakeAsync().ConfigureAwait(false);
+        if (pauseAfter && WakeArmed && !WakePaused)
+        {
+            var generation = Volatile.Read(ref _connectionGeneration);
+            await PauseWakeAsync("owner-ready", generation).ConfigureAwait(false);
+        }
+
+        StateChanged?.Invoke();
     }
 
     public async Task ArmWakeAsync(bool fromGateOpen = false)

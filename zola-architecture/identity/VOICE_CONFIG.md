@@ -36,7 +36,7 @@ security:
   allow_lazy_installs: false
 # P2-WAKE: sherpa "hey zola", local capture, this profile only — P2-D04
 wake_word:
-  enabled: true
+  enabled: false
   provider: sherpa
   phrase: "hey zola"
   capture: local
