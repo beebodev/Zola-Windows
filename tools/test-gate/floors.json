@@ -1,53 +1,65 @@
-{
+﻿{
   "version": 1,
   "suites": {
     "client_checks": {
-      "min_passed": 382,
-      "allowed_skips": []
+      "min_passed": 390,
+      "allowed_skips": [
+      ]
     },
     "stable_scripts": {
       "min_passed": 54,
-      "allowed_skips": []
+      "allowed_skips": [
+      ]
     },
     "dev_tools": {
       "min_passed": 16,
-      "allowed_skips": []
+      "allowed_skips": [
+      ]
     },
     "zola_workspace": {
       "min_passed": 583,
-      "allowed_skips": []
+      "allowed_skips": [
+      ]
     },
     "zola_memory": {
       "min_passed": 174,
-      "allowed_skips": []
+      "allowed_skips": [
+      ]
     },
     "zola_tools": {
       "min_passed": 44,
-      "allowed_skips": []
+      "allowed_skips": [
+      ]
     },
     "zola_tts": {
       "min_passed": 9,
-      "allowed_skips": []
+      "allowed_skips": [
+      ]
     },
     "zola_phone": {
       "min_passed": 72,
-      "allowed_skips": []
+      "allowed_skips": [
+      ]
     },
     "speech_owner": {
-      "min_passed": 63,
-      "allowed_skips": []
+      "min_passed": 66,
+      "allowed_skips": [
+      ]
     },
     "kotlin_unit": {
       "min_passed": 98,
-      "allowed_skips": []
+      "allowed_skips": [
+      ]
     },
     "assemble_debug": {
       "min_passed": 1,
-      "allowed_skips": []
+      "allowed_skips": [
+      ]
     },
     "gate_self": {
       "min_passed": 34,
-      "allowed_skips": []
+      "allowed_skips": [
+      ]
     }
   }
 }
