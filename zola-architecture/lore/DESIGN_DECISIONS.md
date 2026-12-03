@@ -1,4 +1,4 @@
-# Zola-Windows Design Decisions
+﻿# Zola-Windows Design Decisions
 Decisions resolved during Phase SOP Stage 2 (Decisions Locked), worked
 through in conversation per the process document. IDs match
 `Zola_WINH00_MasterSynthesis.md` Section 5 (the audit series' own
@@ -77,6 +77,7 @@ at the end.
   of existing STT/TTS plumbing. Documented as a candidate to revisit as
   the product evolves, not ruled out permanently. Phase 2: still deferred;
   the wake word does not identify the speaker.
+  **SPEECH1 / SP1-LORE (2026-12-03):** unchanged.
 - **S2 — Relational Intelligence Layer: deferred.** Full five-subsystem
   build is too much for v1. Revisit once the foundation (Temporal
   Reasoning, Self-Model Awareness) is solid.
@@ -94,6 +95,7 @@ at the end.
   the current sequential model; GPT-Live is OpenAI-based, not the
   Gemini-Live style used on Android. `WINH09-AUD-07` treated as a
   non-issue for Windows.
+  **SPEECH1 / SP1-LORE (2026-12-03):** unchanged. Talk-over remains parked separately (SP-D10 / S36).
 - **S6 — Warm-start/speculation cache: deferred.** Accept less
   speculative behavior than the Android Agent Map for now; revisit if
   responsiveness becomes a real problem on Windows/Hermes.
@@ -267,10 +269,14 @@ corrections and final tuned values.
   presence of audio sessions belonging to Hermes's own player processes (TTS
   playback gating for the mouth). No audio data, no level, and no capture.
   Device ownership is unchanged.
+
+**SPEECH1 lore closeout (2026-12-03):** Mic and speaker move from `hermes serve` to the speech owner (SP-D11, SP-D12). Hermes never opens the mic and never synthesizes. Presence follows owner events (SP-D19).
 - **P2-D02 — Speech-to-text is local faster-whisper, pinned
   explicitly.** `stt.provider: local`, `stt.local.model: base` (CPU on
   the Latitude 7430). Turns off Hermes's cloud STT fallback. Corrects
   `P2`.
+
+**SPEECH1 lore closeout (2026-12-03):** Local STT stands (VD-4) and is extended by SP-D17: Zipformer and Parakeet, Silero VAD, 500 ms pre-roll, and endpointing. As-built clean hold ~1.8 s (SP1-T2). Ambient never to the cloud.
 - **P2-D03 — Spoken replies: Edge, default voice, on by default in
   Voice mode.** `tts.provider: edge`, `tts.edge.voice:
   en-US-AriaNeural`. The client reads `voice.toggle status` and sends
@@ -362,6 +368,8 @@ Phase 1 client defects fixed in Phase 2 (`P2-VOICE`):
   contiguous: dry run missed number-heavy echoes; (6) final:
   digit-stripped, gap-tolerant, end-anchored (this rule).
   Phase 7: unchanged; defense only (P7-D07).
+
+**SPEECH1 lore closeout (2026-12-03):** Kept. SP-D17 keeps the echo matcher and the 2 s proactive tail.
 - **P2-D15 — Simulated playback clock, final model.** Speech
   estimate: `FirstSentenceLatencySeconds = 3.3`, plus
   `EstimatedWordsPerSecond = 2.5`, plus
@@ -735,6 +743,8 @@ section is the lore pointer, final values, and corrections. Evidence:
   `S36`. Quiet window required (F1).
   Phase 7: preserved; the monitor outranks the estimate (P7-D06).
 
+**SPEECH1 lore closeout (2026-12-03):** The listen-release role of the monitor and the 0.5 s quiet window is superseded by SP-D17 and SP1-T3. `safe_to_listen` is the sole authority that opens a follow-up.
+
 - **P4-D19 — Voice: `en-GB-SoniaNeural` at speed 1.1, provisional until a live
   trial.** Live trial rejected 1.1; blind speed A/B picked **0.95**. Mirrored under
   `P4-D25`.
@@ -772,6 +782,8 @@ section is the lore pointer, final values, and corrections. Evidence:
   talk-over no longer stops her (`P4-D29`). Side benefit: no `P2-D13` trips.
   Applied under `P4-D25`.
   Phase 5 (`P5-D08`): stands.
+
+**SPEECH1 lore closeout (2026-12-03):** `voice.barge_in` stays false. Talk-over is parked under SP-D10 (temporary limit).
 
 - **P4-D29 — Stop speaking.** (New.) On-screen Stop + Esc; `voice.toggle off`
   → `on` (no latch). Hidden while `QuestionSpeaking`. No follow-up after Stop.
@@ -1162,10 +1174,16 @@ echo matcher may reject; it may never admit.
   capture during bout. Audit context: 196/205 releases were monitor-driven
   (AUD-21).
 
+**SPEECH1 lore closeout (2026-12-03):** The monitor's rank over the estimate is superseded as a listen-release by SP-D17 and SP1-T3. `safe_to_listen` opens the capture. T3 kept the monitor for presence comparison and as a kill failsafe (SP1-T3_Progress.md).
+
 - **P7-D07 — The echo matcher is defense-in-depth only.** **As locked.**
   `IsEchoOfLastReply` stays as is: end-anchored, follow-up and clarify captures, P2-D14 unchanged. It
   can reject only. No un-anchoring in Phase 7 (H-2: quote false positives).
   **Brian's verdict:** "approved."
+
+**SPEECH1 lore closeout (2026-12-03):** Kept. The matcher stays reject-only defense in depth. SP-D17 did not retire the 2 s proactive tail.
+
+
 
 - **P7-D08 — Drops are logged, not announced.** **As locked.**
   Every dropped transcript gets a log line with the reason and length (never text). No on-screen
@@ -1776,6 +1794,8 @@ Name (D5 (b)): from Brian's own message, or a Contacts lookup on a ticket turn. 
 
 Idle since the last interaction and idle since the last speech bout are each 20 seconds (D4). Neither figure is the poll. The poll is `SPEECH_POLL_SECONDS` 20 (`SpeechConstants.PollSeconds`). A proactive line does not open a follow-up listen (D7 (a)).
 
+**SPEECH1 lore closeout (2026-12-03):** Unchanged (SP-D13). Temporary limit; lift after promotion once exact end of speech proves itself.
+
 Echo, three separate items:
 
 - (i) The proactive-line guard as shipped (D9): the exact phrase is in the haystack, a capture that starts while the line is queued, playing, or inside a 2 second tail is refused, and push-to-talk cancels the line first.
@@ -1824,13 +1844,15 @@ Live settings, from the profile config recorded in `P9-FIX-TTS_Progress.md`: pro
 
 Voice quality, deferred (verbatim, 2026-10-13): "Speech is working.  I think we have some tightening to to on timing, prosody and emotion.  She sounds more robotic than on Edge.  We can tackle that later though."
 
+**SPEECH1 lore closeout (2026-12-03):** Pandora is superseded for the speech track by SP-D09 and SP-D16 (Cartesia Julia). Stable still on Pandora until promotion (SP1-T3_Progress.md, SP1-T4_Progress.md). Dev speaks Julia. No fallback voice.
+
 ### Annotations on earlier entries
 
 - **P8-D02.** Revised by P9-D04: the watcher has a fixed background read. Revised by P9-FIX-ARM: Brian-only means the client-origin ticket, not `platform == "tui"` and an empty `parent_session_id`.
 - **P8-D03.** The Testing deviation ended. Brian (verbatim, 2026-10-09): "Okay.  We are "In production".  Audit is still running." The Testing-era refresh token expired, as AUD-14 predicted. Setup was re-run 2026-10-16. The new token is under "In production".
 - **P8-D09.** Injected surfacing still taints before the model sees mail text (P9-D10). F10 narrows that to a returned block that contains a sender, domain, subject, or gist.
 - **P8-D11.** Revised by P9-D08. The adopted paragraph is under P9-D08.
-- **P2-D01.** Unchanged. Proactive speech uses the client's own `voice.tts` path.
+- **P2-D01.** Superseded for device ownership by SP-D11/SP-D12 (SPEECH1 lore closeout 2026-12-03). Proactive speech still uses the client speech path (now the owner).
 - **P2-D17.** No Phase 9 package install is claimed. Phase 5 found no pre-Phase-9 package list, so nothing new is proven.
 - **S7.** Proactive work does not use Hermes cron (P9-D01). `cronjob` was also dropped from the cli toolset (P9-FIX-ARM).
 
@@ -2220,9 +2242,13 @@ Brian (verbatim, appendix): "I would prefer to turn off the thinking sound. It f
 
 Spoken "let me check" style is deferred to the speech track (not hardcoded here).
 
+**SPEECH1 lore closeout (2026-12-03):** SP1-T4 took up the pre-tool intent (KI-SP1-PRETOOL) without a pass. Firm SOUL and flush shipped; commentary-phase gap remains (MEASURED: SP1-T4_Progress.md).
+
 ### S51F-D02 — Pre-tool acknowledgement → speech track
 
 Deferred. Brian (verbatim): "I agree with your 5 points"
+
+**SPEECH1 lore closeout (2026-12-03):** Same as S51F-D01 — T4 addressed intent without a pass; KI-SP1-PRETOOL remains.
 
 ### S51F-D03 — Hermes beeps off
 
@@ -2313,3 +2339,170 @@ Full text lives in Claude's project (`claude/PROCESS_DECISIONS.md`, `Phase_SOP_G
 - **PR-D07** — the fast lane, with its eligibility list; Brian: "Small, contained fixes shouldn't need the full SOP."
 - **PR-D08** — the behavioural regression library, with the run-scope safeguard; Brian: "Yes, approved, with that safeguard."
 - **PR-D09** — three milestones (track merge, phase release, stable promotion), plus the stable-hotfix rule; Brian: "Yes, approved, with explicit testing on both branches."
+
+
+## SPEECH1 (SP1) — 2026-11-23 to 2026-12-03
+
+Recorded at SP1-LORE Phase 2 from SPEECH1 build plan v1.1, track progress docs SP1-T0—T4, and the SP1-LORE prompt appendix (Brian verbatim). Claude's project `SPEECH_DECISIONS.md` is the upstream source for SP-D*/VD-* wording.
+
+SP-D01 through SP-D10 and VD-1 and VD-4 were locked before the coding tracks. SP-D11 through SP-D19 were accepted after the SPEECH-PRE audit on 2026-11-23. The in-track subsections are what Brian decided while T1—T4 were running. Promotion to stable was still awaiting his approval at this closeout (SOURCE: `SP1-T4_Progress.md` promotion checklist).
+
+### SP-D01 — Speech is required for Zola-initiated conversation
+
+Was P11-D05. A conversation she starts needs accurate playback and a real end of speech, natural follow-up listening, talk-over that does not break spoken answers, no self-capture, no clipped opening words, and the voice and conversation safety gates already locked.
+
+Brian (verbatim): "Let's fold it into P11 Scoping."
+
+That placement is superseded by the 2026-10-19 direction: speech is its own phase or track, scheduled on evidence, and it must not enlarge Phase 11's memory scope (SOURCE: `SPEECH_DECISIONS.md`).
+
+### SP-D02 — Speech qualification authorized
+
+Was P11-D07. Investigation is authorized. Adopting the helper as the architecture is a separate decision, made on qualification evidence.
+
+Brian (verbatim): "Yes. The speech work can start now."
+
+### Naming, 2026-11-12 — Premature listening, not echo
+
+Older notes called her hearing herself echo. The name from here on is premature listening (self-capture after a pause).
+
+Brian (verbatim): "We got rid of barge in due to the echo, so I'm sure the problem with Zola hearing herself isn't echo. What I believe is happening and completely based on my observation is Zola speaks in sentence chunks. In some cases she pauses between sentences. This causes the application to think that her speech turn is complete and it starts listening again. While it is listening, Zola continues her previous speech and the app picks it up completely unaware that it isn't me."
+
+### SP-D03 — Voice open to change; audition
+
+Pandora is not fixed as her voice. Deepgram Flux, Cartesia, and ElevenLabs went into the audition. Accents: South African, then British as well.
+
+Brian (verbatim): "I'm not stuck on Pandora. I'm willing to change. It would be nice if there were a South African voice. I'm willing to try Flux either way." Then: "I also agree that we have to consider Cartesia." Then: "I've decided to also add ElevenLabs to the audition." Then: "Both Cartesia and ElevenLabs have South African accents. I'm also extending it to British as well."
+
+### SP-D04 — One audio owner
+
+One supervised component owns both her playback and the mic. Hermes stays the brain. Hermes TTS and the Hermes mic are fully disarmed while the owner runs. Adoption is SP-D11.
+
+Brian (verbatim): "I think one owner for both is probably more cohesive and less prone to stepping on each other."
+
+### SP-D05 — One natural baseline tone; situational Phase 13
+
+One natural conversational baseline now. Tone chosen by situation is Phase 13. Phase 12's scope stays as already decided.
+
+Brian (verbatim): "I agree, but this would probably be Phase 13. Phase 12 is already decided."
+
+### SP-D06 — British shortlist; Flux dropped
+
+Shortlist: Cartesia Saira, Cartesia Julia (`273f9ef7-9fc2-4def-88bb-ab108c6249ca`), ElevenLabs Cruella. Flux dropped. South African dropped from the shortlist. The leaning toward Cruella was not final (SP-D09).
+
+Brian (verbatim): "Now I'm leaning heavily towards Cruella. She has a slightly husky silky voice. I really like it." Then: "They were all British. I didn't really like the South African voices." Then: "We can drop flux."
+
+### SP-D07 — Spike not a coding track; Android read first
+
+`SPEECH-SPIKE` runs only in `zola-spikes`. Android speech read first.
+
+Brian (verbatim): "1. Confirmed" and "2. Let's look at Android. Keep in mind that barge worked as well as streaming." After the read: "Looks like I may have been wrong about barge in Android."
+
+### SP-D08 — No interim stable hotfix; speech before Phase 11
+
+No interim premature-listening hotfix. After PROC1, speech takes the coding slot before Phase 11 (P11PRE after speech merges).
+
+Brian (verbatim): "I can make it until after Proc1 finishes. I would like to tackle all speech at once." Then: "Yes. Let's bump it ahead of P11."
+
+### SP-D09 — Voice is Cartesia Julia
+
+Cartesia Julia, British, voice ID `273f9ef7-9fc2-4def-88bb-ab108c6249ca`, pinned model `sonic-3.6-2026-08-27`. Blind audition 7 of 7. Availability/withdrawal policy **UNRESOLVED**.
+
+Brian (verbatim): "Julia is her voice. There is no second." Earlier: "I actually like Julia better than Cruella." Live: "Julia sounds the same as in the audition."
+
+### SP-D10 — Spike-2 paused; talk-over parked; build for a later port
+
+SPEECH-SPIKE-2 paused. Track narrowed to immediate reply. Talk-over parked (temporary limit). Build for a later conversation-layer port. Nuplex is provisional direction only.
+
+Brian (verbatim): "Not replace Hermes completely. Hermes would still run tools. Nuplex would handle communication. Ive been testing Nuplex all last week and it seems promising." Then: "The only thing is that I can't do full testing with Nuplex because of low usage credits. We should keep building in the current system with the thought of porting things later." Decision: "I agree. Let's go with option 1."
+
+### SP-D11 — Supervised local process; one admission authority; owner down fails closed
+
+Accepted 2026-11-23 with SP-D12—SP-D19. Brian (verbatim), on Claude's SPEECH-PRE recommendations: "Let's go with your suggestions."
+
+The audio owner is a separate supervised local process. Candidates go to the one admission authority (P7-D01). Owner down fails closed; no fallback voice.
+
+### SP-D12 — Owner runs Hey Zola; Hermes never opens the mic
+
+The owner runs "Hey Zola." Hermes never opens the mic (VD-1). Covered by: "Let's go with your suggestions."
+
+### SP-D13 — D7(a) unchanged (temporary)
+
+D7(a) stands: an unprompted line does not open a follow-up listen. Temporary limit; lift after promotion once exact end of speech proves itself. Covered by: "Let's go with your suggestions."
+
+### SP-D14 — Stop and Esc cut playback; mic button unchanged
+
+Stop/Esc cut owner playback at once. Mic button unchanged (not the interrupt for her speech; bound to talk-over). Covered by: "Let's go with your suggestions."
+
+### SP-D15 — Bluetooth out of scope
+
+Brian (verbatim): "I don't actually use Bluetooth. I don't know if I want to spend the time on it."
+
+### SP-D16 — Retire Deepgram/Pandora once Julia is proven; no fallback voice
+
+No fallback voice. Privacy page names Cartesia before live use. Stable still on Pandora until promotion. Dev speaks Julia. Codes stay on local Zira (R1). Covered by: "Let's go with your suggestions."
+
+### SP-D17 — `safe_to_listen` is the sole listen-release
+
+`safe_to_listen` is the only listen-release authority. Local streaming STT extended (Zipformer + Parakeet, VAD, pre-roll, endpoint). Echo matcher and 2 s proactive tail kept. Reply ids and playback outcomes. T2 as-built clean hold ~1.8 s. Covered by: "Let's go with your suggestions."
+
+### SP-D18 — No refactor track; thin seam first
+
+T0 thin speech seam; no rewrite of `VoiceController` as a precondition. Covered by: "Let's go with your suggestions."
+
+### SP-D19 — Presence follows owner events
+
+Mouth, speaking state, and Stop availability follow owner events. Covered by: "Let's go with your suggestions."
+
+### VD-1 — No Hermes voice patch
+
+Brian (verbatim): "Yes. I'm trying my best not to touch Hermes code."
+
+### VD-4 — Speech-to-text stays local; ambient never to the cloud
+
+Local STT. Ambient never to the cloud. Conversation-only cloud fallback reserved for evidence, not authorized now.
+
+Brian (verbatim): "sounds good. Let's draft it."
+
+### Still pending
+
+VD-2 (idle wake-free listening), VD-3 (ambient rule), and VD-5 (wake fallback) are still pending.
+
+### SP1-T1 in-track decisions (2026-11-30)
+
+Recorded in `SP1-T1_Progress.md`: clarify opens on `safe_to_listen` without the extra 0.5 s; Stop pass mark ≤ 150 ms (ear-confirmed); voice-down line "My voice isn't working right now — I'll answer here in text." only when Stopped or keeps failing; Cartesia key and `ZolaClient-dev\secrets` guard rows.
+
+A reply in progress when the owner dies is not retried (T1). **SPEECH1 lore closeout (2026-12-03):** Amended for **replies only** by Brian's SP1-T3 resume decision. Brian (verbatim): "In all honestly, the kill felt like a blip and she picked up where she left off from. I don't see that as a bad thing." Unprompted lines stay outside this amendment.
+
+### SP1-T2 in-track decisions (2026-12-02)
+
+Recorded in `SP1-T2_Progress.md`.
+
+- Endpoint: Brian (verbatim): "(c) ~1.8 s hold (Recommended)".
+- Wake: Brian (verbatim): "Boost 3.0 (Recommended)" (fallback score 2.0 / paths 8 recorded, not applied).
+- Fixtures: spike recordings approved, local-only.
+- Gap rule: Brian (verbatim): "Approve (Recommended)".
+- Stop: Brian (verbatim): "Keep today's Stop".
+- Measurement: Brian (verbatim): "Maybe we just need to implement and tune from there".
+- Repeats: Brian (verbatim): "in most cases, I have to use the wake word more than once in the current set up. This can't be worse than that."
+- Beeps: Brian (verbatim): "One clean beep each".
+- Live email: sender is the dev test account; recipient is Brian's own address (address not written here).
+
+### SP1-T3 in-track decisions (2026-12-02)
+
+Recorded in `SP1-T3_Progress.md`.
+
+- Resume: Brian (verbatim): "In all honestly, the kill felt like a blip and she picked up where she left off from. I don't see that as a bad thing."
+- Identity wording: Brian (verbatim): "Approve as written".
+- Code-read and tuning-log wording: Brian (verbatim): "Approve both".
+- Brian (verbatim): "That was the stable build." (clarifying an experience remark described stable).
+- Deepgram key guard rows kept while the key file may exist (Claude's deviation from the plan, recorded at review).
+
+### SP1-T4 in-track decisions (2026-12-03)
+
+Recorded in `SP1-T4_Progress.md`.
+
+- SOUL first draft: Brian (verbatim): "Approve both".
+- Text mode: Brian (verbatim): "Apply (B), log the gap (Recommended)".
+- Firm pre-tool wording: Brian (verbatim): "Approve".
+- Stopping the pre-tool re-test: Brian (verbatim): "I've gotten through Q4 and still no speech. I don't want to continue the testing if we know it isn't working." Speaks-before-the-wait 0/5 then 0/4 (MEASURED). KI-SP1-PRETOOL.
+
