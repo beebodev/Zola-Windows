@@ -127,7 +127,7 @@ class WatchTests(unittest.TestCase):
         before_items = raw.execute("SELECT COUNT(*) FROM items").fetchone()[0]
         before_loops = raw.execute("SELECT COUNT(*) FROM loops").fetchone()[0]
         version = raw.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
-        self.assertEqual(version, "8")
+        self.assertEqual(version, "9")
         raw.execute(
             """
             INSERT INTO loops (

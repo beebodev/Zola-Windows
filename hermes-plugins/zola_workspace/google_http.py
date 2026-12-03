@@ -149,6 +149,43 @@ def reset_transport_for_tests() -> None:
     set_transport_for_tests(None)
 
 
+def google_error_fields(body_text: str) -> Dict[str, Any]:
+    """Machine fields only from a Google error JSON body. Never returns message text."""
+    out: Dict[str, Any] = {
+        "google_code": None,
+        "google_status": None,
+        "google_reason": None,
+        "google_domain": None,
+    }
+    if not body_text:
+        return out
+    try:
+        import json as _json
+
+        body = _json.loads(body_text)
+    except Exception:
+        return out
+    if not isinstance(body, dict):
+        return out
+    err = body.get("error")
+    if not isinstance(err, dict):
+        return out
+    out["google_code"] = err.get("code")
+    out["google_status"] = err.get("status")
+    errors = err.get("errors")
+    if isinstance(errors, list):
+        for item in errors:
+            if not isinstance(item, dict):
+                continue
+            if out["google_reason"] is None and item.get("reason") is not None:
+                out["google_reason"] = str(item.get("reason"))
+            if out["google_domain"] is None and item.get("domain") is not None:
+                out["google_domain"] = str(item.get("domain"))
+            if out["google_reason"] is not None and out["google_domain"] is not None:
+                break
+    return out
+
+
 def _log_event(event: str, **fields: Any) -> None:
     parts = [f"{LOG_PREFIX}.{event}"]
     for key, value in fields.items():
@@ -381,14 +418,18 @@ def request(
 
         retryable = status in RETRY_STATUS_CODES
         if (not retryable) or attempts > MAX_RETRIES:
+            body_text = getattr(resp, "text", "") or ""
+            fields = google_error_fields(body_text)
             _log_event(
                 "status_error",
                 method=method.upper(),
                 route=route_label,
                 status=status,
                 attempt=attempts,
+                google_reason=fields.get("google_reason"),
+                google_domain=fields.get("google_domain"),
+                google_code=fields.get("google_code"),
             )
-            body_text = getattr(resp, "text", "") or ""
             raise GoogleHttpStatusError(
                 f"http_{status}",
                 status=status,

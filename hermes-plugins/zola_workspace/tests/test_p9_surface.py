@@ -406,6 +406,29 @@ class SurfaceTests(unittest.TestCase):
         missing, unknown = surface.watcher_sentence(None, T0)
         self.assertEqual(missing, "unknown")
         self.assertIn("can't tell", unknown)
+        healthy_held, held_words = surface.watcher_sentence(
+            {
+                "needs_reconnect": 0,
+                "gmail_ok_at": "2026-06-01T00:00:00Z",
+                "calendar_ok_at": "2026-06-01T00:00:00Z",
+                "error_class": None,
+            },
+            T0,
+            held_retry=1,
+        )
+        self.assertEqual(healthy_held, "healthy")
+        self.assertIn("1 email is waiting for another try.", held_words)
+        _, held_many = surface.watcher_sentence(
+            {
+                "needs_reconnect": 0,
+                "gmail_ok_at": "2026-06-01T00:00:00Z",
+                "calendar_ok_at": "2026-06-01T00:00:00Z",
+                "error_class": None,
+            },
+            T0,
+            held_retry=3,
+        )
+        self.assertIn("3 emails are waiting for another try.", held_many)
 
     def test_no_gap_is_fast_and_locked_store_does_not_raise(self) -> None:
         self._gmail("fast", label="urgent")

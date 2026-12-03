@@ -97,6 +97,8 @@ def workspace_status_handler(args: dict, **kwargs) -> str:
             "gmail_ok_at": "",
             "calendar_ok_at": "",
             "watcher_needs_reconnect": 0,
+            "watcher_given_up": 0,
+            "watcher_held_retry": 0,
             "watcher_sentence": "I can't tell whether the watcher is running.",
         }
     elapsed_ms = int((time.monotonic() - started) * 1000)

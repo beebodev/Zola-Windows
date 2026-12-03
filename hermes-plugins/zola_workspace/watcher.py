@@ -34,6 +34,10 @@ ERROR_BACKOFF_CAP_SECONDS = 600
 RECONNECT_RECHECK_SECONDS = 60
 GMAIL_RECOVERY_WINDOW_DAYS = 7
 GMAIL_RECOVERY_MARGIN_SECONDS = 120
+# WATCH-403: recovery GETs per cycle so a ~300-id catch-up is spread across polls
+GMAIL_RECOVERY_FETCH_CAP = 40
+# WATCH-403: minimum backoff when a rate-limit 403/429 stops the cycle
+RATE_LIMIT_BACKOFF_SECONDS = 120
 WATCHER_LOG_MAX_BYTES = 1_000_000
 WATCHER_LOG_BACKUPS = 3
 EXIT_ALREADY_RUNNING = 2
@@ -42,8 +46,11 @@ _INSTANCE_MUTEX = "Local\\ZolaWatcher"
 _instance_mutex_override: Optional[str] = None
 _TERMINAL_INTENTS = frozenset({"cancelled", "status_change"})
 _TRANSIENT_STATUS = frozenset({429, 500, 502, 503, 504})
-_PERMANENT_STATUS = frozenset({400, 403})
 _PERMANENT_REASONS = frozenset({"shape", "parse"})
+_RATE_LIMIT_GOOGLE_REASONS = frozenset(
+    {"rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded"}
+)
+_PERMANENT_GOOGLE_REASONS = frozenset({"domainPolicy", "insufficientPermissions"})
 _RECONNECT_ERRORS = frozenset(
     {
         auth.REASON_INVALID_GRANT,
@@ -82,10 +89,41 @@ _instance_handle: Any = None
 def _warn(reason: str, **fields: Any) -> None:
     # P9-WATCH: metadata only. Callers must not pass mail or calendar text — P9-D04
     parts = [f"reason={reason}"]
-    for key in ("source", "ok", "new", "ms", "class"):
+    for key in (
+        "source",
+        "ok",
+        "new",
+        "ms",
+        "class",
+        "route",
+        "status",
+        "google_reason",
+        "google_domain",
+        "google_code",
+        "attempts",
+        "prefix",
+        "disposition",
+        "reset",
+    ):
         if key in fields and fields[key] is not None:
             parts.append(f"{key}={fields[key]}")
     _log.warning("zola_watcher %s", " ".join(parts))
+
+
+def _terminal_warn(**fields: Any) -> None:
+    # WATCH-403: distinct line when a reject becomes terminal (hash prefix only)
+    parts = []
+    for key in (
+        "source",
+        "prefix",
+        "error_class",
+        "google_reason",
+        "attempts",
+        "disposition",
+    ):
+        if key in fields and fields[key] is not None:
+            parts.append(f"{key}={fields[key]}")
+    _log.warning("zola_watcher.terminal %s", " ".join(parts))
 
 
 def _poll(source: str, *, ok: int, new: int, ms: int, skipped_not_inbox: Optional[int] = None) -> None:
@@ -160,6 +198,18 @@ def due(
         return True
     wait = RECONNECT_RECHECK_SECONDS if reconnect_wait else interval
     return (mono - last_mono) >= wait
+
+
+def adjust_gmail_backoff(backoff: float, result: Dict[str, Any]) -> float:
+    """Update gmail_backoff after a cycle. health_ok (retry_hold) clears like ok (G1)."""
+    if result.get("ok") or result.get("health_ok"):
+        return 0.0
+    if result.get("reason") == "needs_reconnect":
+        return float(backoff)
+    next_backoff = min(ERROR_BACKOFF_CAP_SECONDS, max(30.0, float(backoff) * 2 or 30.0))
+    if result.get("reason") == "rate_limit":
+        next_backoff = max(next_backoff, float(RATE_LIMIT_BACKOFF_SECONDS))
+    return float(next_backoff)
 
 
 def _iso(now: Any) -> str:
@@ -265,18 +315,59 @@ def _cycle_error(source: str, exc: BaseException) -> Dict[str, Any]:
     return {"ok": False, "held": True, "reason": "unexpected", "new": 0, "class": name}
 
 
-def _reject(conn: sqlite3.Connection, source: str, raw_id: str, error_class: str, *, terminal: bool, now: Any) -> str:
+def _reject(
+    conn: sqlite3.Connection,
+    source: str,
+    raw_id: str,
+    error_class: str,
+    *,
+    terminal: bool,
+    now: Any,
+    count_attempt: bool = True,
+    google_reason: Optional[str] = None,
+    attempt_cap: Optional[int] = None,
+    min_age_seconds: int = 0,
+    route: Optional[str] = None,
+    status: Optional[int] = None,
+    google_domain: Optional[str] = None,
+    google_code: Any = None,
+) -> str:
+    source_hash = proactive_store.address_hash(raw_id)
     noted = proactive_store.note_watcher_reject(
         conn,
         source=source,
-        source_id_hash=proactive_store.address_hash(raw_id),
+        source_id_hash=source_hash,
         error_class=error_class,
         terminal=terminal,
         now=now,
+        count_attempt=count_attempt,
+        google_reason=google_reason,
+        attempt_cap=attempt_cap,
+        min_age_seconds=min_age_seconds,
     )
     if not noted.get("ok"):
         return "held"
-    _warn(error_class, source=source)
+    _warn(
+        error_class,
+        source=source,
+        route=route,
+        status=status,
+        google_reason=google_reason,
+        google_domain=google_domain,
+        google_code=google_code,
+        attempts=noted.get("attempts"),
+        prefix=source_hash[:12],
+        disposition=noted.get("disposition"),
+    )
+    if noted.get("became_terminal"):
+        _terminal_warn(
+            source=source,
+            prefix=source_hash[:12],
+            error_class=error_class,
+            google_reason=google_reason or "-",
+            attempts=noted.get("attempts"),
+            disposition="terminal",
+        )
     return "ok" if noted.get("disposition") == "terminal" else "held"
 
 
@@ -325,6 +416,9 @@ def run_gmail(conn: sqlite3.Connection, now: Any = None) -> Dict[str, Any]:
 
 
 def _run_gmail(conn: sqlite3.Connection, now: Any, started: float) -> Dict[str, Any]:
+    refreshed = proactive_store.ensure_watch403_fresh_chance(conn, now=now)
+    if refreshed.get("ok") and refreshed.get("applied"):
+        _warn("watch403_fresh_chance", source="gmail", reset=refreshed.get("reset", 0))
     cursor = proactive_store.read_cursor(conn, "gmail", "mailbox")
     if not cursor.get("ok"):
         reason = "db_locked" if _store_reason(cursor) == "locked" else (_store_reason(cursor) or "cursor")
@@ -336,7 +430,15 @@ def _run_gmail(conn: sqlite3.Connection, now: Any, started: float) -> Dict[str, 
         except background_read.ReadError as exc:
             reason = f"http_{exc.status}" if exc.status else (exc.reason or "transport")
             proactive_store.write_watcher_health(conn, gmail_error=reason, now=now)
-            _warn(reason, source="gmail")
+            _warn(
+                reason,
+                source="gmail",
+                route=exc.route,
+                status=exc.status,
+                google_reason=exc.google_reason,
+                google_domain=exc.google_domain,
+                google_code=exc.google_code,
+            )
             return {"ok": False, "held": True, "reason": reason, "new": 0}
         wrote = proactive_store.write_cursor(conn, "gmail", "mailbox", profile["history_id"], now=now)
         if not wrote.get("ok"):
@@ -348,18 +450,51 @@ def _run_gmail(conn: sqlite3.Connection, now: Any, started: float) -> Dict[str, 
         return {"ok": True, "new": 0, "baseline": True}
     start_id = str(cursor["cursor_value"])
     try:
-        new, history_id, held, skipped = _history_pages(conn, start_id, now)
+        new, history_id, hard_hold, retry_hold, skipped, rate_limited = _history_pages(
+            conn, start_id, now
+        )
     except background_read.ReadError as exc:
         if exc.status == 404:
-            recovered = _recover_gmail(conn, now)
+            recovered = _recover_gmail(conn, now, started=started)
             recovered["ms"] = int((time.monotonic() - started) * 1000)
             return recovered
         reason = f"http_{exc.status}" if exc.status else exc.reason
+        if exc.status == 429 or (exc.google_reason or "") in _RATE_LIMIT_GOOGLE_REASONS:
+            reason = "rate_limit"
         proactive_store.write_watcher_health(conn, gmail_error=reason, now=now)
-        _warn(reason, source="gmail")
+        _warn(
+            reason,
+            source="gmail",
+            route=exc.route,
+            status=exc.status,
+            google_reason=exc.google_reason,
+            google_domain=exc.google_domain,
+            google_code=exc.google_code,
+        )
         return {"ok": False, "held": True, "reason": reason, "new": 0}
-    if held:
+    if rate_limited:
+        proactive_store.write_watcher_health(conn, gmail_error="rate_limit", now=now)
+        return {"ok": False, "held": True, "reason": "rate_limit", "new": new}
+    if hard_hold:
         return {"ok": False, "held": True, "reason": "partial", "new": new}
+    if retry_hold:
+        # F2: new mail was processed; only poison/unknown waits remain — health ok, cursor withheld.
+        proactive_store.write_watcher_health(conn, gmail_ok=True, needs_reconnect=False, now=now)
+        _poll(
+            "gmail",
+            ok=1,
+            new=new,
+            ms=int((time.monotonic() - started) * 1000),
+            skipped_not_inbox=skipped,
+        )
+        return {
+            "ok": False,
+            "held": True,
+            "reason": "retry_hold",
+            "new": new,
+            "skipped_not_inbox": skipped,
+            "health_ok": True,
+        }
     if history_id:
         wrote = proactive_store.write_cursor(conn, "gmail", "mailbox", history_id, now=now)
         if not wrote.get("ok"):
@@ -380,33 +515,154 @@ def _history_pages(conn: sqlite3.Connection, start_id: str, now: Any):
     new = 0
     skipped = 0
     history_id = ""
+    retry_hold = False
+    hard_hold = False
     while True:
         body = background_read.gmail_history(start_id, page)
         history_id = body.get("history_id") or history_id
         for added in body.get("added") or []:
+            # F1: same pre-GET gates as recovery — known / terminal / passed skip without GET.
+            known = proactive_store.gmail_message_known(conn, added["message_id"])
+            if not known.get("ok"):
+                return new, history_id, True, True, skipped, False
+            if known.get("known"):
+                # F1/G2b: finished evaluations are no-ops; incomplete may need a GET.
+                finish = _finish_stored_gmail(conn, added["message_id"], now)
+                if finish == "needs_get":
+                    outcome, created, skip = _ingest_message(
+                        conn, added["message_id"], added.get("thread_id") or "", now
+                    )
+                    if outcome == "rate_limited":
+                        return new, history_id, True, True, skipped, True
+                    if outcome == "held_retry":
+                        retry_hold = True
+                        continue
+                    if outcome == "held":
+                        hard_hold = True
+                        continue
+                    if skip:
+                        skipped += 1
+                    else:
+                        new += 1 if created else 0
+                    continue
+                if finish == "held":
+                    hard_hold = True
+                continue
+            if _reject_skips_fetch(conn, added["message_id"]):
+                continue
             outcome, created, skip = _ingest_message(
                 conn, added["message_id"], added.get("thread_id") or "", now
             )
+            if outcome == "rate_limited":
+                return new, history_id, True, True, skipped, True
+            if outcome == "held_retry":
+                retry_hold = True
+                continue
             if outcome == "held":
-                return new, history_id, True, skipped
+                hard_hold = True
+                continue
             if skip:
                 skipped += 1
             else:
                 new += 1 if created else 0
         page = body.get("next_page_token") or ""
         if not page:
-            return new, history_id, False, skipped
+            return new, history_id, hard_hold, retry_hold, skipped, False
 
 
 def _message_failure(exc: background_read.ReadError) -> str:
-    # P9-WATCH: transport and 429/5xx stay held and do not count toward the cap — P9-D04
+    # WATCH-403: classify by Google reason when present; 429/5xx stay uncounted holds.
     if exc.reason == "transport" or exc.status in _TRANSIENT_STATUS:
         return "transient"
     if exc.status == 404:
         return "gone"
-    if exc.status in _PERMANENT_STATUS or exc.reason in _PERMANENT_REASONS:
+    if exc.reason in _PERMANENT_REASONS:
+        return "permanent"
+    if exc.status == 403:
+        google_reason = str(exc.google_reason or "")
+        if google_reason in _RATE_LIMIT_GOOGLE_REASONS:
+            return "rate_limit"
+        if google_reason in _PERMANENT_GOOGLE_REASONS:
+            return "permanent"
+        return "unknown_403"
+    if exc.status == 400:
         return "permanent"
     return "transient"
+
+
+def _reject_skips_fetch(conn: sqlite3.Connection, message_id: str) -> bool:
+    source_hash = proactive_store.address_hash(message_id)
+    prior = proactive_store.read_watcher_reject(
+        conn, source="gmail", source_id_hash=source_hash
+    )
+    if not prior.get("ok") or not prior.get("found"):
+        return False
+    return str(prior.get("disposition") or "") in ("terminal", "passed")
+
+
+def _predicate_has_after(node: Any) -> bool:
+    if not isinstance(node, dict):
+        return False
+    if str(node.get("op") or "") == "after":
+        return True
+    for child in node.get("args") or []:
+        if _predicate_has_after(child):
+            return True
+    return False
+
+
+def _open_loops_need_internal_date(conn: sqlite3.Connection) -> bool:
+    listed = proactive_store.list_open_loop_predicates(conn)
+    if not listed.get("ok"):
+        return True
+    for loop in listed.get("loops") or []:
+        if _predicate_has_after(loop.get("predicate") or {}):
+            return True
+    return False
+
+
+def _finish_stored_gmail(conn: sqlite3.Connection, message_id: str, now: Any) -> str:
+    """Complete a first evaluation that never finished — never re-evaluate finished rows (G2b).
+
+    Marker: items.watch_evaluated — 0 = incomplete, 1 = finished (matched or not).
+    NULL (legacy) is treated as finished so old rows are not re-opened.
+    Never substitutes detected_at for Gmail internal_date; if an open loop needs
+    ``after`` and internal_date is not on the row, returns ``needs_get``.
+    """
+    try:
+        row = conn.execute(
+            """
+            SELECT id, message_id, thread_id, sender_address_hash, detected_at,
+                   loop_matched, watch_evaluated
+              FROM items
+             WHERE source = 'gmail' AND message_id = ?
+            """,
+            (message_id,),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return "held"
+    if row is None:
+        return "ok"
+    evaluated = row["watch_evaluated"]
+    if evaluated is None or int(evaluated) == 1:
+        return "ok"
+    if _open_loops_need_internal_date(conn):
+        # items do not store Gmail internalDate — GET required for an honest "after".
+        return "needs_get"
+    view = {
+        "source": "gmail",
+        "message_id": row["message_id"] or message_id,
+        "thread_id": row["thread_id"] or "",
+        "sender_address_hash": row["sender_address_hash"] or "",
+        "internal_date": "",
+        "detected_at": row["detected_at"] or _iso(now),
+    }
+    if _finish_item(conn, row["id"], view, now, close_terminal=False) == "held":
+        return "held"
+    marked = proactive_store.mark_watch_evaluated(conn, row["id"], now=now)
+    if not marked.get("ok") and not marked.get("already"):
+        return "held"
+    return "ok"
 
 
 def _ingest_message(
@@ -417,34 +673,120 @@ def _ingest_message(
     *,
     not_before_ms: Optional[int] = None,
 ):
+    source_hash = proactive_store.address_hash(message_id)
+    known = proactive_store.gmail_message_known(conn, message_id)
+    if known.get("ok") and known.get("known"):
+        outcome = _finish_stored_gmail(conn, message_id, now)
+        if outcome != "needs_get":
+            return outcome, False, False
+        # Incomplete first evaluation needs a real internal_date — fall through to GET.
+    if _reject_skips_fetch(conn, message_id):
+        return "ok", False, False
     try:
         message = background_read.gmail_message(message_id)
     except background_read.ReadError as exc:
         kind = _message_failure(exc)
+        reason = f"http_{exc.status}" if exc.status else (exc.reason or "transport")
+        if kind == "rate_limit":
+            proactive_store.write_watcher_health(conn, gmail_error="rate_limit", now=now)
+            _warn(
+                "rate_limit",
+                source="gmail",
+                route=exc.route,
+                status=exc.status,
+                google_reason=exc.google_reason,
+                google_domain=exc.google_domain,
+                google_code=exc.google_code,
+                prefix=source_hash[:12],
+            )
+            return "rate_limited", False, False
         if kind == "transient":
-            reason = f"http_{exc.status}" if exc.status else "transport"
             proactive_store.write_watcher_health(conn, gmail_error=reason, now=now)
-            _warn(reason, source="gmail")
+            _warn(
+                reason,
+                source="gmail",
+                route=exc.route,
+                status=exc.status,
+                google_reason=exc.google_reason,
+                google_domain=exc.google_domain,
+                google_code=exc.google_code,
+                prefix=source_hash[:12],
+            )
             return "held", False, False
-        error_class = "http_404" if kind == "gone" else (
-            f"http_{exc.status}" if exc.status else exc.reason
-        )
+        if kind == "gone":
+            outcome = _reject(
+                conn,
+                "gmail",
+                message_id,
+                "http_404",
+                terminal=True,
+                now=now,
+                google_reason=exc.google_reason,
+                route=exc.route,
+                status=exc.status,
+                google_domain=exc.google_domain,
+                google_code=exc.google_code,
+            )
+            return outcome, False, False
+        if kind == "unknown_403":
+            outcome = _reject(
+                conn,
+                "gmail",
+                message_id,
+                "http_403",
+                terminal=False,
+                now=now,
+                count_attempt=True,
+                google_reason=exc.google_reason,
+                attempt_cap=proactive_store.UNKNOWN_403_ATTEMPT_CAP,
+                min_age_seconds=proactive_store.UNKNOWN_403_MIN_AGE_SECONDS,
+                route=exc.route,
+                status=exc.status,
+                google_domain=exc.google_domain,
+                google_code=exc.google_code,
+            )
+            return ("held_retry" if outcome == "held" else outcome), False, False
+        # permanent (domainPolicy / insufficientPermissions / http 400)
+        error_class = f"http_{exc.status}" if exc.status else exc.reason
         outcome = _reject(
             conn,
             "gmail",
             message_id,
             error_class,
-            terminal=kind == "gone",
+            terminal=False,
             now=now,
+            count_attempt=True,
+            google_reason=exc.google_reason,
+            attempt_cap=proactive_store.POISON_ATTEMPT_CAP,
+            min_age_seconds=0,
+            route=exc.route,
+            status=exc.status,
+            google_domain=exc.google_domain,
+            google_code=exc.google_code,
         )
-        return outcome, False, False
+        return ("held_retry" if outcome == "held" else outcome), False, False
     # P9-WATCH: a message outside INBOX is finished; the cursor may pass it — P9-D04
     labels = {str(label).upper() for label in (message.get("labels") or [])}
     if "INBOX" not in labels:
+        # F4: remember so the next cycle does not re-GET
+        proactive_store.note_watcher_passed(
+            conn,
+            source="gmail",
+            source_id_hash=source_hash,
+            error_class="skipped_not_inbox",
+            now=now,
+        )
         return "ok", False, True
     if not_before_ms is not None:
         raw = str(message.get("internal_date") or "")
         if raw.isdigit() and int(raw) < not_before_ms:
+            proactive_store.note_watcher_passed(
+                conn,
+                source="gmail",
+                source_id_hash=source_hash,
+                error_class="skipped_before_cursor",
+                now=now,
+            )
             return "ok", False, False
     inserted = proactive_store.insert_item(
         conn,
@@ -473,6 +815,10 @@ def _ingest_message(
     }
     if _finish_item(conn, inserted["id"], view, now, close_terminal=False) == "held":
         return "held", False, False
+    # G2b: first evaluation completed (match or no-match) — further replays are no-ops.
+    marked = proactive_store.mark_watch_evaluated(conn, inserted["id"], now=now)
+    if not marked.get("ok") and not marked.get("already"):
+        return "held", False, False
     return "ok", bool(inserted.get("created")), False
 
 
@@ -486,13 +832,24 @@ def _recovery_cutoff_ms(updated_at: Optional[str]) -> Optional[int]:
     return int(stamp.timestamp() * 1000)
 
 
-def _recover_gmail(conn: sqlite3.Connection, now: Any) -> Dict[str, Any]:
+def _recover_gmail(
+    conn: sqlite3.Connection, now: Any, *, started: Optional[float] = None
+) -> Dict[str, Any]:
     # P9-WATCH: historyId is taken before the list, and written after the candidates — P9-D04
+    cycle_started = started if started is not None else time.monotonic()
     try:
         profile = background_read.gmail_profile()
     except background_read.ReadError as exc:
         reason = f"http_{exc.status}" if exc.status else exc.reason
-        _warn(reason, source="gmail")
+        _warn(
+            reason,
+            source="gmail",
+            route=exc.route,
+            status=exc.status,
+            google_reason=exc.google_reason,
+            google_domain=exc.google_domain,
+            google_code=exc.google_code,
+        )
         return {"ok": False, "held": True, "reason": reason, "new": 0}
     history_id = profile["history_id"]
     cursor = proactive_store.read_cursor(conn, "gmail", "mailbox")
@@ -502,12 +859,25 @@ def _recover_gmail(conn: sqlite3.Connection, now: Any) -> Dict[str, Any]:
     page = ""
     new = 0
     skipped = 0
+    retry_hold = False
+    hard_hold = False
+    fetched = 0
     while True:
         try:
             listed = background_read.gmail_recovery_list(GMAIL_RECOVERY_WINDOW_DAYS, page)
         except background_read.ReadError as exc:
             reason = f"http_{exc.status}" if exc.status else exc.reason
-            _warn(reason, source="gmail")
+            if exc.status == 429 or (exc.google_reason or "") in _RATE_LIMIT_GOOGLE_REASONS:
+                reason = "rate_limit"
+            _warn(
+                reason,
+                source="gmail",
+                route=exc.route,
+                status=exc.status,
+                google_reason=exc.google_reason,
+                google_domain=exc.google_domain,
+                google_code=exc.google_code,
+            )
             return {"ok": False, "held": True, "reason": reason, "new": new}
         for item in listed.get("messages") or []:
             known = proactive_store.gmail_message_known(conn, item["message_id"])
@@ -515,6 +885,12 @@ def _recover_gmail(conn: sqlite3.Connection, now: Any) -> Dict[str, Any]:
                 return {"ok": False, "held": True, "reason": _store_reason(known), "new": new}
             if known.get("known"):
                 continue
+            if _reject_skips_fetch(conn, item["message_id"]):
+                continue
+            if fetched >= GMAIL_RECOVERY_FETCH_CAP:
+                # More unknown ids remain; withhold cursor — not finished (F2: no gmail_ok).
+                return {"ok": False, "held": True, "reason": "fetch_cap", "new": new}
+            fetched += 1
             outcome, created, skip = _ingest_message(
                 conn,
                 item["message_id"],
@@ -522,8 +898,14 @@ def _recover_gmail(conn: sqlite3.Connection, now: Any) -> Dict[str, Any]:
                 now,
                 not_before_ms=cutoff,
             )
+            if outcome == "rate_limited":
+                return {"ok": False, "held": True, "reason": "rate_limit", "new": new}
+            if outcome == "held_retry":
+                retry_hold = True
+                continue
             if outcome == "held":
-                return {"ok": False, "held": True, "reason": "partial", "new": new}
+                hard_hold = True
+                continue
             if skip:
                 skipped += 1
             else:
@@ -531,14 +913,30 @@ def _recover_gmail(conn: sqlite3.Connection, now: Any) -> Dict[str, Any]:
         page = listed.get("next_page_token") or ""
         if not page:
             break
+    elapsed_ms = int((time.monotonic() - cycle_started) * 1000)
+    if hard_hold:
+        return {"ok": False, "held": True, "reason": "partial", "new": new}
+    if retry_hold:
+        # Finished the recoverable list for this cycle's fetch budget / pages; cursor waits.
+        proactive_store.write_watcher_health(conn, gmail_ok=True, needs_reconnect=False, now=now)
+        _poll("gmail", ok=1, new=new, ms=elapsed_ms, skipped_not_inbox=skipped)
+        return {
+            "ok": False,
+            "held": True,
+            "reason": "retry_hold",
+            "new": new,
+            "skipped_not_inbox": skipped,
+            "health_ok": True,
+            "ms": elapsed_ms,
+        }
     wrote = proactive_store.write_cursor(conn, "gmail", "mailbox", history_id, now=now)
     if not wrote.get("ok"):
         return {"ok": False, "held": True, "reason": _store_reason(wrote), "new": new}
     proactive_store.write_watcher_health(
         conn, gmail_ok=True, recovery=True, needs_reconnect=False, now=now
     )
-    _poll("gmail", ok=1, new=new, ms=0, skipped_not_inbox=skipped)
-    return {"ok": True, "new": new, "recovery": True}
+    _poll("gmail", ok=1, new=new, ms=elapsed_ms, skipped_not_inbox=skipped)
+    return {"ok": True, "new": new, "recovery": True, "ms": elapsed_ms}
 
 
 def run_calendar(conn: sqlite3.Connection, now: Any = None) -> Dict[str, Any]:
@@ -819,10 +1217,7 @@ def main() -> int:
                     _record_cycle(conn, "gmail", result, now=None)
                 gmail_mono = time.monotonic()
                 gmail_reconnect = result.get("reason") == "needs_reconnect"
-                if result.get("ok"):
-                    gmail_backoff = 0.0
-                elif not gmail_reconnect:
-                    gmail_backoff = min(ERROR_BACKOFF_CAP_SECONDS, max(30.0, gmail_backoff * 2 or 30.0))
+                gmail_backoff = adjust_gmail_backoff(gmail_backoff, result)
             if due(
                 last_mono=calendar_mono,
                 previous_wall=previous_wall,

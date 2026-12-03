@@ -54,12 +54,15 @@ class _Fake:
         self.history_id = "h-2"
         self.messages = {}
         self.fail_messages = set()
+        self.fail_status = {}
+        self.fail_bodies = {}
         self.transport_fail = False
         self.recovery = []
         self.calendars = [{"id": "cal-1", "selected": True}, {"id": "cal-skip", "selected": False}]
         self.event_pages = {"cal-1": [{"items": [], "nextSyncToken": "sync-1"}]}
         self.event_index = {}
         self.gone_on_sync = False
+        self.get_calls = []
 
     def __call__(self, method, url, **kwargs):
         path = urlparse(url).path
@@ -94,8 +97,13 @@ class _Fake:
             )
         if "/messages/" in path:
             message_id = path.rsplit("/", 1)[-1]
+            self.get_calls.append(message_id)
             if message_id in self.fail_messages:
                 return google_http.GoogleHttpResponse(404, "")
+            if message_id in self.fail_status:
+                status = int(self.fail_status[message_id])
+                body = self.fail_bodies.get(message_id) or ""
+                return google_http.GoogleHttpResponse(status, body)
             if self.transport_fail:
                 raise google_http.GoogleHttpTransportError("transport_error")
             payload = self.messages.get(message_id) or {}
@@ -393,6 +401,34 @@ class WatchTests(unittest.TestCase):
             self.conn.execute("SELECT loop_matched FROM items").fetchone()[0],
             1,
         )
+        self.assertEqual(
+            self.conn.execute("SELECT watch_evaluated FROM items").fetchone()[0],
+            1,
+        )
+        # G2b (b): further replays are no-ops once evaluation completed.
+        before = dict(
+            self.conn.execute(
+                """
+                SELECT eligibility, loop_matched, delivery, watch_evaluated, updated_at
+                  FROM items
+                """
+            ).fetchone()
+        )
+        before_matched = self.conn.execute("SELECT matched_at FROM loops").fetchone()[0]
+        for _ in range(5):
+            self.assertEqual(watcher._finish_stored_gmail(self.conn, "m-crash", T0), "ok")
+        after = dict(
+            self.conn.execute(
+                """
+                SELECT eligibility, loop_matched, delivery, watch_evaluated, updated_at
+                  FROM items
+                """
+            ).fetchone()
+        )
+        self.assertEqual(after, before)
+        self.assertEqual(
+            self.conn.execute("SELECT matched_at FROM loops").fetchone()[0], before_matched
+        )
 
     def test_old_message_seen_after_the_loop_does_not_match(self) -> None:
         watcher.run_gmail(self.conn, now=T0)
@@ -546,7 +582,13 @@ class WatchTests(unittest.TestCase):
         ids = {row[0] for row in self.conn.execute("SELECT message_id FROM items")}
         self.assertEqual(ids, {"m-in", "m-both"})
         self.assertEqual(self.conn.execute("SELECT cursor_value FROM cursors").fetchone()[0], "h-inbox")
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM watcher_rejects").fetchone()[0], 0)
+        # F4: not-INBOX is remembered as passed so later cycles do not re-GET it.
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM watcher_rejects WHERE disposition='passed'"
+            ).fetchone()[0],
+            1,
+        )
         self.assertIn("skipped_not_inbox=1", self._logs())
         self.fake.history_status = 404
         draft = _message("m-draft", "t-draft")
@@ -563,6 +605,12 @@ class WatchTests(unittest.TestCase):
         ids = {row[0] for row in self.conn.execute("SELECT message_id FROM items")}
         self.assertEqual(ids, {"m-in", "m-both", "m-back"})
         self.assertEqual(self.conn.execute("SELECT cursor_value FROM cursors").fetchone()[0], "h-after")
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM watcher_rejects WHERE disposition='passed'"
+            ).fetchone()[0],
+            2,
+        )
         self.assertIn("skipped_not_inbox=1", self._logs())
 
     def test_recovery_keeps_the_history_id_from_before_the_list(self) -> None:
@@ -1172,6 +1220,557 @@ class WatchTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(child.returncode, watcher.EXIT_ALREADY_RUNNING)
+
+    def _forbid_body(self, reason: str) -> str:
+        return json.dumps(
+            {
+                "error": {
+                    "code": 403,
+                    "status": "PERMISSION_DENIED",
+                    "errors": [{"reason": reason, "domain": "global"}],
+                }
+            }
+        )
+
+    def test_permanent_403_reaches_terminal_across_restart_and_cursor_advances(self) -> None:
+        watcher.run_gmail(self.conn, now=T0)
+        self.fake.history_added = [{"id": "m-deny", "thread": "t-deny"}]
+        self.fake.history_id = "h-deny"
+        self.fake.fail_status["m-deny"] = 403
+        self.fake.fail_bodies["m-deny"] = self._forbid_body("insufficientPermissions")
+        for i in range(proactive_store.POISON_ATTEMPT_CAP - 1):
+            held = watcher.run_gmail(self.conn, now=T0 + timedelta(minutes=i))
+            self.assertTrue(held.get("held"), held)
+        self.conn.close()
+        self.conn = proactive_store.connect(self.path, retry=False)
+        google_http.set_transport_for_tests(self.fake)
+        done = watcher.run_gmail(self.conn, now=T0 + timedelta(hours=1))
+        self.assertTrue(done["ok"], done)
+        row = self.conn.execute("SELECT * FROM watcher_rejects").fetchone()
+        self.assertEqual(row["disposition"], "terminal")
+        self.assertGreaterEqual(int(row["attempts"]), proactive_store.POISON_ATTEMPT_CAP)
+        self.assertEqual(self.conn.execute("SELECT cursor_value FROM cursors").fetchone()[0], "h-deny")
+        self.assertTrue(any("zola_watcher.terminal" in r.getMessage() for r in self.records))
+
+    def test_rate_limit_403_is_held_without_counting(self) -> None:
+        watcher.run_gmail(self.conn, now=T0)
+        self.fake.history_added = [{"id": "m-rl", "thread": "t-rl"}]
+        self.fake.history_id = "h-rl"
+        self.fake.fail_status["m-rl"] = 403
+        self.fake.fail_bodies["m-rl"] = self._forbid_body("userRateLimitExceeded")
+        for i in range(6):
+            held = watcher.run_gmail(self.conn, now=T0 + timedelta(minutes=i))
+            self.assertEqual(held.get("reason"), "rate_limit", held)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM watcher_rejects").fetchone()[0], 0)
+        self.assertEqual(self.conn.execute("SELECT cursor_value FROM cursors").fetchone()[0], "h-1")
+
+    def test_mixed_page_readable_stored_while_unreadable_held(self) -> None:
+        watcher.run_gmail(self.conn, now=T0)
+        self.fake.history_added = [
+            {"id": "m-bad", "thread": "t-bad"},
+            {"id": "m-good", "thread": "t-good"},
+        ]
+        self.fake.messages["m-good"] = _message("m-good", "t-good")
+        self.fake.history_id = "h-mix"
+        self.fake.fail_status["m-bad"] = 403
+        self.fake.fail_bodies["m-bad"] = self._forbid_body("insufficientPermissions")
+        held = watcher.run_gmail(self.conn, now=T0)
+        self.assertTrue(held.get("held"), held)
+        ids = {row[0] for row in self.conn.execute("SELECT message_id FROM items")}
+        self.assertEqual(ids, {"m-good"})
+        self.assertEqual(self.conn.execute("SELECT cursor_value FROM cursors").fetchone()[0], "h-1")
+
+    def test_unknown_403_needs_attempts_and_age_for_terminal(self) -> None:
+        watcher.run_gmail(self.conn, now=T0)
+        self.fake.history_added = [{"id": "m-unk", "thread": "t-unk"}]
+        self.fake.history_id = "h-unk"
+        self.fake.fail_status["m-unk"] = 403
+        self.fake.fail_bodies["m-unk"] = json.dumps({"error": {"code": 403, "errors": []}})
+        for i in range(proactive_store.UNKNOWN_403_ATTEMPT_CAP):
+            held = watcher.run_gmail(self.conn, now=T0 + timedelta(minutes=i))
+            self.assertTrue(held.get("held"), held)
+        row = self.conn.execute("SELECT * FROM watcher_rejects").fetchone()
+        self.assertEqual(row["disposition"], "transient")
+        self.assertEqual(int(row["attempts"]), proactive_store.UNKNOWN_403_ATTEMPT_CAP)
+        later = T0 + timedelta(seconds=proactive_store.UNKNOWN_403_MIN_AGE_SECONDS + 60)
+        # One more counted attempt after the age gate opens.
+        self.fake.fail_bodies["m-unk"] = json.dumps({"error": {"code": 403, "errors": []}})
+        done = watcher.run_gmail(self.conn, now=later)
+        row = self.conn.execute("SELECT * FROM watcher_rejects").fetchone()
+        self.assertEqual(row["disposition"], "terminal")
+        self.assertTrue(done.get("ok") or done.get("held"))
+
+    def test_terminal_rejects_are_not_refetched(self) -> None:
+        watcher.run_gmail(self.conn, now=T0)
+        digest = proactive_store.address_hash("m-term")
+        proactive_store.note_watcher_reject(
+            self.conn,
+            source="gmail",
+            source_id_hash=digest,
+            error_class="http_403",
+            terminal=True,
+            now=T0,
+            google_reason="insufficientPermissions",
+        )
+        self.fake.history_added = [
+            {"id": "m-term", "thread": "t-term"},
+            {"id": "m-next", "thread": "t-next"},
+        ]
+        self.fake.messages["m-next"] = _message("m-next", "t-next")
+        self.fake.history_id = "h-term"
+        self.fake.get_calls.clear()
+        done = watcher.run_gmail(self.conn, now=T0 + timedelta(minutes=1))
+        self.assertTrue(done["ok"], done)
+        self.assertNotIn("m-term", self.fake.get_calls)
+        self.assertIn("m-next", self.fake.get_calls)
+
+    def test_watch403_fresh_chance_retries_403_keeps_404_idempotent(self) -> None:
+        h403 = proactive_store.address_hash("m-old403")
+        h404 = proactive_store.address_hash("m-old404")
+        proactive_store.note_watcher_reject(
+            self.conn,
+            source="gmail",
+            source_id_hash=h403,
+            error_class="http_403",
+            terminal=True,
+            now=T0,
+        )
+        proactive_store.note_watcher_reject(
+            self.conn,
+            source="gmail",
+            source_id_hash=h404,
+            error_class="http_404",
+            terminal=True,
+            now=T0,
+        )
+        step = T0 + timedelta(hours=1)
+        first = proactive_store.ensure_watch403_fresh_chance(self.conn, now=step)
+        self.assertTrue(first.get("applied"), first)
+        self.assertEqual(first.get("reset"), 1)
+        row403 = self.conn.execute(
+            "SELECT disposition, attempts, first_seen FROM watcher_rejects WHERE source_id_hash=?",
+            (h403,),
+        ).fetchone()
+        row404 = self.conn.execute(
+            "SELECT disposition, attempts FROM watcher_rejects WHERE source_id_hash=?",
+            (h404,),
+        ).fetchone()
+        self.assertEqual(row403["disposition"], "transient")
+        self.assertEqual(int(row403["attempts"]), 0)
+        # F3: first_seen resets to the step time so the 24h unknown-403 clock restarts.
+        self.assertEqual(row403["first_seen"], proactive_store._iso(step))
+        self.assertEqual(row404["disposition"], "terminal")
+        second = proactive_store.ensure_watch403_fresh_chance(self.conn, now=T0 + timedelta(hours=2))
+        self.assertFalse(second.get("applied"))
+        self.assertEqual(second.get("reset"), 0)
+        # After fresh chance, a readable message is ingested and cursor can advance.
+        watcher.run_gmail(self.conn, now=T0)
+        self.fake.history_added = [{"id": "m-old403", "thread": "t-old"}]
+        self.fake.messages["m-old403"] = _message("m-old403", "t-old")
+        self.fake.history_id = "h-fresh"
+        done = watcher.run_gmail(self.conn, now=T0 + timedelta(hours=3))
+        self.assertTrue(done["ok"], done)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0], 1)
+
+    def test_history_skips_known_gets_while_cursor_held(self) -> None:
+        # F1: withheld cursor must not re-GET already-stored ids on later cycles.
+        watcher.run_gmail(self.conn, now=T0)
+        self.fake.history_added = [
+            {"id": "m-held", "thread": "t-held"},
+            {"id": "m-stored", "thread": "t-stored"},
+        ]
+        self.fake.messages["m-stored"] = _message("m-stored", "t-stored")
+        self.fake.history_id = "h-storm"
+        self.fake.fail_status["m-held"] = 403
+        self.fake.fail_bodies["m-held"] = json.dumps({"error": {"code": 403, "errors": []}})
+        first = watcher.run_gmail(self.conn, now=T0)
+        self.assertTrue(first.get("held"), first)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0], 1)
+        self.assertEqual(self.conn.execute("SELECT cursor_value FROM cursors").fetchone()[0], "h-1")
+        for minute in (1, 2):
+            self.fake.get_calls.clear()
+            again = watcher.run_gmail(self.conn, now=T0 + timedelta(minutes=minute))
+            self.assertTrue(again.get("held"), again)
+            self.assertNotIn("m-stored", self.fake.get_calls)
+            self.assertIn("m-held", self.fake.get_calls)
+
+    def test_retry_hold_writes_gmail_ok_while_withholding_cursor(self) -> None:
+        # F2: unknown 403 hold + readable sibling → health ok, cursor withheld, waiting count.
+        watcher.run_gmail(self.conn, now=T0)
+        self.fake.history_added = [
+            {"id": "m-unk", "thread": "t-unk"},
+            {"id": "m-ok", "thread": "t-ok"},
+        ]
+        self.fake.messages["m-ok"] = _message("m-ok", "t-ok")
+        self.fake.history_id = "h-retry"
+        self.fake.fail_status["m-unk"] = 403
+        self.fake.fail_bodies["m-unk"] = json.dumps({"error": {"code": 403, "errors": []}})
+        held = watcher.run_gmail(self.conn, now=T0)
+        self.assertEqual(held.get("reason"), "retry_hold", held)
+        self.assertTrue(held.get("health_ok"), held)
+        health = self.conn.execute(
+            "SELECT gmail_error, gmail_ok_at FROM watcher_health WHERE id=1"
+        ).fetchone()
+        self.assertIsNone(health["gmail_error"])
+        self.assertTrue(health["gmail_ok_at"])
+        self.assertEqual(self.conn.execute("SELECT cursor_value FROM cursors").fetchone()[0], "h-1")
+        counted = proactive_store.count_watcher_held_retry(self.conn, now=T0)
+        self.assertEqual(counted.get("count"), 1)
+
+    def test_rate_limit_and_fetch_cap_do_not_write_gmail_ok(self) -> None:
+        # F2: hard holds keep health degraded / no fresh gmail_ok.
+        watcher.run_gmail(self.conn, now=T0)
+        before = self.conn.execute("SELECT gmail_ok_at FROM watcher_health WHERE id=1").fetchone()[0]
+        self.fake.history_added = [{"id": "m-rl", "thread": "t-rl"}]
+        self.fake.history_id = "h-rl2"
+        self.fake.fail_status["m-rl"] = 403
+        self.fake.fail_bodies["m-rl"] = self._forbid_body("userRateLimitExceeded")
+        rl = watcher.run_gmail(self.conn, now=T0 + timedelta(minutes=1))
+        self.assertEqual(rl.get("reason"), "rate_limit")
+        mid = self.conn.execute(
+            "SELECT gmail_error, gmail_ok_at FROM watcher_health WHERE id=1"
+        ).fetchone()
+        self.assertEqual(mid["gmail_error"], "rate_limit")
+        self.assertEqual(mid["gmail_ok_at"], before)
+        self.fake.history_status = 404
+        self.fake.profile_id = "h-cap2"
+        self.fake.recovery = [{"id": f"m-c{i}", "threadId": f"t-c{i}"} for i in range(5)]
+        for i in range(5):
+            self.fake.messages[f"m-c{i}"] = _message(f"m-c{i}", f"t-c{i}")
+        with mock.patch.object(watcher, "GMAIL_RECOVERY_FETCH_CAP", 2):
+            cap = watcher.run_gmail(self.conn, now=T0 + timedelta(minutes=2))
+        self.assertEqual(cap.get("reason"), "fetch_cap")
+        after = self.conn.execute(
+            "SELECT gmail_error, gmail_ok_at FROM watcher_health WHERE id=1"
+        ).fetchone()
+        self.assertEqual(after["gmail_ok_at"], before)
+        self.assertEqual(after["gmail_error"], "rate_limit")
+
+    def test_recovery_finishes_across_fetch_cap_with_passed_skips(self) -> None:
+        # F4: 100 recovery ids, cap 40, 3 not-INBOX at GET → done in 3 cycles; cursor advances.
+        watcher.run_gmail(self.conn, now=T0)
+        self.fake.history_status = 404
+        self.fake.profile_id = "h-catchup"
+        self.fake.recovery = [{"id": f"m-{i}", "threadId": f"t-{i}"} for i in range(100)]
+        for i in range(100):
+            msg = _message(f"m-{i}", f"t-{i}")
+            if i in (7, 41, 90):
+                msg["labelIds"] = ["CATEGORY_PERSONAL"]
+            self.fake.messages[f"m-{i}"] = msg
+        with mock.patch.object(watcher, "GMAIL_RECOVERY_FETCH_CAP", 40):
+            c1 = watcher.run_gmail(self.conn, now=T0 + timedelta(minutes=1))
+            self.assertEqual(c1.get("reason"), "fetch_cap", c1)
+            c2 = watcher.run_gmail(self.conn, now=T0 + timedelta(minutes=2))
+            self.assertEqual(c2.get("reason"), "fetch_cap", c2)
+            c3 = watcher.run_gmail(self.conn, now=T0 + timedelta(minutes=3))
+        self.assertTrue(c3.get("ok"), c3)
+        self.assertEqual(
+            self.conn.execute("SELECT cursor_value FROM cursors").fetchone()[0], "h-catchup"
+        )
+        passed = self.conn.execute(
+            "SELECT COUNT(*) FROM watcher_rejects WHERE disposition='passed'"
+        ).fetchone()[0]
+        self.assertEqual(passed, 3)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0], 97)
+        # Next cycle: passed + known skip without GET.
+        self.fake.get_calls.clear()
+        self.fake.history_status = 404
+        again = watcher.run_gmail(self.conn, now=T0 + timedelta(minutes=4))
+        self.assertTrue(again.get("ok") or again.get("held"))
+        for i in (7, 41, 90):
+            self.assertNotIn(f"m-{i}", self.fake.get_calls)
+
+    def test_recovery_fetch_cap_withholds_cursor(self) -> None:
+        watcher.run_gmail(self.conn, now=T0)
+        self.fake.history_status = 404
+        self.fake.profile_id = "h-cap"
+        self.fake.recovery = [{"id": f"m-{i}", "threadId": f"t-{i}"} for i in range(5)]
+        for i in range(5):
+            self.fake.messages[f"m-{i}"] = _message(f"m-{i}", f"t-{i}")
+        with mock.patch.object(watcher, "GMAIL_RECOVERY_FETCH_CAP", 2):
+            held = watcher.run_gmail(self.conn, now=T0 + timedelta(minutes=1))
+        self.assertTrue(held.get("held"), held)
+        self.assertEqual(held.get("reason"), "fetch_cap")
+        self.assertEqual(self.conn.execute("SELECT cursor_value FROM cursors").fetchone()[0], "h-1")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0], 2)
+
+    def test_rate_limit_stops_remaining_fetches_in_cycle(self) -> None:
+        watcher.run_gmail(self.conn, now=T0)
+        self.fake.history_added = [
+            {"id": "m-a", "thread": "t-a"},
+            {"id": "m-b", "thread": "t-b"},
+            {"id": "m-c", "thread": "t-c"},
+        ]
+        self.fake.messages["m-a"] = _message("m-a", "t-a")
+        self.fake.messages["m-c"] = _message("m-c", "t-c")
+        self.fake.history_id = "h-storm"
+        self.fake.fail_status["m-b"] = 403
+        self.fake.fail_bodies["m-b"] = self._forbid_body("rateLimitExceeded")
+        self.fake.get_calls.clear()
+        held = watcher.run_gmail(self.conn, now=T0)
+        self.assertEqual(held.get("reason"), "rate_limit")
+        self.assertIn("m-a", self.fake.get_calls)
+        self.assertIn("m-b", self.fake.get_calls)
+        self.assertNotIn("m-c", self.fake.get_calls)
+
+    def test_health_returns_gmail_ok_after_clean_cycle(self) -> None:
+        watcher.run_gmail(self.conn, now=T0)
+        self.fake.history_added = [{"id": "m-ok", "thread": "t-ok"}]
+        self.fake.messages["m-ok"] = _message("m-ok", "t-ok")
+        self.fake.history_id = "h-ok2"
+        done = watcher.run_gmail(self.conn, now=T0)
+        self.assertTrue(done["ok"], done)
+        health = self.conn.execute(
+            "SELECT gmail_error, gmail_ok_at FROM watcher_health WHERE id=1"
+        ).fetchone()
+        self.assertIsNone(health["gmail_error"])
+        self.assertTrue(health["gmail_ok_at"])
+
+    def test_failure_logs_include_route_and_google_reason_without_content(self) -> None:
+        watcher.run_gmail(self.conn, now=T0)
+        self.fake.history_added = [{"id": "m-log", "thread": "t-log"}]
+        self.fake.history_id = "h-log"
+        self.fake.fail_status["m-log"] = 403
+        self.fake.fail_bodies["m-log"] = self._forbid_body("domainPolicy")
+        watcher.run_gmail(self.conn, now=T0)
+        text = " ".join(r.getMessage() for r in self.records)
+        self.assertIn("google_reason=domainPolicy", text)
+        self.assertIn("route=gmail.users.messages.get", text)
+        for token in FORBIDDEN:
+            self.assertNotIn(token, text)
+
+    def test_retry_hold_keeps_normal_poll_interval_and_healthy_hud(self) -> None:
+        # G1: health_ok clears backoff like ok; HUD stays healthy at the normal interval.
+        import surface
+
+        backoff = 30.0
+        last_mono = 0.0
+        for step in range(3):
+            result = {
+                "ok": False,
+                "held": True,
+                "reason": "retry_hold",
+                "health_ok": True,
+            }
+            backoff = watcher.adjust_gmail_backoff(backoff, result)
+            self.assertEqual(backoff, 0.0, step)
+            interval = watcher.GMAIL_POLL_SECONDS + backoff
+            self.assertEqual(interval, watcher.GMAIL_POLL_SECONDS)
+            self.assertFalse(
+                watcher.due(
+                    last_mono=last_mono,
+                    previous_wall=None,
+                    previous_mono=None,
+                    wall=last_mono + interval - 1,
+                    mono=last_mono + interval - 1,
+                    interval=interval,
+                    reconnect_wait=False,
+                )
+            )
+            self.assertTrue(
+                watcher.due(
+                    last_mono=last_mono,
+                    previous_wall=None,
+                    previous_mono=None,
+                    wall=last_mono + interval,
+                    mono=last_mono + interval,
+                    interval=interval,
+                    reconnect_wait=False,
+                )
+            )
+            stamp = T0 + timedelta(seconds=step * watcher.GMAIL_POLL_SECONDS)
+            proactive_store.write_watcher_health(
+                self.conn, gmail_ok=True, calendar_ok=True, now=stamp
+            )
+            row = proactive_store.read_watcher_health(self.conn)["row"]
+            state, _sentence = surface.watcher_sentence(row, stamp, held_retry=1)
+            self.assertEqual(state, "healthy", step)
+            last_mono += interval
+
+    def test_finish_stored_gmail_replay_is_idempotent_after_delivery(self) -> None:
+        # G2b (c): already-evaluated + delivered item survives 10 replays with no state change.
+        watcher.run_gmail(self.conn, now=T0)
+        proactive_store.insert_loop(
+            self.conn,
+            intent="reply",
+            predicate={
+                "op": "all",
+                "args": [
+                    {"op": "gmail_thread", "thread_id": "t-replay"},
+                    {"op": "sender_is", "address_hash": proactive_store.address_hash(ADDRESS)},
+                    {"op": "after", "at": "2020-01-01T00:00:00Z"},
+                ],
+            },
+            session_id="sess",
+            expiry_days=7,
+            now=T0,
+        )
+        self.fake.history_added = [{"id": "m-replay", "thread": "t-replay"}]
+        self.fake.messages["m-replay"] = _message(
+            "m-replay", "t-replay", internal_ms="1780272000000"
+        )
+        self.fake.history_id = "h-replay"
+        done = watcher.run_gmail(self.conn, now=T0)
+        self.assertTrue(done["ok"], done)
+        item_id = self.conn.execute("SELECT id FROM items").fetchone()[0]
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT watch_evaluated FROM items WHERE id = ?", (item_id,)
+            ).fetchone()[0],
+            1,
+        )
+        self._deliver(item_id)
+        before_item = dict(
+            self.conn.execute(
+                """
+                SELECT eligibility, loop_matched, delivery, processing, conversation,
+                       attempt_id, updated_at, eligible_at, watch_evaluated
+                  FROM items WHERE id = ?
+                """,
+                (item_id,),
+            ).fetchone()
+        )
+        before_loop = dict(
+            self.conn.execute(
+                "SELECT status, matched_at, intent FROM loops"
+            ).fetchone()
+        )
+        before_attempts = self.conn.execute("SELECT COUNT(*) FROM item_attempts").fetchone()[0]
+        before_deliveries = self.conn.execute("SELECT COUNT(*) FROM deliveries").fetchone()[0]
+        log_before = len(self.records)
+        for _ in range(10):
+            outcome = watcher._finish_stored_gmail(self.conn, "m-replay", T0)
+            self.assertEqual(outcome, "ok")
+        after_item = dict(
+            self.conn.execute(
+                """
+                SELECT eligibility, loop_matched, delivery, processing, conversation,
+                       attempt_id, updated_at, eligible_at, watch_evaluated
+                  FROM items WHERE id = ?
+                """,
+                (item_id,),
+            ).fetchone()
+        )
+        after_loop = dict(
+            self.conn.execute(
+                "SELECT status, matched_at, intent FROM loops"
+            ).fetchone()
+        )
+        self.assertEqual(after_item, before_item)
+        self.assertEqual(after_loop, before_loop)
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM item_attempts").fetchone()[0],
+            before_attempts,
+        )
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM deliveries").fetchone()[0],
+            before_deliveries,
+        )
+        self.assertEqual(len(self.records), log_before)
+
+    def test_evaluated_unmatched_ignores_later_loop_on_replay(self) -> None:
+        # G2b (a): finished unmatched evaluation never matches a loop created afterward.
+        watcher.run_gmail(self.conn, now=T0)
+        self.fake.history_added = [{"id": "m-late", "thread": "t-late"}]
+        self.fake.messages["m-late"] = _message(
+            "m-late", "t-late", internal_ms="1780272000000"
+        )
+        self.fake.history_id = "h-late"
+        done = watcher.run_gmail(self.conn, now=T0)
+        self.assertTrue(done["ok"], done)
+        item = self.conn.execute(
+            "SELECT id, eligibility, loop_matched, watch_evaluated, delivery FROM items"
+        ).fetchone()
+        self.assertEqual(int(item["watch_evaluated"]), 1)
+        self.assertEqual(int(item["loop_matched"]), 0)
+        proactive_store.insert_loop(
+            self.conn,
+            intent="reply",
+            predicate={
+                "op": "all",
+                "args": [
+                    {"op": "gmail_thread", "thread_id": "t-late"},
+                    {"op": "sender_is", "address_hash": proactive_store.address_hash(ADDRESS)},
+                    {"op": "after", "at": "2020-01-01T00:00:00Z"},
+                ],
+            },
+            session_id="sess",
+            expiry_days=7,
+            now=T0 + timedelta(minutes=1),
+        )
+        before_item = dict(item)
+        before_loop = dict(
+            self.conn.execute(
+                "SELECT status, matched_at, intent FROM loops"
+            ).fetchone()
+        )
+        before_attempts = self.conn.execute("SELECT COUNT(*) FROM item_attempts").fetchone()[0]
+        before_deliveries = self.conn.execute("SELECT COUNT(*) FROM deliveries").fetchone()[0]
+        for _ in range(10):
+            self.assertEqual(watcher._finish_stored_gmail(self.conn, "m-late", T0), "ok")
+        after = self.conn.execute(
+            "SELECT id, eligibility, loop_matched, watch_evaluated, delivery FROM items"
+        ).fetchone()
+        self.assertEqual(dict(after), before_item)
+        self.assertEqual(
+            dict(self.conn.execute("SELECT status, matched_at, intent FROM loops").fetchone()),
+            before_loop,
+        )
+        self.assertIsNone(before_loop["matched_at"])
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM item_attempts").fetchone()[0],
+            before_attempts,
+        )
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM deliveries").fetchone()[0],
+            before_deliveries,
+        )
+
+    def test_passed_rejects_purge_with_seven_day_window(self) -> None:
+        # G3: passed rows older than the window are deleted; recent ones remain.
+        old_hash = proactive_store.address_hash("m-old-pass")
+        new_hash = proactive_store.address_hash("m-new-pass")
+        proactive_store.note_watcher_passed(
+            self.conn,
+            source="gmail",
+            source_id_hash=old_hash,
+            error_class="skipped_not_inbox",
+            now=T0 - timedelta(days=8),
+        )
+        proactive_store.note_watcher_passed(
+            self.conn,
+            source="gmail",
+            source_id_hash=new_hash,
+            error_class="skipped_not_inbox",
+            now=T0 - timedelta(days=1),
+        )
+        purged = proactive_store.purge_retention(self.conn, now=T0)
+        self.assertTrue(purged.get("ok"), purged)
+        self.assertEqual(purged.get("rejects_passed_deleted"), 1)
+        left = {
+            row[0]
+            for row in self.conn.execute(
+                "SELECT source_id_hash FROM watcher_rejects WHERE disposition='passed'"
+            )
+        }
+        self.assertEqual(left, {new_hash})
+
+    def test_recovery_retry_hold_poll_uses_elapsed_ms(self) -> None:
+        # G4: recovery retry_hold _poll gets real elapsed ms, not 0.
+        watcher.run_gmail(self.conn, now=T0)
+        self.fake.history_status = 404
+        self.fake.profile_id = "h-ms"
+        self.fake.recovery = [{"id": "m-hold", "threadId": "t-hold"}]
+        self.fake.fail_status["m-hold"] = 403
+        self.fake.fail_bodies["m-hold"] = json.dumps({"error": {"code": 403, "errors": []}})
+        started = time.monotonic() - 1.25
+        with mock.patch.object(watcher, "_poll") as poll:
+            held = watcher._recover_gmail(self.conn, T0 + timedelta(minutes=1), started=started)
+        self.assertEqual(held.get("reason"), "retry_hold", held)
+        self.assertTrue(held.get("health_ok"), held)
+        self.assertGreaterEqual(held.get("ms"), 1000)
+        self.assertEqual(poll.call_args.kwargs.get("ms"), held.get("ms"))
+        self.assertGreater(poll.call_args.kwargs.get("ms"), 0)
 
 
 class RefreshLockTests(unittest.TestCase):

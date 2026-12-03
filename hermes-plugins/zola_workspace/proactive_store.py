@@ -28,13 +28,15 @@ _LOG = logging.getLogger("zola_workspace.proactive_store")
 # P9-STORE: marker so zola_memory can find this module without a hard import cycle — P9-D06
 PROACTIVE_STORE_MARKER = "p9-store"
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 # P10-STORE: the v6 rebuild writes 6 even after SCHEMA_VERSION moves on — P10-D11
 SCHEMA_V6 = 6
 # P10-READ: schema 7 adds items.sender_hint (RD-G2c / decision 7); the v7 step writes 7 on its own
 SCHEMA_V7 = 7
 # P10-WATCH: schema 8 widens the loops CHECKs — verdict 12
 SCHEMA_V8 = 8
+# WATCH-403: watcher_rejects.google_reason (machine field only)
+SCHEMA_V9 = 9
 # P9-STORE: why a loop ended; NULL means the live row was already closed before this column — P9-D09
 CLOSED_INTENTS = frozenset(
     {
@@ -81,6 +83,12 @@ META_SURFACE_ATTEMPT = "surface_last_attempt_id"
 META_SURFACE_CONFIRMED = "surface_last_confirmed"
 # P9-WATCH: a transient fetch becomes terminal after this many tries — P9-D04
 POISON_ATTEMPT_CAP = 5
+# WATCH-403: unknown-reason 403s stay transient until both caps are met
+UNKNOWN_403_ATTEMPT_CAP = 20
+UNKNOWN_403_MIN_AGE_SECONDS = 24 * 60 * 60
+# WATCH-403: given-up count for workspace_status uses this recent window
+WATCHER_GIVEN_UP_WINDOW_DAYS = 7
+META_WATCH403_FRESH_CHANCE = "watch403_fresh_chance_v1"
 BUSY_TIMEOUT_MS = 5000
 PHONE_SOURCES = ("sms", "mms", "notif")
 PHONE_TEXT_KINDS = ("sms", "mms")
@@ -329,6 +337,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         needs_v6 = current < SCHEMA_V6
         needs_v7 = current < SCHEMA_V7
         needs_v8 = current < SCHEMA_V8
+        needs_v9 = current < SCHEMA_V9
         conn.execute(
             "INSERT INTO meta (key, value) VALUES (?, ?) "
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -344,6 +353,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         _migrate_v7_committed(conn)
     if needs_v8:
         _migrate_v8_committed(conn)
+    if needs_v9:
+        _migrate_v9_committed(conn)
 
 
 def _migrate_v7_committed(conn: sqlite3.Connection) -> None:
@@ -726,6 +737,34 @@ def _migrate_v8_committed(conn: sqlite3.Connection) -> None:
         raise
 
 
+def _migrate_v9_committed(conn: sqlite3.Connection) -> None:
+    # WATCH-403: google_reason on watcher_rejects (machine field; never message text).
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = conn.execute(
+            "SELECT value FROM meta WHERE key = ?",
+            (META_SCHEMA_VERSION,),
+        ).fetchone()
+        version = int(row["value"]) if row else 0
+        if version >= SCHEMA_V9:
+            conn.execute("ROLLBACK")
+            return
+        if version < SCHEMA_V8:
+            raise RuntimeError("proactive schema 9 needs schema 8 first")
+        existing = {info[1] for info in conn.execute("PRAGMA table_info(watcher_rejects)")}
+        if "google_reason" not in existing:
+            conn.execute("ALTER TABLE watcher_rejects ADD COLUMN google_reason TEXT")
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (META_SCHEMA_VERSION, str(SCHEMA_V9)),
+        )
+        conn.execute("COMMIT")
+    except Exception:
+        _rollback(conn)
+        raise
+
+
 def _rebuild_loops_v8(conn: sqlite3.Connection) -> None:
     columns = [info[1] for info in conn.execute("PRAGMA table_info(loops)")]
     conn.execute("ALTER TABLE loops RENAME TO loops_v7")
@@ -878,14 +917,16 @@ def _insert_item(conn: sqlite3.Connection, **kwargs: Any) -> Dict[str, Any]:
               entity_id, contacts_handle, entity_resolution, label,
               processing, eligibility, conversation, delivery, content_state,
               loop_matched, rank_attempts, closed_at, detected_at, ranked_at,
-              eligible_at, updated_at, subject, snippet, body, gist, calendar_status
+              eligible_at, updated_at, subject, snippet, body, gist, calendar_status,
+              watch_evaluated
             ) VALUES (
               ?, ?, ?, ?, ?, ?,
               ?, ?, ?, ?,
               NULL, NULL, 'unresolved', NULL,
               'unranked', 'pending', 'none', 'none', 'available',
               0, 0, NULL, ?, NULL,
-              NULL, ?, ?, ?, ?, NULL, ?
+              NULL, ?, ?, ?, ?, NULL, ?,
+              ?
             )
             """,
             (
@@ -905,6 +946,8 @@ def _insert_item(conn: sqlite3.Connection, **kwargs: Any) -> Dict[str, Any]:
                 str(kwargs.get("snippet") or ""),
                 str(kwargs.get("body") or ""),
                 str(kwargs.get("calendar_status") or ""),
+                # WATCH-403 G2b: 0 until first loop evaluation completes (matched or not).
+                0 if source == "gmail" else None,
             ),
         )
         conn.execute("COMMIT")
@@ -1380,7 +1423,10 @@ def _mark_watch_evaluated(
         "SELECT source, watch_evaluated, closed_at FROM items WHERE id = ?",
         (item_id,),
     ).fetchone()
-    if row is None or row["source"] not in PHONE_SOURCES:
+    # Phone (P10) and gmail (WATCH-403 G2b): evaluation-complete marker.
+    if row is None or (
+        row["source"] not in PHONE_SOURCES and str(row["source"] or "") != "gmail"
+    ):
         _rollback(conn)
         return _no("illegal_transition")
     if int(row["watch_evaluated"] or 0) == 1:
@@ -3774,6 +3820,16 @@ def _purge_retention(
         """
     )
     aged = _age_out_items(conn, stamp, text_cutoff)
+    # WATCH-403 F4: passed skips follow the 7-day window
+    reject_cutoff = _iso(clock - timedelta(days=WATCHER_GIVEN_UP_WINDOW_DAYS))
+    passed = conn.execute(
+        """
+        DELETE FROM watcher_rejects
+         WHERE disposition = 'passed'
+           AND last_seen <= ?
+        """,
+        (reject_cutoff,),
+    )
     conn.execute("COMMIT")
     return _ok(
         bodies=bodies.rowcount + other_bodies.rowcount,
@@ -3785,6 +3841,7 @@ def _purge_retention(
         aged_out=aged,
         speech_released=recovery.get("released", 0),
         speech_uncertain=recovery.get("uncertain", 0),
+        rejects_passed_deleted=passed.rowcount,
     )
 
 
@@ -4386,8 +4443,13 @@ def note_watcher_reject(
     error_class: str,
     terminal: bool,
     now: Optional[datetime] = None,
+    count_attempt: bool = True,
+    google_reason: Optional[str] = None,
+    attempt_cap: Optional[int] = None,
+    min_age_seconds: int = 0,
 ) -> Dict[str, Any]:
     # P9-WATCH: the record stores a class and a hash, never the message — P9-D04
+    # WATCH-403: optional google_reason (machine field); caps may require age as well as attempts.
     return _call(
         _note_watcher_reject,
         conn,
@@ -4396,10 +4458,250 @@ def note_watcher_reject(
         error_class=error_class,
         terminal=terminal,
         now=now,
+        count_attempt=count_attempt,
+        google_reason=google_reason,
+        attempt_cap=attempt_cap,
+        min_age_seconds=min_age_seconds,
     )
 
 
 def _note_watcher_reject(conn: sqlite3.Connection, **kwargs: Any) -> Dict[str, Any]:
+    clock = _now(kwargs.get("now"))
+    stamp = _iso(clock)
+    source = str(kwargs["source"])
+    source_hash = str(kwargs["source_id_hash"])
+    error_class = str(kwargs["error_class"])
+    count_attempt = bool(kwargs.get("count_attempt", True))
+    google_reason = kwargs.get("google_reason")
+    google_reason = str(google_reason) if google_reason else None
+    attempt_cap = kwargs.get("attempt_cap")
+    if attempt_cap is None:
+        attempt_cap = POISON_ATTEMPT_CAP
+    else:
+        attempt_cap = int(attempt_cap)
+    min_age_seconds = int(kwargs.get("min_age_seconds") or 0)
+    conn.execute("BEGIN IMMEDIATE")
+    row = conn.execute(
+        """
+        SELECT attempts, disposition, first_seen, google_reason
+          FROM watcher_rejects
+         WHERE source = ? AND source_id_hash = ?
+        """,
+        (source, source_hash),
+    ).fetchone()
+    if row is None:
+        attempts = 1 if count_attempt else 0
+        first_seen = stamp
+    else:
+        attempts = int(row["attempts"]) + (1 if count_attempt else 0)
+        first_seen = str(row["first_seen"] or stamp)
+        if google_reason is None and row["google_reason"]:
+            google_reason = str(row["google_reason"])
+    age_ok = True
+    if min_age_seconds > 0:
+        try:
+            age_ok = (clock - _parse(first_seen)).total_seconds() >= min_age_seconds
+        except (TypeError, ValueError):
+            age_ok = False
+    became_terminal = bool(kwargs["terminal"]) or (
+        count_attempt and attempts >= attempt_cap and age_ok
+    )
+    # Once terminal, stay terminal unless a fresh-chance step resets the row.
+    if row is not None and str(row["disposition"] or "") == "terminal":
+        became_terminal = True
+    disposition = "terminal" if became_terminal else "transient"
+    if row is None:
+        conn.execute(
+            """
+            INSERT INTO watcher_rejects (
+              source, source_id_hash, error_class, disposition, attempts,
+              first_seen, last_seen, google_reason
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                source,
+                source_hash,
+                error_class,
+                disposition,
+                attempts,
+                first_seen,
+                stamp,
+                google_reason,
+            ),
+        )
+    else:
+        conn.execute(
+            """
+            UPDATE watcher_rejects
+               SET error_class = ?, disposition = ?, attempts = ?, last_seen = ?,
+                   google_reason = COALESCE(?, google_reason)
+             WHERE source = ? AND source_id_hash = ?
+            """,
+            (
+                error_class,
+                disposition,
+                attempts,
+                stamp,
+                google_reason,
+                source,
+                source_hash,
+            ),
+        )
+    conn.execute("COMMIT")
+    return _ok(
+        attempts=attempts,
+        disposition=disposition,
+        became_terminal=became_terminal and (row is None or str(row["disposition"]) != "terminal"),
+        first_seen=first_seen,
+    )
+
+
+def read_watcher_reject(
+    conn: sqlite3.Connection,
+    *,
+    source: str,
+    source_id_hash: str,
+) -> Dict[str, Any]:
+    try:
+        row = conn.execute(
+            """
+            SELECT source_id_hash, error_class, disposition, attempts, first_seen, last_seen,
+                   google_reason
+              FROM watcher_rejects
+             WHERE source = ? AND source_id_hash = ?
+            """,
+            (source, source_id_hash),
+        ).fetchone()
+    except sqlite3.OperationalError as exc:
+        text = str(exc).lower()
+        return _no("locked" if "locked" in text or "busy" in text else "error")
+    if row is None:
+        return _ok(found=False)
+    return _ok(
+        found=True,
+        source_id_hash=row["source_id_hash"],
+        error_class=row["error_class"],
+        disposition=row["disposition"],
+        attempts=int(row["attempts"]),
+        first_seen=row["first_seen"],
+        last_seen=row["last_seen"],
+        google_reason=row["google_reason"],
+    )
+
+
+def ensure_watch403_fresh_chance(
+    conn: sqlite3.Connection,
+    *,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """One-shot: pre-fix http_403 rows without google_reason get another chance.
+
+    http_404 terminals are left alone. Idempotent via META_WATCH403_FRESH_CHANCE.
+    """
+    return _call(_ensure_watch403_fresh_chance, conn, now=now)
+
+
+def _ensure_watch403_fresh_chance(conn: sqlite3.Connection, **kwargs: Any) -> Dict[str, Any]:
+    stamp = _iso(_now(kwargs.get("now")))
+    conn.execute("BEGIN IMMEDIATE")
+    if _meta_get(conn, META_WATCH403_FRESH_CHANCE) is not None:
+        conn.execute("COMMIT")
+        return _ok(applied=False, reset=0)
+    # WATCH-403 F3: first_seen resets so the unknown-403 24h clock starts fresh.
+    cur = conn.execute(
+        """
+        UPDATE watcher_rejects
+           SET disposition = 'transient',
+               attempts = 0,
+               first_seen = ?,
+               last_seen = ?
+         WHERE source = 'gmail'
+           AND error_class = 'http_403'
+           AND (google_reason IS NULL OR google_reason = '')
+        """,
+        (stamp, stamp),
+    )
+    reset = int(cur.rowcount or 0)
+    _meta_set(conn, META_WATCH403_FRESH_CHANCE, stamp)
+    conn.execute("COMMIT")
+    return _ok(applied=True, reset=reset)
+
+
+def count_watcher_given_up(
+    conn: sqlite3.Connection,
+    *,
+    source: str = "gmail",
+    now: Optional[datetime] = None,
+    window_days: int = WATCHER_GIVEN_UP_WINDOW_DAYS,
+) -> Dict[str, Any]:
+    clock = _now(now)
+    try:
+        cutoff = _iso(clock - timedelta(days=int(window_days)))
+        row = conn.execute(
+            """
+            SELECT COUNT(*) AS n
+              FROM watcher_rejects
+             WHERE source = ?
+               AND disposition = 'terminal'
+               AND error_class NOT IN ('http_404', 'skipped_not_inbox', 'skipped_before_cursor')
+               AND last_seen >= ?
+            """,
+            (source, cutoff),
+        ).fetchone()
+    except sqlite3.OperationalError as exc:
+        text = str(exc).lower()
+        return _no("locked" if "locked" in text or "busy" in text else "error")
+    return _ok(count=int(row["n"] if row else 0))
+
+
+def count_watcher_held_retry(
+    conn: sqlite3.Connection,
+    *,
+    source: str = "gmail",
+    now: Optional[datetime] = None,
+    window_days: int = WATCHER_GIVEN_UP_WINDOW_DAYS,
+) -> Dict[str, Any]:
+    """Transient poison / unknown-403 rows still waiting for another try."""
+    clock = _now(now)
+    try:
+        cutoff = _iso(clock - timedelta(days=int(window_days)))
+        row = conn.execute(
+            """
+            SELECT COUNT(*) AS n
+              FROM watcher_rejects
+             WHERE source = ?
+               AND disposition = 'transient'
+               AND error_class IN ('http_403', 'http_400')
+               AND last_seen >= ?
+            """,
+            (source, cutoff),
+        ).fetchone()
+    except sqlite3.OperationalError as exc:
+        text = str(exc).lower()
+        return _no("locked" if "locked" in text or "busy" in text else "error")
+    return _ok(count=int(row["n"] if row else 0))
+
+
+def note_watcher_passed(
+    conn: sqlite3.Connection,
+    *,
+    source: str,
+    source_id_hash: str,
+    error_class: str,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Record a fetched id that needs no store and must not be re-GETted (F4)."""
+    return _call(
+        _note_watcher_passed,
+        conn,
+        source=source,
+        source_id_hash=source_id_hash,
+        error_class=error_class,
+        now=now,
+    )
+
+
+def _note_watcher_passed(conn: sqlite3.Connection, **kwargs: Any) -> Dict[str, Any]:
     stamp = _iso(_now(kwargs.get("now")))
     source = str(kwargs["source"])
     source_hash = str(kwargs["source_id_hash"])
@@ -4412,28 +4714,27 @@ def _note_watcher_reject(conn: sqlite3.Connection, **kwargs: Any) -> Dict[str, A
         """,
         (source, source_hash),
     ).fetchone()
-    attempts = int(row["attempts"]) + 1 if row else 1
-    disposition = "terminal" if kwargs["terminal"] or attempts >= POISON_ATTEMPT_CAP else "transient"
     if row is None:
         conn.execute(
             """
             INSERT INTO watcher_rejects (
-              source, source_id_hash, error_class, disposition, attempts, first_seen, last_seen
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+              source, source_id_hash, error_class, disposition, attempts,
+              first_seen, last_seen, google_reason
+            ) VALUES (?, ?, ?, 'passed', 1, ?, ?, NULL)
             """,
-            (source, source_hash, error_class, disposition, attempts, stamp, stamp),
+            (source, source_hash, error_class, stamp, stamp),
         )
     else:
         conn.execute(
             """
             UPDATE watcher_rejects
-               SET error_class = ?, disposition = ?, attempts = ?, last_seen = ?
+               SET error_class = ?, disposition = 'passed', last_seen = ?
              WHERE source = ? AND source_id_hash = ?
             """,
-            (error_class, disposition, attempts, stamp, source, source_hash),
+            (error_class, stamp, source, source_hash),
         )
     conn.execute("COMMIT")
-    return _ok(attempts=attempts, disposition=disposition)
+    return _ok(disposition="passed")
 
 
 def write_watcher_health(

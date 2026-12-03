@@ -806,8 +806,15 @@ def _stale_limits() -> Tuple[int, int]:
         return 360, 14400
 
 
-def watcher_sentence(row: Optional[Dict[str, Any]], now: Optional[datetime] = None) -> Tuple[str, str]:
+def watcher_sentence(
+    row: Optional[Dict[str, Any]],
+    now: Optional[datetime] = None,
+    *,
+    given_up: int = 0,
+    held_retry: int = 0,
+) -> Tuple[str, str]:
     # P9-SURFACE: four states, and connected is never the whole answer — P9-D12
+    # WATCH-403: given-up + held-for-retry counts (count only, no content).
     clock = now or _clock()
     if not row:
         return "unknown", "I can't tell whether the watcher is running."
@@ -823,14 +830,34 @@ def watcher_sentence(row: Optional[Dict[str, Any]], now: Optional[datetime] = No
     gmail_age = (clock - gmail_at).total_seconds() if gmail_at else 10**9
     calendar_age = (clock - calendar_at).total_seconds() if calendar_at else 10**9
     errored = bool(row.get("error_class") or row.get("gmail_error") or row.get("calendar_error"))
+    given_up_n = max(0, int(given_up or 0))
+    held_n = max(0, int(held_retry or 0))
+    given_bit = (
+        " I couldn't read %s email%s." % (given_up_n, "" if given_up_n == 1 else "s")
+        if given_up_n
+        else ""
+    )
+    held_bit = (
+        (
+            " 1 email is waiting for another try."
+            if held_n == 1
+            else " %s emails are waiting for another try." % held_n
+        )
+        if held_n
+        else ""
+    )
     if errored or gmail_age > gmail_limit or calendar_age > calendar_limit:
-        return "degraded", "I haven't been able to check your mail since %s." % when
+        return "degraded", "I haven't been able to check your mail since %s.%s%s" % (
+            when,
+            given_bit,
+            held_bit,
+        )
     age = int(min(gmail_age, calendar_age))
     if age < 90:
         said = "about a minute ago" if age >= 45 else "just now"
     else:
         said = "%s minutes ago" % max(1, age // 60)
-    return "healthy", "I last checked your mail %s." % said
+    return "healthy", "I last checked your mail %s.%s%s" % (said, given_bit, held_bit)
 
 
 def _mark(session_id: str, task_id: str) -> bool:
@@ -1501,7 +1528,16 @@ def _pending_list(conn, session_id: str, task_id: str, now: datetime) -> str:
             matched = "matched" if loop.get("matched") else "not matched"
             lines.append("Watch %s, %s." % (loop.get("intent") or "watch", matched))
     health = proactive_store.read_watcher_health(conn)
-    _state, sentence = watcher_sentence((health.get("row") if health.get("ok") else None), now)
+    given = proactive_store.count_watcher_given_up(conn, now=now)
+    given_up = int(given.get("count") or 0) if given.get("ok") else 0
+    held = proactive_store.count_watcher_held_retry(conn, now=now)
+    held_retry = int(held.get("count") or 0) if held.get("ok") else 0
+    _state, sentence = watcher_sentence(
+        (health.get("row") if health.get("ok") else None),
+        now,
+        given_up=given_up,
+        held_retry=held_retry,
+    )
     lines.append(sentence)
     if mail_rows and not _mark(session_id, task_id):
         return framing.frame_untrusted(TOOL_NAME, "I could not mark this conversation.")
@@ -1576,6 +1612,8 @@ def status_fields(now: Optional[datetime] = None) -> Dict[str, Any]:
         "gmail_ok_at": "",
         "calendar_ok_at": "",
         "watcher_needs_reconnect": 0,
+        "watcher_given_up": 0,
+        "watcher_held_retry": 0,
         "watcher_sentence": "I can't tell whether the watcher is running.",
     }
     try:
@@ -1588,12 +1626,20 @@ def status_fields(now: Optional[datetime] = None) -> Dict[str, Any]:
     try:
         health = proactive_store.read_watcher_health(conn)
         row = health.get("row") if health.get("ok") else None
-        state, sentence = watcher_sentence(row, clock)
+        given = proactive_store.count_watcher_given_up(conn, now=clock)
+        given_up = int(given.get("count") or 0) if given.get("ok") else 0
+        held = proactive_store.count_watcher_held_retry(conn, now=clock)
+        held_retry = int(held.get("count") or 0) if held.get("ok") else 0
+        state, sentence = watcher_sentence(
+            row, clock, given_up=given_up, held_retry=held_retry
+        )
         return {
             "watcher_state": state,
             "gmail_ok_at": (row or {}).get("gmail_ok_at") or "",
             "calendar_ok_at": (row or {}).get("calendar_ok_at") or "",
             "watcher_needs_reconnect": int((row or {}).get("needs_reconnect") or 0),
+            "watcher_given_up": given_up,
+            "watcher_held_retry": held_retry,
             "watcher_sentence": sentence,
         }
     except Exception:

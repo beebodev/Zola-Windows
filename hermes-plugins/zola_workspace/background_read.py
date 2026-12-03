@@ -38,10 +38,25 @@ CALENDAR_PAGE = 250
 
 
 class ReadError(Exception):
-    def __init__(self, reason: str, *, status: Optional[int] = None) -> None:
+    def __init__(
+        self,
+        reason: str,
+        *,
+        status: Optional[int] = None,
+        route: Optional[str] = None,
+        google_reason: Optional[str] = None,
+        google_domain: Optional[str] = None,
+        google_code: Optional[Any] = None,
+        google_status: Optional[str] = None,
+    ) -> None:
         super().__init__(reason)
         self.reason = reason
         self.status = status
+        self.route = route
+        self.google_reason = google_reason
+        self.google_domain = google_domain
+        self.google_code = google_code
+        self.google_status = google_status
 
 
 def _headers() -> Dict[str, str]:
@@ -61,13 +76,22 @@ def _get(url: str, *, route: str, params: Optional[Dict[str, Any]] = None) -> Di
         )
         body = response.json()
     except google_http.GoogleHttpStatusError as exc:
-        raise ReadError("http", status=exc.status) from exc
+        fields = google_http.google_error_fields(exc.body_text or "")
+        raise ReadError(
+            "http",
+            status=exc.status,
+            route=route,
+            google_reason=fields.get("google_reason"),
+            google_domain=fields.get("google_domain"),
+            google_code=fields.get("google_code"),
+            google_status=fields.get("google_status"),
+        ) from exc
     except google_http.AllowlistError as exc:
-        raise ReadError(exc.reason) from exc
+        raise ReadError(exc.reason, route=route) from exc
     except google_http.GoogleHttpError as exc:
-        raise ReadError("transport") from exc
+        raise ReadError("transport", route=route) from exc
     if not isinstance(body, dict):
-        raise ReadError("shape")
+        raise ReadError("shape", route=route)
     return body
 
 
