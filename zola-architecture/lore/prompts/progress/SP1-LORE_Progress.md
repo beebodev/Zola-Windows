@@ -16,7 +16,7 @@
 | 1 Inventory and proposals | done | approved 2026-12-03 |
 | 2 Write | done | no review fixes |
 | 3 Review fixes | skipped | no fixes |
-| 4 Gate, commit, merge, tag | in progress | proceed given |
+| 4 Gate, commit, merge, tag | done | merge `4836e8b`; tags `sp1-lore`, `sp1-closed` |
 
 ---
 
@@ -260,3 +260,25 @@ Serve starts since watch (child_pid): 2026-11-16 07:43:38 (25956); 09:14:48 (280
 ## Phase 2 — Write (STOP)
 
 Applied approved content to: `DESIGN_DECISIONS.md`, `OPEN_QUESTIONS.md`, `KNOWN_ISSUES.md`, `SCENARIO_LIBRARY.md`, `EXPERIENCE_LOG.md`, `ROADMAP.md`, `A07_Voice_Listening_and_Speech.md` §11, this progress doc. Diff: `C:\Users\test\Dev\zola-spikes\prompts\SP1-LORE_Phase2.diff`.
+
+---
+
+## Phase 4 — Gate, commit, merge, tag
+
+**Brian go-ahead:** "Proceed to commit and merge." (Phase 2 reviewed; no fixes.)
+
+| Step | Result |
+|------|--------|
+| Commit | `4daf7ac` `docs(SP1-LORE): speech track lore closeout — SP-D01–SP-D19, VD-1, VD-4` |
+| Tip gate (Zola closed) | **PASS exit 0** — client_checks 407, stable_scripts 54, dev_tools 16, zola_workspace 583, zola_memory 174, zola_tools 44, zola_phone 72, speech_owner 69, kotlin_unit 98, gate_self 34 |
+| Merge | `4836e8b` `Merge branch 'sp1-lore'` |
+| Merged gate (Zola closed) | **PASS exit 0** — same suite counts |
+| Push | `origin/main` = `4836e8b` |
+| Tags | annotated `sp1-lore`, `sp1-closed` → `4836e8b` |
+| Live pull | pending |
+| Stable restart | pending |
+| Worktree | pending |
+
+**S51:** closed (count 0); KI-S51-PA mitigated, not serious. **Phase 11 readiness:** clear.
+
+## Phase 4 complete
