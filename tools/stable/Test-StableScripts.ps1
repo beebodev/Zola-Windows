@@ -934,6 +934,91 @@ try {
     Ok 'accept-winui-resources-present'
 } catch { Bad 'accept-winui-resources-present' $_ }
 
+# SP1-PROMOTE D1(A)/F1: Assert-StagingHasSpeechOwner derives expected set from source
+try {
+    $dir = New-ScratchRoot 'speech-owner-missing'
+    $src = New-ScratchRoot 'speech-owner-missing-src'
+    Set-Content -LiteralPath (Join-Path $src 'owner.py') -Value 'ok' -NoNewline
+    try {
+        Assert-StagingHasSpeechOwner -StagingDir $dir -SpeechOwnerSourceDir $src
+        Bad 'refuse-missing-speech-owner' 'expected throw'
+    } catch {
+        $msg = "$($_.Exception.Message)"
+        if ($msg -match 'speech-owner\\owner\.py') {
+            Ok 'refuse-missing-speech-owner'
+        } else {
+            Bad 'refuse-missing-speech-owner' $msg
+        }
+    }
+} catch { Bad 'refuse-missing-speech-owner' $_ }
+
+try {
+    $dir = New-ScratchRoot 'speech-owner-ok'
+    $src = New-ScratchRoot 'speech-owner-ok-src'
+    New-Item -ItemType Directory -Force -Path (Join-Path $dir 'speech-owner') | Out-Null
+    Set-Content -LiteralPath (Join-Path $dir 'speech-owner\owner.py') -Value 'ok' -NoNewline
+    Set-Content -LiteralPath (Join-Path $src 'owner.py') -Value 'ok' -NoNewline
+    Assert-StagingHasSpeechOwner -StagingDir $dir -SpeechOwnerSourceDir $src
+    Ok 'accept-speech-owner-present'
+} catch { Bad 'accept-speech-owner-present' $_ }
+
+try {
+    $dir = New-ScratchRoot 'speech-owner-src-extra'
+    $src = New-ScratchRoot 'speech-owner-src-extra-src'
+    New-Item -ItemType Directory -Force -Path (Join-Path $dir 'speech-owner') | Out-Null
+    Set-Content -LiteralPath (Join-Path $dir 'speech-owner\owner.py') -Value 'ok' -NoNewline
+    Set-Content -LiteralPath (Join-Path $src 'owner.py') -Value 'ok' -NoNewline
+    Set-Content -LiteralPath (Join-Path $src 'new_module.py') -Value 'x' -NoNewline
+    try {
+        Assert-StagingHasSpeechOwner -StagingDir $dir -SpeechOwnerSourceDir $src
+        Bad 'refuse-speech-owner-source-extra' 'expected throw'
+    } catch {
+        $msg = "$($_.Exception.Message)"
+        if ($msg -match 'speech-owner\\new_module\.py') {
+            Ok 'refuse-speech-owner-source-extra'
+        } else {
+            Bad 'refuse-speech-owner-source-extra' $msg
+        }
+    }
+} catch { Bad 'refuse-speech-owner-source-extra' $_ }
+
+try {
+    $dir = New-ScratchRoot 'speech-owner-staging-excluded'
+    $src = New-ScratchRoot 'speech-owner-staging-excluded-src'
+    New-Item -ItemType Directory -Force -Path (Join-Path $dir 'speech-owner\tests') | Out-Null
+    Set-Content -LiteralPath (Join-Path $dir 'speech-owner\owner.py') -Value 'ok' -NoNewline
+    Set-Content -LiteralPath (Join-Path $dir 'speech-owner\tests\x.py') -Value 'x' -NoNewline
+    Set-Content -LiteralPath (Join-Path $src 'owner.py') -Value 'ok' -NoNewline
+    try {
+        Assert-StagingHasSpeechOwner -StagingDir $dir -SpeechOwnerSourceDir $src
+        Bad 'refuse-speech-owner-staging-excluded' 'expected throw'
+    } catch {
+        $msg = "$($_.Exception.Message)"
+        if ($msg -match 'speech-owner\\tests\\x\.py') {
+            Ok 'refuse-speech-owner-staging-excluded'
+        } else {
+            Bad 'refuse-speech-owner-staging-excluded' $msg
+        }
+    }
+} catch { Bad 'refuse-speech-owner-staging-excluded' $_ }
+
+try {
+    $dir = New-ScratchRoot 'speech-owner-match'
+    $src = New-ScratchRoot 'speech-owner-match-src'
+    New-Item -ItemType Directory -Force -Path (Join-Path $dir 'speech-owner\adapters') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $src 'adapters') | Out-Null
+    Set-Content -LiteralPath (Join-Path $dir 'speech-owner\owner.py') -Value 'ok' -NoNewline
+    Set-Content -LiteralPath (Join-Path $dir 'speech-owner\adapters\base.py') -Value 'ok' -NoNewline
+    Set-Content -LiteralPath (Join-Path $dir 'speech-owner\README.md') -Value 'r' -NoNewline
+    Set-Content -LiteralPath (Join-Path $src 'owner.py') -Value 'ok' -NoNewline
+    Set-Content -LiteralPath (Join-Path $src 'adapters\base.py') -Value 'ok' -NoNewline
+    Set-Content -LiteralPath (Join-Path $src 'README.md') -Value 'r' -NoNewline
+    New-Item -ItemType Directory -Force -Path (Join-Path $src 'tests') | Out-Null
+    Set-Content -LiteralPath (Join-Path $src 'tests\ignored.py') -Value 'i' -NoNewline
+    Assert-StagingHasSpeechOwner -StagingDir $dir -SpeechOwnerSourceDir $src
+    Ok 'accept-speech-owner-matching-sets'
+} catch { Bad 'accept-speech-owner-matching-sets' $_ }
+
 try {
     $fx = New-Fixture 'syn-winui'
     Invoke-SynPrepare -fx $fx
@@ -942,6 +1027,17 @@ try {
         -and (Test-Path (Join-Path $st 'MainWindow.xbf')) -and (Test-Path (Join-Path $st 'Themes\ZolaTokens.xbf'))
     if ($has) { Ok 'synthetic-prepare-includes-winui-resources' } else { Bad 'synthetic-prepare-includes-winui-resources' 'missing files' }
 } catch { Bad 'synthetic-prepare-includes-winui-resources' $_ }
+
+try {
+    $fx = New-Fixture 'syn-speech-owner'
+    Invoke-SynPrepare -fx $fx
+    $st = Join-Path $fx.Stable '_staging\fix-s51f'
+    if (Test-Path (Join-Path $st 'speech-owner\owner.py')) {
+        Ok 'synthetic-prepare-includes-speech-owner'
+    } else {
+        Bad 'synthetic-prepare-includes-speech-owner' 'missing speech-owner\owner.py'
+    }
+} catch { Bad 'synthetic-prepare-includes-speech-owner' $_ }
 
 # Phase 6d: synthetic client with an extra .xaml and no matching .xbf → Prepare refuses, names it
 try {

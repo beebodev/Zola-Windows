@@ -7,7 +7,7 @@
       ]
     },
     "stable_scripts": {
-      "min_passed": 54,
+      "min_passed": 60,
       "allowed_skips": [
       ]
     },

@@ -189,6 +189,84 @@ function Assert-StagingHasWinUiResources {
     Write-Host ("Prepare: WinUI resource check OK checked=" + ($required -join ', '))
 }
 
+# SP1-PROMOTE D1(A)/F1: runtime set derived from tag speech-owner\ (same excludes as csproj)
+function Test-SpeechOwnerRuntimeExcluded {
+    param([Parameter(Mandatory)][string]$RelNorm) # forward slashes, relative to speech-owner root
+    $n = $RelNorm.Replace('\', '/')
+    if ($n -match '(^|/)tests(/|$)') { return $true }
+    if ($n -match '(^|/)harness(/|$)') { return $true }
+    if ($n -match '(^|/)fixtures(/|$)') { return $true }
+    if ($n -match '(^|/)__pycache__(/|$)') { return $true }
+    if ($n -like '*.pyc') { return $true }
+    return $false
+}
+
+function Get-ExpectedSpeechOwnerRels {
+    param([Parameter(Mandatory)][string]$SpeechOwnerSourceDir)
+    $list = New-Object System.Collections.Generic.List[string]
+    if (-not (Test-Path -LiteralPath $SpeechOwnerSourceDir)) {
+        return @()
+    }
+    $root = Resolve-FullPath $SpeechOwnerSourceDir
+    Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
+        $rel = $_.FullName.Substring($root.Length).TrimStart('\')
+        $relNorm = $rel.Replace('\', '/')
+        if (Test-SpeechOwnerRuntimeExcluded -RelNorm $relNorm) { return }
+        $isPy = $_.Extension -eq '.py'
+        $isReadme = ($relNorm -eq 'README.md')
+        if (-not $isPy -and -not $isReadme) { return }
+        $list.Add(('speech-owner\' + $rel)) | Out-Null
+    }
+    return @($list | Sort-Object -Unique)
+}
+
+function Assert-StagingHasSpeechOwner {
+    param(
+        [Parameter(Mandatory)][string]$StagingDir,
+        [Parameter(Mandatory)][string]$SpeechOwnerSourceDir
+    )
+    $expected = @(Get-ExpectedSpeechOwnerRels -SpeechOwnerSourceDir $SpeechOwnerSourceDir)
+    $ownerRel = 'speech-owner\owner.py'
+    $expectedSet = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($rel in $expected) { [void]$expectedSet.Add($rel) }
+    if (-not $expectedSet.Contains($ownerRel)) {
+        [void]$expectedSet.Add($ownerRel)
+        $expected = @($expected + $ownerRel | Sort-Object -Unique)
+    }
+
+    $missing = New-Object System.Collections.Generic.List[string]
+    foreach ($rel in $expected) {
+        $path = Join-Path $StagingDir $rel
+        if (-not (Test-Path -LiteralPath $path)) {
+            $missing.Add($rel) | Out-Null
+        }
+    }
+
+    $extra = New-Object System.Collections.Generic.List[string]
+    $stagingSo = Join-Path $StagingDir 'speech-owner'
+    if (Test-Path -LiteralPath $stagingSo) {
+        $soRoot = Resolve-FullPath $stagingSo
+        Get-ChildItem -LiteralPath $soRoot -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            $rel = 'speech-owner\' + $_.FullName.Substring($soRoot.Length).TrimStart('\')
+            if (-not $expectedSet.Contains($rel)) {
+                $extra.Add($rel) | Out-Null
+            }
+        }
+    }
+
+    $parts = New-Object System.Collections.Generic.List[string]
+    if ($missing.Count -gt 0) {
+        $parts.Add('missing ' + ($missing -join ', ')) | Out-Null
+    }
+    if ($extra.Count -gt 0) {
+        $parts.Add('unexpected ' + ($extra -join ', ')) | Out-Null
+    }
+    if ($parts.Count -gt 0) {
+        throw ('Prepare: staging speech owner mismatch: ' + ($parts -join '; '))
+    }
+    Write-Host ("Prepare: speech owner check OK files=" + $expected.Count)
+}
+
 function Test-PluginPathExcluded {
     param([Parameter(Mandatory)][string]$RepoRelative) # e.g. zola_memory/foo.py
     $n = $RepoRelative.Replace('\', '/')
@@ -1199,7 +1277,7 @@ Export-ModuleMember -Function @(
     'Resolve-FullPath', 'Get-DefaultDesktopDir', 'Get-DefaultProgramsDir',
     'Get-DesktopShortcutPath', 'Get-ProgramsShortcutPath', 'Get-LiveRootSet',
     'Test-PathUnderOrEqual', 'Assert-TestModeSafeRoot', 'Get-FileSha256Hex',
-    'Get-DirectoryFileHashMap', 'Get-ClientBuildHash', 'Get-ExpectedWinUiResourceRels', 'Assert-StagingHasWinUiResources', 'Test-PluginPathExcluded',
+    'Get-DirectoryFileHashMap', 'Get-ClientBuildHash', 'Get-ExpectedWinUiResourceRels', 'Assert-StagingHasWinUiResources', 'Test-SpeechOwnerRuntimeExcluded', 'Get-ExpectedSpeechOwnerRels', 'Assert-StagingHasSpeechOwner', 'Test-PluginPathExcluded',
     'Get-ComparisonFilesFromRepoTree', 'Copy-ComparisonSetToPromotions',
     'Get-PromotionsPluginHashMap', 'Get-LivePluginHashMap', 'Compare-PluginSets',
     'Test-MutexHeld', 'Get-ZolaRunningStatus', 'Assert-ZolaNotRunning',
