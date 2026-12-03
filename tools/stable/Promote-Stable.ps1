@@ -179,7 +179,14 @@ function Invoke-Prepare {
         Set-Content -LiteralPath (Join-Path $stagingDir 'Themes\ZolaTokens.xbf') -Value 'fake-tokens-xbf' -NoNewline
         New-Item -ItemType Directory -Force -Path (Join-Path $stagingDir 'Assets') | Out-Null
         Set-Content -LiteralPath (Join-Path $stagingDir 'Assets\zola.glb') -Value 'glb' -NoNewline
+        New-Item -ItemType Directory -Force -Path (Join-Path $stagingDir 'speech-owner') | Out-Null
+        Set-Content -LiteralPath (Join-Path $stagingDir 'speech-owner\owner.py') -Value 'fake-owner' -NoNewline
+        $synOwnerSrc = Join-Path $StableRoot ("_staging\$Tag-speech-owner-src")
+        if (Test-Path -LiteralPath $synOwnerSrc) { Remove-Item -LiteralPath $synOwnerSrc -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path $synOwnerSrc | Out-Null
+        Set-Content -LiteralPath (Join-Path $synOwnerSrc 'owner.py') -Value 'fake-owner' -NoNewline
         Assert-StagingHasWinUiResources -StagingDir $stagingDir -ClientSourceDir $SyntheticClientRoot
+        Assert-StagingHasSpeechOwner -StagingDir $stagingDir -SpeechOwnerSourceDir $synOwnerSrc
         foreach ($leaf in @('plugins', 'zola-tts')) {
             $p = Join-Path $promoDir $leaf
             if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
@@ -205,6 +212,7 @@ function Invoke-Prepare {
         if ($LASTEXITCODE -ne 0) { throw 'dotnet build failed' }
         $clientSrc = Join-Path $wt 'windows-client\Zola.Client'
         Assert-StagingHasWinUiResources -StagingDir $stagingDir -ClientSourceDir $clientSrc
+        Assert-StagingHasSpeechOwner -StagingDir $stagingDir -SpeechOwnerSourceDir (Join-Path $wt 'speech-owner')
 
         if (-not $TestMode) {
             $jbr = 'C:\Program Files\Android\Android Studio\jbr'

@@ -38,6 +38,17 @@
     <Content Include="Assets\Presence\zola.glb" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- SP1-PROMOTE D1(A)/F1: owner runtime from source tree (same excludes as Prepare assert) -->
+  <ItemGroup>
+    <Content Include="..\..\speech-owner\**\*.py"
+             Exclude="..\..\speech-owner\tests\**;..\..\speech-owner\harness\**;..\..\speech-owner\fixtures\**;..\..\speech-owner\**\__pycache__\**;..\..\speech-owner\**\*.pyc"
+             Link="speech-owner\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\speech-owner\README.md"
+             Link="speech-owner\README.md"
+             CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <!-- P3-LOOK: ACES bytecode compiled once with fxc, no build step — P3-D19 -->
     <EmbeddedResource Include="Presence\Shaders\AcesTonemap.cso" LogicalName="Zola.Client.Presence.Shaders.AcesTonemap.cso" />
