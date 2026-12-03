@@ -288,6 +288,24 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
         }
     }
 
+    // SP1-T4: tool.start → speak held pre-tool text for the active voice reply only — SP-D05
+    public void FlushOnToolStart()
+    {
+        string? id;
+        lock (_gate)
+        {
+            // EndTurn clears _replyWanted; Text mode never sets _replyId.
+            id = _replyWanted ? _replyId : null;
+        }
+
+        if (id is null || _owner is null)
+        {
+            return;
+        }
+
+        _owner.TrySend("flush", id);
+    }
+
     public void EndTurn(string outcome)
     {
         string? id;

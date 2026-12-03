@@ -1094,6 +1094,8 @@ public sealed partial class MainWindow : Window
         _display.OnToolStarted(toolId, name);
         // P7-LATENCY: count tool.start on the open turn — P7-D10
         _voice.NoteTurnToolStart();
+        // SP1-T4: speak held pre-tool text before the wait — SP-D05
+        _speechEngine.FlushOnToolStart();
         ApplyVoiceChrome();
         UpdateDockVisibility();
     }

@@ -254,6 +254,48 @@ internal sealed partial class CheckRunner
             return finishes.Count == 1 && finishes[0] == PlaybackFinishReason.Natural;
         });
 
+        // SP1-T4: tool.start → one flush for the active voice reply; none in Text / after EndTurn — SP-D05
+        Speech("tool.start during voice reply sends one flush", () =>
+        {
+            var (engine, owner, _) = Scripted("accept");
+            if (!engine.BeginReply(true))
+            {
+                return false;
+            }
+
+            var replyId = owner.Sent[0].Id;
+            engine.FlushOnToolStart();
+            var flushes = owner.Sent.FindAll(row => row.Type == "flush");
+            return flushes.Count == 1 && flushes[0].Id == replyId;
+        });
+
+        Speech("tool.start in text mode sends no flush", () =>
+        {
+            var (engine, owner, _) = Scripted("accept");
+            if (!engine.BeginReply(false))
+            {
+                return false;
+            }
+
+            engine.FlushOnToolStart();
+            return owner.Sent.Count == 0 && !owner.Sent.Exists(row => row.Type == "flush");
+        });
+
+        Speech("tool.start after EndTurn sends no flush", () =>
+        {
+            var (engine, owner, _) = Scripted("accept");
+            if (!engine.BeginReply(true))
+            {
+                return false;
+            }
+
+            var replyId = owner.Sent[0].Id;
+            engine.EndTurn("complete");
+            engine.FlushOnToolStart();
+            return owner.Sent.Exists(row => row.Type == "reply_complete" && row.Id == replyId)
+                && !owner.Sent.Exists(row => row.Type == "flush");
+        });
+
         Speech("text during clarify after preempt does not reopen reply", () =>
         {
             var (engine, owner, _) = Scripted("accept");

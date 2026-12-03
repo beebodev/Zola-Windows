@@ -112,6 +112,7 @@ public sealed class SpeechOwnerProcess : ISpeechOwner
             "begin_reply" => new { v = 1, type, generation, reply_id = id },
             "text_delta" => new { v = 1, type, generation, reply_id = id, text = text ?? "" },
             "reply_complete" => new { v = 1, type, generation, reply_id = id },
+            "flush" => new { v = 1, type, generation, reply_id = id },
             "speak_line" => new { v = 1, type, generation, line_id = id, purpose = purpose ?? "proactive", text = text ?? "" },
             "stop" => new { v = 1, type, generation, id },
             _ => new { v = 1, type, generation },

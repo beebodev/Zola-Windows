@@ -133,6 +133,8 @@ class ReplyEngine:
                 self._delta(str(msg["reply_id"]), text)
             elif kind == "reply_complete":
                 self._finish_input(str(msg["reply_id"]))
+            elif kind == "flush":
+                self._flush_held(str(msg["reply_id"]))
             elif kind == "speak_line":
                 text = str(msg.get("text") or "")
                 self._emit("text_in", id=str(msg["line_id"]), bytes=len(text))
@@ -492,6 +494,13 @@ class ReplyEngine:
         if item is None or item.id != reply_id or item.terminal or item.end_called:
             return
         item.end_called = True
+        item.outq.extend(item.stream.flush())
+
+    def _flush_held(self, reply_id: str) -> None:
+        """SP1-T4: speak buffered pre-tool text without ending the reply — SP-D05."""
+        item = self.item
+        if item is None or item.id != reply_id or item.terminal or item.kind != "reply" or item.end_called:
+            return
         item.outq.extend(item.stream.flush())
 
     def _stop(self, ident: str) -> None:

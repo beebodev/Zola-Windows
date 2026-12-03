@@ -267,6 +267,10 @@ def _done(reply_id: str) -> dict:
     return {"v": 1, "type": "reply_complete", "generation": GEN, "reply_id": reply_id}
 
 
+def _flush(reply_id: str, generation: str = GEN) -> dict:
+    return {"v": 1, "type": "flush", "generation": generation, "reply_id": reply_id}
+
+
 def _stop(item_id: str) -> dict:
     return {"v": 1, "type": "stop", "generation": GEN, "id": item_id}
 
@@ -299,6 +303,45 @@ def _finish(engine, clock, renderer) -> None:
 
 
 class OwnerTests(unittest.TestCase):
+    def test_flush_sends_held_text_without_ending_reply(self) -> None:
+        # SP1-T4: flush drains a short pre-tool line; reply stays open for later deltas.
+        engine, _clock, transport, _renderer = _engine_with()
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "Let me look that up"))
+        engine.pump()
+        self.assertEqual(transport.transcripts, [])
+        engine.handle(_flush("r1"))
+        engine.pump()
+        self.assertEqual(transport.transcripts, ["Let me look that up"])
+        engine.handle(_delta("r1", " Tomorrow looks clear overall."))
+        engine.handle(_done("r1"))
+        engine.pump()
+        self.assertIn("Tomorrow looks clear overall.", transport.transcripts)
+        self.assertEqual(_events(engine, "released"), [])
+
+    def test_flush_wrong_id_or_stale_generation_is_ignored(self) -> None:
+        engine, _clock, transport, _renderer = _engine_with()
+        engine.handle(_begin("r1"))
+        engine.handle(_delta("r1", "Let me look that up"))
+        engine.handle(_flush("other"))
+        engine.pump()
+        self.assertEqual(transport.transcripts, [])
+        engine.handle(_flush("r1", generation="stale-gen"))
+        engine.pump()
+        self.assertEqual(transport.transcripts, [])
+        self.assertEqual(len(_events(engine, "stale_generation")), 1)
+        engine.handle(_flush("r1"))
+        engine.pump()
+        self.assertEqual(transport.transcripts, ["Let me look that up"])
+
+    def test_flush_empty_buffer_synthesizes_nothing(self) -> None:
+        engine, _clock, transport, _renderer = _engine_with()
+        engine.handle(_begin("r1"))
+        engine.handle(_flush("r1"))
+        engine.pump()
+        self.assertEqual(transport.transcripts, [])
+        self.assertEqual(transport.connects, 0)
+
     def test_safe_to_listen_after_drain_and_tail(self) -> None:
         engine, clock, _transport, renderer = _engine_with()
         engine.handle(_begin("r1"))

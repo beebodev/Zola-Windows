@@ -2,7 +2,7 @@
   "version": 1,
   "suites": {
     "client_checks": {
-      "min_passed": 404,
+      "min_passed": 407,
       "allowed_skips": [
       ]
     },
@@ -37,7 +37,7 @@
       ]
     },
     "speech_owner": {
-      "min_passed": 66,
+      "min_passed": 69,
       "allowed_skips": [
       ]
     },
