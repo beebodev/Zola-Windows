@@ -368,25 +368,27 @@ A verification code is read aloud **only on Brian's explicit request**, through 
 
 ---
 
-## 11. As built on Windows (2026-10-29)
+## 11. As built on Windows (2026-12-03)
+
+As-built after SPEECH1 (SP1-T0–T4) and SP1-LORE. Not vision.
 
 | Capability | State | Evidence | Decisions |
 |---|---|---|---|
-| Serve owns the mic and speaker; the client drives voice over the socket; one RPC owner | live-tested | P2 | P2-D01, C3 |
-| Local faster-whisper speech-to-text, pinned; no silent cloud fallback | live-tested | P2 | P2-D02 (A01 Q4: confirm still current) |
-| "Hey Zola" wake word; mic button and hotkey fallback; same session | live-tested | P2 | P2-D04 |
-| Follow-up window after ordinary replies | live-tested (precise end of playback is S17) | P2, P5 | P2-D06, P5-D01 |
-| One admission authority; cancelled captures dropped; no unbound transcripts mid-turn; only the bound capture answers a clarify; drops logged, not announced | live-tested | P7 | P7-D01–D05, D08 |
-| Playback monitor outranks estimates; echo matcher as defence only | live-tested | P7 | P7-D06, D07 |
-| Clarify asked conversationally in Voice mode | live-tested | P7 | P7-D09 |
-| Deepgram Aura-2 Pandora voice | live-tested | P9 | P9-D14 |
-| Code read only on explicit request: local Zira voice, one-time handle, value never in the model, history, memory, logs or a file | shipped (P10) | P10 closeout | R1, P10-D04 |
-| Unprompted line: no follow-up listening afterwards; 2-second echo tail | live-tested | P9 T6 | D7(a) |
-| Talk-over (barge-in) | **off** | P4 | P4-D28; S36 |
+| Speech owner = supervised local process; one audio authority (speak + listen) | live-tested | T0–T3 | SP-D04, SP-D11, SP-D12 |
+| IPC client ↔ owner; Hermes never synthesizes (fail-closed TTS stub) | live-tested | T1–T4 | SP-D16, VD-1 |
+| Local streaming STT (Zipformer + Parakeet); ambient never to the cloud | live-tested | T2 | SP-D17, VD-4 |
+| `safe_to_listen` sole listen-release; echo matcher + 2 s tail kept | live-tested | T1–T3 | SP-D17; P2-D14 / P7-D07 kept |
+| One admission authority; cancelled captures dropped; bound clarify; drops logged | live-tested | P7, T2 | P7-D01–D05, D08 |
+| Resume deliberate reply after owner restart | live-tested | T3 | Brian T3 resume (amends T1 never-re-spoken for replies) |
+| Voice = Cartesia Julia (dev); stable still Pandora until promotion | live-tested / pending promote | T1, T4 | SP-D09, SP-D16 |
+| Code read only on explicit request: local Zira; never through owner/cloud | shipped (P10) | P10 closeout | R1, P10-D04 |
+| Unprompted line: no follow-up listening afterwards; 2-second echo tail | live-tested | P9 T6 | D7(a); SP-D13 |
+| Talk-over (barge-in) | **off** (parked) | P4, SP1 | P4-D28; SP-D10; S36 |
+| Pre-tool spoken line before lookup | **not yet** (KI-SP1-PRETOOL) | T4 | firm SOUL + flush shipped; commentary gap |
 | Directed speech without a wake word; speaker recognition; streaming cognition | **not built** | — | S19, S1 |
-| Speech qualification (`SPEECH-BASELINE`, then `SPEECH-SPIKE`) | approved, not yet run | — | SP-D02 |
+| Speech qualification (`SPEECH-BASELINE`, spikes, SPEECH1 tracks) | **complete** (lore closeout) | SP1-LORE | SP-D02 |
 
-`identity/VOICE_CONFIG.md` still documents an older voice (Sonia / Edge). The live voice is Pandora. Fixing it is a config-doc change that needs its own approval (A01 §6).
+Stable everyday voice remains Pandora until Brian approves promotion (`SP1-T4_Progress.md` checklist). Dev speaks Julia. `identity/VOICE_CONFIG.md` should be brought in line at promotion (A01 §6).
 
 ---
 

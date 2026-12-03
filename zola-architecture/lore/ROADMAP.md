@@ -444,25 +444,42 @@ SOP v3 adopted at the Phase 10 lore closeout (2026-11-06). Transition rules appl
 
 Verified against repo tags/commits 2026-11-16: `fix-s51f`→`74941cf`, `proc1-stable`→`5db407f`, `proc1-id`→`c8bc877`, `proc1-dev`→`2e9bc4a`, `proc1-gate`→`ceb0476`, `fix-s51m`→`7b07c70`.
 
+## SPEECH1 (SP1) — COMPLETE
+
+Speech track (SP-D08: before Phase 11). Lore closeout SP1-LORE 2026-12-03. S51 crash watch folded into the same closeout (Brian: "Fold into this lore closeout (Recommended)").
+
+| Track | Merge | Tag | Notes |
+|-------|-------|-----|-------|
+| SP1-T0 | `98a579d` | `sp1-t0` | Speech seam |
+| SP1-T1 | `e7f0ed9` | `sp1-t1` | Owner speaks (Julia) |
+| SP1-T2 | `d63b37d` | `sp1-t2` | Owner listens |
+| SP1-T3 | `342206e` | `sp1-t3` | Retire superseded paths |
+| SP1-T4 | `61a904b` | `sp1-t4` | Baseline delivery; KI-SP1-PRETOOL open |
+| SP1-LORE | *(this track)* | `sp1-lore` · `sp1-closed` | Lore closeout |
+
+**Promotion to stable:** pending Brian's approval — checklist in `SP1-T4_Progress.md`.
+
+**S51 / PR-D03 (2026-12-03):** live serve crashes since 2026-11-16 07:43:37: **0**. KI-S51-3B1FF / KI-S51-SQLITE resolved (watch quiet, reopen if seen). KI-S51-PA mitigated, **not serious**. The S51/PR-D03 block on Phase 11 is **lifted**.
+
 ## Next
 
-1. Finish PROC1-LORE merge (four SOP v3 lore files + S51/PROC1 lore records); then Stage 0 rules are fully on.
-2. Phase 11 — Memory and World Understanding. P11PRE first — **blocked** while open serious known issues remain under PR-D03 (KI-S51-PA, KI-S51-3B1FF, KI-S51-SQLITE watching ~to 2026-11-23), unless Brian accepts dated resolve notes or changes the serious flags.
-3. Crash-watch closeout on `fix-s51m` (quiet watch → dated resolve notes on the S51 rows / S103).
+1. **Promotion** of SPEECH1 to stable (Brian's approval; privacy page names Cartesia; stable profile/SOUL/Julia per T4 checklist).
+2. **KI-SP1-PRETOOL** follow-up (Brian's call) — commentary-phase pre-tool speech.
+3. **Phase 11 — Memory and World Understanding.** P11PRE first (SP-D08). **Phase 11 readiness: clear under PR-D03** after this closeout.
 
 ## Later candidates
 
 - **Sending texts (S90).** No public API for a third-party app to send RCS. A notification Reply action exists only while the notification exists. Approval would follow email.
 - **Notification speech (S91).** Notifications do not speak. Display-name matching is a guess.
-- **Listening after an unprompted line.** It waits on the speech pipeline (S77).
+- **Listening after an unprompted line.** Temporary limit D7(a)/SP-D13; candidate S105.
 - **Phase 12 — Proactive Intelligence and Engagement.** Code-only ranking of texts is a temporary limit. The build plan's "Phase 11" for that ranking is superseded by the 2026-10-19 re-sequence.
 - **Transport fallbacks (S92).** W2 is untested. A public route stays deferred. Reconnect targets are qualification targets, not guarantees.
 
-Phase 9 later candidates, carried unchanged:
+Phase 9 later candidates, carried with SPEECH1 notes:
 
-- **Speech pipeline (S77).** Submit to first audio was about 4.6 s on a simple turn and about 16 s on a tool turn. The follow-up quiet is 0.5 s. The ordinary-reply echo is still accepted.
-- **Barge-in (S36).** Wake during playback remains. The 2026-10-12 deferral covers it. A new TTS provider does not restore it.
-- **Voice I/O ownership (S56).** The upstream-blocked voice items still sit in the voice and audio layer. `S69` (a Hermes prefix in front of a whole-message match) and `S70` (no playback-completion signal) stay open beside it.
+- **Speech pipeline (S77).** Ordinary-reply echo / premature listening **resolved** at SP1-LORE (0 self-admissions T1–T4). Latency/prosody/emotion may remain as polish.
+- **Barge-in (S36).** Talk-over parked (SP-D10); still off.
+- **Voice I/O ownership (S56).** Largely superseded by SPEECH1 owner (SP-D11/SP-D12); leftover Hermes voice items historical.
 - **`agent.execution_guidance` (S54).** The largest measured latency lever remains (tool rounds about +8–12 s/turn; 17.8 s vs 5.4 s submit to audio). The Gmail skill route is gone. The decision stays open.
 - **Backend crash cause (S51).** Supervision and crash diagnostics shipped in P9-SUPERVISE. Dumps from 2026-10-17, 2026-10-20 and 2026-11-03 are not analyzed (see S51). Brian chose to diagnose later. The cause stays open.
 - **Phase 7 voice, still open.** `S52` stop-vs-silence race. `S55` streaming TTS bake-off. `S57` no cards in voice; Workspace sends are done, and batch and command approvals are not. `S58` smaller Whisper models. `S59` `silence_duration`, data only.

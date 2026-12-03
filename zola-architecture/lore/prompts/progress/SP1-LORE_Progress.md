@@ -1,4 +1,4 @@
-# SP1-LORE — Progress
+﻿# SP1-LORE — Progress
 
 **Prompt:** v1.0 · SHA-256 `65bce839f481e6b1d5ae3f9240b22824cd2d30511661b3c96036a2793f1a7671` (verified 2026-12-03, **match**)  
 **SOP:** v3.0 · lore closeout · SPEECH1  
@@ -13,10 +13,10 @@
 
 | Phase | Status | Notes |
 |-------|--------|-------|
-| 1 Inventory and proposals | STOP | this doc |
-| 2 Write | — | on approval |
-| 3 Review fixes | — | if needed |
-| 4 Gate, commit, merge, tag | — | on "proceed to commit and merge" |
+| 1 Inventory and proposals | done | approved 2026-12-03 |
+| 2 Write | done | no review fixes |
+| 3 Review fixes | skipped | no fixes |
+| 4 Gate, commit, merge, tag | in progress | proceed given |
 
 ---
 
@@ -226,3 +226,37 @@ Replace the 2026-10-29 table with a **2026-12-03** as-built table reflecting:
 ## STOP — awaiting approval on items 1–9
 
 Approve / amend: DESIGN_DECISIONS text & supersessions · OPEN_QUESTIONS · KNOWN_ISSUES (esp. serious flags & KI-S51F-STOP keep-open) · scenarios · experience rows · ROADMAP / Phase 11 readiness · whether to update A07 §11.
+
+---
+
+## Phase 1 approvals (Brian, recorded verbatim)
+
+- DESIGN_DECISIONS: approved as proposed.
+- OPEN_QUESTIONS: approved (RESOLVE S17/S77; annotate S36/S103; S19/S1/S5 unchanged; VD-2/3/5 pending; three new candidates).
+- KNOWN_ISSUES: approved. CLOSE CLIP+ECHO; KEEP OPEN STOP; annotate MIC+WT; 14 new rows. Serious: **"None are serious (Recommended)"**.
+- Scenarios (16), experience, ROADMAP: approved.
+- A07 §11: YES (outside lore/, §11 only).
+- S51 fold-in: **"Fold into this lore closeout (Recommended)"**. Decision 2026-12-02: **"I've decided to proceed with the closeout of the S51F. If it pops up again, we can re-open."** KI-S51-PA: **"Mitigated, not serious (Recommended)"**.
+
+**FAST_LANE_LOG:** not used. S51 closes inside this full-lane track (SP1-LORE).
+
+---
+
+## S51 re-count (2026-12-03)
+
+Watch start: `fix-s51m` 2026-11-16 07:43:37. Rule: unexpected serve `child_pid` end in `supervisor.log`, or faulthandler in `serve-stderr`.
+
+**Live serve crashes: 0.**
+
+Serve starts since watch (child_pid): 2026-11-16 07:43:38 (25956); 09:14:48 (28008); 11-30 07:35:32 (1620); 08:03:17 (19440); 08:33:14 (21140); 14:58:20 (28244); 12-01 08:27:19 (20828); 13:32:41 (9344); 12-02 09:51:17 (16896); 14:07:26 (29844); 14:48:22 (24412); 12-03 08:29:18 (20280).  
+2026-11-23 22:29:17 stale×3 + restart `child_pid=unknown` — Windows update reboot (Brian verbatim); not a crash. Zola off until 2026-11-30 07:35.
+
+`serve-stderr`: 4 Windows fatal blocks (pre-fix consolidator/SQLite stacks; Claude review 2026-11-30). **Post-watch fatal blocks: 0.**
+
+`zola_memory` after watch: `on_session_end` 2026-12-01 ×4 lines (2 sessions), 2026-12-03 ×2; `shutdown` ×3; `store_closed ok=true trigger=session_end` ×3 — still **0** crashes. (Claude 2026-11-30 early-watch caveat of 0 session ends is superseded by this re-count for the later dates; do not say proven fixed.)
+
+---
+
+## Phase 2 — Write (STOP)
+
+Applied approved content to: `DESIGN_DECISIONS.md`, `OPEN_QUESTIONS.md`, `KNOWN_ISSUES.md`, `SCENARIO_LIBRARY.md`, `EXPERIENCE_LOG.md`, `ROADMAP.md`, `A07_Voice_Listening_and_Speech.md` §11, this progress doc. Diff: `C:\Users\test\Dev\zola-spikes\prompts\SP1-LORE_Phase2.diff`.
