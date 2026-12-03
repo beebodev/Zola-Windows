@@ -2,8 +2,8 @@
 
 **Prompt:** v1.0 · SHA-256 `4017389c2d5f210f1845dccf04f0bffa33f72a8ae16b63215bc981644f701b88` (verified 2026-12-03, **match**)  
 **SOP:** v3.0 · stable promotion via `tools/stable/Promote-Stable.ps1`  
-**Worktree:** `C:\Users\test\Dev\zola-windows-sp1-promote` · branch `sp1-promote`  
-**Previous:** SP1-LORE merge `4836e8b` (tags `sp1-lore`, `sp1-closed`); `main` tip `9f0e8bd`  
+**Worktree:** `C:\Users\test\Dev\zola-windows-sp1-promote` · branch renamed `sp1-promote-work` (tag `sp1-promote` kept)  
+**Previous:** SP1-LORE merge `4836e8b` (tags `sp1-lore`, `sp1-closed`); tip before this track `9f0e8bd`  
 **Guardrails:** G-SCOPE · G-SECRETS · G-PRIVACY · G-NO-LIVE · G-NO-RESTART · G-GATE · G-STOP · G-MERGE · VD-1
 
 ---
@@ -15,10 +15,10 @@
 | 1 Preflight and proposals | done | D1=(A); item 6 approved 2026-12-03 |
 | 2 Implement the fix | done | D1(A); review F1 |
 | 3 Review fixes | done | F1 approved 2026-12-03 |
-| 4 Bundled-owner check (dev role) | **STOP** | scratch smoke + -Promote DIRTY |
-| 5 Commit, merge, tag | pending | |
-| 6 Promotion | pending | Brian decision |
-| 7 Closeout | pending | |
+| 4 Bundled-owner check (dev role) | done | Claude PASS |
+| 5 Commit, merge, tag | done | merge `11669b8`; tag `sp1-promote` |
+| 6 Promotion | done | Claude PASS 2026-12-03 |
+| 7 Closeout | done | progress committed on `main` |
 
 ---
 
@@ -389,3 +389,100 @@ No `listening_down` event in that session. `shutdown chars=38` at scratch close.
 ---
 
 ## Phase 5 — Commit, merge, tag
+
+| Item | Value |
+|------|-------|
+| Commit | `acb10d9` `fix(SP1-PROMOTE): build carries the speech owner so stable can start it` |
+| Tip gate `-Promote` | **PASS exit 0** · `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261203-124158\` · Zola closed |
+| Merge | `11669b8` `Merge branch 'sp1-promote'` (`--no-ff` from detached `origin/main`) |
+| Merge diff | 6 allowed paths only (csproj, StableCommon, Promote-Stable, Test-StableScripts, floors, progress) |
+| Merge gate `-Promote` | **PASS exit 0** · `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261203-124845\` |
+| Tag | `sp1-promote` → `11669b8` (annotated; pushed) |
+| `main` / live | `11669b8` after `git pull --ff-only` on `C:\Users\test\Dev\zola-windows` |
+
+*Phase 5 done. Phase 6 decision: promote.*
+
+---
+
+## Phase 6 — Promotion
+
+**Brian:** *"Promote sp1-promote to stable."*  
+**Plugin approval:** *"I approve -ApprovedPluginCopy for exactly these two: removed zola-tts/deepgram_tts.py, changed plugins/zola_workspace/guards.py. If Prepare's diff differs in any way, stop and ask me."*
+
+### Item 0 — leftover serve forensics (KI candidate)
+
+Stable `supervisor.log` today: **no** `proc=serve event=stop` on any client close (11:13, 12:28, 12:41 — only phone/watcher `stop`).  
+`2026-12-03T08:29:18` `serve event=start launcher_pid=18892 child_pid=20280` — **one launcher + child**, not two serves. That pair survived the ~12:11 close. The ~12:26 start had **no** new serve start → **attached** to the 08:29 serve. After Brian cleared orphans (~12:30), `12:39:43` started a **new** serve.  
+**KI candidate:** Hermes serve can outlive the stable client; Switch needs a serve-free machine. Do not fix this track.
+
+### Serve-free gate A
+
+| Point | Result |
+|-------|--------|
+| A(i) before Switch | **0** (`-p zola serve`) |
+| A(ii) after Switch / before edits | **0** |
+| A(iii) after edits / before start | **0** |
+
+### Prepare / Switch
+
+| Item | Value |
+|------|-------|
+| Prepare | tag `sp1-promote` @ `11669b8`; staging has `speech-owner\owner.py` (26 files); plugin diff **exact** match to approval |
+| Note | Renamed local branch `sp1-promote` → `sp1-promote-work` so tag was unambiguous; temp worktree cleanup needed `\\?\` rmdir |
+| Switch | **SUCCESS** backup `sp1-promote-20261203-131402`; drill databases=5 files=829 credentials=5 PASS |
+| Plugins | removed `zola-tts/deepgram_tts.py`; changed `guards.py` |
+
+### Profile edits (stamp `20261203-131500`)
+
+| File | Backup | After SHA-256 | Verify |
+|------|--------|---------------|--------|
+| `config.yaml` | `.bak-SP1-PROMOTE-20261203-131500` | `664666e8…ae82` | `tts.provider=zola_fail_closed`; `wake_word.enabled=false`; no deepgram under tts |
+| `SOUL.md` | same stamp | `49aa3464…c31d` (=repo) | approved T4 firm A+B hunk only |
+
+### Check B / start
+
+| Item | Value |
+|------|-------|
+| Start | **13:16:33** `...\stable\sp1-promote\Zola.Client.exe` |
+| Identity | `role=stable tag=sp1-promote` |
+| Serve | one start **13:16:52** launcher=26296 child=25888 (after edits) |
+| Owner | `job_assigned` restarts=0; no `resolve_failed` |
+| Drift | `completed=true components=none` |
+
+### Post-promotion (fields + Brian)
+
+| Check | Result |
+|-------|--------|
+| Owner | `job_assigned` restarts=0; `mic_open`; `listening_down=0` |
+| Hermes TTS | `reply_tts ok=true tts=false` ×4 |
+| Stop | `stop_speaking` @ 13:20:12; owner `released` outcome=`partial` |
+| Serve mic (timeline) | `capture_session=false` (SERVE MIC OPEN listening=true is T2-known wake assertion quirk) |
+| Serve mic (`Watch-ServeMic.ps1`) | serve child **25888**; **20 s**; polls=76; **`serve_capture_hits=0`** (poll-only note: script says poll-only is not a pass by itself; capability_access row present) |
+| Text mode | **Ran** — timeline `turn_timing turn=5 kind=typed` @ **13:20:48** (Brian did not spell out the typed line in chat; log confirms typed turn) |
+| Deepgram | processes 0; script absent |
+| Cartesia characters | **693** sum of `released.chars` in the post-check session (37+564+11+81; last outcome `partial`) |
+| Brian (verbatim) | *"Done. Everything worked as it should. Julia's voice, not clipping of her own voice and no cutoff of my responses."* |
+
+### Known-issue candidates (next lore pass — do not fix here)
+
+| ID / title | Severity (proposed) | Note |
+|------------|---------------------|------|
+| **KI-SERVE-OUTLIVES-CLIENT** | medium (Brian decides if serious) | On client close the stable serve (launcher + child) can survive with **no** `serve event=stop` logged; next start can **attach**, so config/plugin/SOUL changes may silently not apply. Seen 2026-12-03: child **20280** from **08:29:18** outlived ~12:11 and ~12:28 closes; attached ~12:26. Contradicts S51M note that closing the client kills serve. Today's promotion protected only by A/B checks. |
+| manifest `config_yaml_sha256` pre-edit | low | Drift check ignores the field. |
+| Shared owner venv | low | `ZolaSpeechOwner` shared by roles; not in stable drift. |
+| Deepgram key file still on disk | low | `%LOCALAPPDATA%\ZolaClient\secrets\deepgram_api_key` (no extension); Brian deletes the file; guard rows stay until a follow-up removes them. |
+
+*Phase 6 approved (Claude).*
+
+---
+
+## Phase 7 — Closeout
+
+| Item | Value |
+|------|-------|
+| Progress | this file complete |
+| Closeout commit | `docs(SP1-PROMOTE): promotion closeout` on `main` |
+| Leftovers (do not delete) | `zola-windows-sp1-t1`, `-sp1-t2`, `-sp1-t4` |
+| Worktree | see closeout commands / result |
+
+*SP1-PROMOTE complete.*
