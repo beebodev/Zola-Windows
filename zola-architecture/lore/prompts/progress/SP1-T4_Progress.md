@@ -19,7 +19,7 @@
 | 4 Review fixes | skipped | No review fixes |
 | 5 T4 smoke + release verification | done | Part A FAIL 0/5; D2 corrected; Brian chose B (firm SOUL) |
 | 6 Smoke fixes | done | Firm (A); re-test STOP 0/4; KI-SP1-PRETOOL (b); close without pre-tool pass |
-| 7 Commit, merge and closeout | in progress | Brian: "proceed to commit and merge" |
+| 7 Commit, merge and closeout | done | Merge `61a904b` · tag `sp1-t4` · gates PASS |
 
 ---
 
@@ -310,14 +310,17 @@ Dev closed (Brian). Stable start-and-speak (pre-merge): Brian **"stable ok"** (`
 
 | Step | Result |
 |------|--------|
-| Tip docs | *(this commit)* |
-| Tip `-Promote` (Zola closed) | pending |
-| Merge | pending |
-| Merged `-Promote` (Zola closed) | pending |
-| Push / tag `sp1-t4` | pending |
-| Live pull | pending |
-| Stable after merge | pending |
-| Worktree | pending |
+| Tip docs | `6b0e230` `docs(SP1-T4): Phase 5-6 diagnosis, KI-SP1-PRETOOL, experience` (firm SOUL `2714705`) |
+| Tip `-Promote` (Zola closed) | **PASS exit 0** — client_checks 407, stable_scripts 54, dev_tools 16, zola_workspace 583, zola_memory 174, zola_tools 44, zola_phone 72, speech_owner 69, kotlin_unit 98, assemble_debug 1, gate_self 34 |
+| Merge | `61a904b` `Merge branch 'sp1-t4'` from detached `origin/main` (`--no-ff`) |
+| Merged `-Promote` (Zola closed) | **PASS exit 0** — same suite counts |
+| Push | `origin/main` = `61a904b` |
+| Tag | annotated `sp1-t4` → `61a904b` |
+| Live checkout | `C:\Users\test\Dev\zola-windows` `git pull --ff-only` → `61a904b` (this closeout) |
+| Stable after merge | pending Brian start-and-speak |
+| Worktree | pending remove |
+
+## Phase 7 complete (pending stable confirm + worktree remove)
 
 ---
 
