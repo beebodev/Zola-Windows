@@ -317,10 +317,10 @@ Dev closed (Brian). Stable start-and-speak (pre-merge): Brian **"stable ok"** (`
 | Push | `origin/main` = `61a904b` |
 | Tag | annotated `sp1-t4` → `61a904b` |
 | Live checkout | `C:\Users\test\Dev\zola-windows` `git pull --ff-only` → `61a904b` (this closeout) |
-| Stable after merge | pending Brian start-and-speak |
-| Worktree | pending remove |
+| Stable after merge | Brian **"stable ok"** (`fix-s51m`) |
+| Worktree | removed |
 
-## Phase 7 complete (pending stable confirm + worktree remove)
+## Phase 7 complete
 
 ---
 
