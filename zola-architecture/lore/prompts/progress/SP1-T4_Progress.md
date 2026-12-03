@@ -15,11 +15,11 @@
 |-------|--------|-------|
 | 1 Setup | done | Progress-doc commit `cf6cde3` on `sp1-t4` from `origin/main` @ `3d8824b` |
 | 2 Investigation | done | Approved 2026-12-02; flush design + (A)/(B) verbatim; Text-mode (B) known issue |
-| 3 Implement | STOP | Commit pending below; artifact `SP1-T4_Phase3.diff` |
-| 4 Review fixes | — | |
-| 5 T4 smoke + release verification | — | Brian present |
-| 6 Smoke fixes | — | only if needed |
-| 7 Commit, merge and closeout | — | on "proceed to commit and merge" |
+| 3 Implement | done | Feat `2673373`; artifact `SP1-T4_Phase3.diff` |
+| 4 Review fixes | skipped | No review fixes |
+| 5 T4 smoke + release verification | done | Part A FAIL 0/5; D2 corrected; Brian chose B (firm SOUL) |
+| 6 Smoke fixes | done | Firm (A); re-test STOP 0/4; KI-SP1-PRETOOL (b); close without pre-tool pass |
+| 7 Commit, merge and closeout | in progress | Brian: "proceed to commit and merge" |
 
 ---
 
@@ -198,6 +198,136 @@ Brian: *"Apply (B), log the gap (Recommended)"*.
 
 ---
 
+## Phase 5 — T4 smoke + release verification (STOP)
+
+**Tip:** `2673373` · Dev session `20261202_154208_abd9a3` started **2026-12-02T15:41:56** (after SOUL copy **15:12:22**) · role=`dev` · Watch-ServeMic hits **0** · **No code changes this phase.**
+
+### Part A result — FAIL
+
+Brian, verbatim: **"She never spoke before lookup."** Speaks-before-wait **0/5**. Recorded; not fixed.
+
+### D1 — Per lookup turn (fields only)
+
+Session system_prompt_hash `084f9082…cc9bb5` (SOUL (A)+(B) present). Flush path: `OnToolStarted` → `FlushOnToolStart` whenever voice reply open; no dedicated flush log line — inferred from code path + empty `text_in` before tool.
+
+| Q | message.start (client) | pre-tool message.delta | tool.start | flush sent / reply_id | held at flush | speaking_started / first_audible | class |
+|---|------------------------|------------------------|------------|----------------------|---------------|----------------------------------|-------|
+| 1 calendar | 15:57:08.712 | **0 / 0 chars** | 15:57:12.531, 15:57:15.908 | y / `81572600-…` | **0 bytes** (nothing synthesized) | ~15:57:18.79 / same | **(1)** |
+| 2 email | 15:59:12.586 | **0 / 0** | 15:59:14.670, 15:59:17.053 | y / `ffa21dd6-…` | **0** | ~15:59:20.03 | **(1)** |
+| 3 weather (tool turn) | 16:00:00.006 | **0 / 0** | 16:00:03.712 | y / `b80823ed-…` | **0** | ~16:00:07.09 | **(1)** |
+| 4 dentist | 16:01:00.330 | **0 / 0** | 16:01:04.147 | y / `1569292f-…` | **0** | ~16:01:07.51 | **(1)** |
+| 5 timing belt | 16:04:21.183 | **0 / 0** | 16:04:24.547 | y / `097b9c97-…` | **0** | ~16:04:27.07 | **(1)** |
+
+tool.start → first sound (ms): 6262 / 5364 / 3378 / 3373 / 2526. Median ~3378; worst 6262.
+
+Serve-side (`state.db` messages): every tool-round assistant row has **content_len=0** then `finish=tool_calls`; final text only after tools. Confirms **(1)** — model wrote no pre-tool text (not a flush bug).
+
+### D2 — IF (1): cause and options (corrected 2026-12-03)
+
+**SOUL in this session:** HIT Phase-3 (A) and (B); prompt_chars **63105**, hash `084f9082…`.
+
+**Correction (review):** `TOOL_USE_ENFORCEMENT_GUIDANCE` (`prompt_builder.py:317-326`) does **not** forbid a pre-tool sentence — it requires the tool call in the **same** response and even cites *“Let me check the file”*. `OPENAI_MODEL_EXECUTION_GUIDANCE` has no narration ban either. Cause: **the model’s default of calling tools silently**, plus a descriptive SOUL line that wasn’t firm enough. Flush did its job on empty buffers.
+
+**Decision (Brian):** **option B** — strengthen SOUL (A). Leave Hermes enforcement on (**C rejected**). Option A (per-turn spoken/typed note) stays the logged known issue for later.
+
+### D3 — IF (2)–(4)
+
+N/A — all five are **(1)**. Flush/client path not implicated.
+
+### Rest of Part A
+
+| Item | Result |
+|------|--------|
+| Email rundown | No unread mail (Brian). Not a list read. Count/lead N/A. |
+| Text mode | “List my unread emails” + “What's on my calendar this week?” — Brian: **“replies look normal.”** |
+
+### Part B (abbreviated; before diagnose STOP)
+
+1–2 long+tool / immediate: done · 3 mid-thought: single Wake, not split · 4 clarify: treated as future instruction (`clarify=none`) · 5 unprompted+Stop: skipped · 6 typed: done · 7 owner kill mid-playback after complete: `RESTARTING`, wake back, no resume (expected post-complete) · 8 wakes: done.
+
+Invariants so far: self-admit **0** · lead_echo all **0** · noise_dropped **2** · Hermes `tts=false` · serve mic hits **0** · Stop unused.
+
+### Experience checks / stable
+
+Collected in Phase 6 closeout (below).
+
+### Artifact
+
+`zola-architecture/lore/prompts/progress/sp1-t4-smoke/PHASE5_DIAGNOSIS.md`
+
+---
+
+## Phase 6 — Smoke fixes + close without pre-tool pass
+
+**Decision:** option B — firm SOUL (A). Synced to dev (`SOUL.md.bak-SP1-T4-P6-20261203-075100`). New session `20261203_075132_e2ebd7`, firm (A) in prompt (hash `5312eab1…`). Flush + (B) kept. Text-mode (B) remains the known issue from Phase 2/3.
+
+### Part A re-test — STOP 0/4
+
+Brian, verbatim: *"I've gotten through Q4 and still no speech. I don't want to continue the testing if we know it isn't working."* Q5 and Text-mode re-checks not run. **Speaks before the wait: 0/5 (Phase 5) + 0/4 (firm wording).**
+
+| Q | content_len | message.delta before tool.start | flush held | tool→sound ms |
+|---|-------------|----------------------------------|------------|---------------|
+| 1 calendar | 0 | 0 | 0 | 8609 |
+| 2 email | 0 | 0 | 0 | 11419 |
+| 3 weather | 0 | 0 | 0 | 3358 |
+| 4 dentist | 0 | 0 | 0 | 3775 |
+
+### Log-only diagnosis (corrected)
+
+See `sp1-t4-smoke/PHASE6_DIAGNOSIS.md`.
+
+**Conclusion (b):** the model writes pre-tool `output_text` as `message` with `phase=commentary`; Hermes does not put it on `content` / `message.delta` (`codex_responses_adapter.py:967-982`, `codex_runtime.py:637-658`). Stored type order each turn: `reasoning`, `message(phase=commentary)`, `function_call:…`. No Hermes raw item-type dump. `display.show_commentary` (default true) only chooses interim vs reasoning — does not promote to `message.delta`.
+
+### Known issue — KI-SP1-PRETOOL
+
+**"She doesn't speak before a lookup."** Cause: **(b)** commentary-phase pre-tool text not delivered as spoken `message.delta`. Options (no hard-coded/injected phrase): for (a)-style later, prompt/model so the line is unphased content; for (b), no promoting Hermes setting — later conversation layer (e.g. speak/forward `message.interim`). **Brian decides later.**
+
+### Part A other / Part B (carry forward)
+
+| Item | Result |
+|------|--------|
+| Email rundown | No unread mail (Brian). Not a list read. |
+| Text mode | Brian: **"replies look normal."** |
+| Part B 1–8 | As Phase 5: 5 skipped; clarify=`none`; owner-kill post-complete OK; invariants self-admit 0 · Hermes TTS off · serve mic 0 |
+
+### Experience / stable
+
+Brian, verbatim:
+1. *"She sounds like she is speaking to me. Some longer answers from lookups seem a little more like reading, but that is normal I guess."*
+2. All confirmed (T4 / T1 / T2 / Hey Zola lines).
+
+Dev closed (Brian). Stable start-and-speak (pre-merge): Brian **"stable ok"** (`fix-s51m`).
+
+### Commit
+
+`2714705` `fix(SP1-T4): pre-tool line as a firm rule` — firm (A) in repo SOUL; flush mechanism and tests already on tip `2673373`.
+
+---
+
+## Phase 7 — Commit, merge and closeout
+
+**Brian go-ahead (verbatim):** "proceed to commit and merge."
+
+| Step | Result |
+|------|--------|
+| Tip docs | *(this commit)* |
+| Tip `-Promote` (Zola closed) | pending |
+| Merge | pending |
+| Merged `-Promote` (Zola closed) | pending |
+| Push / tag `sp1-t4` | pending |
+| Live pull | pending |
+| Stable after merge | pending |
+| Worktree | pending |
+
+---
+
 ## Promotion checklist (awaiting Brian's approval)
 
-*(written in Phase 7; no promotion in this track)*
+**No promotion in this track.** Preconditions for a later promotion with Brian's approval:
+
+- Privacy page names Cartesia (Brian publishes).
+- Stable profile: `wake_word.enabled: false`; TTS fail-closed stub; Deepgram provider removed; AppData `zola-tts` script removed; SOUL synced (incl. firm (A) and (B)).
+- Models folder and manifest on the stable role; Cartesia key in stable's secrets (Brian places it).
+- Stable backup and restore drill.
+- Build and switch per PROC1 stable procedure.
+- Post-promotion check lines for Brian (start-and-speak; wake; Deepgram absent; Cartesia Julia).
