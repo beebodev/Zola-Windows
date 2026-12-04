@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Management;
+using Zola.Client.Supervision;
 
 namespace Zola.Client;
 
@@ -17,15 +18,18 @@ public sealed partial class HermesProcessManager
             ServeProcessId = null;
         }
 
+        DisposeServeJob();
         if (child is not null)
         {
             TryKill(child);
         }
     }
 
-    // P9-SUPERVISE: one dedicated zola serve per machine, so a restart kills every match, same as attach — P9-D02 / P1-D01
-    public void KillGenerationForRestart()
+    // P9-SUPERVISE / SERVE-CLOSE H3: kill own leftovers; false if any survive (caller must not spawn)
+    public bool KillGenerationForRestart()
     {
+        LastRestartBlockedByOrphan = false;
+        _serveScanFailedLogged = false;
         Volatile.Write(ref _ignoreExitGeneration, Generations.ProcessGeneration);
         Process? child;
         lock (_gate)
@@ -39,18 +43,31 @@ public sealed partial class HermesProcessManager
             Port = null;
         }
 
+        DisposeServeJob();
         if (child is not null)
         {
             TryKill(child);
         }
 
-        foreach (var pid in FindDedicatedServePids())
+        var killed = new List<int>();
+        foreach (var pid in FindOwnLeftoverServePids())
         {
             TryKillPid(pid);
+            killed.Add(pid);
         }
+
+        var survivor = ServeOrphanWait.WaitUntilGone(killed, PidAlive);
+        if (survivor is int alive)
+        {
+            SupervisionLog.WriteLine(ServeLeftoverMatcher.FormatStillAlive(alive));
+            LastRestartBlockedByOrphan = true;
+            return false;
+        }
+
+        return true;
     }
 
-    // P9-SUPERVISE: alive means any dedicated zola serve, including a reparented child of the one serve — P9-D02 / P1-D01
+    // P9-SUPERVISE: alive means any own leftover serve, including a reparented child — P9-D02 / SERVE-CLOSE
     public bool IsServeProcessAlive()
     {
         var pid = ServeProcessId;
@@ -59,7 +76,7 @@ public sealed partial class HermesProcessManager
             return true;
         }
 
-        return FindDedicatedServePids().Count > 0;
+        return FindOwnLeftoverServePids().Count > 0;
     }
 
     public bool IsTrackedProcessAlive()
@@ -106,7 +123,8 @@ public sealed partial class HermesProcessManager
         }
     }
 
-    private List<int> FindDedicatedServePids()
+    // SERVE-CLOSE: AcceptServe gates on -p and HERMES_HOME so scratch homes are never listed
+    private List<int> FindOwnLeftoverServePids()
     {
         var pids = new List<int>();
         try
@@ -126,10 +144,22 @@ public sealed partial class HermesProcessManager
                 pids.Add(pid);
             }
         }
-        catch (ManagementException)
+        catch (ManagementException ex)
         {
+            NoteServeScanFailed(ex);
         }
 
         return pids;
+    }
+
+    private void NoteServeScanFailed(Exception ex)
+    {
+        if (_serveScanFailedLogged)
+        {
+            return;
+        }
+
+        _serveScanFailedLogged = true;
+        SupervisionLog.WriteLine(ServeLeftoverMatcher.FormatScanFailed(ex));
     }
 }

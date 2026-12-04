@@ -46,8 +46,17 @@ public static class IdentityLog
     public static string DriftPackagesCapture(string fileName) =>
         $"drift packages_capture={fileName}";
 
-    public static string ReleaseAfterWait(string child) =>
-        $"identity release_after_wait child={child} alive=true";
+    // SERVE-CLOSE: pid= so the next start's D1 replace can name the leftover
+    public static string ReleaseAfterWait(string child, int? pid = null)
+    {
+        var line = $"identity release_after_wait child={child} alive=true";
+        if (pid is int id && id > 0)
+        {
+            line += " pid=" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return line;
+    }
 
     // PROC1-DEV: count only; the credential file's values stay out of the log — PROC1-D5
     public static string DevModelCredentials(int codexCount) =>

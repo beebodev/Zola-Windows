@@ -1,7 +1,7 @@
 namespace Zola.Client.Supervision;
 
 // P9-SUPERVISE: process generation and connection epoch are separate Interlocked counters — P9-D02
-// Bump process generation in HermesProcessManager.SpawnAsync and AttachAsync, before the process is published.
+// Bump process generation in HermesProcessManager.SpawnAsync, before the process is published.
 // Check it in the Exited handler, ChatSocket.TryFault, and MainWindow.NoteLoss.
 // Bump connection epoch in OutageGap.Apply on every connectivity loss, including a socket-only loss.
 // Check it in VoiceController.OnVoiceTranscript, MainWindow.OnTranscriptReady, and MainWindow.SubmitTurnAsync.

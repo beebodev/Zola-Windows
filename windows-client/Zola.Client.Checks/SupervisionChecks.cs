@@ -1,3 +1,7 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Zola.Client;
+using Zola.Client.Identity;
 using Zola.Client.Supervision;
 using Zola.Client.Voice;
 
@@ -765,6 +769,202 @@ internal sealed partial class CheckRunner
                 && !window.Contains(
                     "RecorderState,\r\n            VoiceController.StateTranscribing",
                     StringComparison.Ordinal);
+        });
+
+        // SERVE-CLOSE
+        Supervision("leftover classify: same home → replace", () =>
+        {
+            const string cmd = "python -m hermes_cli.main -p zola serve --isolated --host 127.0.0.1 --port 0";
+            const string home = @"C:\Users\test\AppData\Local\hermes\profiles\zola";
+            return ServeLeftoverMatcher.Classify(cmd, "zola", home, homeReadable: true, home)
+                    == ServeLeftoverKind.Replace
+                && ServeLeftoverMatcher.IsOwnLeftover(cmd, "zola", home, home);
+        });
+
+        Supervision("leftover classify: different home → scratch left alone", () =>
+        {
+            const string cmd = "python -m hermes_cli.main -p zola serve --isolated --host 127.0.0.1 --port 0";
+            const string home = @"C:\Users\test\AppData\Local\hermes\profiles\zola";
+            const string scratch = @"C:\Users\test\AppData\Local\Temp\scratch-hermes\profiles\zola";
+            return ServeLeftoverMatcher.Classify(cmd, "zola", home, homeReadable: true, scratch)
+                    == ServeLeftoverKind.Scratch
+                && !ServeLeftoverMatcher.IsOwnLeftover(cmd, "zola", home, scratch);
+        });
+
+        Supervision("leftover classify: unreadable home → unverified fail closed", () =>
+        {
+            const string cmd = "python -m hermes_cli.main -p zola serve --isolated --host 127.0.0.1 --port 0";
+            const string home = @"C:\Users\test\AppData\Local\hermes\profiles\zola";
+            return ServeLeftoverMatcher.Classify(cmd, "zola", home, homeReadable: false, null)
+                    == ServeLeftoverKind.Unverified
+                && ServeLeftoverMatcher.Classify(cmd, "zola", home, homeReadable: true, "")
+                    == ServeLeftoverKind.Unverified
+                && ServeLeftoverMatcher.FormatUnverified(7)
+                    .Contains("serve_leftover_unverified pid=7", StringComparison.Ordinal)
+                && ServeLeftoverMatcher.UnverifiedFailMessage.Contains("couldn't be verified", StringComparison.Ordinal);
+        });
+
+        Supervision("orphan wait: stubborn pid fails closed without clearing", () =>
+        {
+            var alive = new HashSet<int> { 99 };
+            var survivor = ServeOrphanWait.WaitUntilGone(
+                new[] { 99 },
+                pid => alive.Contains(pid),
+                timeoutMs: 250,
+                pollMs: 50);
+            var cleared = ServeOrphanWait.WaitUntilGone(
+                new[] { 98 },
+                _ => false,
+                timeoutMs: 250,
+                pollMs: 50);
+            return survivor == 99
+                && cleared is null
+                && ServeLeftoverMatcher.FormatStillAlive(99)
+                    .Contains("serve_orphan_still_alive pid=99", StringComparison.Ordinal)
+                && ServeLeftoverMatcher.StillAliveFailMessage.Contains("did not exit after replace", StringComparison.Ordinal);
+        });
+
+        Supervision("restart path: stubborn leftover blocks spawn and enters keeps-failing", () =>
+        {
+            var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+            var manager = File.ReadAllText(Path.Combine(root, "Zola.Client", "HermesProcessManager.cs"));
+            var supervision = File.ReadAllText(Path.Combine(root, "Zola.Client", "HermesProcessManager.Supervision.cs"));
+            var supervisor = File.ReadAllText(Path.Combine(root, "Zola.Client", "Supervision", "ProcessSupervisor.cs"));
+            var killReturns = supervision.Contains("public bool KillGenerationForRestart()", StringComparison.Ordinal);
+            var startChecks = manager.Contains("if (!KillGenerationForRestart())", StringComparison.Ordinal)
+                && manager.Contains("LastRestartBlockedByOrphan", StringComparison.Ordinal);
+            var loopKeepsFailing = supervisor.Contains("LastRestartBlockedByOrphan", StringComparison.Ordinal)
+                && supervisor.Contains("EventKeepsFailing", StringComparison.Ordinal)
+                && supervisor.IndexOf("if (!_backend.KillGenerationForRestart())", StringComparison.Ordinal) > 0;
+            return killReturns && startChecks && loopKeepsFailing;
+        });
+
+        Supervision("serve scan failed logs one class field line", () =>
+        {
+            var line = ServeLeftoverMatcher.FormatScanFailed(new System.Management.ManagementException("x"));
+            var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+            var manager = File.ReadAllText(Path.Combine(root, "Zola.Client", "HermesProcessManager.cs"));
+            var supervision = File.ReadAllText(Path.Combine(root, "Zola.Client", "HermesProcessManager.Supervision.cs"));
+            return line == "serve_scan_failed class=ManagementException"
+                && manager.Contains("NoteServeScanFailed", StringComparison.Ordinal)
+                && supervision.Contains("NoteServeScanFailed", StringComparison.Ordinal)
+                && supervision.Contains("FormatScanFailed", StringComparison.Ordinal);
+        });
+
+        Supervision("process environment block parser reads HERMES_HOME fields only", () =>
+        {
+            var block = "PATH=C:\\Windows\0HERMES_HOME=C:\\homes\\zola\0OTHER=1\0\0";
+            return ProcessEnvironment.TryGetFromBlock(block, ProcessEnvironment.HermesHome, out var home)
+                && home == @"C:\homes\zola"
+                && !ProcessEnvironment.TryGetFromBlock(block, "MISSING", out _);
+        });
+
+        Supervision("serve job binder assigns a pre-existing child or fails closed", () =>
+        {
+            using var job = WatcherJob.CreateKillOnClose();
+            using var launcher = Process.GetCurrentProcess();
+            const int childPid = 4242;
+            IReadOnlyList<ChildPidLookup.ProcessNode> Children(int pid) =>
+                pid == launcher.Id
+                    ? new[] { new ChildPidLookup.ProcessNode(childPid, "python.exe") }
+                    : Array.Empty<ChildPidLookup.ProcessNode>();
+
+            var assigned = new HashSet<int>();
+            var inJob = new HashSet<int>();
+            bool TryAssign(SafeHandle j, IntPtr handle)
+            {
+                assigned.Add(launcher.Id);
+                inJob.Add(launcher.Id);
+                return true;
+            }
+
+            bool IsInJob(SafeHandle j, IntPtr handle) => inJob.Contains(launcher.Id);
+
+            bool TryAssignPid(SafeHandle j, int pid)
+            {
+                if (pid == childPid)
+                {
+                    assigned.Add(pid);
+                    inJob.Add(pid);
+                    return true;
+                }
+
+                return false;
+            }
+
+            bool IsPidInJob(SafeHandle j, int pid) => inJob.Contains(pid);
+
+            // Child exists before launcher assign; binder must still assign the child
+            var ok = ServeJobBinder.TryBind(
+                job,
+                launcher,
+                listChildren: Children,
+                tryAssign: TryAssign,
+                isInJob: IsInJob,
+                tryAssignPid: TryAssignPid,
+                isPidInJob: IsPidInJob,
+                childTimeoutMs: 200);
+            if (!ok.Ok || ok.ChildPid != childPid || !assigned.Contains(childPid))
+            {
+                return false;
+            }
+
+            // Fail closed when child assign refuses
+            assigned.Clear();
+            inJob.Clear();
+            var failed = ServeJobBinder.TryBind(
+                job,
+                launcher,
+                listChildren: Children,
+                tryAssign: TryAssign,
+                isInJob: IsInJob,
+                tryAssignPid: (_, _) => false,
+                isPidInJob: IsPidInJob,
+                childTimeoutMs: 200);
+            return !failed.Ok
+                && failed.UnboundPid == childPid.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                && ServeJobBinder.FormatUnbound("9").Contains("serve_job_unbound pid=9", StringComparison.Ordinal)
+                && ServeJobBinder.FormatBound(1, 2).Contains("serve_job_bound launcher=1 child=2", StringComparison.Ordinal);
+        });
+
+        Supervision("serve spawn binds the kill-on-close job and start replaces leftovers", () =>
+        {
+            var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+            var manager = File.ReadAllText(Path.Combine(root, "Zola.Client", "HermesProcessManager.cs"));
+            var supervision = File.ReadAllText(Path.Combine(root, "Zola.Client", "HermesProcessManager.Supervision.cs"));
+            var app = File.ReadAllText(Path.Combine(root, "Zola.Client", "App.xaml.cs"));
+            var identity = File.ReadAllText(Path.Combine(root, "Zola.Client", "Identity", "IdentityLog.cs"));
+            return manager.Contains("ServeJobBinder.TryBind", StringComparison.Ordinal)
+                && manager.Contains("TryReplaceOwnLeftovers", StringComparison.Ordinal)
+                && manager.Contains("ScanThisProfileServes", StringComparison.Ordinal)
+                && manager.Contains("ServeOrphanWait.WaitUntilGone", StringComparison.Ordinal)
+                && manager.Contains("serve_orphan_replaced", StringComparison.Ordinal)
+                && manager.Contains("ServeLeftoverMatcher.FormatUnverified", StringComparison.Ordinal)
+                && manager.Contains("ServeLeftoverMatcher.FormatStillAlive", StringComparison.Ordinal)
+                && manager.Contains("ServeJobBinder.FormatBound", StringComparison.Ordinal)
+                && manager.Contains("ServeJobBinder.FormatUnbound", StringComparison.Ordinal)
+                && !manager.Contains("AttachAsync", StringComparison.Ordinal)
+                && supervision.Contains("FindOwnLeftoverServePids", StringComparison.Ordinal)
+                && identity.Contains("pid=", StringComparison.Ordinal)
+                && app.Contains("ReleaseAfterWait(\"serve\", _backend.LastShutdownPid)", StringComparison.Ordinal)
+                && IdentityLog.ReleaseAfterWait("serve", 42)
+                    == "identity release_after_wait child=serve alive=true pid=42";
+        });
+
+        Supervision("watcher phone and owner still assign after Start (same launcher/child gap recorded)", () =>
+        {
+            var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+            var supervised = File.ReadAllText(Path.Combine(root, "Zola.Client", "Supervision", "SupervisedPython.cs"));
+            var owner = File.ReadAllText(Path.Combine(root, "Zola.Client", "SpeechOwnerProcess.cs"));
+            // Record only: assign-after-Start remains; no ServeJobBinder / child re-check on these paths
+            var assignAfterStart = supervised.IndexOf("if (!child.Start())", StringComparison.Ordinal);
+            var jobAssign = supervised.IndexOf("WatcherJob.TryAssign", assignAfterStart, StringComparison.Ordinal);
+            var ownerStart = owner.IndexOf("if (!process.Start())", StringComparison.Ordinal);
+            var ownerAssign = owner.IndexOf("WatcherJob.TryAssign", ownerStart, StringComparison.Ordinal);
+            return assignAfterStart > 0 && jobAssign > assignAfterStart
+                && ownerStart > 0 && ownerAssign > ownerStart
+                && !supervised.Contains("ServeJobBinder", StringComparison.Ordinal)
+                && !owner.Contains("ServeJobBinder", StringComparison.Ordinal);
         });
     }
 

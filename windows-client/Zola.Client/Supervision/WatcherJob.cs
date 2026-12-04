@@ -34,13 +34,79 @@ public static class WatcherJob
 
     public static bool TryAssign(SafeHandle job, IntPtr processHandle)
     {
-        if (job.IsInvalid)
+        if (job.IsInvalid || processHandle == IntPtr.Zero)
         {
             return false;
         }
 
         return AssignProcessToJobObject(job.DangerousGetHandle(), processHandle);
     }
+
+    // SERVE-CLOSE: verify launcher and interpreter both sit in the kill-on-close job
+    public static bool IsProcessInJob(SafeHandle job, IntPtr processHandle)
+    {
+        if (job.IsInvalid || processHandle == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        if (!IsProcessInJob(processHandle, job.DangerousGetHandle(), out var inJob))
+        {
+            return false;
+        }
+
+        return inJob;
+    }
+
+    public static bool TryAssignPid(SafeHandle job, int pid)
+    {
+        if (pid <= 0 || job.IsInvalid)
+        {
+            return false;
+        }
+
+        var handle = OpenProcess(ProcessSetQuota | ProcessTerminate | ProcessQueryLimited, false, (uint)pid);
+        if (handle == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
+            return TryAssign(job, handle);
+        }
+        finally
+        {
+            CloseHandle(handle);
+        }
+    }
+
+    public static bool IsPidInJob(SafeHandle job, int pid)
+    {
+        if (pid <= 0 || job.IsInvalid)
+        {
+            return false;
+        }
+
+        var handle = OpenProcess(ProcessQueryLimited, false, (uint)pid);
+        if (handle == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
+            return IsProcessInJob(job, handle);
+        }
+        finally
+        {
+            CloseHandle(handle);
+        }
+    }
+
+    private const uint ProcessTerminate = 0x0001;
+    private const uint ProcessSetQuota = 0x0100;
+    private const uint ProcessQueryLimited = 0x1000;
 
     private sealed class JobHandle : SafeHandle
     {
@@ -102,6 +168,12 @@ public static class WatcherJob
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr handle);

@@ -108,7 +108,7 @@ internal sealed class ProcessSupervisor
                         return;
                     case RecoveryAction.TreeKillThenTerminal:
                         // P9-SUPERVISE: past the restart limit the process is still tree-killed — P9-D02
-                        _backend.KillGenerationForRestart();
+                        _ = _backend.KillGenerationForRestart();
                         WriteServeWithPids(
                             SupervisionConstants.EventKeepsFailing,
                             _backend.Generations.ProcessGeneration);
@@ -121,7 +121,15 @@ internal sealed class ProcessSupervisor
                             _backend.Generations.ProcessGeneration);
                         if (action == RecoveryAction.TreeKillThenSpawn)
                         {
-                            _backend.KillGenerationForRestart();
+                            // SERVE-CLOSE H3: stubborn leftover → keeps-failing; do not spawn a second serve
+                            if (!_backend.KillGenerationForRestart())
+                            {
+                                WriteServeWithPids(
+                                    SupervisionConstants.EventKeepsFailing,
+                                    _backend.Generations.ProcessGeneration);
+                                await _showKeepsFailing().ConfigureAwait(false);
+                                return;
+                            }
                         }
 
                         await WaitAsync(SupervisionConstants.RestartBackoffSeconds, wakeIfProcessDies: false)
@@ -134,6 +142,16 @@ internal sealed class ProcessSupervisor
                         var spawned = await _backend.StartAsync(replace: true).ConfigureAwait(false);
                         if (!spawned)
                         {
+                            // SERVE-CLOSE H3: StartAsync(replace) also fail-closes on stubborn leftover
+                            if (_backend.LastRestartBlockedByOrphan)
+                            {
+                                WriteServeWithPids(
+                                    SupervisionConstants.EventKeepsFailing,
+                                    _backend.Generations.ProcessGeneration);
+                                await _showKeepsFailing().ConfigureAwait(false);
+                                return;
+                            }
+
                             continue;
                         }
 

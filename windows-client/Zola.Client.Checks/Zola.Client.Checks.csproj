@@ -81,7 +81,12 @@
     <Compile Include="..\Zola.Client\Identity\DevProfileRefuse.cs" Link="Identity\DevProfileRefuse.cs" />
     <Compile Include="..\Zola.Client\Identity\DevProfileValidation.cs" Link="Identity\DevProfileValidation.cs" />
     <Compile Include="..\Zola.Client\ServeProfileMatcher.cs" Link="ServeProfileMatcher.cs" />
+    <Compile Include="..\Zola.Client\ServeLeftoverMatcher.cs" Link="ServeLeftoverMatcher.cs" />
     <Compile Include="..\Zola.Client\OtherProfileLog.cs" Link="OtherProfileLog.cs" />
+    <!-- SERVE-CLOSE: HERMES_HOME leftover gate + serve job binder -->
+    <Compile Include="..\Zola.Client\Supervision\ProcessEnvironment.cs" Link="Supervision\ProcessEnvironment.cs" />
+    <Compile Include="..\Zola.Client\Supervision\ServeJobBinder.cs" Link="Supervision\ServeJobBinder.cs" />
+    <Compile Include="..\Zola.Client\Supervision\ServeOrphanWait.cs" Link="Supervision\ServeOrphanWait.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="System.Speech" Version="9.0.4" />

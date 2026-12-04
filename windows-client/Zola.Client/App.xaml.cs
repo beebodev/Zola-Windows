@@ -118,7 +118,7 @@ public partial class App : Application
             _backend.Shutdown();
             if (_backend.LastShutdownChildAlive)
             {
-                IdentityLog.Write(IdentityLog.ReleaseAfterWait("serve"));
+                IdentityLog.Write(IdentityLog.ReleaseAfterWait("serve", _backend.LastShutdownPid));
             }
 
             _instanceLock?.Dispose();

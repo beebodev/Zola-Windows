@@ -408,6 +408,8 @@ internal sealed partial class CheckRunner
         Identity("the other profile is not attached or killed", () =>
         {
             var client = Path.Combine(ClientRoot(), "Zola.Client");
+            // SERVE-CLOSE: ProcessEnvironment reads HERMES_HOME for leftover home match only; the old
+            // ProcessEnvironmentReader name stays banned so profile matching is not re-keyed on env.
             if (File.Exists(Path.Combine(client, "ProcessEnvironmentReader.cs")))
             {
                 return false;
@@ -425,24 +427,24 @@ internal sealed partial class CheckRunner
             var accept = manager.IndexOf("ServeProfileMatcher.Classify(commandLine, _paths.ProfileName, out var flag)", StringComparison.Ordinal);
             var other = manager.IndexOf("ServeProfileMatch.OtherProfile", accept, StringComparison.Ordinal);
             var logged = manager.IndexOf("OtherProfileLog.Once(pid, flag)", other, StringComparison.Ordinal);
-            var refused = manager.IndexOf("return false", logged, StringComparison.Ordinal);
-            var mine = manager.IndexOf("return match == ServeProfileMatch.ThisProfile", refused, StringComparison.Ordinal);
+            var leftover = manager.IndexOf("ServeLeftoverMatcher.Classify", logged, StringComparison.Ordinal);
             var supervision = File.ReadAllText(Path.Combine(client, "HermesProcessManager.Supervision.cs"));
             var gate = supervision.IndexOf("if (!AcceptServe(commandLine, pid))", StringComparison.Ordinal);
             var added = supervision.IndexOf("pids.Add(pid)", gate, StringComparison.Ordinal);
-            var killList = supervision.IndexOf("foreach (var pid in FindDedicatedServePids())", StringComparison.Ordinal);
+            var killList = supervision.IndexOf("foreach (var pid in FindOwnLeftoverServePids())", StringComparison.Ordinal);
             var kill = supervision.IndexOf("TryKillPid(pid)", killList, StringComparison.Ordinal);
             var playback = File.ReadAllText(Path.Combine(client, "Presence", "TtsPlaybackMonitor.cs"));
             var playOther = playback.IndexOf("ServeProfileMatch.OtherProfile", StringComparison.Ordinal);
             var playSkip = playback.IndexOf("continue", playOther, StringComparison.Ordinal);
             var playMine = playback.IndexOf("ServeProfileMatch.ThisProfile", playSkip, StringComparison.Ordinal);
             var playReturn = playback.IndexOf("return pid", playMine, StringComparison.Ordinal);
-            var acceptBody = accept >= 0 && mine > accept ? manager.Substring(accept, mine - accept) : "";
-            return accept > 0 && other > accept && logged > other && refused > logged && mine > refused
+            var noAttach = !manager.Contains("AttachAsync", StringComparison.Ordinal)
+                && manager.Contains("TryReplaceOwnLeftovers", StringComparison.Ordinal);
+            return accept > 0 && other > accept && logged > other && leftover > logged
                 && gate > 0 && added > gate
                 && killList > 0 && kill > killList
                 && playOther > 0 && playSkip > playOther && playMine > playSkip && playReturn > playMine
-                && !acceptBody.Contains("HERMES_HOME", StringComparison.Ordinal);
+                && noAttach;
         });
 
         Identity("a dev config that names the shared Deepgram key still passes", () =>

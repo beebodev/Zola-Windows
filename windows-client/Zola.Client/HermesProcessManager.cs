@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Management;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -8,7 +10,8 @@ using Zola.Client.Supervision;
 
 namespace Zola.Client;
 
-// P1-CLIENT: spawn or attach hermes serve on the zola profile and gate /api/ws on GET /api/health — P1-D01
+// P1-CLIENT: spawn hermes serve on the zola profile and gate /api/ws on GET /api/health — P1-D01
+// SERVE-CLOSE: never attach; replace own-profile+home leftovers; kill-on-close job covers launcher+child
 public sealed partial class HermesProcessManager : IDisposable
 {
     private const int ReadyTimeoutMs = 90_000;
@@ -20,6 +23,7 @@ public sealed partial class HermesProcessManager : IDisposable
     private readonly ClientPaths _paths;
     private readonly ServeStderrLog _stderr;
     private Process? _child;
+    private SafeHandle? _serveJob;
     private bool _shutdown;
     private long _ignoreExitGeneration = -1;
 
@@ -58,6 +62,14 @@ public sealed partial class HermesProcessManager : IDisposable
     // PROC1-ID: set when Shutdown's WaitForExit(5000) leaves the serve child alive — PROC1-D7
     public bool LastShutdownChildAlive { get; private set; }
 
+    // SERVE-CLOSE: pid logged on release_after_wait when the tree kill wait expires
+    public int? LastShutdownPid { get; private set; }
+
+    // SERVE-CLOSE H3: KillGenerationForRestart left a stubborn serve; restart must not spawn
+    public bool LastRestartBlockedByOrphan { get; private set; }
+
+    private bool _serveScanFailedLogged;
+
     // P3-LIFE: launched/attached serve identity for TTS playback ownership — P3-D14 / S17
     public int? ServeProcessId { get; private set; }
 
@@ -90,10 +102,16 @@ public sealed partial class HermesProcessManager : IDisposable
 
         try
         {
+            LastRestartBlockedByOrphan = false;
+            _serveScanFailedLogged = false;
             if (replace)
             {
-                // P9-SUPERVISE: tree-kill the previous generation before every replacement spawn — P9-D02
-                KillGenerationForRestart();
+                // P9-SUPERVISE / SERVE-CLOSE H3: tree-kill; stubborn leftover → fail closed, no spawn
+                if (!KillGenerationForRestart())
+                {
+                    Fail(ServeLeftoverMatcher.StillAliveFailMessage);
+                    return false;
+                }
             }
 
             // P1-CLIENT: empty profile dir lets -p zola resolve; Hermes seeds files, this client does not write SOUL.md — P1-D01
@@ -106,10 +124,11 @@ public sealed partial class HermesProcessManager : IDisposable
 
             if (!replace)
             {
-                var existing = await FindDedicatedServeAsync().ConfigureAwait(false);
-                if (existing is not null)
+                // SERVE-CLOSE D1(A)/H1/H2: replace same-home leftovers; unverified or still-alive → fail closed
+                if (!TryReplaceOwnLeftovers(out var leftoverFail))
                 {
-                    return await AttachAsync(existing.Value).ConfigureAwait(false);
+                    Fail(leftoverFail);
+                    return false;
                 }
             }
 
@@ -147,7 +166,18 @@ public sealed partial class HermesProcessManager : IDisposable
 
         if (!owns || child is null)
         {
+            // SERVE-CLOSE: still drop the job handle so any assigned leftovers die with the client
+            DisposeServeJob();
             return;
+        }
+
+        var shutdownPid = 0;
+        try
+        {
+            shutdownPid = child.Id;
+        }
+        catch (InvalidOperationException)
+        {
         }
 
         try
@@ -163,6 +193,7 @@ public sealed partial class HermesProcessManager : IDisposable
             if (!child.HasExited)
             {
                 LastShutdownChildAlive = true;
+                LastShutdownPid = shutdownPid > 0 ? shutdownPid : null;
             }
         }
         catch (InvalidOperationException)
@@ -175,6 +206,8 @@ public sealed partial class HermesProcessManager : IDisposable
         }
         finally
         {
+            // SERVE-CLOSE: after the deliberate wait, close the job (crash path still kills via handle close)
+            DisposeServeJob();
             child.Dispose();
         }
     }
@@ -184,43 +217,6 @@ public sealed partial class HermesProcessManager : IDisposable
         // P1-CLIENT: window close and dispose share one shutdown path — P1-D01
         Shutdown();
         _http.Dispose();
-    }
-
-    private async Task<bool> AttachAsync((int Pid, int Port, string CommandLine) existing)
-    {
-        // P9-SUPERVISE: an attached serve still gets a process generation so later callbacks can be stale — P9-D02
-        Generations.BumpProcessGeneration();
-        // P1-CLIENT: an already-running dedicated serve is attached and never killed on close — P1-D01
-        Publish(
-            "Attached to an already-running hermes serve. This window will not stop it.",
-            $"pid {existing.Pid}  {existing.CommandLine}");
-        Port = existing.Port;
-        OwnsProcess = false;
-        ServeProcessId = existing.Pid;
-        var baseUrl = BaseUrl(existing.Port);
-        var health = await WaitForHealthAsync(baseUrl).ConfigureAwait(false);
-        if (!health.Ok)
-        {
-            Fail($"Attached process on {baseUrl} did not pass GET /api/health. WebSocket stays closed.");
-            return false;
-        }
-
-        if (health.AuthRequired)
-        {
-            Fail("GET /api/health passed, but auth_required is true, so the loopback session token will be rejected. WebSocket stays closed.");
-            return false;
-        }
-
-        SessionToken = await DashboardSessionToken.ReadServedTokenAsync(_http, baseUrl, CancellationToken.None)
-            .ConfigureAwait(false);
-        if (string.IsNullOrEmpty(SessionToken))
-        {
-            Fail("Attached backend is healthy, but GET / did not publish a session token. WebSocket stays closed.");
-            return false;
-        }
-
-        NoteReady(baseUrl, spawned: false);
-        return true;
     }
 
     private async Task<bool> SpawnAsync(string pythonPath, string hermesRoot)
@@ -339,14 +335,59 @@ public sealed partial class HermesProcessManager : IDisposable
             return false;
         }
 
+        // Drain pipes before any bind wait so a blocked stderr cannot stall the interpreter child
+        child.BeginOutputReadLine();
+        child.BeginErrorReadLine();
+
+        // SERVE-CLOSE D2: assign kill-on-close job; cover interpreter child; fail closed if unbound
+        SafeHandle job;
+        try
+        {
+            job = WatcherJob.CreateKillOnClose();
+        }
+        catch (InvalidOperationException)
+        {
+            TryKill(child);
+            Fail("Failed to create the serve kill-on-close job. WebSocket stays closed.");
+            return false;
+        }
+
+        var bind = ServeJobBinder.TryBind(job, child);
+        if (!bind.Ok)
+        {
+            SupervisionLog.WriteLine(ServeJobBinder.FormatUnbound(bind.UnboundPid ?? child.Id.ToString(CultureInfo.InvariantCulture)));
+            try
+            {
+                job.Dispose();
+            }
+            catch
+            {
+            }
+
+            TryKill(child);
+            Fail("Serve process could not be bound to the client job. WebSocket stays closed.");
+            return false;
+        }
+
+        SupervisionLog.WriteLine(ServeJobBinder.FormatBound(bind.LauncherPid, bind.ChildPid));
+
         lock (_gate)
         {
             if (_shutdown)
             {
+                try
+                {
+                    job.Dispose();
+                }
+                catch
+                {
+                }
+
                 TryKill(child);
                 return false;
             }
 
+            _serveJob = job;
             _child = child;
             OwnsProcess = true;
             ServeProcessId = child.Id;
@@ -360,8 +401,6 @@ public sealed partial class HermesProcessManager : IDisposable
             generation,
             child.Id);
 
-        child.BeginOutputReadLine();
-        child.BeginErrorReadLine();
         Publish(
             "Launching hermes serve --isolated against the profile…",
             $"{pythonPath} -m hermes_cli.main -p {_paths.ProfileName} serve --isolated --host 127.0.0.1 --port 0");
@@ -486,57 +525,134 @@ public sealed partial class HermesProcessManager : IDisposable
         }
     }
 
-    private async Task<(int Pid, int Port, string CommandLine)?> FindDedicatedServeAsync()
+    // SERVE-CLOSE D1(A)/H1/H2: scan own -p; replace same home; leave scratch; unverified or stubborn → fail
+    private bool TryReplaceOwnLeftovers(out string failMessage)
+    {
+        failMessage = "";
+        var toReplace = new List<int>();
+        foreach (var (pid, kind) in ScanThisProfileServes())
+        {
+            if (kind == ServeLeftoverKind.Unverified)
+            {
+                SupervisionLog.WriteLine(ServeLeftoverMatcher.FormatUnverified(pid));
+                failMessage = ServeLeftoverMatcher.UnverifiedFailMessage;
+                return false;
+            }
+
+            if (kind == ServeLeftoverKind.Replace)
+            {
+                toReplace.Add(pid);
+            }
+        }
+
+        if (toReplace.Count == 0)
+        {
+            return true;
+        }
+
+        var killed = new List<int>();
+        foreach (var pid in toReplace)
+        {
+            var started = ReadStarted(pid);
+            var childText = ChildPidLookup.TryResolve(pid, timeoutMs: 500);
+            var childPid = int.TryParse(childText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var c) && c > 0
+                ? c
+                : (int?)null;
+            SupervisionLog.WriteLine(FormatOrphanReplaced(pid, started, pid, childPid));
+            TryKillPid(pid);
+            killed.Add(pid);
+            if (childPid is int leaf && leaf != pid)
+            {
+                TryKillPid(leaf);
+                killed.Add(leaf);
+            }
+        }
+
+        var survivor = ServeOrphanWait.WaitUntilGone(killed, PidAlive);
+        if (survivor is int alive)
+        {
+            SupervisionLog.WriteLine(ServeLeftoverMatcher.FormatStillAlive(alive));
+            failMessage = ServeLeftoverMatcher.StillAliveFailMessage;
+            return false;
+        }
+
+        return true;
+    }
+
+    private List<(int Pid, ServeLeftoverKind Kind)> ScanThisProfileServes()
+    {
+        var rows = new List<(int Pid, ServeLeftoverKind Kind)>();
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(
+                "SELECT ProcessId, CommandLine FROM Win32_Process WHERE CommandLine LIKE '%--isolated%'");
+            foreach (var item in searcher.Get())
+            {
+                using var row = (ManagementObject)item;
+                var commandLine = row["CommandLine"] as string ?? "";
+                var pid = Convert.ToInt32(row["ProcessId"]);
+                var match = ServeProfileMatcher.Classify(commandLine, _paths.ProfileName, out var flag);
+                if (match == ServeProfileMatch.OtherProfile)
+                {
+                    OtherProfileLog.Once(pid, flag);
+                    continue;
+                }
+
+                if (match != ServeProfileMatch.ThisProfile)
+                {
+                    continue;
+                }
+
+                var homeReadable = ProcessEnvironment.TryRead(pid, ProcessEnvironment.HermesHome, out var home);
+                var kind = ServeLeftoverMatcher.Classify(
+                    commandLine,
+                    _paths.ProfileName,
+                    _paths.ProfileDirectory,
+                    homeReadable,
+                    home);
+                rows.Add((pid, kind));
+            }
+        }
+        catch (ManagementException ex)
+        {
+            NoteServeScanFailed(ex);
+        }
+
+        return rows;
+    }
+
+    private static string FormatOrphanReplaced(int pid, string started, int launcher, int? child)
+    {
+        var line = "serve_orphan_replaced pid=" + pid.ToString(CultureInfo.InvariantCulture)
+            + " started=" + started
+            + " launcher=" + launcher.ToString(CultureInfo.InvariantCulture);
+        if (child is int c && c > 0)
+        {
+            line += " child=" + c.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return line;
+    }
+
+    private static string ReadStarted(int pid)
     {
         try
         {
-            // P1-CLIENT: a dedicated serve may still be binding; wait for its loopback socket before spawning another — P1-D01
-            var deadline = Environment.TickCount64 + 20_000;
-            do
-            {
-                var pending = false;
-                using var searcher = new ManagementObjectSearcher(
-                    "SELECT ProcessId, CommandLine FROM Win32_Process WHERE CommandLine LIKE '%--isolated%'");
-                foreach (var item in searcher.Get())
-                {
-                    using var row = (ManagementObject)item;
-                    var commandLine = row["CommandLine"] as string ?? "";
-                    var pid = Convert.ToInt32(row["ProcessId"]);
-                    if (!AcceptServe(commandLine, pid))
-                    {
-                        continue;
-                    }
-
-                    var port = ZolaServeCommand.ReadPort(commandLine);
-                    if (port == 0)
-                    {
-                        port = LoopbackListener.PortFor(pid);
-                    }
-
-                    if (port <= 0)
-                    {
-                        pending = true;
-                        continue;
-                    }
-
-                    return (pid, port, commandLine);
-                }
-
-                if (!pending)
-                {
-                    return null;
-                }
-
-                await Task.Delay(250).ConfigureAwait(false);
-            }
-            while (Environment.TickCount64 < deadline);
+            using var process = Process.GetProcessById(pid);
+            return process.StartTime.ToString("o", CultureInfo.InvariantCulture);
         }
-        catch (ManagementException)
+        catch (ArgumentException)
         {
-            // P1-CLIENT: if process query fails, fall through to spawn rather than attaching blindly — P1-D01
+            return "unknown";
         }
-
-        return null;
+        catch (InvalidOperationException)
+        {
+            return "unknown";
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return "unknown";
+        }
     }
 
     private void NoteReady(string baseUrl, bool spawned)
@@ -546,10 +662,34 @@ public sealed partial class HermesProcessManager : IDisposable
         var soulNote = File.Exists(soul)
             ? $"SOUL.md is under the profile ({soul})."
             : $"SOUL.md is not in the profile yet ({soul}).";
-        var mode = spawned ? "Spawned" : "Attached";
+        // SERVE-CLOSE: attach path removed; ready is always a spawn this client owns
+        _ = spawned;
         Publish(
-            $"{mode}. Backend ready at {baseUrl}.",
+            $"Spawned. Backend ready at {baseUrl}.",
             $"{soulNote} Bind {ZolaServeCommand.BindHost}. Session token held.");
+    }
+
+    private void DisposeServeJob()
+    {
+        SafeHandle? job;
+        lock (_gate)
+        {
+            job = _serveJob;
+            _serveJob = null;
+        }
+
+        if (job is null)
+        {
+            return;
+        }
+
+        try
+        {
+            job.Dispose();
+        }
+        catch
+        {
+        }
     }
 
     private void Fail(string message)
@@ -600,6 +740,7 @@ public sealed partial class HermesProcessManager : IDisposable
     }
 
     // PROC1-DEV: another profile is logged once and is neither attached nor killed — PROC1-D4
+    // SERVE-CLOSE: only same-home leftovers are replace/kill targets; scratch and unverified are not
     private bool AcceptServe(string commandLine, int pid)
     {
         var match = ServeProfileMatcher.Classify(commandLine, _paths.ProfileName, out var flag);
@@ -609,7 +750,18 @@ public sealed partial class HermesProcessManager : IDisposable
             return false;
         }
 
-        return match == ServeProfileMatch.ThisProfile;
+        if (match != ServeProfileMatch.ThisProfile)
+        {
+            return false;
+        }
+
+        var homeReadable = ProcessEnvironment.TryRead(pid, ProcessEnvironment.HermesHome, out var home);
+        return ServeLeftoverMatcher.Classify(
+            commandLine,
+            _paths.ProfileName,
+            _paths.ProfileDirectory,
+            homeReadable,
+            home) == ServeLeftoverKind.Replace;
     }
 
     private static string BaseUrl(int port) => $"http://{ZolaServeCommand.BindHost}:{port}";
