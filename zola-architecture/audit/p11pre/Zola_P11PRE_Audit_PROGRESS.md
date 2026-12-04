@@ -51,7 +51,7 @@ All five present. Never modified.
 | 12 Missing evidence | COMPLETE | `…_12_MissingEvidence.md` |
 | 13 Synthesis | COMPLETE — **STOP** | `…_SYNTHESIS.md` |
 | 13 follow-up | COMPLETE (2026-12-04; Claude review) | DQ-1 shared-memory trade-off; DQ-6 P-3/P10-D11; AUD-76 |
-| 14 Closeout | IN PROGRESS | — |
+| 14 Closeout | COMPLETE | tip `a0a85f9fc5f021565154b19e99388b1635b9a2e2` |
 
 ## Findings log
 
@@ -90,6 +90,7 @@ All five present. Never modified.
 | 14a scratch | none (inventory file retained) |
 | 14b privacy | 0 hits (Micah/Kevin/Bre/email/E.164/key-like/ssn); 4Runner refs are scope scenario name only |
 | Final findings | **72 IDs** (60 distinct): MATCH 9 · DEFECT 1 · NOT-BUILT 30 · DESIGN-RISK 32 |
+| Audit tip SHA | `a0a85f9fc5f021565154b19e99388b1635b9a2e2` |
 
 ## Notes
 
