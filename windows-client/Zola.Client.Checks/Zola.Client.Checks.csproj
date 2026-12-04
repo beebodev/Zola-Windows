@@ -46,6 +46,7 @@
     <Compile Include="..\Zola.Client\Speech\ISpeechEngine.cs" Link="Speech\ISpeechEngine.cs" />
     <Compile Include="..\Zola.Client\Speech\ISpeechOwner.cs" Link="Speech\ISpeechOwner.cs" />
     <Compile Include="..\Zola.Client\Speech\OwnerSpeechEngine.cs" Link="Speech\OwnerSpeechEngine.cs" />
+    <Compile Include="..\Zola.Client\Speech\InterimReply.cs" Link="Speech\InterimReply.cs" />
     <Compile Include="..\Zola.Client\ChatSocket.cs" Link="ChatSocket.cs" />
     <Compile Include="..\Zola.Client\HermesLaunchResolver.cs" Link="HermesLaunchResolver.cs" />
     <Compile Include="..\Zola.Client\DashboardSessionToken.cs" Link="DashboardSessionToken.cs" />

@@ -102,6 +102,38 @@ sealed class ChatSocket : IDisposable
 
     internal void SimulateWake() => WakeDetected?.Invoke("", null, false);
 
+    // PRETOOL-SPEAK: checks inject a gateway event frame without a live socket.
+    internal void SimulateGatewayEvent(string type, string? text = null, bool alreadyStreamed = false, string? status = null)
+    {
+        using var doc = JsonDocument.Parse(BuildSimulateEventJson(type, text, alreadyStreamed, status));
+        DispatchEvent(doc.RootElement, CurrentConnectionEpoch);
+    }
+
+    private static string BuildSimulateEventJson(string type, string? text, bool alreadyStreamed, string? status)
+    {
+        var payload = type switch
+        {
+            "message.interim" => "{\"text\":"
+                + JsonSerializer.Serialize(text ?? "")
+                + ",\"already_streamed\":"
+                + (alreadyStreamed ? "true" : "false")
+                + "}",
+            "message.delta" => "{\"text\":" + JsonSerializer.Serialize(text ?? "") + "}",
+            "message.complete" => "{\"status\":"
+                + JsonSerializer.Serialize(status ?? "complete")
+                + ",\"text\":"
+                + JsonSerializer.Serialize(text ?? "")
+                + "}",
+            "tool.start" => "{\"tool_id\":\"t1\",\"name\":" + JsonSerializer.Serialize(text ?? "tool") + "}",
+            _ => "{}",
+        };
+        return "{\"jsonrpc\":\"2.0\",\"method\":\"event\",\"params\":{\"type\":"
+            + JsonSerializer.Serialize(type)
+            + ",\"payload\":"
+            + payload
+            + "}}";
+    }
+
     public string? StoredSessionId { get; private set; }
 
     public event Action<string, string, long>? SessionReady;
@@ -121,6 +153,9 @@ sealed class ChatSocket : IDisposable
     public event Action? MessageStarted;
 
     public event Action<string>? MessageDelta;
+
+    // PRETOOL-SPEAK: mid-turn commentary {text, already_streamed} before/between tools.
+    public event Action<string, bool>? MessageInterim;
 
     public event Action<string, string>? MessageCompleted;
 
@@ -754,6 +789,12 @@ sealed class ChatSocket : IDisposable
                     MessageDelta?.Invoke(chunk);
                 }
 
+                return;
+            case "message.interim":
+                // PRETOOL-SPEAK: forward commentary; empty text is the handler's no-op (G-NO-PHRASE).
+                MessageInterim?.Invoke(
+                    hasPayload ? ReadString(payload, FieldText) ?? "" : "",
+                    hasPayload && ReadBool(payload, "already_streamed") == true);
                 return;
             case "message.complete":
                 MessageCompleted?.Invoke(

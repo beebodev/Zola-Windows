@@ -296,6 +296,115 @@ internal sealed partial class CheckRunner
                 && !owner.Sent.Exists(row => row.Type == "flush");
         });
 
+        // PRETOOL-SPEAK: message.interim → active reply; flush seals without added words.
+        Speech("interim before tool flushes active reply without added characters", () =>
+        {
+            var (engine, owner, _) = Scripted("accept");
+            if (!engine.BeginReply(true))
+            {
+                return false;
+            }
+
+            var replyId = owner.Sent[0].Id;
+            const string interim = "Let me look that up";
+            engine.TextInterim(interim, needsFlush: true);
+            engine.FlushOnToolStart();
+            engine.TextDelta(" Tomorrow looks clear.");
+            var types = owner.Sent.ConvertAll(row => row.Type);
+            var interimAt = types.IndexOf("text_delta");
+            var flushAt = types.IndexOf("flush");
+            var answerAt = types.LastIndexOf("text_delta");
+            return interimAt >= 0
+                && flushAt > interimAt
+                && answerAt > flushAt
+                && owner.DeltaTexts.Count == 2
+                && owner.DeltaTexts[0] == interim
+                && owner.DeltaTexts[1] == " Tomorrow looks clear."
+                && owner.Sent.TrueForAll(row => row.Type != "text_delta" || row.Id == replyId);
+        });
+
+        Speech("interim in text mode speaks nothing", () =>
+        {
+            var (engine, owner, _) = Scripted("accept");
+            if (!engine.BeginReply(false))
+            {
+                return false;
+            }
+
+            engine.TextInterim("Let me look that up", needsFlush: true);
+            return owner.Sent.Count == 0
+                && !owner.Sent.Exists(row => row.Type is "text_delta" or "flush" or "begin_reply");
+        });
+
+        Speech("interim after EndTurn is dropped", () =>
+        {
+            var (engine, owner, _) = Scripted("accept");
+            if (!engine.BeginReply(true))
+            {
+                return false;
+            }
+
+            engine.EndTurn("complete");
+            var afterComplete = owner.Sent.Count;
+            engine.TextInterim("too late", needsFlush: true);
+            return owner.Sent.Count == afterComplete
+                && !owner.DeltaTexts.Contains("too late");
+        });
+
+        Speech("interim empty and duplicate decisions", () =>
+        {
+            var state = new InterimReply();
+            var empty = state.Consider("   ", alreadyStreamed: false);
+            var first = state.Consider("Checking your calendar", alreadyStreamed: false);
+            var dup = state.Consider("Checking your calendar", alreadyStreamed: false);
+            var streamed = state.Consider("other", alreadyStreamed: true);
+            var second = state.Consider("Found it, checking email", alreadyStreamed: false);
+            var bubble = state.ComposeBubble("You are free tomorrow.");
+            return !empty.SpeakAndShow
+                && first.SpeakAndShow
+                && first.NeedsFlush
+                && first.Text == "Checking your calendar"
+                && !dup.SpeakAndShow
+                && streamed.SealOnly
+                && streamed.NeedsFlush
+                && !streamed.SpeakAndShow
+                && second.SpeakAndShow
+                && state.Shown.Count == 2
+                && bubble == "Checking your calendar\n\nFound it, checking email\n\nYou are free tomorrow.";
+        });
+
+        Speech("interim socket event forwards already_streamed", () =>
+        {
+            var chat = new ChatSocket(new ServeGenerations());
+            var texts = new List<(string Text, bool Already)>();
+            chat.MessageInterim += (text, already) => texts.Add((text, already));
+            chat.SimulateGatewayEvent("message.interim", "Checking the weather", alreadyStreamed: true);
+            chat.SimulateGatewayEvent("message.interim", "  ", alreadyStreamed: false);
+            return texts.Count == 2
+                && texts[0].Text == "Checking the weather"
+                && texts[0].Already
+                && texts[1].Text == "  "
+                && !texts[1].Already;
+        });
+
+        Speech("interim path feeds OnTurnDelta for echo", () =>
+        {
+            var main = File.ReadAllText(Path.Combine(RepoRoot(), "windows-client", "Zola.Client", "MainWindow.xaml.cs"));
+            var voice = new VoiceController(
+                new ChatSocket(new ServeGenerations()),
+                new OwnerSpeechEngine(capture: null, new ScriptedOwner(), listenOnOwner: true));
+            var interim = new InterimReply().Consider("Let me look that up", alreadyStreamed: false).Text;
+            voice.RememberReply(interim);
+            return main.Contains("_voice.OnTurnDelta(decision.Text)", StringComparison.Ordinal)
+                && main.Contains("_speechEngine.TextInterim(decision.Text, decision.NeedsFlush)", StringComparison.Ordinal)
+                && voice.OpeningFor(CaptureKind.FollowUp) == "Let me look that up"
+                && LeadEcho.Match("Let me look that up", voice.OpeningFor(CaptureKind.FollowUp)) == 5;
+        });
+
+        Speech("interim flush does not open follow-up listen", () =>
+            !OwnerRelease.OpensFollowUp(safeToListen: false, idIsReleasing: true)
+            && OwnerRelease.OpensFollowUp(safeToListen: true, idIsReleasing: true));
+
         Speech("text during clarify after preempt does not reopen reply", () =>
         {
             var (engine, owner, _) = Scripted("accept");

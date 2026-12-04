@@ -289,7 +289,35 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
     }
 
     // SP1-T4: tool.start → speak held pre-tool text for the active voice reply only — SP-D05
-    public void FlushOnToolStart()
+    public void FlushOnToolStart() => FlushActiveReply();
+
+    // PRETOOL-SPEAK: commentary joins the active reply; optional flush seals a sentence without added words.
+    public void TextInterim(string text, bool needsFlush)
+    {
+        bool wanted;
+        lock (_gate)
+        {
+            // Text mode never wants a reply; EndTurn / Stop clear wanted so nothing is queued.
+            wanted = _replyWanted;
+        }
+
+        if (!wanted)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(text))
+        {
+            TextDelta(text);
+        }
+
+        if (needsFlush)
+        {
+            FlushActiveReply();
+        }
+    }
+
+    private void FlushActiveReply()
     {
         string? id;
         lock (_gate)

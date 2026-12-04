@@ -32,6 +32,8 @@ public sealed partial class MainWindow : Window
     private readonly ServerRequestBroker _requests;
     private readonly ZolaDisplayStateModel _display;
     private LiveResponse? _live;
+    // PRETOOL-SPEAK: per-turn message.interim lines for speak/show/complete reconcile.
+    private readonly InterimReply _interim = new();
     private bool _connectStarted;
     private bool _socketOwnsStatus;
     private bool _sessionReady;
@@ -296,6 +298,7 @@ public sealed partial class MainWindow : Window
         _chat.SubmitAcknowledged += status => Dispatch(() => OnSubmitAcknowledged(status));
         _chat.MessageStarted += () => Dispatch(OnMessageStarted);
         _chat.MessageDelta += chunk => Dispatch(() => OnMessageDelta(chunk));
+        _chat.MessageInterim += (text, already) => Dispatch(() => OnMessageInterim(text, already));
         _chat.MessageCompleted += (status, text) => Dispatch(() => OnMessageCompleted(status, text));
         _chat.InterruptAcknowledged += status => Dispatch(() => OnInterruptAcknowledged(status));
         _chat.Routed += note => Dispatch(() => OnRouted(note));
@@ -1260,6 +1263,7 @@ public sealed partial class MainWindow : Window
         _turnFinalized = false;
         _streaming = true;
         _lostNoticeApplied = false;
+        _interim.Reset();
         // P2-SPEAK: the controller owns the speaking estimate; the window only forwards the event — P2-D12
         _voice.OnTurnStarted();
         if (!_speechEngine.BeginReply(_voice.WantsSpeech))
@@ -1272,6 +1276,55 @@ public sealed partial class MainWindow : Window
         }
         StatusText.Text = "Responding…";
         UpdateChrome();
+        ScrollToEnd();
+    }
+
+    private void OnMessageInterim(string text, bool alreadyStreamed)
+    {
+        // PRETOOL-SPEAK: her own pre-lookup / mid-tool line — speak+show once; empty → nothing (G-NO-PHRASE).
+        _display.NoteTurnActivity();
+        if (_unreachable || _turnFinalized)
+        {
+            return;
+        }
+
+        var decision = _interim.Consider(text, alreadyStreamed);
+        if (decision.SealOnly)
+        {
+            // already_streamed: seal the active reply segment; do not re-add or re-speak.
+            _speechEngine.TextInterim("", needsFlush: true);
+            return;
+        }
+
+        if (!decision.SpeakAndShow)
+        {
+            return;
+        }
+
+        _live ??= AddLiveBubble();
+        var hadText = _live.Body.Text.Length > 0;
+        if (hadText && !_live.Body.Text.EndsWith("\n\n", StringComparison.Ordinal))
+        {
+            // Bubble layout only — never spoken (G-NO-PHRASE).
+            _live.Body.Text += _live.Body.Text.EndsWith('\n') ? "\n" : "\n\n";
+        }
+
+        _live.Body.Text += decision.Text;
+        // Trailing break so later message.delta chunks do not glue onto the interim line in the bubble.
+        if (!_live.Body.Text.EndsWith("\n\n", StringComparison.Ordinal))
+        {
+            _live.Body.Text += "\n\n";
+        }
+
+        if (!hadText && decision.Text.Length > 0)
+        {
+            _display.NoteReplyTextStarted();
+            ApplyVoiceChrome();
+        }
+
+        // Echo haystack + owner: same active reply id as deltas (PD-06); follow-up waits on that reply.
+        _voice.OnTurnDelta(decision.Text);
+        _speechEngine.TextInterim(decision.Text, decision.NeedsFlush);
         ScrollToEnd();
     }
 
@@ -1337,9 +1390,16 @@ public sealed partial class MainWindow : Window
 
             // P4-FEEDBACK: interrupt clears the activity set — P4-D16
             _display.ClearToolActivity();
-            StyleLive("interrupted", text, replaceText: fromComplete && text.Length > 0);
+            var interruptedBubble = fromComplete && text.Length > 0
+                ? (_interim.Shown.Count > 0 ? _interim.ComposeBubble(text) : text)
+                : text;
+            StyleLive(
+                "interrupted",
+                interruptedBubble,
+                replaceText: fromComplete && interruptedBubble.Length > 0);
             // P2-VOICE: the styled bubble stays in the transcript; the next message.start opens a new one — P2-D12
             _live = null;
+            _interim.Reset();
             // P2-SPEAK: interrupted complete starts no follow-up timer — P2-D12
             _voice.OnTurnCompleted("interrupted");
             _speechEngine.EndTurn("interrupted");
@@ -1366,9 +1426,12 @@ public sealed partial class MainWindow : Window
 
         // P4-FEEDBACK: turn end clears the activity set — P4-D16
         _display.ClearToolActivity();
-        StyleLive(outcome, text, replaceText: text.Length > 0);
+        // PRETOOL-SPEAK: keep shown interim lines ahead of final content (complete would otherwise wipe them).
+        var bubbleText = _interim.Shown.Count > 0 ? _interim.ComposeBubble(text) : text;
+        StyleLive(outcome, bubbleText, replaceText: bubbleText.Length > 0);
         // P2-VOICE: the styled bubble stays in the transcript; the next message.start opens a new one — P2-D12
         _live = null;
+        _interim.Reset();
         // P2-SPEAK: complete starts the follow-up timer; error does not — P2-D12
         _voice.OnTurnCompleted(outcome);
         _speechEngine.EndTurn(outcome);
