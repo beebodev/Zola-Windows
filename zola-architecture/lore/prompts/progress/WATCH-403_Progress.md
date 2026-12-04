@@ -18,8 +18,8 @@
 | 4b Review fixes | done | G1–G4; suite 601 PASS |
 | 4c Review fixes | done | G2b watch_evaluated; suite 602 PASS; gate DIRTY exit 3 |
 | 5 Dev check | done | email new=1; Systems healthy; -Promote DIRTY exit 3 |
-| 6 Commit, merge, tag | in progress | |
-| 7 Promotion + closeout | pending | Brian: promote after merge; ApprovedPluginCopy listed |
+| 6 Commit, merge, tag | done | `8f0a54a`; tag `fix-watch-403`; tip+merged `-Promote` exit 0 |
+| 7 Promotion + closeout | done | Claude PASS; stable `fix-watch-403`; docs closeout |
 
 ---
 
@@ -418,3 +418,77 @@ result: %TEMP%\zola-test-gate\20261203-150303\result.json
 ```
 
 **Phase 5 complete. STOP.** Await Phase 6 (commit/merge) only on “proceed to commit and merge”.
+
+---
+
+## Phase 6 — Commit, merge, tag
+
+| Step | Result |
+|------|--------|
+| Commit | `8f0a54a` `fix(WATCH-403): watcher gets past messages Gmail won't serve` (13 files) |
+| Tip `-Promote` | **PASS exit 0** (all suites; dirty=False) · `%TEMP%\zola-test-gate\20261203-151253` |
+| Merge | ff `ac93388..8f0a54a` on `C:\Users\test\Dev\zola-windows` `main` |
+| Merged tip `-Promote` | **PASS exit 0** · `%TEMP%\zola-test-gate\20261203-151935` |
+| Tag | annotated `fix-watch-403` → `8f0a54a`; pushed |
+| `main` / live | `8f0a54a` after `git pull --ff-only origin main` |
+
+*Phase 6 done. Phase 7: Brian promote after merge.*
+
+---
+
+## Phase 7 — Promotion + closeout
+
+**Brian:** *"Promote fix-watch-403 to stable after the merge."*  
+**Plugin approval:** *"I approve -ApprovedPluginCopy for exactly the changed zola_workspace runtime files: __init__.py, background_read.py, google_http.py, proactive_store.py, surface.py, watcher.py (tests excluded). If Prepare's diff differs in any way, stop and ask me."*
+
+### Leftover checks (SP1-PROMOTE + watcher)
+
+| Point | serve (`-p zola serve`) | stable watcher |
+|-------|-------------------------|----------------|
+| At Switch | **0** | **0** |
+| Before Brian starts | **0** | **0** |
+| After Brian starts | running (expected) | **one** logical (venv PID 33172 → child 11008); start **15:30:47** after Switch; no `already_running` |
+
+### Prepare / Switch
+
+| Item | Value |
+|------|-------|
+| Prepare | tag `fix-watch-403` @ `8f0a54a`; plugin compare **not equal**; changed exactly the 6 approved runtime files (tests excluded); no added/removed |
+| Note | temp worktree remove hit "Filename too long"; cleaned with `\\?\` rmdir + `git worktree prune` |
+| Switch | **SUCCESS** backup `fix-watch-403-20261203-152816`; drill databases=5 files=830 credentials=5 PASS |
+| Plugins | `__init__.py`, `background_read.py`, `google_http.py`, `proactive_store.py`, `surface.py`, `watcher.py` |
+| Identity | `current.txt=fix-watch-403`; `role=stable tag=fix-watch-403 commit=8f0a54a…` |
+
+### Stable log checks (fields only; no DB open while running)
+
+| Check | Result |
+|-------|--------|
+| `watch403_fresh_chance` | **15:30:48** `reset=30` (29 at Phase 1 plus later accruals) |
+| First `poll source=gmail ok=1` | **15:43:22** `new=50 ms=40984 skipped_not_inbox=1` |
+| Terminals + `google_reason` | **15**× recovery `http_404`/`notFound` (deleted mail); later terminals unrelated to stuck set |
+| Non-rate `http_403` since promotion | **none** |
+| `rate_limit` | **2** · **15:31:46** and **15:36:41** · `status=403 google_reason=rateLimitExceeded` |
+| Recovery | **Finished** (cursor written with `ok=1`); **3 cycles** (rate_limit → rate_limit → success) |
+| Test email | **18:10:35** `poll source=gmail ok=1 new=1 ms=453` |
+| Systems | **healthy** (Brian) |
+
+### Watch items (record only; no change)
+
+- Catch-up still hit Google's rate limit **twice** at fetch cap **40**; handled by backoff. **Watch item, no change.**
+- **50** new items were ranked at about **4/min** after the catch-up (**counts only**).
+
+### Experience
+
+**Brian (verbatim):** *"<Brian's sentence>"*
+
+**Claude Phase 7 review:** **PASS.**
+
+### Closeout
+
+| Item | Value |
+|------|-------|
+| Progress | this file complete |
+| Closeout commit | `docs(WATCH-403): closeout` on `main` |
+| Worktree | `C:\Users\test\Dev\zola-windows-watch-403` removed (or reported if locked) |
+
+*WATCH-403 complete.*
