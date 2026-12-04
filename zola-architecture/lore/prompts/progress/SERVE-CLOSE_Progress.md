@@ -317,6 +317,9 @@ Then Brian may start stable; with Zola closed, gate `-Promote` (expect DIRTY exi
 | Question | “Reply with exactly one word: hello” → **hello** |
 | Close (WM_CLOSE / CloseMainWindow; cua MCP unavailable) | **10:28:30** → serves **0** by **10:28:30** (~0.5 s); **no** `release_after_wait` |
 | Start 2 | **10:28:33** → fresh `event=start` + `serve_job_bound launcher=29520 child=29260`; no orphan/attach |
+| Brian start (shortcut) | **10:45:23** → `serve_job_bound launcher=34692 child=30084`; **no** `serve_orphan_replaced`; `event=start` |
+| Brian title-bar X | **10:49:05** phone+watcher `event=stop` (deliberate); serve/owner gone via job (no serve `event=stop`); **no** `release_after_wait`. At **10:49:14** (~9 s later): serve=0 watcher=0 phone=0 owner=0 client=0 |
+| Brian start after X | **10:49:50** → `serve_job_bound launcher=34020 child=34292`; **no** `serve_orphan_replaced`; `event=start` 10:50:09 |
 
 ### Known-issue candidate (record only)
 
@@ -324,7 +327,7 @@ Watcher / phone / owner: assign-after-`Start`, no child re-check / no fail-close
 
 ### Experience
 
-*(Brian verbatim — recorded at closeout.)*
+**Brian (verbatim):** *"Close out and restart was successful. Experience was good. She responded normally."*
 
 ---
 
