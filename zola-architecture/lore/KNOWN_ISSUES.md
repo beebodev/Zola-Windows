@@ -28,7 +28,8 @@ Counting rule for serve crashes (S51M, 2026-11-16): faulting PID is a `superviso
 | KI-S51M-CLOSE | Client close kills serve; graceful teardown skipped | session | medium | no | open | S51M Phase 5 SOURCE. |
 | KI-S100 | Phase 10 operations hygiene | phone/ops | low–medium | no | open | See OPEN_QUESTIONS **S100** (pointer only; do not duplicate the ten bullets). |
 | KI-FEAT-GAUTH | Google sign-in from inside the app | auth/UX | feature | no | requested | Brian: "We have to make a note to add google auth to the app UI." |
-| KI-SP1-PRETOOL | She doesn't speak before a lookup | voice | medium | no | open | Cause (b): commentary-phase pre-tool text not delivered as `message.delta` (SOURCE: `sp1-t4-smoke/PHASE6_DIAGNOSIS.md`). Firm SOUL + flush shipped; 0/5 + 0/4 speaks-before-wait (MEASURED). Options later; Brian decides. serious=no (Brian 2026-12-03: "None are serious (Recommended)"). |
+| KI-SP1-PRETOOL | She doesn't speak before a lookup | voice | medium | no | resolved | Client now speaks/shows `message.interim` before the wait (`pretool-speak`). Dev smoke 5/5; tool.start→first sound median **0 ms** worst **897 ms** (was ~3.4 s / ~6.3 s); interim→first sound median **239 ms** worst **1231 ms**; dupes 0; self-admissions 0. Promoted 2026-12-04. serious=no. |
+| KI-SP1-INTERIM-RELOAD | Reloaded conversations omit interim lines | voice/UX | low | no | open | Hermes does not store commentary in `content`; `SessionCatalog` reload shows final answer only (PRETOOL-SPEAK Phase 1; record only). serious=no. |
 | KI-SP1-VOICE-TEXT | Spoken vs typed turns not distinguishable | voice/text | low | no | open | Out-loud rules shape typed replies (T4 Apply (B), log gap). serious=no. |
 | KI-SP1-LOOKUP-READ | Longer lookup answers can sound like reading | voice | low | no | open | Brian T4 experience. serious=no. |
 | KI-SP1-HOLD-LAT | Worst clean-hold latency 3.2 s (S3 excess) | voice | low | no | open | T2/T3 records. serious=no. |
@@ -57,3 +58,6 @@ Counting rule for serve crashes (S51M, 2026-11-16): faulting PID is a `superviso
 - **2026-12-03 — KI-S51F-MIC.** Annotated: stays open; mic button unchanged (SP-D14).
 - **2026-12-03 — KI-PROC1-WT.** Annotated: add leftover `zola-windows-sp1-t1`, `sp1-t2`, `sp1-t4`.
 - **2026-12-03 — KI-SP1-*.** Fourteen new rows filed; Brian (verbatim): "None are serious (Recommended)".
+- **2026-12-04 — KI-SP1-PRETOOL.** Status: **resolved** on stable `pretool-speak` (`a4f951e`). Client delivers Hermes `message.interim` (speak + bubble above answer). MEASURED Phase 4: speaks-before-wait **5/5**; tool.start→first sound median **0 ms** / worst **897 ms** (baseline ~3.4 s / ~6.3 s); interim→first sound median **239 ms** / worst **1231 ms**; varied wording; Text shown+silent; Stop ok; dupes 0; self-admissions 0. Brian (verbatim, Phase 4): "In each case, she told me first before providing the response. The text showed in the bubble on top of the response. The response felt natural and broke up the time needed for the lookup."
+- **2026-12-04 — KI-SP1-INTERIM-RELOAD.** Opened (low): past-conversation reload does not show interim lines (Hermes commentary not in `content`).
+- **2026-12-04 — KI-PROC1-WT.** Annotated: leftover folder `zola-windows-pretool-speak` (git worktree pruned; disk folder Permission denied — Cursor lock).
