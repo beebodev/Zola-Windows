@@ -16,8 +16,8 @@
 | 3 Review fixes | done | H1/H2 + TryRead chunk; checks 415; gate DIRTY exit 3 |
 | 3b H3/H4 fixes | done | restart fail-closed; scan_failed log; checks 417; gate DIRTY 3 |
 | 4 Dev check | done | K1–K4 PASS; Brian Q→pong; stable start/close; -Promote DIRTY exit 3 |
-| 5 Commit, merge, tag | in progress | Claude 3b/4 PASS; Brian promote after merge |
-| 6 Promotion + closeout | pending | leftover checks by hand (last time); plugin expect none |
+| 5 Commit, merge, tag | done | `4acf1dd`; tip+merged `-Promote` exit 0; tag `fix-serve-close` |
+| 6 Promotion + closeout | done | Prepare equal; Switch SUCCESS; stable check; docs commit |
 
 ---
 
@@ -271,4 +271,61 @@ Then Brian may start stable; with Zola closed, gate `-Promote` (expect DIRTY exi
 
 ---
 
-*Phase 2 STOP. Diff at `SERVE-CLOSE_Phase2.diff`. Await Claude review / Phase 3.*
+## Phase 5 — Commit, merge, tag
+
+| Step | Result |
+|------|--------|
+| Commit | `4acf1dd` `fix(SERVE-CLOSE): one owned serve per client; no orphan survives` (18 files) |
+| Tip `-Promote` | **PASS exit 0** · `%TEMP%\zola-test-gate\20261204-095005` |
+| Merge | ff `c079de3..4acf1dd` on `C:\Users\test\Dev\zola-windows` `main` |
+| Merged tip `-Promote` | **PASS exit 0** · `%TEMP%\zola-test-gate\20261204-095647` |
+| Tag | annotated `fix-serve-close` → `4acf1dd`; pushed |
+| `main` / live | `4acf1dd` after `git pull --ff-only origin main` |
+
+---
+
+## Phase 6 — Promotion + closeout
+
+**Brian:** *"Promote fix-serve-close to stable after the merge."*  
+**Plugin (Brian):** *"No plugin changes expected. If Prepare shows any plugin difference, stop and ask me."*
+
+### Leftover checks (last promotion by hand)
+
+| Point | serve (`-p zola` isolated) | stable watcher |
+|-------|----------------------------|----------------|
+| At Switch | **0** | **0** |
+| Before Brian starts | **0** | **0** |
+| After first start | **one** logical (launcher 18832 → child 30472) | **one** logical (2 PIDs listed) |
+
+**Record only:** these leftover checks can become a script check in `Promote-Stable.ps1` later.
+
+### Prepare / Switch
+
+| Item | Value |
+|------|-------|
+| Prepare | tag `fix-serve-close` @ `4acf1dd`; plugin compare **equal=True** (added/removed/changed empty) |
+| Note | temp worktree remove hit "Filename too long"; cleaned with `\\?\` rmdir + `git worktree prune` (same as WATCH-403) |
+| Switch | **SUCCESS** backup `fix-serve-close-20261204-101734`; drill databases=5 files=830 credentials=5 PASS |
+| Plugins | none applied (equal) |
+| Identity | `current.txt=fix-serve-close`; shortcut → `C:\Users\test\Zola\stable\fix-serve-close\Zola.Client.exe` |
+
+### Stable check (fields)
+
+| Step | Result |
+|------|--------|
+| Start 1 | **10:25:16** → `serve_job_bound launcher=18832 child=30472`; **no** `serve_orphan_replaced`; `proc=serve event=start` |
+| Question | “Reply with exactly one word: hello” → **hello** |
+| Close (WM_CLOSE / CloseMainWindow; cua MCP unavailable) | **10:28:30** → serves **0** by **10:28:30** (~0.5 s); **no** `release_after_wait` |
+| Start 2 | **10:28:33** → fresh `event=start` + `serve_job_bound launcher=29520 child=29260`; no orphan/attach |
+
+### Known-issue candidate (record only)
+
+Watcher / phone / owner: assign-after-`Start`, no child re-check / no fail-closed — same launcher→interpreter race as serve had before D2. **Not fixed** (Brian approval required).
+
+### Experience
+
+*(Brian verbatim — recorded at closeout.)*
+
+---
+
+*SERVE-CLOSE complete.*
