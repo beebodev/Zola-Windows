@@ -91,6 +91,7 @@ All five present. Never modified.
 | 14b privacy | 0 hits (Micah/Kevin/Bre/email/E.164/key-like/ssn); 4Runner refs are scope scenario name only |
 | Final findings | **72 IDs** (60 distinct): MATCH 9 · DEFECT 1 · NOT-BUILT 30 · DESIGN-RISK 32 |
 | Audit tip SHA | `a0a85f9fc5f021565154b19e99388b1635b9a2e2` |
+| Merge SHA (main) | `fc59dbccf8e130a22e9b5e7b75bb487d65a81c1e` |
 
 ## Notes
 
