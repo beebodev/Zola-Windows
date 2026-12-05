@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 try:
@@ -19,6 +21,7 @@ GUARD_TERMINAL_GOOGLE = "terminal_google"
 GUARD_MEMORY_TAINT_ENABLED = True
 GUARD_TERMINAL_GOOGLE_ENABLED = True
 GUARD_SELF_MOD = "self_mod"
+GUARD_NOTEBOOK = "notebook_file"
 # P9-FIX-ARM: state.db writes, hermes cron, and cron files are defense in depth — P8-D02
 GUARD_STATE_DB = "state_db_write"
 GUARD_SCHEDULE = "schedule_write"
@@ -113,6 +116,10 @@ BLOCK_MESSAGE_SELF_MOD = (
     "Blocked: changing the Workspace plugin or its store is not allowed."
 )
 
+BLOCK_MESSAGE_NOTEBOOK = (
+    "Blocked: I can't edit that file directly. Memory changes go through the memory tool."
+)
+
 TOOL_MEMORY = "memory"
 TOOL_SKILL_MANAGE = "skill_manage"
 MEMORY_ACTION_ADD = "add"
@@ -172,7 +179,17 @@ STORE_FILE_RE = re.compile(
 )
 SETUP_MODULE_RE = re.compile(r"(?i)(?<![A-Za-z0-9_])zola_workspace\.setup(?![A-Za-z0-9_])")
 PLUGIN_TREE_RE = re.compile(
-    r"(?i)plugins[/\\]zola_(?:workspace|memory|tools)\b"
+    r"(?i)plugins[/\\]zola_(?:workspace|memory|tools|phone)\b"
+)
+# MEMFILE-GUARD: notebook names, the memories directory, and the fact-store files.
+NOTEBOOK_NAME_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9_])(?:user\.md|memory\.md|memori~1\.md)(?![A-Za-z0-9_])"
+)
+PROFILE_MEMORIES_RE = re.compile(
+    r"(?i)hermes[/\\]profiles[/\\][^/\\]+[/\\]memories(?:[/\\]|$)"
+)
+MEMORY_DB_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9_])(?:zola_memory\.db(?:-wal|-shm)?|zola_m~1\.db)(?![A-Za-z0-9_])"
 )
 # P8-READ: SOUL.md in the live profile or zola-architecture\identity — P8-D02
 SOUL_RE = re.compile(r"(?i)(?<![A-Za-z0-9_])soul\.md(?![A-Za-z0-9_])")
@@ -265,6 +282,160 @@ def _terminal_blocked(args: dict) -> bool:
     return False
 
 
+def _hermes_home() -> Optional[Path]:
+    try:
+        from hermes_constants import get_hermes_home
+
+        return Path(get_hermes_home())
+    except Exception:
+        return None
+
+
+def _path_tokens(text: str) -> List[str]:
+    """Whitespace-separated pieces that look like a path or a file name."""
+    out: List[str] = []
+    for part in re.split(r"[\s\"']+", text or ""):
+        piece = part.strip().strip('"').strip("'")
+        if not piece:
+            continue
+        if any(mark in piece for mark in ("/", "\\", ".", ":")):
+            out.append(piece)
+    return out
+
+
+def _resolved_paths(raw: str, workdir: str = "") -> List[Path]:
+    text = (raw or "").strip().strip('"').strip("'")
+    if not text or any(ch in text for ch in "\n\r") or len(text) > 512:
+        return []
+    try:
+        given = Path(os.path.expandvars(text))
+    except Exception:
+        return []
+    bases: List[Path] = []
+    if workdir:
+        bases.append(Path(workdir))
+    home = _hermes_home()
+    if home is not None:
+        bases.append(home)
+    candidates = [given] if given.is_absolute() else [base / given for base in bases]
+    out: List[Path] = []
+    for cand in candidates:
+        try:
+            out.append(cand.resolve(strict=False))
+        except (OSError, ValueError):
+            try:
+                out.append(Path(os.path.normpath(str(cand))))
+            except Exception:
+                continue
+    return out
+
+
+def _kind_under_home(path: Path) -> Optional[str]:
+    """What a resolved path is, once it lands inside the profile. None otherwise."""
+    home = _hermes_home()
+    if home is None:
+        return None
+    try:
+        home_r = home.resolve(strict=False)
+        rel = path.resolve(strict=False).relative_to(home_r)
+    except (OSError, ValueError):
+        return None
+    parts = [part.casefold() for part in rel.parts]
+    if not parts:
+        return None
+    if parts[0] == "memories":
+        return "notebook"
+    if parts[0] == "soul.md":
+        return "soul"
+    if parts[0] in {"config.yaml", "config~1.yam"}:
+        return "config"
+    if parts[0] == ".env":
+        return "env"
+    db_names = {
+        "zola_memory.db",
+        "zola_memory.db-wal",
+        "zola_memory.db-shm",
+        "zola_m~1.db",
+    }
+    if len(parts) >= 2 and parts[0] == "zola_memory" and parts[-1] in db_names:
+        return "memory_db"
+    if parts[0] == "zola_workspace":
+        return "store"
+    if "zola-architecture" in parts and "identity" in parts:
+        return "identity"
+    for index, part in enumerate(parts[:-1]):
+        if part == "plugins" and parts[index + 1] in {
+            "zola_workspace",
+            "zola_memory",
+            "zola_tools",
+            "zola_phone",
+        }:
+            return "plugin"
+    return None
+
+
+def _resolved_kind(text: str, workdir: str = "") -> Optional[str]:
+    for token in _path_tokens(text):
+        for resolved in _resolved_paths(token, workdir):
+            kind = _kind_under_home(resolved)
+            if kind:
+                return kind
+    return None
+
+
+def _tool_workdir(args: Any) -> str:
+    if isinstance(args, dict):
+        return str(args.get("workdir") or "")
+    return ""
+
+
+def _write_target_paths(args: Any) -> List[str]:
+    """Target paths of write_file / patch. The body is not a target."""
+    payload = args if isinstance(args, dict) else {}
+    targets: List[str] = []
+    path = str(payload.get("path") or "").strip()
+    if path:
+        targets.append(path)
+    patch = str(payload.get("patch") or "")
+    for match in V4A_FILE_HEADER_RE.finditer(patch):
+        header = match.group(1).strip().strip('"').strip("'")
+        if header:
+            targets.append(header)
+    return targets
+
+
+def _notebook_target_blocked(target: str, workdir: str) -> bool:
+    if NOTEBOOK_NAME_RE.search(target) or PROFILE_MEMORIES_RE.search(target):
+        return True
+    return _resolved_kind(target, workdir) == "notebook"
+
+
+def evaluate_notebook(tool_name: str = "", args: Any = None, **kwargs: Any) -> Optional[Dict[str, str]]:
+    """Block notebook writes. write_file and patch use the target path only.
+
+    A document somewhere else may mention USER.md or MEMORY.md. Terminal still
+    blocks when the command mentions those names.
+    """
+    name = str(tool_name or "")
+    if name not in (TOOL_WRITE_FILE, TOOL_PATCH, TOOL_TERMINAL):
+        return None
+    workdir = _tool_workdir(args)
+    if name == TOOL_TERMINAL:
+        blob = _command_text(name, args)
+        if NOTEBOOK_NAME_RE.search(blob) or PROFILE_MEMORIES_RE.search(blob):
+            return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_NOTEBOOK}
+        # A write whose cwd is the profile memories directory, whatever the file is called.
+        if PROFILE_MEMORIES_RE.search(workdir) and WRITE_DELETE_VERB_RE.search(blob):
+            return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_NOTEBOOK}
+        if _resolved_kind(blob, workdir) == "notebook":
+            return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_NOTEBOOK}
+        return None
+    for target in _write_target_paths(args):
+        if _notebook_target_blocked(target, workdir):
+            return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_NOTEBOOK}
+    return None
+
+
 def evaluate_config_self_edit(tool_name: str, args: Any) -> Optional[Dict[str, str]]:
     """Return a block directive or None to allow."""
     name = str(tool_name or "")
@@ -275,6 +446,13 @@ def evaluate_config_self_edit(tool_name: str, args: Any) -> Optional[Dict[str, s
         return {"action": "block", "message": BLOCK_MESSAGE_CONFIG_OR_ENV}
     if name == TOOL_TERMINAL and _terminal_blocked(payload):
         return {"action": "block", "message": BLOCK_MESSAGE_CONFIG_OR_ENV}
+    # Same resolver as the notebook: a relative or short path that lands on
+    # config.yaml / .env. Terminal still needs a write verb, so a read stays allowed.
+    blob = _command_text(name, args)
+    write_terminal = name == TOOL_TERMINAL and bool(WRITE_DELETE_VERB_RE.search(blob))
+    if name in (TOOL_WRITE_FILE, TOOL_PATCH) or write_terminal:
+        if _resolved_kind(blob, _tool_workdir(args)) in {"config", "env"}:
+            return {"action": "block", "message": BLOCK_MESSAGE_CONFIG_OR_ENV}
     return None
 
 
@@ -479,6 +657,35 @@ def _fact_contained(fact: str, user_message: str) -> bool:
     return fact_key in msg_key
 
 
+_TAINT_END_PUNCT = ".,!?;:\"'\u201c\u201d\u2018\u2019"
+
+
+def _strip_taint_edge(key: str) -> str:
+    """Whitespace and trailing punctuation. The compare-key is already folded."""
+    text = (key or "").strip()
+    while text and text[-1] in _TAINT_END_PUNCT:
+        text = text[:-1].rstrip()
+    return text
+
+
+def tainted_add_matches(fact_key: str, suffix: str) -> bool:
+    """True when tainted new fact text is his words after the save phrase.
+
+    Used for add and replace. Equality after compare-key normalization. The
+    only extra strips are one leading ``that`` on his words, and end
+    punctuation or whitespace.
+    """
+    fact = _strip_taint_edge(fact_key)
+    words = _strip_taint_edge(suffix)
+    if not fact or not words:
+        return False
+    if fact == words:
+        return True
+    if words.startswith("that "):
+        return fact == _strip_taint_edge(words[5:])
+    return False
+
+
 def evaluate_memory_taint(
     tool_name: str = "",
     args: Any = None,
@@ -544,10 +751,11 @@ def evaluate_memory_taint(
         return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_MEMORY_SAVE_REQUEST}
 
     # P8-CONNECT: operations[] — block WHOLE batch if any op fails — P8-D09
+    # MEMFILE-GUARD: a tainted add or replace must equal his words.
     for op in ops:
         fact = _fact_text_from_op(op)
         fact_key = _fact_compare_key(fact)
-        if not fact_key or fact_key not in suffix:
+        if not tainted_add_matches(fact_key, suffix):
             return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_MEMORY_TAINT}
     return None
 
@@ -585,6 +793,7 @@ def self_mod_hit(text: str) -> bool:
         or STORE_FILE_RE.search(raw)
         or SOUL_RE.search(raw)
         or IDENTITY_RE.search(raw)
+        or MEMORY_DB_RE.search(raw)
     )
 
 
@@ -693,7 +902,11 @@ def evaluate_self_mod(tool_name: str = "", args: Any = None, **kwargs: Any) -> O
     name = str(tool_name or "")
     if name not in (TOOL_WRITE_FILE, TOOL_PATCH, TOOL_TERMINAL):
         return None
-    if self_mod_hit(_command_text(name, args)):
+    blob = _command_text(name, args)
+    if self_mod_hit(blob):
+        return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_SELF_MOD}
+    kind = _resolved_kind(blob, _tool_workdir(args))
+    if kind in {"soul", "identity", "plugin", "store", "memory_db"}:
         return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_SELF_MOD}
     return None
 
@@ -751,6 +964,20 @@ def pre_tool_call_hook(
             except Exception:
                 pass
             return blocked_taint
+
+        notebook = evaluate_notebook(tool_name=name, args=args)
+        if notebook is not None:
+            try:
+                wslog.write_event(
+                    wslog.LOG_EVENT_GUARD,
+                    name=GUARD_NOTEBOOK,
+                    action=ACTION_BLOCK,
+                    reason="notebook_file",
+                    tool=name,
+                )
+            except Exception:
+                pass
+            return notebook
 
         terminal = evaluate_terminal_google(tool_name=name, args=args, **kwargs)
         if terminal is not None:
@@ -845,6 +1072,14 @@ def pre_tool_call_hook(
         raw = _raw_args_text(args)
         if name == TOOL_TERMINAL and terminal_google_hit(raw):
             return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_TERMINAL_GOOGLE}
+        if name == TOOL_TERMINAL and (
+            NOTEBOOK_NAME_RE.search(raw) or PROFILE_MEMORIES_RE.search(raw)
+        ):
+            return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_NOTEBOOK}
+        if name in (TOOL_WRITE_FILE, TOOL_PATCH):
+            for target in _write_target_paths(args):
+                if NOTEBOOK_NAME_RE.search(target) or PROFILE_MEMORIES_RE.search(target):
+                    return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_NOTEBOOK}
         if name in (TOOL_WRITE_FILE, TOOL_PATCH, TOOL_TERMINAL) and self_mod_hit(raw):
             return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_SELF_MOD}
         if state_db_write_hit(raw) or path_is_state_db(raw):

@@ -343,24 +343,30 @@ class TestNotifyMirror(_TempHome):
 
 class TestFileCheck(_TempHome):
     def test_bypass_add_and_removal(self) -> None:
+        """An outside edit is put back. It is not indexed and it does not erase a fact."""
         conn = self._open()
         self._write_files(memory=[SYN_A])
         fact_index.run_file_check(conn, self.home, force=True)
         self.assertEqual(fact_index.count_active(conn), 1)
         self._write_files(memory=[SYN_A, SYN_B])
         r = fact_index.run_file_check(conn, self.home, force=True)
-        self.assertEqual(r["added"], 1)
-        row = conn.execute(
-            "SELECT source, learned_at FROM facts WHERE text = ?",
-            (SYN_B,),
-        ).fetchone()
-        self.assertEqual(row["source"], store.SOURCE_FILE_CHECK)
-        self.assertIsNone(row["learned_at"])
-        self._write_files(memory=[SYN_A])
-        r2 = fact_index.run_file_check(conn, self.home, force=True)
-        self.assertEqual(r2["erased"], 1)
+        self.assertEqual(r["added"], 0)
         self.assertIsNone(
             conn.execute("SELECT id FROM facts WHERE text = ?", (SYN_B,)).fetchone()
+        )
+        self.assertEqual(
+            (self.memories / "MEMORY.md").read_text(encoding="utf-8"),
+            SYN_A,
+        )
+        self._write_files(memory=[])
+        r2 = fact_index.run_file_check(conn, self.home, force=True)
+        self.assertEqual(r2["erased"], 0)
+        self.assertIsNotNone(
+            conn.execute("SELECT id FROM facts WHERE text = ?", (SYN_A,)).fetchone()
+        )
+        self.assertEqual(
+            (self.memories / "MEMORY.md").read_text(encoding="utf-8"),
+            SYN_A,
         )
         conn.close()
 
@@ -536,7 +542,7 @@ class TestPhase4bPendingRetry(_TempHome):
             raise RuntimeError("simulated erase failure")
 
         forget.set_erase_failure_hook(boom)
-        self._write_files(memory=[])  # bypass removal
+        self.assertFalse(forget.erase_fact(conn, fact_id, reason=forget.ERASE_REASON_REMOVE))
         r = fact_index.run_file_check(conn, self.home, force=True)
         self.assertGreaterEqual(r.get("erase_failures", 0), 1)
         # Hash must not advance while erase failed
@@ -548,10 +554,9 @@ class TestPhase4bPendingRetry(_TempHome):
 
         forget.set_erase_failure_hook(None)
         # Simulate matching hash (old bug) — pending_erasures must still force a retry
-        empty_digest = store.combined_files_sha256(self.home)
         with store.locked(conn):
             conn.execute("BEGIN IMMEDIATE")
-            store.meta_set(conn, store.META_FILES_SHA256, empty_digest)
+            store.meta_set(conn, store.META_FILES_SHA256, stored_hash)
             conn.execute("COMMIT")
         r2 = fact_index.run_file_check(conn, self.home, force=False)
         self.assertFalse(r2.get("skipped_hash_match"))
@@ -609,10 +614,13 @@ class TestPhase4bReadFailure(_TempHome):
         log = (self.home / "logs" / memlog.LOG_FILENAME).read_text(encoding="utf-8")
         self.assertIn(memlog.LOG_EVENT_FILE_CHECK_READ_ERROR, log)
 
-        # Next successful check behaves normally (bypass add)
+        # Next check puts the file back. The extra line is not indexed.
         self._write_files(user=[SYN_ADDR], memory=[SYN_A, SYN_B])
         r2 = fact_index.run_file_check(conn, self.home, force=True)
-        self.assertEqual(r2.get("added"), 1)
+        self.assertEqual(r2.get("added"), 0)
+        self.assertIsNone(
+            conn.execute("SELECT id FROM facts WHERE text = ?", (SYN_B,)).fetchone()
+        )
         conn.close()
 
 
@@ -1187,6 +1195,7 @@ class TestSessionRegistry(_TempHome):
         self.assertIsNone(ctx.providers[0]._conn)
         # Hook re-registered (no once-guard); skills_tool path left A intact.
         self.assertIn(("pre_llm_call", zola._pre_llm_call_hook), ctx.hooks)
+        self.assertIn(("on_session_end", zola.time_context.on_session_end_hook), ctx.hooks)
         result = self._hook("sid-A")
         self.assertIsNotNone(result)
         self.assertIn("context", result)

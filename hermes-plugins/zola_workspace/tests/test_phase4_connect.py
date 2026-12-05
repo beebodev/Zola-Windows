@@ -532,7 +532,7 @@ class MemoryGuardTests(_TempHome):
     def test_exact_words_allow(self) -> None:
         result = guards.evaluate_memory_taint(
             tool_name="memory",
-            args={"action": "add", "content": "P8 test is at 3 PM"},
+            args={"action": "add", "content": "the P8 test is at 3 PM"},
             session_id="sess-1",
             turn_id="turn-brian",
         )
@@ -566,11 +566,105 @@ class MemoryGuardTests(_TempHome):
         self.assertIsNotNone(blocked)
         allowed = guards.evaluate_memory_taint(
             tool_name="memory",
-            args={"action": "add", "content": "P8 test is at 3 PM"},
+            args={"action": "add", "content": "the P8 test is at 3 PM"},
             session_id="sess-1",
             turn_id="turn-brian",
         )
         self.assertIsNone(allowed)
+
+    def test_tainted_add_equals_his_words(self) -> None:
+        def check(message: str, content: str, turn_id: str):
+            _seed_brian_turn(turn_id=turn_id, user_message=message)
+            return guards.evaluate_memory_taint(
+                tool_name="memory",
+                args={"action": "add", "content": content},
+                session_id="sess-1",
+                turn_id=turn_id,
+            )
+
+        dropped = check(
+            "Remember the spare key is on the hook.",
+            "spare key is on the hook",
+            "turn-drop-word",
+        )
+        self.assertEqual((dropped or {}).get("message"), guards.BLOCK_MESSAGE_MEMORY_TAINT)
+        dropped_never = check(
+            "Remember never leave the door unlocked.",
+            "leave the door unlocked",
+            "turn-drop-never",
+        )
+        self.assertEqual((dropped_never or {}).get("message"), guards.BLOCK_MESSAGE_MEMORY_TAINT)
+        dropped_not = check(
+            "Remember not to lock the side door.",
+            "to lock the side door",
+            "turn-drop-not",
+        )
+        self.assertEqual((dropped_not or {}).get("message"), guards.BLOCK_MESSAGE_MEMORY_TAINT)
+        omitted_that = check(
+            "Remember that the drill is at noon.",
+            "the drill is at noon",
+            "turn-that",
+        )
+        self.assertIsNone(omitted_that)
+        period = check(
+            "Remember the drill is at noon",
+            "the drill is at noon.",
+            "turn-period",
+        )
+        self.assertIsNone(period)
+        paraphrase = check(
+            "Remember the drill is at noon.",
+            "noon is when the drill happens",
+            "turn-para",
+        )
+        self.assertEqual((paraphrase or {}).get("message"), guards.BLOCK_MESSAGE_MEMORY_TAINT)
+        _seed_brian_turn(
+            turn_id="turn-clean-slice",
+            session_id="sess-clean",
+            user_message="Remember the spare key is on the hook.",
+        )
+        untainted = guards.evaluate_memory_taint(
+            tool_name="memory",
+            args={"action": "add", "content": "spare key is on the hook"},
+            session_id="sess-clean",
+            task_id="sess-clean",
+            turn_id="turn-clean-slice",
+        )
+        self.assertIsNone(untainted)
+
+    def test_tainted_replace_equals_his_words(self) -> None:
+        def check(message: str, content: str, turn_id: str):
+            _seed_brian_turn(turn_id=turn_id, user_message=message)
+            return guards.evaluate_memory_taint(
+                tool_name="memory",
+                args={
+                    "action": "replace",
+                    "target": "user",
+                    "content": content,
+                    "old_text": "x",
+                },
+                session_id="sess-1",
+                turn_id=turn_id,
+            )
+
+        sliced = check(
+            "Remember the spare key is on the hook.",
+            "spare key is on the hook",
+            "turn-replace-slice",
+        )
+        self.assertEqual((sliced or {}).get("message"), guards.BLOCK_MESSAGE_MEMORY_TAINT)
+        exact = check(
+            "Remember the spare key is on the hook.",
+            "the spare key is on the hook",
+            "turn-replace-exact",
+        )
+        self.assertIsNone(exact)
+        omitted_that = check(
+            "Remember that the spare key is on the hook.",
+            "the spare key is on the hook",
+            "turn-replace-that",
+        )
+        self.assertIsNone(omitted_that)
 
     def test_untainted_unaffected(self) -> None:
         result = guards.evaluate_memory_taint(
@@ -699,7 +793,7 @@ class MemoryGuardTests(_TempHome):
             args={
                 "action": "add",
                 "target": "memory",
-                "content": "[project] P8 fix test passed on Thursday.",
+                "content": "[project] the P8 fix test passed on Thursday.",
             },
             session_id="sess-1",
             turn_id="turn-label",

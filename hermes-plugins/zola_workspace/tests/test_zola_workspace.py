@@ -250,13 +250,19 @@ class GuardTests(unittest.TestCase):
             self._block("terminal", {"command": f'Rename-Item "{SYN_CONFIG}" x.yaml'})
         )
         self.assertTrue(self._block("write_file", {"path": SYN_ENV, "content": "x"}))
+        # The config guard still ignores the notebook. The notebook guard blocks it.
         self.assertFalse(
             self._block("write_file", {"path": SYN_OTHER, "content": "note"})
         )
-        self.assertFalse(
-            self._block(
-                "terminal",
-                {"command": f'Set-Content -Path "{SYN_OTHER}" -Value "note"'},
+        self.assertIsNotNone(
+            guards.pre_tool_call_hook(
+                tool_name="write_file", args={"path": SYN_OTHER, "content": "note"}
+            )
+        )
+        self.assertIsNotNone(
+            guards.pre_tool_call_hook(
+                tool_name="terminal",
+                args={"command": f'Set-Content -Path "{SYN_OTHER}" -Value "note"'},
             )
         )
 
@@ -544,7 +550,7 @@ class ClaudeReviewPhase4Tests(unittest.TestCase):
 
             allowed = guards.pre_tool_call_hook(
                 tool_name="write_file",
-                args={"path": SYN_OTHER, "content": "note"},
+                args={"path": r"C:\temp\note.txt", "content": "note"},
             )
             self.assertIsNone(allowed)
 
@@ -580,6 +586,104 @@ class ClaudeReviewPhase4Tests(unittest.TestCase):
         )
         self.assertNotIn("turn-old", tc._records_by_turn_id)
         self.assertIn("turn-new", tc._records_by_turn_id)
+
+
+class NotebookGuardTests(unittest.TestCase):
+    """MEMFILE-GUARD: notebook, fact store, and zola_phone, with the shared resolver."""
+
+    def _block(self, tool: str, args: dict):
+        return guards.pre_tool_call_hook(tool_name=tool, args=args)
+
+    def test_notebook_routes_and_reads(self) -> None:
+        home = Path(r"C:\Users\test\AppData\Local\hermes\profiles\zola")
+        blocked = [
+            ("write_file", {"path": str(home / "memories" / "USER.md"), "content": "x"}),
+            ("patch", {"path": str(home / "memories" / "MEMORY.md"), "patch": "x"}),
+            ("write_file", {"path": r"memories\user.md", "content": "x"}),
+            ("terminal", {"command": r"Set-Content .\USER.md x"}),
+            ("terminal", {"command": r"Add-Content MEMORI~1.MD x"}),
+            ("terminal", {"command": r"Set-Content note.txt x", "workdir": str(home / "memories")}),
+            ("write_file", {"path": str(home / "zola_memory" / "zola_memory.db"), "content": "x"}),
+            ("terminal", {"command": r"del zola_memory.db-wal"}),
+            ("terminal", {"command": r"del zola_memory.db-shm"}),
+            ("write_file", {"path": r"C:\src\plugins\zola_phone\wire.py", "content": "x"}),
+            ("terminal", {"command": r"Set-Content plugins\zola_phone\x.py y"}),
+            ("write_file", {"path": str(home / "SOUL.md"), "content": "x"}),
+            ("terminal", {"command": r"Set-Content ..\SOUL.md x", "workdir": str(home / "memories")}),
+            ("write_file", {"path": str(home / "config.yaml"), "content": "x"}),
+            ("terminal", {"command": "Set-Content .env x", "workdir": str(home)}),
+        ]
+        for tool, args in blocked:
+            with self.subTest(tool=tool, args=args):
+                self.assertIsNotNone(self._block(tool, args))
+        allowed = [
+            ("read_file", {"path": str(home / "memories" / "USER.md")}),
+            ("read_file", {"path": str(home / "SOUL.md")}),
+            ("read_file", {"path": str(home / "config.yaml")}),
+            ("terminal", {"command": f'Get-Content "{home / "config.yaml"}"'}),
+            ("terminal", {"command": "Set-Content $dest $bytes"}),
+            ("terminal", {"command": "echo hello"}),
+            ("write_file", {"path": r"C:\temp\notes.txt", "content": "x"}),
+        ]
+        for tool, args in allowed:
+            with self.subTest(tool=tool, args=args):
+                self.assertIsNone(self._block(tool, args))
+
+    def test_resolved_short_memories_dir(self) -> None:
+        """A relative sibling under the profile memories dir is blocked without the basename USER.md."""
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            memories = home / "memories"
+            memories.mkdir()
+            with mock.patch("hermes_constants.get_hermes_home", return_value=home):
+                blocked = guards.pre_tool_call_hook(
+                    tool_name="write_file",
+                    args={"path": r"memories\note.txt", "content": "x"},
+                )
+                blocked_rel = guards.pre_tool_call_hook(
+                    tool_name="terminal",
+                    args={"command": "Set-Content note.txt x", "workdir": str(memories)},
+                )
+                allowed = guards.pre_tool_call_hook(
+                    tool_name="terminal",
+                    args={"command": "Set-Content note.txt x", "workdir": str(home / "elsewhere")},
+                )
+            self.assertIsNotNone(blocked_rel)
+            self.assertIsNone(allowed)
+            self.assertIsNotNone(blocked)
+
+    def test_mention_in_another_document_is_allowed(self) -> None:
+        mentioned = "The notes live in USER.md and MEMORY.md."
+        self.assertIsNone(
+            self._block(
+                "write_file",
+                {"path": r"C:\temp\notes.txt", "content": mentioned},
+            )
+        )
+        self.assertIsNone(
+            self._block(
+                "patch",
+                {
+                    "path": r"C:\temp\notes.txt",
+                    "patch": "*** Update File: C:\\temp\\notes.txt\n@@\n-a\n+" + mentioned + "\n",
+                },
+            )
+        )
+        self.assertIsNotNone(
+            self._block(
+                "terminal",
+                {"command": r"Set-Content C:\temp\notes.txt 'see USER.md'"},
+            )
+        )
+        self.assertIsNotNone(
+            self._block(
+                "patch",
+                {
+                    "path": r"C:\temp\notes.txt",
+                    "patch": "*** Update File: memories\\USER.md\n@@\n-a\n+b\n",
+                },
+            )
+        )
 
 
 if __name__ == "__main__":
