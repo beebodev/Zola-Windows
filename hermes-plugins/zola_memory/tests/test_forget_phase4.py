@@ -235,10 +235,12 @@ class TestForgetPhase4(_TempHome):
         ).fetchone()["id"]
         self._write_files(memory=[])
         r = fact_index.run_file_check(p._conn, self.home, force=True)
-        self.assertGreaterEqual(r["erased"], 1)
-        self.assertIsNone(
+        self.assertEqual(r["erased"], 0)
+        self.assertEqual(r["added"], 0)
+        self.assertIsNotNone(
             p._conn.execute("SELECT id FROM facts WHERE id = ?", (fid,)).fetchone()
         )
+        self.assertIn(SYN_CELLO, (self.memories / "MEMORY.md").read_text(encoding="utf-8"))
         p.shutdown()
 
     def test_d_episode_only_via_tool(self) -> None:

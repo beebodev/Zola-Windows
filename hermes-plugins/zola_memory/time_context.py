@@ -321,7 +321,26 @@ def handle_pre_llm_call(provider: Any, **kwargs: Any) -> Optional[dict]:
             session_id=kwargs.get("session_id") or "-",
             observer=1,
         )
-        return {"context": block}
+        # MEMFILE-GUARD: standalone note after the time line. Cleared at turn end.
+        notice = ""
+        try:
+            try:
+                from . import fact_index
+            except ImportError:
+                import fact_index
+            try:
+                from . import forget as forget_mod
+            except ImportError:
+                import forget as forget_mod
+            # A background fork and a non-Brian platform build no notice.
+            if forget_mod.is_brian_conversation(platform, parent_session_id):
+                pending = fact_index.pending_notebook_notice(conn)
+                if pending:
+                    notice = "\n\n" + pending
+                    fact_index.mark_notice_delivered(str(kwargs.get("session_id") or ""))
+        except Exception:
+            notice = ""
+        return {"context": block + notice}
     except Exception:
         memlog.write_event(
             memlog.LOG_EVENT_TIME_CONTEXT,
@@ -330,4 +349,26 @@ def handle_pre_llm_call(provider: Any, **kwargs: Any) -> Optional[dict]:
             gap_line=False,
             elapsed_ms=int((_time.perf_counter() - t0) * 1000),
         )
+        return None
+
+
+def on_session_end_hook(**kwargs: Any) -> None:
+    """Clear a delivered notebook note after a finished Brian turn."""
+    sid = str(kwargs.get("session_id") or "")
+    try:
+        try:
+            from . import fact_index, registry as registry_mod
+        except ImportError:
+            import fact_index
+            import registry as registry_mod
+        provider = registry_mod.get(sid)
+        conn = getattr(provider, "_conn", None) if provider is not None else None
+        fact_index.finish_notebook_notice(
+            sid,
+            completed=bool(kwargs.get("completed")),
+            failed=bool(kwargs.get("failed")),
+            interrupted=bool(kwargs.get("interrupted")),
+            conn=conn,
+        )
+    except Exception:
         return None

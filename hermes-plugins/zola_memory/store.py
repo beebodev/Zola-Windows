@@ -27,6 +27,13 @@ DB_DIRNAME = "zola_memory"
 DB_FILENAME = "zola_memory.db"
 META_SCHEMA_VERSION = "schema_version"
 META_FILES_SHA256 = "files_sha256"
+# MEMFILE-GUARD: one-shot, content-free "tell Brian" flag. Not a copy of the notebook.
+META_NOTEBOOK_NOTICE = "notebook_notice_pending"
+# Set once when a new database finds an old seal and we refuse to index the files.
+META_NOTEBOOK_REBUILD_HELD = "notebook_rebuild_held"
+# Content-free fingerprint beside the database. Survives a database rebuild.
+# Not fact text: forget must not delete it, or a wiped index would look like a first import.
+SEAL_FILENAME = "notebook.sha256"
 META_LAST_INTERACTION_AT = "last_interaction_at"
 META_PENDING_ERASURES = "pending_erasures"
 # P6-EPISODES: cross-process consolidator lease — P6-D04
@@ -477,6 +484,28 @@ def meta_set(conn: sqlite3.Connection, key: str, value: str) -> None:
 
 def memories_dir(hermes_home: Path) -> Path:
     return Path(hermes_home) / "memories"
+
+
+def notebook_seal_path(hermes_home: Path) -> Path:
+    return Path(hermes_home) / DB_DIRNAME / SEAL_FILENAME
+
+
+def notebook_seal_present(hermes_home: Path) -> bool:
+    """True when a previous legitimate write left a hash file. The hash is not read here."""
+    path = notebook_seal_path(hermes_home)
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def write_notebook_seal(hermes_home: Path, digest: str) -> None:
+    """Store the content-free fingerprint next to the database. No notebook text."""
+    path = notebook_seal_path(hermes_home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(digest + "\n", encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
 
 
 def read_memory_file(path: Path) -> Tuple[str, bool]:

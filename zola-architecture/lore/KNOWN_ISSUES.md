@@ -42,6 +42,10 @@ Counting rule for serve crashes (S51M, 2026-11-16): faulting PID is a `superviso
 | KI-SP1-CLARIFY-QUEUE | Clarify question queues behind a long reply | voice | low | no | open | T2. serious=no. |
 | KI-SP1-CLARIFY-IN-REPLY | Hermes sometimes asks inside the reply instead of a clarify request | voice | low | no | open | T4 Part B clarify=`none`. serious=no. |
 | KI-SP1-STABLE-WAKE-DOWN | Stable Hermes wake detector silently down 2026-11-18→23 | historic | low | no | open | Historic; superseded by owner at promotion. serious=no. |
+| KI-MEMFILE-CRASH | A kill between the notebook write and the seal loses the save | memory | low | no | candidate | Hermes writes `USER.md` / `MEMORY.md`, then the seal runs. A kill in between is not closed. The next check restores the index and the one content-free notice is set. serious=no. |
+| KI-MEMFILE-RESET | `hermes memory reset` and the dashboard reset are restored | memory | low | no | candidate | Those commands unlink the files and do not load this plugin, so `on_memory_write` does not run. The next Zola check puts the index back. Forget should go through Zola. serious=no. |
+| KI-MEMFILE-TERMINAL | A terminal command can build the notebook name at run time | memory | low | no | candidate | The terminal guard blocks when the command text names `USER.md` or `MEMORY.md`. A command that builds the name at run time is not blocked. The next check puts the file back and does not index the outside text. serious=no. |
+| KI-TAINT-REMOVE | After outside content, a memory remove has no check | memory | low | no | candidate | `_memory_ops_to_check` (`guards.py` 494–513) returns nothing for a remove, and `evaluate_memory_taint` (705–709) returns None. Closes in Phase 11 when the memory toolset is disabled and forget goes only through Zola. No code change. serious=no. |
 
 ### Dated status lines
 
@@ -61,3 +65,5 @@ Counting rule for serve crashes (S51M, 2026-11-16): faulting PID is a `superviso
 - **2026-12-04 — KI-SP1-PRETOOL.** Status: **resolved** on stable `pretool-speak` (`a4f951e`). Client delivers Hermes `message.interim` (speak + bubble above answer). MEASURED Phase 4: speaks-before-wait **5/5**; tool.start→first sound median **0 ms** / worst **897 ms** (baseline ~3.4 s / ~6.3 s); interim→first sound median **239 ms** / worst **1231 ms**; varied wording; Text shown+silent; Stop ok; dupes 0; self-admissions 0. Brian (verbatim, Phase 4): "In each case, she told me first before providing the response. The text showed in the bubble on top of the response. The response felt natural and broke up the time needed for the lookup."
 - **2026-12-04 — KI-SP1-INTERIM-RELOAD.** Opened (low): past-conversation reload does not show interim lines (Hermes commentary not in `content`).
 - **2026-12-04 — KI-PROC1-WT.** Annotated: leftover folder `zola-windows-pretool-speak` (git worktree pruned; disk folder Permission denied — Cursor lock).
+- **2026-12-04 — KI-MEMFILE-CRASH / KI-MEMFILE-RESET / KI-MEMFILE-TERMINAL.** Status: **candidate**. Recorded from MEMFILE-GUARD Phase 3 and Phase 4. Not serious. Forget of the notebook should go through Zola, not `hermes memory reset` or the dashboard reset.
+- **2026-12-05 — KI-TAINT-REMOVE.** Status: **candidate**. Brian: leave until Phase 11. A tainted memory remove is allowed with no check (`guards.py` 494–513, 705–709). Not serious.

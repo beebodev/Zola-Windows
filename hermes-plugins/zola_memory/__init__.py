@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any, Optional
 
 try:
@@ -56,6 +57,142 @@ def _probe_llm(provider: ZolaMemoryProvider) -> None:
 _pre_llm_call_hook = time_context.pre_llm_call_hook
 
 
+def _reconcile_before_sessions() -> None:
+    """Earliest point the pin gives us: plugin load, before any session agent.
+
+    ``AIAgent`` reads USER.md into the system prompt during ``_init_memory``,
+    which is before ``provider.initialize``. Restoring here is what a new
+    process sees. ``initialize`` and ``on_turn_start`` remain the backstop
+    for a change that lands after this process is already up.
+    """
+    conn = None
+    store_mod = None
+    try:
+        from hermes_constants import get_hermes_home
+
+        try:
+            from . import fact_index, store
+        except ImportError:
+            import fact_index
+            import store
+        store_mod = store
+
+        if not store.fts5_available():
+            return
+        home = Path(get_hermes_home())
+        conn = store.open_store(home)
+        fact_index.run_file_check(conn, home, force=False)
+    except Exception as exc:
+        try:
+            memlog.write_event(
+                memlog.LOG_EVENT_RECONCILE,
+                ok=False,
+                error_type=type(exc).__name__,
+            )
+        except Exception:
+            pass
+        return
+    finally:
+        if conn is not None and store_mod is not None:
+            try:
+                store_mod.release_lock(conn)
+            except Exception:
+                pass
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _seal_open_store() -> None:
+    """Fingerprint the notebook after a legitimate write in this process."""
+    conn = None
+    store_mod = None
+    try:
+        from hermes_constants import get_hermes_home
+
+        try:
+            from . import fact_index, store
+        except ImportError:
+            import fact_index
+            import store
+        store_mod = store
+
+        if not store.fts5_available():
+            return
+        home = Path(get_hermes_home())
+        conn = store.open_store(home)
+        fact_index.note_legitimate_tool_write(conn, home)
+    except Exception as exc:
+        try:
+            memlog.write_event(
+                memlog.LOG_EVENT_LEGITIMATE_SEAL,
+                ok=False,
+                error_type=type(exc).__name__,
+            )
+        except Exception:
+            pass
+    finally:
+        if conn is not None and store_mod is not None:
+            try:
+                store_mod.release_lock(conn)
+            except Exception:
+                pass
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def post_tool_call_hook(*, tool_name: str = "", result: Any = None, **kwargs: Any) -> None:
+    """Seal a committed memory-tool write, including the background-review fork.
+
+    The fork is built with ``skip_memory=True``, so ``on_memory_write`` does not
+    run. ``post_tool_call`` still fires in this process. A staged approval did
+    not write the file, and any other tool is ignored.
+    """
+    try:
+        from . import fact_index
+    except ImportError:
+        import fact_index
+    if str(tool_name or "") != "memory":
+        return
+    if not fact_index.memory_tool_result_committed(result):
+        return
+    _seal_open_store()
+
+
+def install_approval_seal() -> None:
+    """``/memory approve`` calls ``apply_memory_pending`` and never the hook.
+
+    Chat and the gateway load this plugin, so the wrapper runs in that process
+    and updates the shared index. ``hermes memory reset`` does not load plugins.
+    """
+    try:
+        from tools import memory_tool as memory_tool_mod
+    except Exception:
+        return
+    current = memory_tool_mod.apply_memory_pending
+    if getattr(current, "_zola_memfile_sealed", False):
+        return
+
+    def wrapped(payload: Any, memory_store: Any) -> Any:
+        result = current(payload, memory_store)
+        try:
+            try:
+                from . import fact_index
+            except ImportError:
+                import fact_index
+            if fact_index.memory_tool_result_committed(result):
+                _seal_open_store()
+        except Exception:
+            pass
+        return result
+
+    wrapped._zola_memfile_sealed = True  # type: ignore[attr-defined]
+    memory_tool_mod.apply_memory_pending = wrapped
+
+
 def register(ctx) -> None:
     """Register the memory provider with Hermes' memory-provider collector."""
     global _provider
@@ -64,9 +201,19 @@ def register(ctx) -> None:
     _provider = provider
     _probe_llm(provider)
     ctx.register_memory_provider(provider)
+    install_approval_seal()
+    _reconcile_before_sessions()
 
     try:
         ctx.register_hook("pre_llm_call", time_context.pre_llm_call_hook)
+    except Exception:
+        pass
+    try:
+        ctx.register_hook("on_session_end", time_context.on_session_end_hook)
+    except Exception:
+        pass
+    try:
+        ctx.register_hook("post_tool_call", post_tool_call_hook)
     except Exception:
         pass
     try:
