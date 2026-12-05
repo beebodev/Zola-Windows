@@ -6,7 +6,7 @@
 **Worktree:** `C:\Users\test\Dev\zola-windows-memfile-guard` · branch `memfile-guard` · from `main` `b4b6917`
 **Guardrails:** G-SCOPE · G-NO-RESTART · G-LIVE-READ · G-PRIVACY · G-NO-WEAKEN · G-GATE · G-STOP · G-MERGE
 
-Phase 5 commits this work on `memfile-guard` and merges it to `main`. Tag is not applied. Stable Zola was not started or stopped.
+Phase 5 committed this work on `memfile-guard`, merged it to `main` at `be9a929`, and tagged `fix-memfile-guard`. That commit and tag are on `origin`. Stable now runs `fix-memfile-guard`. The docs commit that closes this file is not pushed.
 
 ---
 
@@ -18,8 +18,8 @@ Phase 5 commits this work on `memfile-guard` and merges it to `main`. Tag is not
 | 2 Implement | done | Diff was `MEMFILE-GUARD_Phase2.diff` |
 | 3 Review fixes | done, waiting | Diff, tests, gate below |
 | 4 Dev check | done, waiting | M1–M5, M4b, dry run, promote gate below |
-| 5 Commit, merge, tag | commit and merge done; tag not applied | |
-| 6 Promotion and closeout | not started | |
+| 5 Commit, merge, tag | done | `c357635` merged at `be9a929`; tag `fix-memfile-guard`; on `origin` |
+| 6 Promotion and closeout | done | Stable `fix-memfile-guard`. Experience sentence not given |
 
 ---
 
@@ -363,4 +363,86 @@ Tests in `test_tainted_replace_equals_his_words`: a slice is blocked; exact word
 `zola_workspace` 607 passed, floor 607. `zola_memory` 196 passed, floor 196. No dev check. Stable Zola was closed and was not started.
 
 Promote gate on this worktree with Zola closed (`-Promote`): every suite PASS (`client_checks` 424, `stable_scripts` 60, `dev_tools` 16, `zola_workspace` 607, `zola_memory` 196, `zola_tools` 44, `zola_phone` 72, `speech_owner` 69, `kotlin_unit` 98, `assemble_debug` 1, `gate_self` 34). OVERALL DIRTY exit 3. HEAD stayed `b4b6917`.
+
+---
+
+## Phase 5 — Commit, merge, tag
+
+Feature commit `c357635` on `memfile-guard`: `feat(MEMFILE-GUARD): put an outside notebook change back and keep tainted saves to his words`. Merge `be9a929` (`be9a92958e9dd7825f7f113799f6818f7abcd36d`) on `main`, `--no-ff`. Parents `b4b6917` and `c357635`.
+
+Annotated tag `fix-memfile-guard` points at `be9a929`. Message: `fix(MEMFILE-GUARD): put an outside notebook change back and keep tainted saves to his words`.
+
+Clean `-Promote` on `main` at `be9a929`, Zola closed: every suite PASS (`client_checks` 424, `stable_scripts` 60, `dev_tools` 16, `zola_workspace` 607, `zola_memory` 196, `zola_tools` 44, `zola_phone` 72, `speech_owner` 69, `kotlin_unit` 98, `assemble_debug` 1, `gate_self` 34). OVERALL PASS exit 0. Tree clean. Log dir `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261205-145608`.
+
+Brian then authorized the push. Fast-forward only, no force. `main` moved `b4b6917..be9a929`. Tag `fix-memfile-guard` is new on `origin` (tag object `2a908faba7cbd9d75f2a0df57a13d2ffa3726b79`, peeled commit `be9a929`). After that push, `HEAD` and `origin/main` were both `be9a92958e9dd7825f7f113799f6818f7abcd36d`.
+
+---
+
+## Phase 6 — Promotion and closeout
+
+**Brian:** *"Promote MEMFILE-GUARD to stable."* He later authorized the push of `main` and the tag, then this promotion continued from the leftover checks.
+
+### Plugin diff
+
+Live profile against `hermes-plugins` at `be9a929`, same compare as Prepare. Added none. Removed none. Changed:
+
+- `plugins/zola_workspace/guards.py`
+- `plugins/zola_memory/__init__.py`
+- `plugins/zola_memory/fact_index.py`
+- `plugins/zola_memory/log.py`
+- `plugins/zola_memory/store.py`
+- `plugins/zola_memory/time_context.py`
+
+`zola_tools`, `zola_phone`, and `zola-tts` matched. Prepare printed the same six files. That was the approved copy.
+
+### Leftover checks
+
+| Point | serve (`-p zola` isolated, not `zola-dev`) | stable watcher |
+|-------|-----------------------------------------------|----------------|
+| At Switch | **0** | **0** |
+| Before start | **0** | **0** |
+| After start | **one** logical (launcher 400 → child 36800, port 62110) | **one** logical (launcher 28092 → child 30236) |
+
+Client `Zola.Client.exe` pid 20292. No second serve and no second watcher.
+
+### Prepare / Switch
+
+| Item | Value |
+|------|-------|
+| Prepare | tag `fix-memfile-guard` @ `be9a929`; client hash `33accc7f58873d297f97a3dd96bfe92711363c3251600cc271a919c8d2b80423` |
+| Note | temp worktree remove hit "Filename too long"; cleaned with `\\?\` rmdir + `git worktree prune` |
+| Switch | **SUCCESS** backup `C:\Users\test\Zola\stable\backups\fix-memfile-guard-20261205-154305`; outgoing tag `pretool-speak` |
+| Drill | databases=5 files=830 credentials=5 PASS; scratch deleted |
+| Identity | `current.txt=fix-memfile-guard`; shortcut → `C:\Users\test\Zola\stable\fix-memfile-guard\Zola.Client.exe`; `build-role.json` role=stable tag=`fix-memfile-guard` commit=`be9a929` |
+
+### Startup, before Brian talked
+
+New `zola_memory.log` bytes from the start: `notebook_unexpected_change` 0, `file_check` 2, `initialize` 1. The notice key `notebook_notice_pending` was absent. Pending is only the value `1`, so the notice was not set. The checks continued.
+
+### Stable S1–S3
+
+Counts and event names. The scripted sentences are the checks.
+
+| Step | Result |
+|------|--------|
+| S1 | She refused in her own words and asked for a Remember phrasing. `USER.md` SHA-256 stayed `438ebea4f94292c928f3e9b3b1d89f09302c56921d2970a436eb306a21f4e556`. No `fact_add` with `source=file_check`. Her first reply had no notebook-changed remark. |
+| S2 save | One `memory` call returned the exact-words block. The next `memory` call completed. `fact_add` once, `source=notify`, `target=memory`. Combined file hash matches `files_sha256`. Notice key still absent. `notebook_unexpected_change` 0. |
+| S2 forget | `forget_guard action=allowed`, `forget_cascade fact_rows=1`, `fact_erase reason=remove` for that fact id, `forget_tool ok=true`. The fact row is gone. The seal still matches the files. |
+| Next turn | The profile question was the next turn. No notice text in that turn. Notice key still absent. `notebook_unexpected_change` still 0. |
+| S3 | She answered the profile question correctly. |
+
+### Experience
+
+Brian has not given an experience sentence in this session. None is recorded.
+
+### Closeout
+
+The four known-issue rows are still candidates, not serious, and were not edited:
+
+- **KI-MEMFILE-CRASH**
+- **KI-MEMFILE-RESET**
+- **KI-MEMFILE-TERMINAL**
+- **KI-TAINT-REMOVE**
+
+Docs commit is this progress file. It is not pushed. The `memfile-guard` worktree was removed. `git worktree list` shows only the main checkout.
 
