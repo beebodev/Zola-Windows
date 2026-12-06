@@ -18,11 +18,13 @@ try:
     from . import pending as pending_mod
     from . import store
     from . import time_context
+    from . import vocabulary
 except ImportError:  # P6-EPISODES: flat unittest discover top — P6-D04
     import forget
     import log as memlog
     import pending as pending_mod
     import store
+    import vocabulary
     import time_context
 
 # P6-EPISODES: named constants — P6-D04
@@ -34,9 +36,7 @@ CONSOLIDATE_MAX_ATTEMPTS = 5
 SIGNIFICANCE_VALUES = frozenset(
     {"decision", "plan", "event", "preference_change", "problem", "other"}
 )
-ENTITY_KINDS = frozenset(
-    {"person", "project", "vehicle", "place", "org", "other"}
-)
+ENTITY_KINDS = frozenset(vocabulary.CONSOLIDATOR_KINDS)
 WEEKDAYS = {
     "monday": 0,
     "tuesday": 1,

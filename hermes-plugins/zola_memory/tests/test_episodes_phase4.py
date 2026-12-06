@@ -165,9 +165,9 @@ class _TempHome(unittest.TestCase):
 
 
 class TestSchemaV2(_TempHome):
-    def test_schema_version_2_and_dedupe_index(self) -> None:
+    def test_schema_version_and_dedupe_index(self) -> None:
         conn = store.open_store(self.home)
-        self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "2")
+        self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), str(store.SCHEMA_VERSION))
         idx = "\n".join(
             (r[0] or "")
             for r in conn.execute(

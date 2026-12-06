@@ -14,8 +14,10 @@ from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 try:
     from . import log as memlog
+    from . import vocabulary
 except ImportError:  # P6-STORE: flat unittest discover top — P6-D03
     import log as memlog
+    import vocabulary
 
 # P6-STORE: locks keyed by id(conn) — Connection rejects attributes / weakrefs — P6-D03
 # P11-T0: every connection also shares one process lock. Order is process lock,
@@ -37,7 +39,7 @@ _LOCK_HOLD_SAMPLES: Optional[List[float]] = None
 _META_CONSOLIDATION_GENERATION = "consolidation_generation"
 
 # P6-STORE: schema and path constants — P6-D03
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 DB_DIRNAME = "zola_memory"
 DB_FILENAME = "zola_memory.db"
 META_SCHEMA_VERSION = "schema_version"
@@ -371,6 +373,14 @@ def migrate(conn: sqlite3.Connection) -> None:
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (META_SCHEMA_VERSION, "2"),
             )
+            current = 2
+        if current < 3:
+            _migrate_v3(conn)
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (META_SCHEMA_VERSION, "3"),
+            )
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
@@ -505,6 +515,31 @@ def _migrate_v2(conn: sqlite3.Connection) -> None:
         "  entity_id UNINDEXED,"
         "  name"
         ")"
+    )
+
+
+def _migrate_v3(conn: sqlite3.Connection) -> None:
+    """Kind lookup for the existing entities table. Does not rewrite rows."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS entity_kind (kind TEXT PRIMARY KEY)"
+    )
+    conn.executemany(
+        "INSERT OR IGNORE INTO entity_kind (kind) VALUES (?)",
+        [(kind,) for kind in vocabulary.ENTITY_TABLE_KINDS],
+    )
+    conn.execute(
+        "CREATE TRIGGER IF NOT EXISTS entities_kind_insert "
+        "BEFORE INSERT ON entities "
+        "FOR EACH ROW "
+        "WHEN NEW.kind NOT IN (SELECT kind FROM entity_kind) "
+        "BEGIN SELECT RAISE(ABORT, 'unknown entity kind'); END"
+    )
+    conn.execute(
+        "CREATE TRIGGER IF NOT EXISTS entities_kind_update "
+        "BEFORE UPDATE OF kind ON entities "
+        "FOR EACH ROW "
+        "WHEN NEW.kind NOT IN (SELECT kind FROM entity_kind) "
+        "BEGIN SELECT RAISE(ABORT, 'unknown entity kind'); END"
     )
 
 
