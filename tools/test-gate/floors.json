@@ -17,12 +17,12 @@
       ]
     },
     "zola_workspace": {
-      "min_passed": 607,
+      "min_passed": 611,
       "allowed_skips": [
       ]
     },
     "zola_memory": {
-      "min_passed": 196,
+      "min_passed": 217,
       "allowed_skips": [
       ]
     },
