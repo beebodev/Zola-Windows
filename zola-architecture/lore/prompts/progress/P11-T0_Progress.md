@@ -7,7 +7,7 @@
 **Worktree:** `C:\Users\test\Dev\zola-windows-p11-t0` · branch `p11-t0` · from plan merge `eb86152`
 **Guardrails:** G-SCOPE · G-NOBEHAVIOR · G-NO-NEW-PATH · G-NO-WEAKEN · G-PRIVACY · G-LIVE · G-NO-RESTART · G-GATE · G-PUSH · G-STOP · G-ARCH
 
-Phase 1b merged the plan. `origin/main` is `eb86152`. The live checkout was not pulled.
+Phase 1b merged the plan. `origin/main` is `eb86152`. Phase 2 is in this file, uncommitted, waiting on Brian's decisions. The live checkout was not pulled.
 
 ---
 
@@ -16,8 +16,8 @@ Phase 1b merged the plan. `origin/main` is `eb86152`. The live checkout was not 
 | Phase | Status | Notes |
 |-------|--------|-------|
 | 1 Setup and stage the build plan | done | Plan commit `34a7c49` on `p11-plan` |
-| 1b Merge the plan | done | Merge `eb86152` on `origin/main`. `p11-plan` deleted locally, never pushed |
-| 2 Investigate and propose | not started | |
+| 1b Merge the plan | done | Merge `eb86152` on `origin/main`. Progress doc commit `bcf804c`. `p11-plan` deleted locally, never pushed |
+| 2 Investigate and propose | done | Brian 2026-12-05: "I'm good with the plan." Decisions recorded below |
 | 3 Implement | not started | |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
@@ -103,3 +103,261 @@ This progress doc was uncommitted at the Phase 1 stop.
 | Live checkout | left on `main` @ `27b13a7`, now behind `origin/main` by 2. Not pulled (Phase 6) |
 
 The merge diff is `PHASE11_BUILD_PLAN.md` only (798 insertions).
+
+Progress doc commit on `p11-t0`: `bcf804c0299a1ad4936c6ff155c9d01a2b7e5e12` · `docs(P11-T0): progress doc`. This Phase 2 section is a later uncommitted edit.
+
+---
+
+## Phase 2 — Investigate and propose (STOP)
+
+Labels: **EVIDENCE** (file:line or a count) / **INFERENCE** / **UNKNOWN**. Read-only. No live database was opened. The dev store was opened read-only. Scratch timing used a temp directory.
+
+### 1. KI-S51M-LOCK
+
+**Who opens `memory.db` (`zola_memory/zola_memory.db`).**
+
+| Process / thread | What it does | Evidence |
+|---|---|---|
+| Serve, turn thread, one connection per provider | `open_store` on initialize. Prefetch, file check, pending write, forget tool | `provider.py:132`, `180-196`, `238-244`, `287-297`, `175-177` |
+| Serve, consolidation thread `zola-consolidate` | Lease, snapshot, commit. Uses the provider's connection. Never takes `provider._lock` | `consolidate.py:390-398`, `527-678`, `1117-1183` |
+| Serve, quiet-timer thread | Counts pending every 5 s, then `request_consolidate` | `consolidate.py:414-439` |
+| Serve, Hermes prefetch thread `memory-prefetch-*` | Calls `provider.prefetch`, joins for 8 s | `hermes-agent/agent/memory_manager.py:32`, `418-427` (read-only pin `345cd2b`) |
+| Serve, plugin load | Short-lived second connection for reconcile and for the notebook seal | `__init__.py:83-84`, `123-125` |
+| Serve, workspace thread that opens `proactive.db` | Second connection to `memory.db`. Reads one meta key and may delete it | `proactive_store.py:296`, `3901-3937` |
+| Phone intake process | Same `proactive_store.connect` path, so it can open the sibling `memory.db` and delete that same meta key | `zola_phone/runtime.py:118-119`; `proactive_store.py:258-259`, `3901-3937`. Whether the running phone home is the same profile as serve was not read (G-LIVE). **UNKNOWN** for the live process; **EVIDENCE** for the code path |
+
+A Python lock covers threads in one process only. **EVIDENCE:** `store.locked` is an `RLock` keyed by `id(conn)` (`store.py:20-22`, `136-145`), so two connections do not share it. The only memory.db write from a second process is that one meta delete, and only if phone's home is the profile. No second process writes facts, episodes, entities, or pending turns. **INFERENCE** from the call sites above.
+
+**Today's serialization.** Order on one provider is `provider._lock` then `store.locked` (`provider.py:352-354`). Consolidation takes `store.locked` only. `BEGIN IMMEDIATE` is used for migrate, cascade, commit, lease, file-check writes, and the proactive meta delete. The generation guard is `can_commit` (`forget.py:626-636`, checked at `consolidate.py:1128-1134`). The consolidator model call is outside the lock (`consolidate.py:618-627`).
+
+Paths that take none of `provider._lock` / `store.locked` for their SQL:
+
+- `search_candidates` reads facts, episodes, and pending with no lock and no transaction (`forget.py:1173-1213`), while `handle_tool_call` is holding `provider._lock` (`provider.py:175`). Consolidation does not take that lock, so it can commit on the same connection during the search.
+- After `prefetch` builds its string it drops both locks, logs, and then returns (`provider.py:183-196`).
+- Notebook sweep calls Hermes `memory_tool` on the files (`forget.py:1886-1906`). Hermes file reads do not take the store lock. `hermes-agent` is not edited by this track.
+
+**Windows.**
+
+| Interleaving | (a) write forgotten content back | (b) return content after forget started | (c) mixed state | (d) past 8 s / deadlock | Evidence |
+|---|---|---|---|---|---|
+| Consolidation snapshots pending, model runs, forget cascade commits, then consolidation commits | Closed. Cascade bumps generation in the same transaction as the deletes (`forget.py:929`). `can_commit` discards (`consolidate.py:1128`). A test of this would pass on today's code, so it is not a race test | The model call already has the snapshot. Its episode is discarded | No | No. The model call is outside the lock. Lease TTL is 60 s (`consolidate.py:31`) | EVIDENCE |
+| Read takes its snapshot, forget commits, read returns | No write | **Open.** Prefetch copies the text under the locks, releases them, then returns (`provider.py:183-196`). A forget on this provider can commit in that gap. A second connection can commit during the read, because its lock is a different object | The read can be a snapshot from before the commit | Same-provider prefetch waits only if forget still holds `provider._lock`. It does not deadlock: Hermes joins 8 s and skips (`memory_manager.py:427-431`) | EVIDENCE |
+| `search_candidates` during a consolidation commit | No | Candidate labels include a short snippet (`forget.py:1184`, `1198`) and can be returned after the commit | **Open.** Three separate autocommit queries, no `store.locked` | No | EVIDENCE |
+| File check on a second connection between cascade commit and notebook sweep | **Open.** Cascade has deleted the row; the file still has the line until `_sweep_notebook`. Another connection's `run_file_check` (`fact_index.py:704`) can put the line back | That row is then readable | Yes, for that gap | No, unless sweep's file work is slow | EVIDENCE for the gap; the re-import is **INFERENCE** from file-check's job (index follows the file) |
+| Fact replace / file check on the same provider during forget | Closed while forget holds `provider._lock` for the whole tool call | Closed the same way | No | Prefetch on this provider blocks for the whole tool call, including proactive work and the notebook sweep, which can include network. That wait is unbounded on the Python lock; Hermes gives up at 8 s | EVIDENCE `provider.py:175`; network is **INFERENCE** from the contact and proactive calls inside `handle_forget_memory` |
+| Proactive rows deleted, then memory cascade (`forget.py:2284` then `2378`) | Memory rows are not written back | Memory rows are still readable until the cascade | **Open** across the two databases. One transaction cannot cover both (`forget.py:66`) | The proactive call sits inside `provider._lock` | EVIDENCE |
+
+**Stale-read rule.** A consistent snapshot is not enough. These reads must recheck `consolidation_generation` under the same lock the forget commit takes, and withhold or rebuild if it changed, before they return to the caller:
+
+- `prefetch` / `retrieve_episodes` (episode text to the model).
+- `search_candidates` (confirm=false labels back to the model).
+
+`preview_notebook` returns counts only and has no production caller (`fact_index.py:487-510`; only `test_memfile_guard.py`). Hermes's own memory search reads `USER.md` / `MEMORY.md` and does not call Zola. That file read can still see a line until the sweep removes it. Closing that needs a Hermes change, which this track does not make. **Residual, flagged below.**
+
+**Race tests that fail on today's code.** Barriers, not sleeps. Scratch store.
+
+1. `test_prefetch_returns_text_snapshotted_before_forget` — barrier in the prefetch log line after the locks drop (`provider.py:191`); forget commits; prefetch still returns the old text. Proves the stale-read interleaving.
+2. `test_second_connection_read_sees_row_forgotten_on_the_other` — two `open_store` connections; barrier inside `retrieve_episodes` after the row is read; forget commits on the other connection; the first read still returns it. Proves the per-connection lock.
+3. `test_search_candidates_mixes_across_commit` — barrier between the facts query and the episodes query (`forget.py:1173` and `1189`); the other connection commits; the candidate list is not one generation. Proves the unlocked search.
+4. `test_file_check_puts_a_forgotten_line_back` — barrier after cascade returns and before `_sweep_notebook`; second connection runs `run_file_check` while the file still has the line; the fact row is active again. Proves write-back.
+
+The in-flight consolidation write-back is already closed by `can_commit`. A test for it would pass today, so it will not be added as a failing test.
+
+**Fix. Recommend A.**
+
+- **A (recommended).** One process-wide `RLock` taken by `store.locked`, so every connection in the process shares it. Order stays process lock, then the per-connection lock. Forget's memory steps (cascade, entity delete, hold meta, sanitize, the file-check mirror) take it. `search_candidates` takes it for the whole search. Prefetch rechecks the generation under that lock and copies the string out before releasing; if the generation moved, it rebuilds once, and if it moved again it returns empty. The consolidator model call stays outside the lock, as it is now. Proactive HTTP and the contact index stay outside it too: today's `provider._lock` wraps that whole tool call, and the new rule is that no lock is held across a network call. Dropping `provider._lock` for those calls is part of A. The generation bump stays inside the cascade transaction (`G-NO-WEAKEN`); it is not moved earlier, because a bump before a proactive failure would discard an in-flight consolidation without erasing memory.
+- **B.** Revalidate generation only on prefetch, and leave the per-connection lock. This does not stop a second connection, and a check that is not under the writer's lock can still lose the race before return. Not enough.
+
+What A serializes: memory.db readers and writers in one process. It does not cover the phone process's meta delete (SQLite `BEGIN IMMEDIATE` already does) or Hermes file reads.
+
+Longest memory-db hold, measured on a scratch store (20 facts, 30 episodes, 40 pending turns, invented text): forget cascade including sanitize **4 ms**; a commit-sized insert-plus-delete plus sanitize **1 ms**. The 30 s model timeout is not inside the lock. **UNKNOWN:** how long the contact index and proactive calls take on dev; they must stay outside the lock.
+
+Prefetch against the 8 s budget: the memory critical section is milliseconds at this size. Pass line for the timing test (20 runs, cascade and a commit contending): max memory-lock hold ≤ 500 ms and prefetch wait p95 ≤ 500 ms. That leaves more than 7 s of the 8 s budget.
+
+### 2. Store registry
+
+**`registry.py` is already the session-to-provider map** (`registry.py:1-11`). Putting the store registry there would destroy it. Recommended module: `zola_memory/store_registry.py`. Plain data, no behaviour. This is a decision because the prompt named `registry.py`.
+
+**Databases Zola's plugins own** (paths relative to the profile):
+
+| Store | Path | Owner | Notes |
+|---|---|---|---|
+| memory | `zola_memory/zola_memory.db` | `zola_memory` | schema 2 |
+| proactive | `proactive/proactive.db` | `zola_workspace` | schema 9. Phone intake opens this same file through `proactive_store`; `zola_phone` has no database of its own (`runtime.py:66-76`) |
+| taint | `zola_workspace/taint.sqlite` | `zola_workspace` | one table, `session_taint` (`taint.py:13-14`, `64-68`) |
+| `zola_tools` | none | | no sqlite |
+
+`state.db` is Hermes's, not a Zola-owned store. The registry does not list it. Phone tombstones and phone rows live in `proactive.db`.
+
+**memory.db**, from `store.py` migrations. Forget key is how a row goes away. Writer is the module that inserts or updates. Deletes are counted separately (below).
+
+| Name | Kind | Forget | Writer |
+|---|---|---|---|
+| `meta` | table | no personal content: keys are versions, hashes, leases, generations, flags | several modules, per key (decision below) |
+| `facts` | table | cascade by fact id and term match | `fact_index` |
+| `idx_facts_target_state`, `idx_facts_state`, `idx_facts_active_text` | index | follow `facts` | schema |
+| `facts_fts` | virtual | cascade deletes by `fact_id` | `fact_index` |
+| `fact_history` | table | cascade deletes by `fact_id` | `fact_index` |
+| `idx_fact_history_fact_id` | index | follows the table | schema |
+| `entities` | table | cascade deletes orphans; `_delete_named_entities` deletes named ids | `consolidate` today; identity writer in T1 |
+| `idx_entities_name` | index | follows the table | schema |
+| `entity_aliases` | table | deleted with the entity | `consolidate` |
+| `idx_entity_aliases_alias` | index | follows the table | schema |
+| `tombstones` | table | no personal content: id, kind, time, counts only (`store.py:255-260`) | `forget` inserts |
+| `episodes` | table | cascade by id, fact ref, and term match | `consolidate` |
+| `episode_entities`, `episode_fact_refs` | table | deleted with the episode | `consolidate` |
+| `pending_turns` | table | cascade by id and term match | `pending` |
+| `idx_pending_dedupe` | index | follows the table | schema |
+| `episodes_fts`, `entities_fts` | virtual | deleted with the row | `consolidate` |
+
+FTS5 also creates shadow tables (`<name>_data`, `_idx`, `_content`, `_docsize`, `_config`). The registry lists the virtual table. The test allows a shadow only when its parent virtual table is registered, and fails on any other shadow. `items_v6` is a migration scratch table: it is renamed to `items` (`proactive_store.py:696-697`) and must not remain.
+
+**proactive.db** finished schema: `meta`, `items`, `item_attempts`, `loops`, `deliveries`, `cursors`, `watcher_health`, `calendar_events`, `watcher_rejects`, `phone_tombstones`, plus `idx_items_idempotency` and `idx_items_phone_sender`. Forget for personal rows is the proactive forget path (items, loops, deliveries, calendar rows, phone tombstones), keyed by entity id, address hash, or source id (`proactive_store.py` `_forget_subject`, called from `forget.py:2285`). `meta`, `cursors`, `watcher_health`, `watcher_rejects` are operational: no personal content in the sense of a notebook fact, but `items` and `calendar_events` hold message and event fields. Those are personal and are in the forget path. Exact per-table forget keys will be copied from the delete statements in `_forget_subject` when the registry is written, not guessed here. **INFERENCE** that every content table is covered; the behavioural test is what proves it.
+
+**taint.sqlite:** `session_taint` (session id, timestamp). No personal content. Writer `taint.py`. Forget does not clear it; a forgotten subject is not a session flag. Reason: the row is an id and a time, and clearing it would change guard behaviour (`G-NOBEHAVIOR`).
+
+**Enumerating test.** Build each store from empty with that plugin's own migrate (`store.open_store`, `proactive_store` migrate, `taint._connect`). Read `sqlite_master`. Fail if a name is missing from the registry or a registered name is absent. Shadows as above. Shown failing once by creating a dummy table inside the test only.
+
+**Existing lists.** `test_zola_memory.py:149-163` names the memory tables and still must find them. `test_forget_phase4.py:687-694` snapshots `facts`, `fact_history`, `episodes`, `episode_fact_refs`, `pending_turns`, `tombstones` and compares rows after a rolled-back cascade. That test switches to the registry's content tables and **keeps the row-equality assertion**. `test_p9_store_forget.py` counts through `_counts` over caller-supplied names (`34-38`); those callers keep their deletion assertions and take the names from the registry.
+
+**Behavioural forget test.** Seed an invented marker (`Person A`, `Vehicle 1`) into every text column, using `fact_index`, `pending.write_pending`, `consolidate`'s insert path, and `proactive_store`'s own insert helpers where they can be called without the network. Run forget for that subject. Scan every text column for the marker. It fails if a table that holds the marker is marked "no personal content" or has the wrong key. Both failures are injected inside the test only. Tables that cannot be seeded this way: FTS shadows (they mirror the parent; seeding the parent is the proof), `meta` / `cursors` / `watcher_*` (no subject text), `session_taint` (ids only), `tombstones` (counts only; the test asserts the marker is absent and a tombstone row exists).
+
+### 3. Write census
+
+Find `INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `INSERT OR …`, `executemany`, and `executescript` by parsing plugin Python outside `tests/`. SQL that is not a string literal must be listed in the registry with a reason, or the test fails. Dynamic SQL seen today: `fact_index` and `store` use f-strings only for FTS table names from the fixed `FTS_TABLES` tuple (`store.py:121-124`). That tuple is the allow-list.
+
+Writes and deletes are counted separately. Forget is the registered deleter for every table the cascade clears. A second inserter is a known exception or a defect. A deleter beside one inserter is normal.
+
+More than one inserting module, today:
+
+| Table | Modules | Proposal |
+|---|---|---|
+| `entities`, `entities_fts`, `entity_aliases` | `consolidate` only, until T1 | Known exception named **T1**: the identity writer takes entity inserts; the consolidator stops creating them (design §15.1) |
+| `meta` on `memory.db` | `store`, `forget`, `consolidate`, `fact_index`, `time_context`, and `proactive_store` (deletes one key) | Not a defect if meta is registered **per key**. `proactive_store` may delete only the pending-forget key (`proactive_store.py:3936`). That key has no removing track: the two databases cannot share a transaction. Decision below |
+| proactive tables | `proactive_store` only | One module. Watcher, ranker, and phone call that module. **EVIDENCE** of no `execute` in `zola_phone` (search) |
+
+No other second inserter stood out. The census test is what makes this exhaustive. If it finds another, that one is reported before it is turned into an exception.
+
+### 4. Zero-caller check
+
+Register three lists, all plain data in `store_registry.py`:
+
+- writers: `(module, qualifier, table, op)`
+- guard rules: `(module, function)` for the rules that already exist (`evaluate_memory_taint`, and the other `evaluate_*` hooks that `pre_tool_call_hook` calls)
+- stage switches: empty tuple `()`. T1 appends names. No stage table is built (`G-NO-NEW-PATH`)
+
+A production call site is a reference outside `tests/`, in a function reachable from a plugin entry (`initialize`, a hook, a tool handler, or a function those call). The planted failure is one registered function that nothing outside `tests/` calls. The test fails. The plant is not committed.
+
+### 5. Vocabularies
+
+**Today's kinds.** `ENTITY_KINDS` is `person`, `project`, `vehicle`, `place`, `org`, `other` (`consolidate.py:37-39`). Used as the model enum (`consolidate.py:179`) and rejected in Python at insert (`consolidate.py:831`).
+
+**Counts.** Dev store `hermes-dev/profiles/zola-dev`, schema 2, read-only: `person` 2, `project` 1, no other kinds, 3 entity rows. Fresh store: the migration creates `entities` and inserts no rows (`store.py:240-246`), so every kind count is 0. Live store was not opened.
+
+**Mapping.** Clean: `person`, `project`, `vehicle`, `place`. Not clean, so not mapped here:
+
+- `org` is not the design's spelling `organisation`.
+- `other` is not one of the thirteen.
+
+Recommended stored spellings for the slashed design names: `pet`, `object`, `account`. The thirteen are then `self`, `principal`, `person`, `vehicle`, `organisation`, `place`, `event`, `project`, `device`, `pet`, `object`, `account`, `topic`.
+
+**Predicates.** One stored list, 32, plus `why_it_matters`: `parent_of`, `partner_of`, `friend_of`, `knows`, `neighbour_of`, `works_for`, `reports_to`, `colleague_of`, `client_of`, `member_of`, `lives_at`, `household_member_of`, `owns`, `uses`, `leases`, `located_at`, `works_at`, `frequents`, `involved_in`, `leads`, `blocked_by`, `attends`, `organises`, `held_at`, `about`, `cares_for`, `pet_of`, `provides_service_to`, `device_of`, `paired_with`, `endpoint_of`, `why_it_matters`. Design spellings kept (`neighbour_of`, `organises`).
+
+Derived-only, disjoint, proposed tokens for the design's phrases: `child`, `sibling`, `half_sibling`, `grandparent`, `grandchild`, `aunt_or_uncle`, `cousin`, `in_law`, `step_relation`, `friend_of_friend`, `coworker`, `co_resident`, `family_vehicle`, `other_owned_vehicle`, `co_attendee`. T0 tests the lists (complete against §5, disjoint, one module). No claim table. The "derived cannot be stored" proof stays in T2.
+
+**Conditions and attributes.** Recommend seeding only the named examples `running_state` and `in_shop`. Later tracks add theirs by migration. They are not stored predicates.
+
+**Enforcement.** SQLite cannot add a CHECK to `entities` without a rebuild. Recommend a lookup table `entity_kind` and a BEFORE INSERT/UPDATE trigger that aborts an unknown kind. Existing rows are not rewritten. The lookup holds the thirteen **and** the legacy spellings `org` and `other`, so the consolidator can keep writing today's six values (`G-NOBEHAVIOR`). A kind in neither set is rejected by the trigger, not only by Python. `ENTITY_KINDS` becomes a read of those six from the vocabulary module; the values do not change. Migration is **v3** (schema is 2), forward-only, in `store.py`. On the dev store the three rows stay `person` or `project`.
+
+For T1/T2 new tables, the same lookup (canonical kinds only, not `org` or `other`) via a foreign key. Proposed, not built. Predicate lookup is created the same way in the vocabulary module and is **not** attached to a table until T2.
+
+### 6. Counters
+
+| Case | Where | Log today |
+|---|---|---|
+| Taint set | `taint.mark_tainted` (`taint.py:163`). Called before content from Gmail (`gmail.py:338`, `415` via `read_common.mark_then_frame`), Calendar (`gcal.py:740`), Drive, contacts, phone tools, loops, and surface (`surface.py:863`) | No event. `first_tainted_at` is written (`taint.py:179`) and is not a counter |
+| Save-phrase block | `evaluate_memory_taint` when the message has no save suffix (`guards.py:750-751`) | `zola_workspace.guard` with `reason=memory_taint_block` (`guards.py:951-960`). Same reason as the other memory blocks |
+| Exact-words block | same function when the fact is not his words (`guards.py:754-759`) | same `memory_taint_block` |
+| Allowed under taint | same function returns `None` after a match (`guards.py:760`) | nothing |
+
+Proposed events, content-free (`session_id`, `tool`, `decision`, `reason`, timestamp from the one clock):
+
+- `zola_workspace.taint_set` — decision `set`, reason `content_seen`
+- `zola_workspace.save_blocked` — decision `block`, reason `save_phrase`
+- `zola_workspace.exact_words_blocked` — decision `block`, reason `exact_words`
+- `zola_workspace.save_allowed_tainted` — decision `allow`, reason `exact_words`
+
+**Stable log finding, not a decision.** `zola_workspace.log` has no timestamp in the line (`log.py:51` formats the message only), so it cannot be split by day. Whole file: `zola_workspace.guard` 169 lines, of which `memory_taint_block` 46 (all `tool=memory`) and `skill_manage_taint` 63. No event records taint being set, exact-words as distinct from the save phrase, or a save allowed under taint. Stable's existing logs do not give T7 a before number for these four. T7's before/after is the same scripted dev set, run before the rule is removed and after: one tainted email read, one ordinary sentence with no save phrase, one save phrase whose fact is not his words, one save phrase whose fact is his words. That is D4.
+
+### 7. One clock
+
+`time_context.capture_now` already is the clock, and `set_clock_for_tests` freezes it (`time_context.py:62-82`). T0 does not add a second clock. A routed call returns that same value.
+
+| Call | Feeds | Move? |
+|---|---|---|
+| `capture_now` and `pending._iso_now` (`pending.py:30-31`) | turn time, episode `recorded_at`, last-interaction age | already on the clock |
+| `fact_index._utc_now` (`fact_index.py:28`) | `indexed_at` / `updated_at` | yes |
+| `forget._utc_now` (`forget.py:255`) | tombstone `erased_at` | yes |
+| `forget.py:1036`, `1050`, `1087`, `2073`, `2401` `time.time` | hold and disposition age | yes, via `capture_now().timestamp()` |
+| `taint.py:179` `time.time` | `first_tainted_at` | yes, so the new counter's timestamp matches the row |
+| `consolidate.py:306`, `439` `time.monotonic` | quiet-timer scheduling, not fact age | no |
+| `forget.py:412`, `420`, `443` `time.monotonic` | origin-token TTL, not fact age | no |
+| `store.py` `perf_counter` | sanitize duration log | no |
+
+Guards have no clock call. Tests keep their own clocks.
+
+### 8. Files
+
+| File | Change | Size |
+|---|---|---|
+| `zola_memory/store.py` | process lock inside `locked`; migration v3 (lookup + trigger) | ~80 lines |
+| `zola_memory/store_registry.py` | new, plain data | ~250 lines |
+| `zola_memory/vocabulary.py` | new, kinds, predicates, derived, two condition names | ~150 lines |
+| `zola_memory/consolidate.py` | `ENTITY_KINDS` read from the module | ~10 lines |
+| `zola_memory/forget.py`, `fact_index.py`, `time_context.py` | clock routing; forget steps take the process lock; generation recheck on the two reads | ~80 lines |
+| `zola_memory/provider.py` | prefetch recheck after the gap at `191`; do not hold `provider._lock` across network | ~40 lines |
+| `zola_workspace/guards.py`, `taint.py` | four counters | ~40 lines |
+| `tools/test-gate/floors.json` | raise `zola_memory` (196) and `zola_workspace` (607) after the new tests | a few numbers |
+| `Suites.psd1` | no change expected: `zola_memory` discovers `tests/` with top `.` (`Suites.psd1:70-79`) | |
+| New tests | `test_p11_t0_races.py` (4 failing-on-base + 1 timing), `test_p11_t0_registry.py`, `test_p11_t0_census.py`, `test_p11_t0_vocab.py`, `test_p11_t0_clock.py`, `test_p11_t0_counters.py` | ~6 files |
+
+No `zola_phone` code change: it has no separate schema and no taint decision. `hermes-agent`, the client, and lore other than this doc stay untouched.
+
+### 9. Dev check
+
+Phase 5 stands. Add D3's "with concurrent consolidation" only while the memory lock is held, not during the model call, so the run does not depend on a live model. D4 is the four counter cases above. Restore from a verified backup with dev stopped, as the prompt says.
+
+### 10. Decisions for Brian
+
+1. **Lock.** Recommend A: one process-wide lock inside `store.locked`, generation recheck before a read returns, no lock across the model or the network. The cross-database gap (proactive rows gone, memory rows still there until the cascade) stays, because closing it means holding the lock across the network or reordering the two stores.
+2. **Kinds that do not map.** `org` and `other` stay as legacy spellings the schema still accepts. They are not renamed. Confirm `pet`, `object`, and `account` as the stored spellings.
+3. **Conditions.** Seed only `running_state` and `in_shop`. Later tracks add more by migration.
+4. **Registry module.** `store_registry.py`, not the existing `registry.py`.
+5. **`meta` and the proactive pending-forget delete.** Register `meta` per key. The proactive module may delete only that one key, with no track named to remove it, because the two databases cannot share a transaction. Say if a permanent exception is acceptable.
+6. **Derived tokens.** Confirm the fifteen spellings above, especially the ones that are phrases in the design (`aunt_or_uncle`, `in_law`, `step_relation`, `friend_of_friend`, `coworker`, `co_resident`, `family_vehicle`, `other_owned_vehicle`, `co_attendee`).
+7. **Hermes residual.** After prefetch has returned, Hermes can still hand that string to the model if a forget commits in between. Zola can close the gap before its own return. Closing the gap after return means editing `hermes-agent`, which this track does not do. Recommend accepting that residual for T0.
+
+**Finding, not a decision.** Stable logs cannot supply T7's before numbers. See item 6.
+
+### Brian's decisions (2026-12-05)
+
+Verbatim: "I'm good with the plan." The additions below are binding for Phase 3.
+
+1. **Lock: A**, plus:
+   - **Forget-in-progress marker.** Forget sets an in-process marker under the process lock before its first step and clears it after the notebook sweep. A memory read (`prefetch`, `search_candidates`, `retrieve_episodes`) that sees the marker waits up to 2 s for it to clear, then rechecks the generation. If the marker is still set or the generation moved, that call returns no memory. A race test covers "read during forget's network step" on a second connection and must fail on the base.
+   - **One hold.** The cascade and the notebook sweep run under one hold of the process lock (local file work only), so `run_file_check` on any connection cannot run between them. Race test 4 proves it.
+   - Proactive and contact network work stays outside every lock. Releasing `provider._lock` across the forget tool call is path-walked; every window that opens is closed by the marker or the process lock.
+2. **Kinds.** `org` and `other` stay accepted on today's `entities` table only, and are not renamed in T0. The T1/T2 lookup accepts the 13 canonical kinds only. T1 decides the legacy mapping when it imports entities. Stored spellings `pet`, `object`, `account` are confirmed.
+3. **Conditions.** Seed `running_state` and `in_shop` only.
+4. **Registry module.** `store_registry.py`.
+5. **`meta`.** Per key. The proactive pending-forget delete is a known exception assigned to **T5** (route the delete through forget's own code, or move the key to `proactive.db`). Not permanent.
+6. **Derived tokens.** `child_of`, `sibling_of`, `half_sibling_of`, `grandparent_of`, `grandchild_of`, `aunt_or_uncle_of`, `cousin_of`, `in_law_of`, `step_relation_of`, `friend_of_friend_of`, `coworker_of`, `co_resident_of`, `co_attendee_of`, plus `family_vehicle` and `other_owned_vehicle`.
+7. **Hermes residual** after prefetch returns: accepted for T0. Owned by **T3** (assembler, generation-stamped delivery). The Hermes notebook-read gap is owned by **T6**.
+
+**Also binding.**
+
+- The timing test runs on the 20/30/40 scratch store and on a synthetic store of about 1,000 episodes, 200 facts, and 100 pending turns. The 500 ms pass line applies to both.
+- `taint_set` fires only on the untainted-to-tainted transition per session, not on every `mark_tainted`.
+- `zola_workspace` already imports `zola_memory` (`guards.py` loads `forget.normalize_disposition_key` and `normalize_apostrophes`). `taint.py` is therefore routed through `capture_now`.
+
+`zola_workspace` does not import `zola_memory` from `taint.py` today; the import is in `guards.py`. Routing `taint.py` adds a lazy import of the clock only.
