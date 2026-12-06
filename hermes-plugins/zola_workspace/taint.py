@@ -15,6 +15,22 @@ TABLE_NAME = "session_taint"
 STATE_DB_NAME = "state.db"
 LINEAGE_WALK_CAP = 100
 
+
+def _shared_wall_time() -> float:
+    """The memory clock. zola_workspace already imports zola_memory from guards."""
+    try:
+        from hermes_plugins.zola_memory.time_context import wall_timestamp
+    except Exception:
+        try:
+            from zola_memory.time_context import wall_timestamp  # type: ignore
+        except Exception:
+            try:
+                from time_context import wall_timestamp  # type: ignore
+            except Exception:
+                return time.time()
+    return wall_timestamp()
+
+
 # Injectable path override for tests
 _store_path_override: Optional[Path] = None
 # Injectable lineage resolver: session_id -> root (or None if unresolved)
@@ -176,7 +192,7 @@ def mark_tainted(session_id: str, task_id: Optional[str] = None) -> None:
     path = store_path()
     conn = _connect(path)
     try:
-        now = time.time()
+        now = _shared_wall_time()
         for key in keys:
             conn.execute(
                 f"INSERT INTO {TABLE_NAME} (session_id, first_tainted_at) VALUES (?, ?) "

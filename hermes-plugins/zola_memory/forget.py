@@ -251,8 +251,20 @@ def set_erase_failure_hook(hook: Optional[Callable[[], None]]) -> None:
     _erase_failure_hook = hook
 
 
+def _clock():
+    try:
+        from . import time_context
+    except ImportError:
+        import time_context
+    return time_context
+
+
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return _clock().utc_stamp()
+
+
+def _wall_now() -> float:
+    return _clock().wall_timestamp()
 
 
 def _mentions_number(text: str) -> bool:
@@ -1033,7 +1045,7 @@ class ForgetSessionState:
 
 def mark_drop(state: ForgetSessionState, user_text: str) -> None:
     key = normalize_disposition_key(user_text)
-    deadline = time.time() + DISPOSITION_ENTRY_TTL_MINUTES * 60
+    deadline = _wall_now() + DISPOSITION_ENTRY_TTL_MINUTES * 60
     state.disposition_drops[key] = deadline
 
 
@@ -1047,7 +1059,7 @@ def mark_after_notify_cascade(provider: Any, *, ok: bool) -> None:
 
 
 def expire_disposition_drops(state: ForgetSessionState) -> None:
-    now = time.time()
+    now = _wall_now()
     dead = [k for k, exp in state.disposition_drops.items() if exp <= now]
     for k in dead:
         del state.disposition_drops[k]
@@ -1084,7 +1096,7 @@ def hold_active(state: ForgetSessionState) -> bool:
 def hold_expired_wall(state: ForgetSessionState) -> bool:
     if state.hold_started_at is None:
         return False
-    return (time.time() - state.hold_started_at) >= FORGET_HOLD_MAX_MINUTES * 60
+    return (_wall_now() - state.hold_started_at) >= FORGET_HOLD_MAX_MINUTES * 60
 
 
 def set_hold_meta(conn: sqlite3.Connection, session_id: str) -> None:
@@ -2094,7 +2106,7 @@ def handle_forget_memory(
         state.candidate_meta = {c["id"]: c for c in cands}
         groups = group_candidates(cands)
         if cands:
-            state.hold_started_at = time.time()
+            state.hold_started_at = _wall_now()
             state.hold_turn_count = 0
             mark_drop(state, provider._current_user_message or "")
             if provider._current_user_message:
@@ -2429,7 +2441,7 @@ def handle_forget_memory(
         state.forget_in_session = True
         mark_drop(state, provider._current_user_message or "")
         for ht in state.hold_user_texts:
-            state.disposition_drops[ht] = time.time() + DISPOSITION_ENTRY_TTL_MINUTES * 60
+            state.disposition_drops[ht] = _wall_now() + DISPOSITION_ENTRY_TTL_MINUTES * 60
         held_n = len(state.hold_user_texts)
         state.clear_hold_process()
         with _store.locked(conn):

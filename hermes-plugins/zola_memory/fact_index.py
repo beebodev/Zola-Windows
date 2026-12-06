@@ -6,16 +6,16 @@ import json
 import os
 import sqlite3
 import threading
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple  # Any used for optional provider
 
 try:
-    from . import forget, log as memlog, store
+    from . import forget, log as memlog, store, time_context
 except ImportError:  # P6-STORE: flat unittest discover top — P6-D03
     import forget
     import log as memlog
     import store
+    import time_context
 
 # P6-STORE: reason strings for erase — P6-D06
 REASON_REMOVE = forget.ERASE_REASON_REMOVE
@@ -25,7 +25,7 @@ REASON_PENDING_RETRY = forget.ERASE_REASON_PENDING_RETRY
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return time_context.utc_stamp()
 
 
 def _find_unique_active(
