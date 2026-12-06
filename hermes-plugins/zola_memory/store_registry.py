@@ -1,0 +1,252 @@
+"""Every sqlite object in the three stores, and how forget treats it.
+
+Plain data. ``registry.py`` is the session-to-provider map and is a different
+module. zola_phone opens proactive.db and has no database of its own.
+zola_tools has none. Hermes state.db is not one of these stores.
+"""
+
+from __future__ import annotations
+
+FTS_SHADOW_SUFFIXES = ("data", "idx", "content", "docsize", "config")
+
+STORES = (
+    {
+        "id": "memory",
+        "relative_path": "zola_memory/zola_memory.db",
+        "owner": "zola_memory",
+    },
+    {
+        "id": "proactive",
+        "relative_path": "proactive/proactive.db",
+        "owner": "zola_workspace",
+    },
+    {
+        "id": "taint",
+        "relative_path": "zola_workspace/taint.sqlite",
+        "owner": "zola_workspace",
+    },
+)
+
+# Rollback snapshot in test_forget_phase4. Names live here; the test still
+# requires the rows to be byte-identical after a rolled-back cascade.
+CASCADE_SNAPSHOT_TABLES = (
+    "facts",
+    "fact_history",
+    "episodes",
+    "episode_fact_refs",
+    "pending_turns",
+    "tombstones",
+)
+
+# Counted by test_p9_store_forget. The deletion assertions stay in that test.
+P9_MEMORY_COUNT_TABLES = (
+    "entities",
+    "entity_aliases",
+    "entities_fts",
+    "episodes",
+    "episode_entities",
+    "tombstones",
+    "facts",
+)
+
+P9_PROACTIVE_COUNT_TABLES = (
+    "items",
+    "loops",
+    "item_attempts",
+    "deliveries",
+)
+
+# f-string SQL whose table name is not a string literal. The tuple is the
+# allow-list. Anything else fails the census.
+DYNAMIC_SQL = (
+    {
+        "module": "store",
+        "symbol": "FTS_TABLES",
+        "detail": "FTS rebuild uses this fixed tuple as the only table names.",
+    },
+)
+
+# Guard functions pre_tool_call_hook calls. An empty production caller fails
+# the zero-caller check.
+GUARD_RULES = (
+    ("guards", "evaluate_memory_taint"),
+    ("guards", "evaluate_notebook"),
+    ("guards", "evaluate_terminal_google"),
+    ("guards", "evaluate_self_mod"),
+    ("guards", "evaluate_state_db"),
+    ("guards", "evaluate_schedule"),
+    ("guards", "evaluate_deepgram_key"),
+    ("guards", "evaluate_config_self_edit"),
+)
+
+# No stage table. Switches are an empty tuple on purpose.
+STAGE_SWITCHES = ()
+
+# Second writers that are not the table's owner. Do not add one without a
+# track that owns it.
+KNOWN_EXCEPTIONS = (
+    {
+        "id": "T1-entities",
+        "store": "memory",
+        "tables": ("entities", "entities_fts", "entity_aliases"),
+        "module": "consolidate",
+        "track": "T1",
+        "detail": (
+            "The consolidator is the only inserter until T1 adds the identity "
+            "writer. A second inserter is not this exception."
+        ),
+    },
+    {
+        "id": "T5-pending-forget",
+        "store": "memory",
+        "table": "meta",
+        "key": "pending_proactive_forget",
+        "module": "proactive_store",
+        "op": "delete",
+        "track": "T5",
+        "detail": (
+            "proactive_store deletes this memory.db key after a retry. "
+            "forget.py is the writer. Not permanent."
+        ),
+    },
+)
+
+# meta is registered per key. Values are ids, counts, times, or flags.
+META_KEYS = (
+    {"store": "memory", "key": "schema_version", "writers": ("store",)},
+    {"store": "memory", "key": "consolidation_generation", "writers": ("forget",)},
+    {"store": "memory", "key": "notebook_notice_pending", "writers": ("fact_index",)},
+    {"store": "memory", "key": "notebook_rebuild_held", "writers": ("fact_index",)},
+    {"store": "memory", "key": "last_interaction_at", "writers": ("store", "time_context")},
+    {"store": "memory", "key": "pending_erasures", "writers": ("store", "forget")},
+    {"store": "memory", "key": "consolidate_lease_owner", "writers": ("consolidate",)},
+    {"store": "memory", "key": "consolidate_lease_expires_at", "writers": ("consolidate",)},
+    {"store": "memory", "key": "sanitize_pending", "writers": ("store",)},
+    {"store": "memory", "key": "fts_secure_delete", "writers": ("store",)},
+    {"store": "memory", "key": "files_sha256", "writers": ("store", "fact_index")},
+    {"store": "memory", "key": "forget_hold", "writers": ("forget",)},
+    {
+        "store": "memory",
+        "key": "pending_proactive_forget",
+        "writers": ("forget",),
+        "exception": "T5-pending-forget",
+    },
+    {"store": "proactive", "key": "schema_version", "writers": ("proactive_store",)},
+    {"store": "proactive", "key": "speech_post_noted_attempt", "writers": ("proactive_store",)},
+    {"store": "proactive", "key": "surface_last_ticket_turn_at", "writers": ("proactive_store",)},
+    {"store": "proactive", "key": "surface_last_attempt_id", "writers": ("proactive_store",)},
+    {"store": "proactive", "key": "surface_last_confirmed", "writers": ("proactive_store",)},
+    {"store": "proactive", "key": "phone_surface_cutoff_at", "writers": ("proactive_store",)},
+    {"store": "proactive", "key": "watch403_fresh_chance_v1", "writers": ("proactive_store",)},
+)
+
+
+def _obj(
+    store,
+    name,
+    kind,
+    *,
+    personal=False,
+    forget_key="",
+    writers=(),
+    content=(),
+    note="",
+):
+    return {
+        "store": store,
+        "name": name,
+        "kind": kind,
+        "personal": personal,
+        "forget_key": forget_key,
+        "writers": writers,
+        "content_columns": content,
+        "note": note,
+    }
+
+
+def _index(store, name, writers):
+    return _obj(
+        store,
+        name,
+        "index",
+        writers=writers,
+        note="follows its table",
+    )
+
+
+# forget_key is copied from the delete statements, not from a guess about
+# what a later track might clear.
+OBJECTS = (
+    _obj("memory", "meta", "table", writers=("store", "forget", "consolidate", "fact_index", "time_context"), note="per key; no subject's words"),
+    _obj("memory", "facts", "table", personal=True, forget_key="fact id when the fact is a target", writers=("fact_index",), content=("text",)),
+    _obj("memory", "facts_fts", "virtual", personal=True, forget_key="fact id when the fact is a target", writers=("fact_index",), content=("text",)),
+    _obj("memory", "fact_history", "table", personal=True, forget_key="fact id when the fact is a target", writers=("fact_index",), content=("text",)),
+    _obj("memory", "entities", "table", personal=True, forget_key="entity id", writers=("consolidate",), content=("name",), note="T1 owns the identity writer; consolidate is the only inserter until then"),
+    _obj("memory", "entities_fts", "virtual", personal=True, forget_key="entity id", writers=("consolidate",), content=("name",), note="T1 owns the identity writer; consolidate is the only inserter until then"),
+    _obj("memory", "entity_aliases", "table", personal=True, forget_key="entity id", writers=("consolidate",), content=("alias",), note="T1 owns the identity writer; consolidate is the only inserter until then"),
+    _obj("memory", "entity_kind", "table", writers=("store",), note="kind vocabulary; no subject's words"),
+    _obj("memory", "tombstones", "table", writers=("forget",), note="id, kind, time, and counts"),
+    _obj("memory", "episodes", "table", personal=True, forget_key="episode id, or term match of the episode text", writers=("consolidate",), content=("summary", "significance", "event_time_evidence", "open_items_json")),
+    _obj("memory", "episodes_fts", "virtual", personal=True, forget_key="episode id, or term match of the episode text", writers=("consolidate",), content=("summary",)),
+    _obj("memory", "episode_entities", "table", forget_key="deleted with the episode or the entity", writers=("consolidate",), note="ids only"),
+    _obj("memory", "episode_fact_refs", "table", forget_key="deleted with the episode or the fact", writers=("consolidate",), note="ids only"),
+    _obj("memory", "pending_turns", "table", personal=True, forget_key="pending id, or term match of the turn text", writers=("pending",), content=("user_text", "assistant_text")),
+    _obj("memory", "entities_kind_insert", "trigger", writers=("store",), note="rejects an unknown entity kind"),
+    _obj("memory", "entities_kind_update", "trigger", writers=("store",), note="rejects an unknown entity kind"),
+    _index("memory", "idx_facts_target_state", ("store",)),
+    _index("memory", "idx_facts_state", ("store",)),
+    _index("memory", "idx_facts_active_text", ("store",)),
+    _index("memory", "idx_fact_history_fact_id", ("store",)),
+    _index("memory", "idx_entities_name", ("store",)),
+    _index("memory", "idx_entity_aliases_alias", ("store",)),
+    _index("memory", "idx_pending_dedupe", ("store",)),
+    _obj("proactive", "meta", "table", writers=("proactive_store",), note="per key; no subject's words"),
+    _obj(
+        "proactive",
+        "items",
+        "table",
+        personal=True,
+        forget_key="entity id, address hash, source id, or display name",
+        writers=("proactive_store",),
+        content=("subject", "snippet", "body", "gist", "sender_address", "sender_display_name", "sender_hint"),
+    ),
+    _obj("proactive", "item_attempts", "table", forget_key="deleted with the item", writers=("proactive_store",), note="attempt status; no subject's words"),
+    _obj("proactive", "deliveries", "table", forget_key="deleted with the item", writers=("proactive_store",), note="outcome and time; no subject's words"),
+    _obj(
+        "proactive",
+        "loops",
+        "table",
+        personal=True,
+        forget_key="entity id, address hash, or source id; display name and subject are cleared",
+        writers=("proactive_store",),
+        content=("sender_display_name", "subject"),
+    ),
+    _obj("proactive", "cursors", "table", writers=("proactive_store",), note="sync cursor; no subject's words"),
+    _obj("proactive", "watcher_health", "table", writers=("proactive_store",), note="operational status"),
+    _obj("proactive", "watcher_rejects", "table", writers=("proactive_store",), note="error class and hash"),
+    _obj("proactive", "calendar_events", "table", writers=("proactive_store",), note="calendar id, event id, and times; no title or attendee"),
+    _obj("proactive", "phone_tombstones", "table", writers=("proactive_store",), note="identity hash and time"),
+    _index("proactive", "idx_items_idempotency", ("proactive_store",)),
+    _index("proactive", "idx_items_phone_sender", ("proactive_store",)),
+    _obj("taint", "session_taint", "table", writers=("taint",), note="session id and a timestamp; forget does not clear it"),
+)
+
+
+def objects(store_id=None):
+    if store_id is None:
+        return OBJECTS
+    return tuple(obj for obj in OBJECTS if obj["store"] == store_id)
+
+
+def names(store_id):
+    return tuple(obj["name"] for obj in objects(store_id))
+
+
+def table_names(store_id):
+    return tuple(
+        obj["name"] for obj in objects(store_id) if obj["kind"] in ("table", "virtual")
+    )
+
+
+def index_names(store_id):
+    return tuple(obj["name"] for obj in objects(store_id) if obj["kind"] == "index")

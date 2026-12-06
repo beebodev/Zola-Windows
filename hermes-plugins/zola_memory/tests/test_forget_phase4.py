@@ -22,6 +22,7 @@ import forget
 import log as memlog
 import registry
 import store
+import store_registry
 from provider import ZolaMemoryProvider
 
 # Synthetic strings — never appear in tombstones/meta/logs
@@ -684,14 +685,7 @@ class TestForgetPhase4(_TempHome):
         self._write_files(memory=[SYN_VOLVO])
         fact_index.run_file_check(conn, self.home, force=True)
         self._insert_episode(conn, "ep1", SYN_EP_VOLVO)
-        tables = (
-            "facts",
-            "fact_history",
-            "episodes",
-            "episode_fact_refs",
-            "pending_turns",
-            "tombstones",
-        )
+        tables = store_registry.CASCADE_SNAPSHOT_TABLES
         before = {
             t: [tuple(r) for r in conn.execute(f"SELECT * FROM {t} ORDER BY 1")]
             for t in tables
