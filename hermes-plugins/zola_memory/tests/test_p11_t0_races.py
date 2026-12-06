@@ -362,8 +362,11 @@ class ForgetToolRaceTests(RaceBase):
 
         def cascade(*args, **kwargs):
             result = real_cascade(*args, **kwargs)
-            in_gap["v"] = True
-            gap_opened.set()
+            # The sweep's own fact erase calls cascade again. Only the outer
+            # return opens the gap the checker is looking for.
+            if not gap_opened.is_set():
+                in_gap["v"] = True
+                gap_opened.set()
             return result
 
         def sweep(*args, **kwargs):

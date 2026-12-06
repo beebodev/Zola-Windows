@@ -170,29 +170,38 @@ class ZolaMemoryProvider(MemoryProvider):
         return [forget.FORGET_MEMORY_SCHEMA]
 
     def handle_tool_call(self, tool_name: str, args: Dict[str, Any], **kwargs: Any) -> str:
+        # P11-T0: no lock across the tool call. Forget's network step stays
+        # outside every lock; the marker and the process lock cover memory.
         if tool_name != forget.TOOL_NAME:
             return '{"ok":false,"refused_reason":"unknown_tool"}'
-        with self._lock:
-            return forget.handle_forget_memory(
-                self, args if isinstance(args, dict) else {}, **kwargs
-            )
+        return forget.handle_forget_memory(
+            self, args if isinstance(args, dict) else {}, **kwargs
+        )
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
         text = ""
         if self._conn is not None:
             with self._lock:
-                with store.locked(self._conn):
-                    text = retrieve.retrieve_episodes(
-                        self._conn,
-                        query or "",
-                        platform=self._platform,
-                        parent_session_id=self._parent_session_id,
-                    )
+                text = retrieve.retrieve_episodes(
+                    self._conn,
+                    query or "",
+                    platform=self._platform,
+                    parent_session_id=self._parent_session_id,
+                )
+        generation = store.noted_read_generation()
         memlog.write_event(
             memlog.LOG_EVENT_PREFETCH,
             session_id=session_id or self._session_id or "-",
             returned_len=len(text),
         )
+        # The log line sits after the snapshot. A forget that commits there
+        # must not be returned.
+        if (
+            text
+            and self._conn is not None
+            and store.memory_read_stale(self._conn, generation)
+        ):
+            text = ""
         return text
 
     def on_memory_write(
@@ -204,17 +213,31 @@ class ZolaMemoryProvider(MemoryProvider):
     ) -> None:
         if self._conn is None or self._hermes_home is None:
             return
+        # Sweep already holds the process lock. Taking provider._lock here
+        # would invert the order against a writer waiting on the marker.
+        if store.forget_owned_by_current_thread():
+            self._mirror_memory_write(action, target, content, metadata)
+            return
         with self._lock:
-            fact_index.handle_memory_write(
-                self._conn,
-                self._hermes_home,
-                action=action,
-                target=target,
-                content=content,
-                metadata=metadata,
-                user_message=self._current_user_message,
-                provider=self,
-            )
+            self._mirror_memory_write(action, target, content, metadata)
+
+    def _mirror_memory_write(
+        self,
+        action: str,
+        target: str,
+        content: str,
+        metadata: Optional[Dict[str, Any]],
+    ) -> None:
+        fact_index.handle_memory_write(
+            self._conn,
+            self._hermes_home,
+            action=action,
+            target=target,
+            content=content,
+            metadata=metadata,
+            user_message=self._current_user_message,
+            provider=self,
+        )
 
     def on_turn_start(self, turn_number: int, message: str, **kwargs) -> None:
         # P6-STORE: keep current user message in memory only for forget-intent — P6-D06

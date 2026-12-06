@@ -18,8 +18,23 @@ except ImportError:  # P6-STORE: flat unittest discover top — P6-D03
     import log as memlog
 
 # P6-STORE: locks keyed by id(conn) — Connection rejects attributes / weakrefs — P6-D03
+# P11-T0: every connection also shares one process lock. Order is process lock,
+# then the per-connection lock. The wait for a forget in progress happens before
+# either lock is taken.
 _CONN_LOCKS: Dict[int, threading.RLock] = {}
 _CONN_LOCKS_GUARD = threading.Lock()
+_PROCESS_LOCK = threading.RLock()
+_PROCESS_DEPTH = threading.local()
+_FORGET_IN_PROGRESS = False
+_FORGET_OWNER: Optional[int] = None
+_FORGET_CLEARED = threading.Event()
+_FORGET_CLEARED.set()
+# A memory read that sees a forget in progress waits this long, then gives up.
+FORGET_READ_WAIT_SECONDS = 2.0
+_NOTED_READ_GENERATION = threading.local()
+_LOCK_HOLD_SAMPLES: Optional[List[float]] = None
+# Same key as forget.META_CONSOLIDATION_GENERATION. store does not import forget.
+_META_CONSOLIDATION_GENERATION = "consolidation_generation"
 
 # P6-STORE: schema and path constants — P6-D03
 SCHEMA_VERSION = 2
@@ -132,17 +147,176 @@ def fts_secure_delete_active(conn: sqlite3.Connection) -> bool:
     return (meta_get(conn, META_FTS_SECURE_DELETE) or "") == "1"
 
 
-@contextmanager
-def locked(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
-    """Hold the connection's RLock for the duration of a critical section."""
+def _connection_lock(conn: sqlite3.Connection) -> threading.RLock:
     key = id(conn)
     with _CONN_LOCKS_GUARD:
         lock = _CONN_LOCKS.get(key)
         if lock is None:
             lock = threading.RLock()
             _CONN_LOCKS[key] = lock
-    with lock:
-        yield conn
+        return lock
+
+
+@contextmanager
+def _process_held() -> Iterator[None]:
+    _PROCESS_LOCK.acquire()
+    _PROCESS_DEPTH.n = getattr(_PROCESS_DEPTH, "n", 0) + 1
+    try:
+        yield
+    finally:
+        _PROCESS_DEPTH.n -= 1
+        _PROCESS_LOCK.release()
+
+
+def process_lock_held_by_current_thread() -> bool:
+    """True while this thread holds the process lock. Race tests read this."""
+    return getattr(_PROCESS_DEPTH, "n", 0) > 0
+
+
+def forget_owned_by_current_thread() -> bool:
+    """True on the thread that set the forget-in-progress marker."""
+    return _FORGET_OWNER is not None and _FORGET_OWNER == threading.get_ident()
+
+
+def mark_forget_started() -> None:
+    """Set the in-process marker. The caller must not hold the process lock."""
+    global _FORGET_IN_PROGRESS, _FORGET_OWNER
+    with _process_held():
+        _FORGET_IN_PROGRESS = True
+        _FORGET_OWNER = threading.get_ident()
+        _FORGET_CLEARED.clear()
+
+
+def mark_forget_finished() -> None:
+    """Clear the marker. Only the thread that set it can clear it."""
+    global _FORGET_IN_PROGRESS, _FORGET_OWNER
+    with _process_held():
+        if _FORGET_OWNER is not None and _FORGET_OWNER != threading.get_ident():
+            return
+        _FORGET_IN_PROGRESS = False
+        _FORGET_OWNER = None
+        _FORGET_CLEARED.set()
+
+
+def _wait_out_forget() -> None:
+    """Block until the marker is clear. Never call this while holding a lock."""
+    while True:
+        with _process_held():
+            if not _FORGET_IN_PROGRESS or threading.get_ident() == _FORGET_OWNER:
+                return
+        _FORGET_CLEARED.wait()
+
+
+def _generation(conn: sqlite3.Connection) -> int:
+    """Read consolidation_generation without leaving a transaction open."""
+    started = not conn.in_transaction
+    try:
+        row = conn.execute(
+            "SELECT value FROM meta WHERE key = ?",
+            (_META_CONSOLIDATION_GENERATION,),
+        ).fetchone()
+    finally:
+        if started and conn.in_transaction:
+            conn.rollback()
+    if not row or row[0] is None:
+        return 0
+    try:
+        return int(row[0])
+    except (TypeError, ValueError):
+        return 0
+
+
+def gate_memory_read(conn: sqlite3.Connection) -> Optional[int]:
+    """Generation a read may use, or None when the read must return no memory.
+
+    If a forget is in progress, wait up to FORGET_READ_WAIT_SECONDS. The wait
+    does not hold the process lock. After the wait, None means the marker is
+    still set or the generation moved.
+    """
+    with _process_held():
+        start = _generation(conn)
+        if not _FORGET_IN_PROGRESS:
+            return start
+    if not _FORGET_CLEARED.wait(FORGET_READ_WAIT_SECONDS):
+        return None
+    with _process_held():
+        if _FORGET_IN_PROGRESS or _generation(conn) != start:
+            return None
+        return _generation(conn)
+
+
+def memory_read_stale(conn: sqlite3.Connection, generation: Optional[int]) -> bool:
+    """True when a snapshotted read must be discarded."""
+    if generation is None:
+        return True
+    with _process_held():
+        if _FORGET_IN_PROGRESS and threading.get_ident() != _FORGET_OWNER:
+            return True
+        return _generation(conn) != generation
+
+
+def note_read_generation(generation: Optional[int]) -> None:
+    """Remember the generation a read on this thread just used."""
+    _NOTED_READ_GENERATION.value = generation
+
+
+def noted_read_generation() -> Optional[int]:
+    return getattr(_NOTED_READ_GENERATION, "value", None)
+
+
+def set_lock_hold_samples_for_tests(samples: Optional[List[float]]) -> None:
+    """Record process-lock hold seconds into samples. None turns it off."""
+    global _LOCK_HOLD_SAMPLES
+    _LOCK_HOLD_SAMPLES = samples
+
+
+def _record_hold(seconds: float) -> None:
+    samples = _LOCK_HOLD_SAMPLES
+    if samples is not None:
+        samples.append(seconds)
+
+
+@contextmanager
+def hold_process_lock() -> Iterator[None]:
+    """One hold of the process lock. Local work only; never across network."""
+    with _process_held():
+        started = time.perf_counter()
+        try:
+            yield
+        finally:
+            _record_hold(time.perf_counter() - started)
+
+
+@contextmanager
+def locked(
+    conn: sqlite3.Connection,
+    *,
+    respect_forget: bool = True,
+) -> Iterator[sqlite3.Connection]:
+    """Hold the process lock, then this connection's lock.
+
+    Writers wait until a forget in progress has finished, and they wait before
+    taking the process lock. Memory reads pass respect_forget=False and use
+    gate_memory_read instead, so a read gives up after two seconds.
+    """
+    conn_lock = _connection_lock(conn)
+    while True:
+        if respect_forget:
+            _wait_out_forget()
+        with _process_held():
+            if (
+                respect_forget
+                and _FORGET_IN_PROGRESS
+                and threading.get_ident() != _FORGET_OWNER
+            ):
+                continue
+            with conn_lock:
+                started = time.perf_counter()
+                try:
+                    yield conn
+                finally:
+                    _record_hold(time.perf_counter() - started)
+            return
 
 
 def release_lock(conn: sqlite3.Connection) -> None:
