@@ -56,14 +56,37 @@ P9_PROACTIVE_COUNT_TABLES = (
     "deliveries",
 )
 
-# f-string SQL whose table name is not a string literal. The tuple is the
-# allow-list. Anything else fails the census.
+# Non-literal SQL (f-string, name, or concatenation) passed to execute,
+# executemany, or executescript. The table names in these functions are a
+# fixed tuple or a migration column list, not a second writer.
 DYNAMIC_SQL = (
-    {
-        "module": "store",
-        "symbol": "FTS_TABLES",
-        "detail": "FTS rebuild uses this fixed tuple as the only table names.",
-    },
+    {"module": "store", "function": "enable_fts_secure_delete", "detail": "FTS_TABLES only"},
+    {"module": "store", "function": "sanitize_after_erase", "detail": "FTS_TABLES only"},
+    {"module": "fact_index", "function": "_store_has_history", "detail": "SELECT literals in a fixed tuple"},
+    {"module": "taint", "function": "_connect", "detail": "TABLE_NAME is session_taint"},
+    {"module": "taint", "function": "mark_tainted", "detail": "TABLE_NAME is session_taint"},
+    {"module": "taint", "function": "_row_marked", "detail": "TABLE_NAME is session_taint"},
+    {"module": "proactive_store", "function": "connect", "detail": "PRAGMA busy_timeout milliseconds"},
+    {"module": "proactive_store", "function": "_migrate_v3", "detail": "ALTER TABLE literals"},
+    {"module": "proactive_store", "function": "_migrate_v4", "detail": "ALTER TABLE literals"},
+    {"module": "proactive_store", "function": "_migrate_v6", "detail": "items_v6 scratch copy, then renamed to items"},
+    {"module": "proactive_store", "function": "_rebuild_loops_v8", "detail": "column list copied into loops"},
+    {"module": "proactive_store", "function": "_expire_cleared_phone_content_locked", "detail": "UPDATE items; the filter is a fixed helper"},
+    {"module": "proactive_store", "function": "_clear_phone_content_locked", "detail": "UPDATE items; the filter is a fixed helper"},
+    {"module": "proactive_store", "function": "_set_eligibility", "detail": "UPDATE items; placeholders for a fixed status list"},
+    {"module": "proactive_store", "function": "_set_conversation", "detail": "UPDATE items; one optional clause"},
+    {"module": "proactive_store", "function": "_claim_speech", "detail": "UPDATE items; one optional clause"},
+    {"module": "proactive_store", "function": "_claim_next_speech", "detail": "UPDATE items and a matching SELECT"},
+    {"module": "proactive_store", "function": "_purge_retention", "detail": "UPDATE items; the filter is a fixed helper"},
+    {"module": "proactive_store", "function": "_provisional_select", "detail": "UPDATE items; one optional clause"},
+    {"module": "proactive_store", "function": "list_unevaluated_phone_items", "detail": "SELECT; the filter is a fixed helper"},
+    {"module": "proactive_store", "function": "list_surface_rows", "detail": "SELECT; the filter is a fixed helper"},
+)
+
+# Renamed away before the migration commits. Not a finished-schema table.
+MIGRATION_SCRATCH = (
+    {"module": "proactive_store", "function": "_migrate_v6", "table": "items_v6"},
+    {"module": "proactive_store", "function": "_rebuild_loops_v8", "table": "loops_v7"},
 )
 
 # Guard functions pre_tool_call_hook calls. An empty production caller fails
@@ -138,6 +161,8 @@ META_KEYS = (
     {"store": "proactive", "key": "surface_last_confirmed", "writers": ("proactive_store",)},
     {"store": "proactive", "key": "phone_surface_cutoff_at", "writers": ("proactive_store",)},
     {"store": "proactive", "key": "watch403_fresh_chance_v1", "writers": ("proactive_store",)},
+    {"store": "proactive", "key": "ranker_state", "writers": ("proactive_store",)},
+    {"store": "proactive", "key": "ranker_progress_at", "writers": ("proactive_store",)},
 )
 
 
