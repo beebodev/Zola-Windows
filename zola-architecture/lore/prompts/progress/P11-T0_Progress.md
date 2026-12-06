@@ -366,7 +366,7 @@ Verbatim: "I'm good with the plan." The additions below are binding for Phase 3.
 
 ## Phase 3 — Implement (STOP)
 
-HEAD `92f4ab0` on `p11-t0`. Not merged. Not pushed. Live checkout still not pulled.
+Suites and the gate ran at `92f4ab0`. This record is the commit after that. Not merged. Not pushed. Live checkout still not pulled.
 
 | Commit | Subject |
 |--------|---------|
