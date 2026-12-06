@@ -193,15 +193,40 @@ def mark_tainted(session_id: str, task_id: Optional[str] = None) -> None:
     conn = _connect(path)
     try:
         now = _shared_wall_time()
+        transition = False
         for key in keys:
-            conn.execute(
+            cur = conn.execute(
                 f"INSERT INTO {TABLE_NAME} (session_id, first_tainted_at) VALUES (?, ?) "
                 f"ON CONFLICT(session_id) DO NOTHING",
                 (key, now),
             )
+            # One counter for the session row's first insert. A later mark, a
+            # task id, and a lineage root do not count again.
+            if key == sid and cur.rowcount == 1:
+                transition = True
         conn.commit()
     finally:
         conn.close()
+    if transition:
+        _log_taint_set(sid, now)
+
+
+def _log_taint_set(session_id: str, stamp: float) -> None:
+    try:
+        from . import log as wslog
+    except ImportError:
+        import log as wslog
+    try:
+        wslog.write_event(
+            wslog.LOG_EVENT_TAINT_SET,
+            session_id=session_id,
+            tool="-",
+            decision="set",
+            reason="content_seen",
+            timestamp=stamp,
+        )
+    except Exception:
+        pass
 
 
 def _row_marked(conn: sqlite3.Connection, key: str) -> bool:

@@ -686,6 +686,25 @@ def tainted_add_matches(fact_key: str, suffix: str) -> bool:
     return False
 
 
+def _count_memory_decision(event: str, session_id: str, tool: str, decision: str, reason: str) -> None:
+    """Content-free counter. A logging failure does not change the decision."""
+    try:
+        from . import taint as _taint
+    except ImportError:
+        import taint as _taint
+    try:
+        wslog.write_event(
+            event,
+            session_id=session_id or "-",
+            tool=tool or "-",
+            decision=decision,
+            reason=reason,
+            timestamp=_taint._shared_wall_time(),
+        )
+    except Exception:
+        pass
+
+
 def evaluate_memory_taint(
     tool_name: str = "",
     args: Any = None,
@@ -748,6 +767,9 @@ def evaluate_memory_taint(
     except Exception:
         return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_MEMORY_TAINT}
     if suffix is None:
+        _count_memory_decision(
+            wslog.LOG_EVENT_SAVE_BLOCKED, session_id, name, "block", "save_phrase"
+        )
         return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_MEMORY_SAVE_REQUEST}
 
     # P8-CONNECT: operations[] — block WHOLE batch if any op fails — P8-D09
@@ -756,7 +778,13 @@ def evaluate_memory_taint(
         fact = _fact_text_from_op(op)
         fact_key = _fact_compare_key(fact)
         if not tainted_add_matches(fact_key, suffix):
+            _count_memory_decision(
+                wslog.LOG_EVENT_EXACT_WORDS_BLOCKED, session_id, name, "block", "exact_words"
+            )
             return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_MEMORY_TAINT}
+    _count_memory_decision(
+        wslog.LOG_EVENT_SAVE_ALLOWED_TAINTED, session_id, name, "allow", "exact_words"
+    )
     return None
 
 
