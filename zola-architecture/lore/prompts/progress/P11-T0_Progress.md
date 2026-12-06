@@ -7,7 +7,7 @@
 **Worktree:** `C:\Users\test\Dev\zola-windows-p11-t0` · branch `p11-t0` · from plan merge `eb86152`
 **Guardrails:** G-SCOPE · G-NOBEHAVIOR · G-NO-NEW-PATH · G-NO-WEAKEN · G-PRIVACY · G-LIVE · G-NO-RESTART · G-GATE · G-PUSH · G-STOP · G-ARCH
 
-Phase 1b merged the plan. `origin/main` is `eb86152`. Phase 2 is in this file, uncommitted, waiting on Brian's decisions. The live checkout was not pulled.
+Phase 1b merged the plan. `origin/main` is `eb86152`. Phase 3 is implemented on `p11-t0` and stopped. Nothing is pushed. The live checkout was not pulled.
 
 ---
 
@@ -18,7 +18,7 @@ Phase 1b merged the plan. `origin/main` is `eb86152`. Phase 2 is in this file, u
 | 1 Setup and stage the build plan | done | Plan commit `34a7c49` on `p11-plan` |
 | 1b Merge the plan | done | Merge `eb86152` on `origin/main`. Progress doc commit `bcf804c`. `p11-plan` deleted locally, never pushed |
 | 2 Investigate and propose | done | Brian 2026-12-05: "I'm good with the plan." Decisions recorded below |
-| 3 Implement | not started | |
+| 3 Implement | stopped | Commits `4588574` through `92f4ab0`, plus the Phase 3 record below. Not merged, not pushed |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
 | 6 Commit, merge, tag and closeout | not started | |
@@ -361,3 +361,74 @@ Verbatim: "I'm good with the plan." The additions below are binding for Phase 3.
 - `zola_workspace` already imports `zola_memory` (`guards.py` loads `forget.normalize_disposition_key` and `normalize_apostrophes`). `taint.py` is therefore routed through `capture_now`.
 
 `zola_workspace` does not import `zola_memory` from `taint.py` today; the import is in `guards.py`. Routing `taint.py` adds a lazy import of the clock only.
+
+---
+
+## Phase 3 — Implement (STOP)
+
+HEAD `92f4ab0` on `p11-t0`. Not merged. Not pushed. Live checkout still not pulled.
+
+| Commit | Subject |
+|--------|---------|
+| `4588574` | test: reproduce KI-S51M-LOCK races (fail on main) |
+| `cb2586f` | fix: serialize forget, tool reads and consolidation |
+| `c1c90c8` | refactor: route stamps and taint through the shared clock |
+| `f9b96d0` | feat: vocabulary module and entity-kind migration v3 |
+| `f4b834f` | feat: store registry and forget-completeness checks |
+| `c8ff61f` | test: write census and zero-caller check |
+| `ac6ae1f` | feat: taint and tainted-save counters |
+| `a5cfb0e` | fix: registry notes no longer look like proactive SQL |
+| `92f4ab0` | test: floors `zola_memory` 217, `zola_workspace` 611 |
+
+`Suites.psd1` was not changed. Discover already picks up the new test files.
+
+### Race-test adjustment
+
+The file-check test, adjusted only so the sweep's own fact erase does not reopen the gap flag, still fails on production code `4588574`:
+
+`AssertionError: True is not false : file_check ran between the cascade commit and the notebook sweep`
+
+The test-file diff against `4588574` is that one guard: the sweep calls cascade again, so only the outer return opens the gap. The other four race tests are byte-identical to `4588574`.
+
+### Timing
+
+Both stores under the 500 ms line. 20/30/40: max lock hold 0.335 s, prefetch p95 0.015 s. About 1,000 episodes / 200 facts / 100 pending: max lock hold 0.015 s, prefetch p95 0.040 s.
+
+### Demonstrated failures
+
+Inside the test run only, not committed as production code:
+
+- Unregistered table: `memory: missing=[] extra=['dummy_unregistered']`
+- Wrong classification: `facts holds the marker but is marked no personal content`
+- Wrong forget key: `wrong forget key for facts: session_id`
+- Planted second writer: `facts is written by planted.plant_write, which is not its writer`
+- Planted zero-caller: `guards.evaluate_planted has no production caller`
+
+The census found no second inserter beyond the approved T1 and T5 exceptions. `ranker_state` and `ranker_progress_at` are proactive meta keys written by `proactive_store`, the same module that owns that store.
+
+`calendar_events` has ids and times only (no title or attendee) and `_forget_subject` does not delete it. The registry marks it no personal content. That corrects the Phase 2 inference that the table held event text and was on the forget path. The keys were copied from the delete statements.
+
+### Suites and gate
+
+Hermes venv Python. Tree clean at `92f4ab0` for the gate (`dirty=False` before and after).
+
+| Suite | Result |
+|-------|--------|
+| zola_memory | 217 passed, 0 failed |
+| zola_workspace | 611 passed, 0 failed |
+| zola_phone | Gate INFRA: stable Zola is running, so the suite was not executed. A direct run while Zola held the pipe ran 72 tests and failed 2 isolation tests. Floor stays 72 |
+
+Gate `20261205-231004`: OVERALL INFRA, exit 2. Phone is the only INFRA suite. Every other suite in that run passed at its floor. `assemble_debug` is promote-only and did not run. Result files were not committed.
+
+### Coverage
+
+Writes to `memory.db` from production code go through `store.locked` (`store.py:293`) or `hold_process_lock` (`store.py:282`). `pending.write_pending` (`pending.py:176`) is called from `provider.py:310` inside `store.locked`. Consolidation's model call (`consolidate.py:622`) is outside `_db` (`consolidate.py:395`), which is `store.locked`.
+
+Windows opened by not holding `provider._lock` across the forget tool call (`provider.py:172`):
+
+- Prefetch during the network step: the marker is set before the network call (`forget.py:2324`) and `gate_memory_read` (`store.py:231`) returns no memory while it is set. Prefetch rechecks after its log (`provider.py:199`).
+- A file check during the network step, before the cascade: nothing has been erased yet. The marker makes a memory read return empty.
+- A file check between cascade and sweep: both run inside one `hold_process_lock` (`forget.py:2418`).
+- `sync_turn` / `on_memory_write` during the network step: `locked` waits for the marker before taking the process lock (`store.py:306`). The forget owner skips that wait. `on_memory_write` skips `provider._lock` for that owner (`provider.py:218`) so the sweep cannot invert the lock order.
+- The cross-database gap stays: proactive rows can be gone while memory rows are still there, until the cascade. Closing it would hold a lock across the network.
+- After prefetch returns, Hermes can still deliver that string. Accepted for T0, owned by T3. Hermes notebook file reads are owned by T6.
