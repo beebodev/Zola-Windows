@@ -14,6 +14,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set,
 
 try:
     from . import forget
+    from . import identity
     from . import log as memlog
     from . import pending as pending_mod
     from . import store
@@ -21,6 +22,7 @@ try:
     from . import vocabulary
 except ImportError:  # P6-EPISODES: flat unittest discover top — P6-D04
     import forget
+    import identity
     import log as memlog
     import pending as pending_mod
     import store
@@ -1167,6 +1169,8 @@ def _commit(
                     ent_id = _upsert_entity(
                         conn, ent.get("id"), ent["name"], ent["kind"], ent.get("alias")
                     )
+                    if not ent_id:
+                        continue
                     conn.execute(
                         "INSERT OR IGNORE INTO episode_entities (episode_id, entity_id) "
                         "VALUES (?, ?)",
@@ -1205,45 +1209,18 @@ def _upsert_entity(
     kind: str,
     alias: Optional[str],
 ) -> str:
-    if existing_id:
-        return str(existing_id)
-    norm = name.strip().casefold()
-    row = conn.execute(
-        "SELECT id FROM entities WHERE lower(name) = ?", (norm,)
-    ).fetchone()
-    if row is None:
-        row = conn.execute(
-            "SELECT entity_id AS id FROM entity_aliases WHERE lower(alias) = ?",
-            (norm,),
-        ).fetchone()
-    if row is not None:
-        ent_id = row["id"]
-    else:
-        ent_id = str(uuid.uuid4())
-        conn.execute(
-            "INSERT INTO entities (id, name, kind, created_at) VALUES (?, ?, ?, ?)",
-            (
-                ent_id,
-                name.strip(),
-                kind,
-                time_context.marker_iso(time_context.capture_now()),
-            ),
-        )
-        conn.execute(
-            "INSERT INTO entities_fts (entity_id, name) VALUES (?, ?)",
-            (ent_id, name.strip()),
-        )
-    if alias and alias.strip() and alias.strip().casefold() != norm:
-        conn.execute(
-            "INSERT OR IGNORE INTO entity_aliases (entity_id, alias) VALUES (?, ?)",
-            (ent_id, alias.strip()),
-        )
-        # Also index alias surface for retrieval
-        conn.execute(
-            "INSERT INTO entities_fts (entity_id, name) VALUES (?, ?)",
-            (ent_id, alias.strip()),
-        )
-    return ent_id
+    """Propose one entity. A model id is ignored. ``other`` is not inserted."""
+    if kind == "other":
+        return ""
+    mapped = "organisation" if kind == "org" else kind
+    return identity.propose_entity(
+        conn,
+        name,
+        mapped,
+        alias,
+        existing_id,
+        "consolidator",
+    )
 
 
 # --- lease ------------------------------------------------------------------------

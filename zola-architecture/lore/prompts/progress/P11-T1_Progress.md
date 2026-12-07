@@ -502,3 +502,7 @@ v3 kind check, insert then delete, on the copy: `org`, `other`, `person`, and `p
 
 The identity writer is in `identity.py`. `propose_entity` inserts a new entity and returns that id. A same-kind name match, including an active or candidate name link, records a mention whose subject is the new entity. The reason is `same_name`, or `same_name_contact` when `link_sender` created the person. A person proposal that matches the principal anchor, and any proposal that matches the self anchor, lists that anchor with reason `same_name_anchor`. No call returns an anchor id or writes a link between two entities. `confirm_link` and `resolve_mention` are in `DEFERRED_CALLS` for T3. A planted production caller and a planted missing name each fail inside the census test. The three merge tests still call `_upsert_entity` and still fail.
 
+### Step 4
+
+`_upsert_entity` now calls `propose_entity` and returns that id. A model id is passed through and ignored. `org` is sent as `organisation`. `other` is not inserted, and that episode is still written. The three merge tests pass without a change to their assertions. The recall test still passes. An alias is a candidate name link, and recall and the forget name sweep read those links as well as the old alias rows. The forget pin now expects that name link. One episode test planted a new `other` row on an already-migrated store; that insert is now `object`, because a new `other` row aborts.
+

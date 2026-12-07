@@ -127,6 +127,18 @@ def apply_v4(conn: sqlite3.Connection) -> None:
     _insert_anchors(conn)
 
 
+def name_surfaces(conn: sqlite3.Connection, entity_id: str) -> list:
+    """Active and candidate name-link values for one entity."""
+    return [
+        row["value"] or ""
+        for row in conn.execute(
+            "SELECT value FROM identity_links WHERE entity_id = ? "
+            "AND link_kind = 'name' AND state IN ('active', 'candidate')",
+            (entity_id,),
+        )
+    ]
+
+
 def delete_for_entity(conn: sqlite3.Connection, entity_id: str) -> None:
     """Drop links, mentions, and candidates for one entity. The entity row stays."""
     conn.execute(

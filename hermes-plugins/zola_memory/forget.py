@@ -1336,6 +1336,7 @@ def entities_matching(conn: sqlite3.Connection, description: str) -> List[Dict[s
             (entity["id"],),
         ):
             surfaces.append(alias["alias"] or "")
+        surfaces.extend(_identity_module().name_surfaces(conn, entity["id"]))
         if any(_surface_in_text(surface, text) for surface in surfaces):
             if entity["id"] in seen:
                 continue

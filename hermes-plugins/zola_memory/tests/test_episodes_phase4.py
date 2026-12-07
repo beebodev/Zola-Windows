@@ -957,7 +957,7 @@ class TestForgetReachAndErase(_TempHome):
         )
         p._conn.execute(
             "INSERT INTO entities (id, name, kind, created_at) VALUES (?,?,?,?)",
-            (ent, needle, "other", now),
+            (ent, needle, "object", now),
         )
         p._conn.execute(
             "INSERT INTO entities_fts (entity_id, name) VALUES (?, ?)",

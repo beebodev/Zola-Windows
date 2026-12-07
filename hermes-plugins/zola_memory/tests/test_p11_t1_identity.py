@@ -131,6 +131,14 @@ class ForgetPinTests(_StoreCase):
                 "SELECT COUNT(*) FROM entity_aliases WHERE entity_id = ?",
                 (entity_id,),
             ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM identity_links WHERE entity_id = ? "
+                "AND link_kind = 'name'",
+                (entity_id,),
+            ).fetchone()[0],
             1,
         )
         ok, _counts = forget.forget_cascade(
@@ -150,6 +158,13 @@ class ForgetPinTests(_StoreCase):
         self.assertEqual(
             self.conn.execute(
                 "SELECT COUNT(*) FROM entity_aliases WHERE entity_id = ?",
+                (entity_id,),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM identity_links WHERE entity_id = ?",
                 (entity_id,),
             ).fetchone()[0],
             0,
