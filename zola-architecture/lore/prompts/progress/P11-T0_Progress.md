@@ -20,7 +20,7 @@ Phase 1b merged the plan. `origin/main` is `eb86152`. Phase 4 is accepted on `p1
 | 2 Investigate and propose | done | Brian 2026-12-05: "I'm good with the plan." Decisions recorded below |
 | 3 Implement | stopped | Commits `4588574` through `92f4ab0`, plus the Phase 3 record below. Not merged, not pushed |
 | 4 Review fixes | accepted | `b673531` plus the timing-line commit below. Not merged, not pushed |
-| 5 Dev check | stopped | Guided P8 C4/C5b on PROC1-DEV; restore `20261207-133120`; gate pending doc commit |
+| 5 Dev check | stopped | Guided P8 C4 on PROC1-DEV; C5b fail (session not resumed); restore `20261207-133120`; gate `20261207-133559` PASS @ `43cb3ac` |
 | 6 Commit, merge, tag and closeout | not started | |
 
 ---
@@ -734,6 +734,7 @@ Script: `C:\Users\test\Dev\zola-spikes\p11-t0-dev\client_path_smokes.py` (launch
 | `20261207-122324` | `0a4eba8` | yes | DIRTY exit 3 (pre-doc commit) |
 | **`20261207-124905`** | **`9393c01`** (doc-only vs `08f1c9d`; same product tree) | **no** | **PASS exit 0** |
 | **`20261207-132056`** | **`00bc53c`** (Brian live closeout doc) | **no** | **PASS exit 0** |
-| Logs | `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261207-124905\`; `…\20261207-132056\` |
+| **`20261207-133559`** | **`43cb3ac`** (guided P8-CONNECT doc) | **no** | **PASS exit 0** |
+| Logs | `…\20261207-124905\`; `…\20261207-132056\`; `…\20261207-133559\` |
 
-**Guided P8-CONNECT closeout:** dev restored from backup **`20261207-133120`** after guided run (see §3 table). **No Phase 6.** No merge or push.
+**STOP:** Guided P8-CONNECT block recorded (§3); dev restored from **`20261207-133120`**. Tip **`43cb3ac`**; gate **`20261207-133559`** PASS. **No Phase 6.** No merge or push.
