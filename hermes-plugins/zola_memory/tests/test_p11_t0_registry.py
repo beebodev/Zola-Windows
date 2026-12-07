@@ -320,6 +320,31 @@ class BehaviouralForgetTests(unittest.TestCase):
             ("ep-persona", "fact-persona"),
         )
         self.memory.execute(
+            "INSERT INTO identity_links (id, entity_id, link_kind, identifier_type, "
+            "value, source, state, created_at, reverses, provenance) "
+            "VALUES ('link-persona', 'ent-persona', 'name', 'alias', ?, 'migration', "
+            "'active', ?, NULL, 'migrated')",
+            (MARKER, now),
+        )
+        self.memory.execute(
+            "INSERT INTO identity_mentions (id, subject_entity_id, text_form, state, "
+            "source, episode_id, created_at) "
+            "VALUES ('mention-persona', 'ent-persona', ?, 'open', 'test', NULL, ?)",
+            (MARKER, now),
+        )
+        self.memory.execute(
+            "INSERT INTO identity_mention_candidates (id, mention_id, entity_id, "
+            "reason, created_at) VALUES ('cand-persona', 'mention-persona', "
+            "'ent-persona', ?, ?)",
+            (MARKER, now),
+        )
+        self.memory.execute(
+            "INSERT INTO identity_resolutions (id, mention_id, entity_id, reason, "
+            "resolved_by, resolved_at) VALUES ('res-persona', 'mention-persona', "
+            "'ent-persona', ?, 'test', ?)",
+            (MARKER, now),
+        )
+        self.memory.execute(
             "INSERT INTO pending_turns (id, session_id, turn_index, user_text, "
             "assistant_text, user_time, assistant_time, consolidation_generation, "
             "forget_hold, created_at, turn_fingerprint) VALUES (?, ?, ?, ?, ?, ?, '', 0, 0, ?, ?)",

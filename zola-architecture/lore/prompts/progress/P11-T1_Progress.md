@@ -18,7 +18,7 @@ Phase 1 is done. Nothing is pushed. The live checkout was not modified.
 |-------|--------|-------|
 | 1 Setup | done | Commit `de015be`. Worktree `p11-t1` from `origin/main` `3a8503e` |
 | 2 Investigate and propose | done | Review and Brian's decision recorded below |
-| 3 Implement | not started | |
+| 3 Implement | in progress | Step 1 `bb5b107` pins pass, three merge tests fail as claimed. Step 2 is migration v4. Rehearsal not run |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
 | 6 Commit, merge, tag and closeout | not started | Only on "proceed to commit and merge" |

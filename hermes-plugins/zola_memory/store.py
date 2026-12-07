@@ -13,9 +13,11 @@ from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 try:
+    from . import identity
     from . import log as memlog
     from . import vocabulary
 except ImportError:  # P6-STORE: flat unittest discover top — P6-D03
+    import identity
     import log as memlog
     import vocabulary
 
@@ -40,7 +42,7 @@ _MARKER_WAIT_HOOK = None
 _META_CONSOLIDATION_GENERATION = "consolidation_generation"
 
 # P6-STORE: schema and path constants — P6-D03
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 DB_DIRNAME = "zola_memory"
 DB_FILENAME = "zola_memory.db"
 META_SCHEMA_VERSION = "schema_version"
@@ -390,6 +392,14 @@ def migrate(conn: sqlite3.Connection) -> None:
                 "INSERT INTO meta (key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (META_SCHEMA_VERSION, "3"),
+            )
+            current = 3
+        if current < 4:
+            identity.apply_v4(conn)
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (META_SCHEMA_VERSION, "4"),
             )
         conn.execute("COMMIT")
     except Exception:

@@ -27,7 +27,12 @@ CANONICAL_KINDS: Tuple[str, ...] = (
 )
 
 # Accepted on today's entities table only. Not renamed in T0.
+# v4 rewrites org to organisation. other stays on rows already stored.
 LEGACY_ENTITY_KINDS: Tuple[str, ...] = ("org", "other")
+
+ANCHOR_SELF_ID = "self"
+ANCHOR_PRINCIPAL_ID = "principal"
+ANCHOR_IDS: Tuple[str, ...] = (ANCHOR_SELF_ID, ANCHOR_PRINCIPAL_ID)
 
 # Lookup attached to the existing entities table.
 ENTITY_TABLE_KINDS: Tuple[str, ...] = CANONICAL_KINDS + LEGACY_ENTITY_KINDS

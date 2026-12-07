@@ -899,13 +899,16 @@ def forget_cascade(
                 cur = conn.execute("DELETE FROM pending_turns WHERE id = ?", (pid,))
                 counts["pending_rows"] += cur.rowcount
 
-            # Orphan entities
+            # Orphan entities. Anchors have no episodes and must stay.
             for ent in conn.execute("SELECT id FROM entities").fetchall():
+                if _is_anchor(ent["id"]):
+                    continue
                 n = conn.execute(
                     "SELECT COUNT(*) FROM episode_entities WHERE entity_id = ?",
                     (ent["id"],),
                 ).fetchone()[0]
                 if n == 0:
+                    _drop_identity_for(conn, ent["id"])
                     try:
                         fts_n = conn.execute(
                             "SELECT COUNT(*) FROM entities_fts WHERE entity_id = ?",
@@ -1305,6 +1308,22 @@ def _spoken_person(description: str) -> str:
     return rest
 
 
+def _identity_module():
+    try:
+        from . import identity
+    except ImportError:
+        import identity
+    return identity
+
+
+def _is_anchor(entity_id: str) -> bool:
+    return entity_id in _identity_module().ANCHOR_IDS
+
+
+def _drop_identity_for(conn: sqlite3.Connection, entity_id: str) -> None:
+    _identity_module().delete_for_entity(conn, entity_id)
+
+
 def entities_matching(conn: sqlite3.Connection, description: str) -> List[Dict[str, str]]:
     """Entities whose name or alias appears in the description. Empty when none match."""
     text = description or ""
@@ -1366,6 +1385,12 @@ def _write_pending_and_delete_entity(
     with _store.locked(conn):
         try:
             conn.execute("BEGIN IMMEDIATE")
+            if _is_anchor(entity_id):
+                _drop_identity_for(conn, entity_id)
+                _store.meta_set(conn, META_PENDING_PROACTIVE, json.dumps(payload, separators=(",", ":")))
+                conn.execute("COMMIT")
+                return True
+            _drop_identity_for(conn, entity_id)
             conn.execute("DELETE FROM entity_aliases WHERE entity_id = ?", (entity_id,))
             try:
                 conn.execute("DELETE FROM entities_fts WHERE entity_id = ?", (entity_id,))
@@ -1589,6 +1614,10 @@ def _record_pending_forget(
                 ).fetchone()
                 if row is None:
                     continue
+                if _is_anchor(entity_id):
+                    _drop_identity_for(conn, entity_id)
+                    continue
+                _drop_identity_for(conn, entity_id)
                 conn.execute("DELETE FROM entity_aliases WHERE entity_id = ?", (entity_id,))
                 try:
                     conn.execute("DELETE FROM entities_fts WHERE entity_id = ?", (entity_id,))
@@ -1862,12 +1891,16 @@ def _delete_named_entities(conn: sqlite3.Connection, entity_ids: List[str]) -> N
         try:
             conn.execute("BEGIN IMMEDIATE")
             for entity_id in entity_ids:
+                if _is_anchor(entity_id):
+                    _drop_identity_for(conn, entity_id)
+                    continue
                 linked = conn.execute(
                     "SELECT COUNT(*) FROM episode_entities WHERE entity_id = ?",
                     (entity_id,),
                 ).fetchone()[0]
                 if linked:
                     continue
+                _drop_identity_for(conn, entity_id)
                 try:
                     conn.execute("DELETE FROM entities_fts WHERE entity_id = ?", (entity_id,))
                 except sqlite3.Error:
