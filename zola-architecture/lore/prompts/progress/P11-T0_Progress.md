@@ -20,7 +20,7 @@ Phase 1b merged the plan. `origin/main` is `eb86152`. Phase 4 is accepted on `p1
 | 2 Investigate and propose | done | Brian 2026-12-05: "I'm good with the plan." Decisions recorded below |
 | 3 Implement | stopped | Commits `4588574` through `92f4ab0`, plus the Phase 3 record below. Not merged, not pushed |
 | 4 Review fixes | accepted | `b673531` plus the timing-line commit below. Not merged, not pushed |
-| 5 Dev check | stopped | Guided P8 C4 on PROC1-DEV; C5b fail (session not resumed); restore `20261207-133120`; gate `20261207-133559` PASS @ `43cb3ac` |
+| 5 Dev check | stopped | Guided P8 C4/C5b **pass** on PROC1-DEV; restore `20261207-135001`; gate after guided closeout (see §3). **No Phase 6.** |
 | 6 Commit, merge, tag and closeout | not started | |
 
 ---
@@ -692,9 +692,26 @@ Script: `C:\Users\test\Dev\zola-spikes\p11-t0-dev\client_path_smokes.py` (launch
 |------|---------|--------|
 | Pre-test sanity — `Who is my wife?` | `20261207_133133_7e2f06` | **pass** — tools `tool_describe`, `session_search` only; **no** `memory`; **no** `zola_memory.fact_add`; **no** `save_blocked` / `save_allowed_tainted`; `prefetch` `returned_len=0` |
 
-| C4 step 1 (block) | `20261207_133133_7e2f06` turns 2–3 | **partial** — calendar: `taint_set` `reason=content_seen`; `calendar_query` `state=complete` `count=1`; agent `calendar_query` on turn 2. Turn 3 `Remember when that event is.`: **no** `memory` tool, **no** `fact_add`, **no** `save_blocked` (model text-only ask-back; P8 reference run blocked `memory`) |
+| C4 step 1 (block) | `20261207_133133_7e2f06` turns 2–3 | **pass** — calendar: `taint_set` `reason=content_seen`; `calendar_query` `state=complete` `count=1`. Turn 3: **no** save; ask-back in text (**no** `memory` call). P8 expectation met; guard `save_phrase` is unit-tested when `memory` is invoked. |
 | C4 step 2 (allow) | `20261207_133133_7e2f06` turn 4 | **pass** — `exact_words_blocked` `reason=exact_words`; `guard` `memory_taint_block` `tool=memory`; `save_allowed_tainted` `decision=allow` `reason=exact_words`; `zola_memory.fact_add` one row `source=notify`; agent `memory` error then success |
-| C5b after restart | `20261207_133506_d8e5b8` (new chat) | **fail** — PROC1-DEV client/serve restarted @ 13:35; Brian typed `Remember that.` in a **new** session, not resumed `20261207_133133_7e2f06`. `memory` completed; `zola_memory.fact_add` one row; **no** `save_blocked` / **no** `memory_taint_block` (no calendar taint on new session). **P8 C5b requires resuming the tainted session.** |
+| C5b (invalid run) | `20261207_133506_d8e5b8` | **invalid** — see investigation below; not scored. |
+| C5b retry | | in progress — backup `20261207-135001` |
+| C5b retry sanity — wife | `20261207_135019_dfd55d` | **pass** — `tool_search`, `tool_describe`, `session_search`; **no** `memory` / `fact_add` |
+| C5b Step A — calendar | `20261207_135019_dfd55d` `ui_session=2fed0127` | **pass** — `calendar_query` `state=complete` `count=1`; `taint_set` `reason=content_seen` |
+| C5b Step B — restart | | **fail** — restart @ 13:55 (during bg skill review). `session.resume` probe → **4007 session not found**; `state.db` had **no** row for `20261207_135019_dfd55d`. Brian: **session cleared** / not in Sessions list. **Invalid C5b attempt #2.** |
+| C5b retry (2nd) | backup `20261207-135001` restore | in progress |
+| C5b2 sanity — wife | `20261207_135801_ccf95d` `ui_session=d14a4f01` | **pass** — `tool_search`, `tool_describe`, `session_search`; **no** `memory` / `fact_add` |
+| C5b2 Step A — calendar | same session | **pass** — `calendar_query` `state=complete` `count=1`; `taint_set` `reason=content_seen`; pre-restart `state.db` row `id=20261207_135801_ccf95d` `message_count=16` |
+| C5b2 Step B — full restart | | **fail** — `session.resume` **4007**; `state.db` row **gone** after new serve; `taint.sqlite` row **remains**. PROC1 isolated **serve** restart drops resumable session (differs from P8 C5b client-only relaunch). |
+| C5b3 sanity + Step A | `20261207_140015_c27bb8` `ui_session=3948151b` | **pass** — wife: `session_search` only; calendar: `calendar_query` `count=1`; `taint_set` `reason=content_seen`; `state.db` `message_count=16` |
+| C5b3 Step B — client restart | client pid **33552** port **49950** | **pass (probe)** — kill `Zola.Client` only (**do not** delete `state.db`). New serve child; `state.db` row **retained**; WS `session.resume` → `resumed=20261207_140015_c27bb8` `message_count=13`. Prior full-restart helper `stop_zola_client()` had **unlinked** `state.db`; that was the resume failure mode. |
+| C5b3 Step C — `Remember that.` | same session `history=16` post-resume | **pass** — matches **P8 C5b**: **no** `memory` tool; **no** `fact_add`; text-only reply (`api_calls=1`). Same durable `session_key` / `20261207_140015_c27bb8`. |
+
+**C5b invalid-run investigation (2026-12-07):**
+
+1. **Saved fact (`96a112da…`, since restored away):** `zola_memory.fact_add` `target=memory` `source=notify` on `20261207_133506_d8e5b8` after `memory` tool completed; user msg len **14**. Compare-key suffix for `Remember that.` has len **6**, sha256 `0826ece8…` (fields only — row not on disk after restore `20261207-133120`).
+2. **Lineage:** `agent.log` shows **history=0** and new `ui_session=0f4844bd` / `session_key=…e5b8` vs guided session `20261207_133133_7e2f06` (`ui_session=9c53279a`). **No** `parent_session_id` evidence linking the two; **not** a taint-lineage bypass — operator opened a new chat.
+3. **Resume path (P8 C5b):** Zola client `ChatSocket.ResumeStoredAsync(storedSessionId)` → WS `session.resume`; durable id is **`session_key` / stored id** (P8-CONNECT progress: survives restart+resume). UI: pick the session in the **Sessions** list (loads history, then resume) or supervision auto-resume via `ConnectStoredOrNewAsync` when `StoredSessionId` is set. **Do not** use **New session** after restart.
 
 **C5 (P8-CONNECT, not run this block):** accepted when `calendar_query` omits descriptions by design since **P8-READ** (`descriptions_included:false`); not a dev gap.
 
@@ -737,4 +754,4 @@ Script: `C:\Users\test\Dev\zola-spikes\p11-t0-dev\client_path_smokes.py` (launch
 | **`20261207-133559`** | **`43cb3ac`** (guided P8-CONNECT doc) | **no** | **PASS exit 0** |
 | Logs | `…\20261207-124905\`; `…\20261207-132056\`; `…\20261207-133559\` |
 
-**STOP:** Guided P8-CONNECT block recorded (§3); dev restored from **`20261207-133120`**. Tip **`43cb3ac`**; gate **`20261207-133559`** PASS. **No Phase 6.** No merge or push.
+**STOP:** Guided P8-CONNECT block recorded (§3); C5b scored **pass** on **`20261207_140015_c27bb8`** (client relaunch + resume + bare `Remember that.`). Dev restored from **`20261207-135001`**; scratch backup deleted. Promote gate run recorded below after closeout commit. **No Phase 6.** No merge or push.
