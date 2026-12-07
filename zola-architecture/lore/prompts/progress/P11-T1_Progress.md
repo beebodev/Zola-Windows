@@ -18,7 +18,7 @@ Phase 1 is done. Nothing is pushed. The live checkout was not modified.
 |-------|--------|-------|
 | 1 Setup | done | Commit `de015be`. Worktree `p11-t1` from `origin/main` `3a8503e` |
 | 2 Investigate and propose | done | Review and Brian's decision recorded below |
-| 3 Implement | in progress | Step 1 `bb5b107` pins pass, three merge tests fail as claimed. Step 2 is migration v4. Rehearsal not run |
+| 3 Implement | in progress | Steps 1–2 and the rehearsal are below. Start time for this close is not recorded yet |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
 | 6 Commit, merge, tag and closeout | not started | Only on "proceed to commit and merge" |
@@ -453,4 +453,48 @@ Source file: `C:\Users\test\Dev\zola-spikes\prompts\P11-T1_Phase2_Review_v1.0.md
 ## Brian's decisions (verbatim)
 
 I agree with Claude
+
+---
+
+## Phase 3 — Implement
+
+### Step 1
+
+`bb5b107` · `test(P11-T1): pin recall and forget; reproduce identity merges (fail on main)`.
+
+Recall and forget pins passed on unchanged code. The three merge tests failed for the reason each names: same-name merge, person and vehicle merged, model-proposed id accepted.
+
+### Step 2
+
+`21d5c0a` · `feat(P11-T1): migration v4 and identity tables`.
+
+Schema tests from empty, from schema 2, and from schema 3 passed. Anchors cannot be deleted or retargeted. Registry, census, and the behavioural forget test passed. The three merge tests were still red at this commit, as intended.
+
+### Step 2b — rehearsal
+
+Brian reported stable closed at 15:28. At 15:29:22 no Zola client, serve, phone, watcher, or speech-owner process was running. Fresh copy at 15:29:52 of `%LOCALAPPDATA%\hermes\profiles\zola\zola_memory\` (`zola_memory.db`, `-wal`, `-shm`) to `%LOCALAPPDATA%\Temp\p11-t1-rehearsal`. The chain ran on that copy only. Scratch deleted at 15:30:00 (`SCRATCH_EXISTS False`). The live file is still in the profile. Start time is not recorded yet.
+
+An earlier copy in the same minute was discarded before this run. It is not the source of these counts.
+
+| | Schema 2 | After v3 | After v4 |
+|---|---|---|---|
+| Schema | 2 | 3 | 4 |
+| Entities | 41 | 41 | 43 |
+| `org` | 18 | 18 | 0 |
+| `organisation` | 0 | 0 | 18 |
+| `other` | 11 | 11 | 11 |
+| `person` | 8 | 8 | 8 |
+| `project` | 4 | 4 | 4 |
+| `self` | 0 | 0 | 1 |
+| `principal` | 0 | 0 | 1 |
+| Entities with an alias | 2 | 2 | 2 |
+| Alias rows | 2 | 2 | 2 |
+| Entities in more than one episode | 13 | 13 | 13 |
+| Episode links | 70 | 70 | 70 |
+| Same name across kinds | 0 | 0 | 0 |
+| Same name within a kind | 0 | 0 | 0 |
+| Original ids lost | | 0 | 0 |
+| Ids added | | 0 | 2, `self` and `principal` |
+
+v3 kind check, insert then delete, on the copy: `org`, `other`, `person`, and `project` all passed. After v4, 41 entities are labelled `migrated, merge unverified`. Name links from aliases: 2. Mentions: 0. `org` rows left: 0. Both anchors are present, kinds `self` and `principal`, provenance `anchor`. No original entity was lost or merged.
 
