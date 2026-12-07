@@ -752,6 +752,7 @@ Script: `C:\Users\test\Dev\zola-spikes\p11-t0-dev\client_path_smokes.py` (launch
 | **`20261207-124905`** | **`9393c01`** (doc-only vs `08f1c9d`; same product tree) | **no** | **PASS exit 0** |
 | **`20261207-132056`** | **`00bc53c`** (Brian live closeout doc) | **no** | **PASS exit 0** |
 | **`20261207-133559`** | **`43cb3ac`** (guided P8-CONNECT doc) | **no** | **PASS exit 0** |
-| Logs | `…\20261207-124905\`; `…\20261207-132056\`; `…\20261207-133559\` |
+| **`20261207-141123`** | **`ebb3009`** (guided C5b pass + closeout doc) | **no** | **PASS exit 0** |
+| Logs | `…\20261207-124905\`; `…\20261207-132056\`; `…\20261207-133559\`; `…\20261207-141123\` |
 
-**STOP:** Guided P8-CONNECT block recorded (§3); C5b scored **pass** on **`20261207_140015_c27bb8`** (client relaunch + resume + bare `Remember that.`). Dev restored from **`20261207-135001`**; scratch backup deleted. Promote gate run recorded below after closeout commit. **No Phase 6.** No merge or push.
+**STOP:** Guided P8-CONNECT block recorded (§3); C5b scored **pass** on **`20261207_140015_c27bb8`** (client relaunch + resume + bare `Remember that.`). Dev restored from **`20261207-135001`** (`restore_mismatches=[]`); scratch backup deleted. Tip **`ebb3009`**; gate **`20261207-141123`** PASS. **No Phase 6.** No merge or push.
