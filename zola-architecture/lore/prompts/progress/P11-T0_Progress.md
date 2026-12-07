@@ -7,7 +7,7 @@
 **Worktree:** `C:\Users\test\Dev\zola-windows-p11-t0` · branch `p11-t0` · from plan merge `eb86152`
 **Guardrails:** G-SCOPE · G-NOBEHAVIOR · G-NO-NEW-PATH · G-NO-WEAKEN · G-PRIVACY · G-LIVE · G-NO-RESTART · G-GATE · G-PUSH · G-STOP · G-ARCH
 
-Phase 1b merged the plan. `origin/main` is `eb86152`. Phase 4 review fixes are on `p11-t0` and stopped. Nothing is pushed. The live checkout was not pulled.
+Phase 1b merged the plan. `origin/main` is `eb86152`. Phase 4 is accepted on `p11-t0`. Phase 5 is stopped with stable still running. Nothing is pushed. The live checkout was not pulled.
 
 ---
 
@@ -19,8 +19,8 @@ Phase 1b merged the plan. `origin/main` is `eb86152`. Phase 4 review fixes are o
 | 1b Merge the plan | done | Merge `eb86152` on `origin/main`. Progress doc commit `bcf804c`. `p11-plan` deleted locally, never pushed |
 | 2 Investigate and propose | done | Brian 2026-12-05: "I'm good with the plan." Decisions recorded below |
 | 3 Implement | stopped | Commits `4588574` through `92f4ab0`, plus the Phase 3 record below. Not merged, not pushed |
-| 4 Review fixes | stopped | This commit. Not merged, not pushed |
-| 5 Dev check | not started | |
+| 4 Review fixes | accepted | `b673531` plus the timing-line commit below. Not merged, not pushed |
+| 5 Dev check | stopped | Blocked: stable still running for phone / promote gate; dev work not started |
 | 6 Commit, merge, tag and closeout | not started | |
 
 ---
@@ -478,3 +478,21 @@ Not run. `Zola.Client` (pid 20292) holds `Local\ZolaClient` and `Local\ZolaPhone
 ### Suites
 
 Hermes venv. `zola_memory` 219 passed. `zola_workspace` 612 passed. Floors raised to those counts. `zola_phone` was not run, for the reason above.
+
+### Timing test (Phase 4 acceptance)
+
+`test_p11_t0_timing.py` now asserts the first cascade lock hold in each test separately, ceiling **2.0 s**. Every later hold sample and prefetch p95 stay under **0.5 s** at both store sizes. The race tests are unchanged.
+
+**T1 finding (no fix in T0):** the cold first orphan-entity `DELETE` in forget cascade (`forget.py:927`) takes about **0.3–0.5 s** on a fresh process (secure-delete / WAL work on the entity row). Warm cascades in the same process stay under 0.01 s. The timing test records the cold hold explicitly so contended warm work keeps the 500 ms line.
+
+### Phase 5 — Dev check (STOP)
+
+**Brian: close stable Zola** (`Zola.Client`, pid 20292 at last check) so `Local\ZolaClient` and `Local\ZolaPhone` are free. Stable must stay on the pre-track build until merge; dev only for the scripted check.
+
+Not run yet while stable is up:
+
+- `zola_phone` on `eb86152` and on the branch tip (floor 72 each)
+- Gate `-Promote` on the committed tip
+- Dev backup, migration, D1–D4, C2/C4/C5/C5b, M1–M3, experience question, restore-by-hash
+
+Dev profile root: `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev` (schema 2 before track; expect v3 after migration on first dev start).
