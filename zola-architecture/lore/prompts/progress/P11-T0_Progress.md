@@ -485,6 +485,8 @@ Hermes venv. `zola_memory` 219 passed. `zola_workspace` 612 passed. Floors raise
 
 **T1 finding (no fix in T0):** the cold first orphan-entity `DELETE` in forget cascade (`forget.py:927`) takes about **0.3–0.5 s** on a fresh process (secure-delete / WAL work on the entity row). Warm cascades in the same process stay under 0.01 s. The timing test records the cold hold explicitly so contended warm work keeps the 500 ms line.
 
+Measured at `3643270` (fresh process per store size): first cascade hold **0.388 s** (20/30/40) and **0.014 s** (1,000/200/100); later hold max **0.005 s** / **0.022 s**; prefetch p95 **0.014 s** / **0.044 s** (all under 0.5 s).
+
 ### Phase 5 — Dev check (STOP)
 
 **Brian: close stable Zola** (`Zola.Client`, pid 20292 at last check) so `Local\ZolaClient` and `Local\ZolaPhone` are free. Stable must stay on the pre-track build until merge; dev only for the scripted check.
