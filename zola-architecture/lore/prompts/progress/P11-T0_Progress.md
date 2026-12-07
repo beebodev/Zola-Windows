@@ -20,7 +20,7 @@ Phase 1b merged the plan. `origin/main` is `eb86152`. Phase 4 is accepted on `p1
 | 2 Investigate and propose | done | Brian 2026-12-05: "I'm good with the plan." Decisions recorded below |
 | 3 Implement | stopped | Commits `4588574` through `92f4ab0`, plus the Phase 3 record below. Not merged, not pushed |
 | 4 Review fixes | accepted | `b673531` plus the timing-line commit below. Not merged, not pushed |
-| 5 Dev check | stopped | Brian live forget + calendar C2/C4/C5/C5b done; restore `20261207-124835` verified; gate `-Promote` re-run pending doc commit |
+| 5 Dev check | stopped | Brian live forget + calendar closeout; restore `20261207-124835`; gate `-Promote` `20261207-132056` PASS exit 0 @ `00bc53c` |
 | 6 Commit, merge, tag and closeout | not started | |
 
 ---
@@ -719,6 +719,7 @@ Script: `C:\Users\test\Dev\zola-spikes\p11-t0-dev\client_path_smokes.py` (launch
 |-----|--------|-------|---------|
 | `20261207-122324` | `0a4eba8` | yes | DIRTY exit 3 (pre-doc commit) |
 | **`20261207-124905`** | **`9393c01`** (doc-only vs `08f1c9d`; same product tree) | **no** | **PASS exit 0** |
-| Logs | `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261207-124905\` |
+| **`20261207-132056`** | **`00bc53c`** (Brian live closeout doc) | **no** | **PASS exit 0** |
+| Logs | `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261207-124905\`; `…\20261207-132056\` |
 
-**STOP (Phase 5 closeout):** Live Brian forget + calendar block complete; dev profile restored from `20261207-124835`. Progress doc committed on `p11-t0`. Re-run gate `-Promote` on clean tree. **No Phase 6.** No merge or push.
+**STOP (Phase 5 closeout):** Live Brian forget + calendar block complete; dev profile restored from `20261207-124835`. Tip commit **`00bc53c`**. Gate **`20261207-132056`** PASS. **No Phase 6.** No merge or push.
