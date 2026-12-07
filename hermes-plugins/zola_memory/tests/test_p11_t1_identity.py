@@ -26,11 +26,13 @@ sys.path.insert(0, str(_WORKSPACE))
 sys.path.insert(0, str(_MEMORY))
 
 import consolidate
+import contact_index
 import forget
 import identity
 import log as memlog
 import retrieve
 import store
+import store_registry
 import vocabulary
 
 PERSON = "Person A"
@@ -58,6 +60,7 @@ class _StoreCase(unittest.TestCase):
         except Exception:
             pass
         forget.set_client_origin_override_for_tests(None)
+        contact_index.set_people_for_tests(None)
         memlog.reset_log_handler_for_tests()
         if self._old_home is None:
             os.environ.pop("HERMES_HOME", None)
@@ -351,6 +354,221 @@ class SchemaTests(unittest.TestCase):
                 )
             finally:
                 conn.close()
+
+
+def _person(handle: str, display_name: str, phone_hash: str = "", email_hash: str = "") -> contact_index.Person:
+    return contact_index.Person(
+        handle=handle,
+        display_name=display_name,
+        numbers=(),
+        number_hashes=frozenset({phone_hash}) if phone_hash else frozenset(),
+        emails=(),
+        email_hashes=frozenset({email_hash}) if email_hash else frozenset(),
+    )
+
+
+class WriterTests(_StoreCase):
+    def test_same_name_same_kind_records_candidate_mention(self) -> None:
+        first = identity.propose_entity(self.conn, PERSON, "person")
+        second = identity.propose_entity(self.conn, PERSON, "person", None, "model-id")
+        self.assertNotEqual(first, second)
+        self._episode(SUMMARY_WITH_NAME, second)
+        self.assertEqual(
+            {
+                row["entity_id"]
+                for row in self.conn.execute("SELECT entity_id FROM episode_entities")
+            },
+            {second},
+        )
+        mention = self.conn.execute(
+            "SELECT id, subject_entity_id FROM identity_mentions"
+        ).fetchone()
+        self.assertEqual(mention["subject_entity_id"], second)
+        candidate = self.conn.execute(
+            "SELECT entity_id, reason FROM identity_mention_candidates WHERE mention_id = ?",
+            (mention["id"],),
+        ).fetchone()
+        self.assertEqual(candidate["entity_id"], first)
+        self.assertEqual(candidate["reason"], identity.REASON_SAME_NAME)
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM identity_links").fetchone()[0],
+            0,
+        )
+
+    def test_same_name_different_kind_records_no_candidate(self) -> None:
+        person = identity.propose_entity(self.conn, PERSON, "person")
+        vehicle = identity.propose_entity(self.conn, PERSON, "vehicle")
+        self.assertNotEqual(person, vehicle)
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM identity_mentions").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM identity_mention_candidates").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM identity_links").fetchone()[0],
+            0,
+        )
+
+    def test_name_matching_anchor_lists_anchor_as_candidate(self) -> None:
+        principal_name = self.conn.execute(
+            "SELECT name FROM entities WHERE id = 'principal'"
+        ).fetchone()["name"]
+        created = identity.propose_entity(self.conn, principal_name, "person", None, "principal")
+        self.assertNotEqual(created, "principal")
+        self.assertNotEqual(created, "self")
+        rows = self.conn.execute(
+            "SELECT entity_id, reason FROM identity_mention_candidates"
+        ).fetchall()
+        self.assertEqual({row["entity_id"] for row in rows}, {"principal"})
+        self.assertEqual(rows[0]["reason"], identity.REASON_SAME_NAME_ANCHOR)
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM identity_links WHERE entity_id IN ('principal', ?)",
+                (created,),
+            ).fetchone()[0],
+            0,
+        )
+
+    def test_new_sender_person_lists_same_name_migrated_person(self) -> None:
+        self.conn.execute(
+            "INSERT INTO entities (id, name, kind, created_at) VALUES (?, ?, 'person', ?)",
+            ("ent-migrated", PERSON, NOW),
+        )
+        contact_index.set_people_for_tests([_person("contact-1", PERSON, phone_hash="hash-phone-1")])
+        created = identity.link_sender(self.conn, "hash-phone-1", "phone")
+        self.assertIsNotNone(created)
+        self.assertNotEqual(created, "ent-migrated")
+        rows = self.conn.execute(
+            "SELECT c.entity_id, c.reason FROM identity_mention_candidates c "
+            "JOIN identity_mentions m ON m.id = c.mention_id "
+            "WHERE m.subject_entity_id = ?",
+            (created,),
+        ).fetchall()
+        self.assertEqual([(row["entity_id"], row["reason"]) for row in rows], [
+            ("ent-migrated", identity.REASON_SAME_NAME_CONTACT),
+        ])
+        linked = {
+            row["entity_id"]
+            for row in self.conn.execute(
+                "SELECT entity_id FROM identity_links WHERE link_kind = 'identifier' "
+                "AND identifier_type = 'phone'"
+            )
+        }
+        self.assertEqual(linked, {created})
+
+    def test_two_contacts_one_first_name_stay_separate_and_the_number_links_one(self) -> None:
+        contact_index.set_people_for_tests([
+            _person("contact-1", "Person A One", phone_hash="hash-phone-1"),
+            _person("contact-2", "Person A Two", phone_hash="hash-phone-2"),
+        ])
+        first = identity.link_sender(self.conn, "hash-phone-1", "phone")
+        second = identity.link_sender(self.conn, "hash-phone-2", "phone")
+        self.assertNotEqual(first, second)
+        owners = {
+            row["value"]: row["entity_id"]
+            for row in self.conn.execute(
+                "SELECT entity_id, value FROM identity_links "
+                "WHERE identifier_type = 'phone' AND state = 'active'"
+            )
+        }
+        self.assertEqual(owners, {"hash-phone-1": first, "hash-phone-2": second})
+        with self.assertRaises(ValueError):
+            identity.add_identifier(self.conn, "model-id", "phone", "hash-phone-9", "test")
+
+    def test_shared_number_links_to_nobody(self) -> None:
+        contact_index.set_people_for_tests([
+            _person("contact-1", "Person A One", phone_hash="hash-shared"),
+            _person("contact-2", "Person A Two", phone_hash="hash-shared"),
+        ])
+        self.assertIsNone(identity.link_sender(self.conn, "hash-shared", "phone"))
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM identity_links WHERE link_kind = 'identifier'"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM entities WHERE created_by = 'identity'"
+            ).fetchone()[0],
+            0,
+        )
+
+    def test_reversed_link_keeps_both_records(self) -> None:
+        entity_id = identity.propose_entity(self.conn, PERSON, "person")
+        link_id = identity.add_identifier(self.conn, entity_id, "phone", "hash-phone-1", "test")
+        before_entities = self.conn.execute("SELECT id, name, kind FROM entities").fetchall()
+        reversal = identity.reverse_link(self.conn, link_id)
+        self.assertNotEqual(reversal, link_id)
+        states = {
+            row["id"]: row["state"]
+            for row in self.conn.execute("SELECT id, state, reverses FROM identity_links")
+        }
+        self.assertEqual(states[link_id], "active")
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT state, reverses FROM identity_links WHERE id = ?",
+                (reversal,),
+            ).fetchone()["reverses"],
+            link_id,
+        )
+        after = self.conn.execute("SELECT id, name, kind FROM entities").fetchall()
+        self.assertEqual(list(before_entities), list(after))
+
+    def test_forget_removes_mentions_by_subject_and_candidates_by_target(self) -> None:
+        subject = identity.propose_entity(self.conn, PERSON, "person")
+        other = identity.propose_entity(self.conn, KEPT, "person")
+        subject_episode = self._episode(SUMMARY_WITH_NAME, subject)
+        self._episode(KEPT_SUMMARY, other)
+        identity.record_mention(self.conn, PERSON, subject_episode, [(other, "same_name")], subject, "test")
+        identity.record_mention(self.conn, KEPT, None, [(subject, "same_name")], other, "test")
+        self.conn.commit()
+        ok, _counts = forget.forget_cascade(
+            self.conn,
+            [{"id": subject_episode, "kind": "episode"}],
+            reason="tool",
+            terms_source=PERSON,
+        )
+        self.assertTrue(ok)
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM identity_mentions WHERE subject_entity_id = ?",
+                (subject,),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM identity_mention_candidates WHERE entity_id = ?",
+                (subject,),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM identity_mentions WHERE subject_entity_id = ?",
+                (other,),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertIsNotNone(
+            self.conn.execute("SELECT id FROM entities WHERE id = ?", (other,)).fetchone()
+        )
+
+    def test_confirm_link_is_deferred_and_unreached(self) -> None:
+        names = {(row["module"], row["function"]) for row in store_registry.DEFERRED_CALLS}
+        self.assertEqual(names, {("identity", "confirm_link"), ("identity", "resolve_mention")})
+        self.assertTrue(callable(identity.confirm_link))
+        self.assertTrue(callable(identity.resolve_mention))
+        for path in _MEMORY.rglob("*.py"):
+            if "tests" in path.parts or path.name in ("identity.py", "store_registry.py"):
+                continue
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn("confirm_link", text)
+            self.assertNotIn("resolve_mention", text)
 
 
 if __name__ == "__main__":

@@ -105,6 +105,12 @@ GUARD_RULES = (
 # No stage table. Switches are an empty tuple on purpose.
 STAGE_SWITCHES = ()
 
+# Present, and not called from production. The list may only shrink.
+DEFERRED_CALLS = (
+    {"module": "identity", "function": "confirm_link", "track": "T3"},
+    {"module": "identity", "function": "resolve_mention", "track": "T3"},
+)
+
 # Second writers that are not the table's owner. Do not add one without a
 # track that owns it.
 KNOWN_EXCEPTIONS = (

@@ -18,7 +18,7 @@ Phase 1 is done. Nothing is pushed. The live checkout was not modified.
 |-------|--------|-------|
 | 1 Setup | done | Commit `de015be`. Worktree `p11-t1` from `origin/main` `3a8503e` |
 | 2 Investigate and propose | done | Review and Brian's decision recorded below |
-| 3 Implement | in progress | Steps 1–2 and the rehearsal are below. Start time for this close is not recorded yet |
+| 3 Implement | in progress | Steps 1–3 are below. Stable was started again after the rehearsal |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
 | 6 Commit, merge, tag and closeout | not started | Only on "proceed to commit and merge" |
@@ -472,7 +472,7 @@ Schema tests from empty, from schema 2, and from schema 3 passed. Anchors cannot
 
 ### Step 2b — rehearsal
 
-Brian reported stable closed at 15:28. At 15:29:22 no Zola client, serve, phone, watcher, or speech-owner process was running. Fresh copy at 15:29:52 of `%LOCALAPPDATA%\hermes\profiles\zola\zola_memory\` (`zola_memory.db`, `-wal`, `-shm`) to `%LOCALAPPDATA%\Temp\p11-t1-rehearsal`. The chain ran on that copy only. Scratch deleted at 15:30:00 (`SCRATCH_EXISTS False`). The live file is still in the profile. Start time is not recorded yet.
+Brian reported stable closed at 15:28. At 15:29:22 no Zola client, serve, phone, watcher, or speech-owner process was running. Fresh copy at 15:29:52 of `%LOCALAPPDATA%\hermes\profiles\zola\zola_memory\` (`zola_memory.db`, `-wal`, `-shm`) to `%LOCALAPPDATA%\Temp\p11-t1-rehearsal`. The chain ran on that copy only. Scratch deleted at 15:30:00 (`SCRATCH_EXISTS False`). The live file is still in the profile. Brian reported stable up. At 15:31:46 the Desktop client was `C:\Users\test\Zola\stable\fix-memfile-guard\Zola.Client.exe`, speech owner `--role stable`, and serve `-p zola`.
 
 An earlier copy in the same minute was discarded before this run. It is not the source of these counts.
 
@@ -497,4 +497,8 @@ An earlier copy in the same minute was discarded before this run. It is not the 
 | Ids added | | 0 | 2, `self` and `principal` |
 
 v3 kind check, insert then delete, on the copy: `org`, `other`, `person`, and `project` all passed. After v4, 41 entities are labelled `migrated, merge unverified`. Name links from aliases: 2. Mentions: 0. `org` rows left: 0. Both anchors are present, kinds `self` and `principal`, provenance `anchor`. No original entity was lost or merged.
+
+### Step 3
+
+The identity writer is in `identity.py`. `propose_entity` inserts a new entity and returns that id. A same-kind name match, including an active or candidate name link, records a mention whose subject is the new entity. The reason is `same_name`, or `same_name_contact` when `link_sender` created the person. A person proposal that matches the principal anchor, and any proposal that matches the self anchor, lists that anchor with reason `same_name_anchor`. No call returns an anchor id or writes a link between two entities. `confirm_link` and `resolve_mention` are in `DEFERRED_CALLS` for T3. A planted production caller and a planted missing name each fail inside the census test. The three merge tests still call `_upsert_entity` and still fail.
 
