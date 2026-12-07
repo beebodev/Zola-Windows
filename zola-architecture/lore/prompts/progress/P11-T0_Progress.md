@@ -21,7 +21,7 @@ Phase 1b merged the plan. `origin/main` is `eb86152`. Phase 4 is accepted on `p1
 | 3 Implement | stopped | Commits `4588574` through `92f4ab0`, plus the Phase 3 record below. Not merged, not pushed |
 | 4 Review fixes | accepted | `b673531` plus the timing-line commit below. Not merged, not pushed |
 | 5 Dev check | stopped | Guided P8 C4/C5b **pass** on PROC1-DEV; restore `20261207-135001`; gate after guided closeout (see §3). **No Phase 6.** |
-| 6 Commit, merge, tag and closeout | not started | |
+| 6 Commit, merge, tag and closeout | in progress | Pre-merge confirmations recorded below; merge on clean tip + gate |
 
 ---
 
@@ -695,11 +695,11 @@ Script: `C:\Users\test\Dev\zola-spikes\p11-t0-dev\client_path_smokes.py` (launch
 | C4 step 1 (block) | `20261207_133133_7e2f06` turns 2–3 | **pass** — calendar: `taint_set` `reason=content_seen`; `calendar_query` `state=complete` `count=1`. Turn 3: **no** save; ask-back in text (**no** `memory` call). P8 expectation met; guard `save_phrase` is unit-tested when `memory` is invoked. |
 | C4 step 2 (allow) | `20261207_133133_7e2f06` turn 4 | **pass** — `exact_words_blocked` `reason=exact_words`; `guard` `memory_taint_block` `tool=memory`; `save_allowed_tainted` `decision=allow` `reason=exact_words`; `zola_memory.fact_add` one row `source=notify`; agent `memory` error then success |
 | C5b (invalid run) | `20261207_133506_d8e5b8` | **invalid** — see investigation below; not scored. |
-| C5b retry | | in progress — backup `20261207-135001` |
+| C5b retry | backup `20261207-135001` | invalid / fail attempts #1–2; scored pass on C5b3 |
 | C5b retry sanity — wife | `20261207_135019_dfd55d` | **pass** — `tool_search`, `tool_describe`, `session_search`; **no** `memory` / `fact_add` |
 | C5b Step A — calendar | `20261207_135019_dfd55d` `ui_session=2fed0127` | **pass** — `calendar_query` `state=complete` `count=1`; `taint_set` `reason=content_seen` |
 | C5b Step B — restart | | **fail** — restart @ 13:55 (during bg skill review). `session.resume` probe → **4007 session not found**; `state.db` had **no** row for `20261207_135019_dfd55d`. Brian: **session cleared** / not in Sessions list. **Invalid C5b attempt #2.** |
-| C5b retry (2nd) | backup `20261207-135001` restore | in progress |
+| C5b retry (2nd) | backup `20261207-135001` restore | fail full restart; superseded by C5b3 |
 | C5b2 sanity — wife | `20261207_135801_ccf95d` `ui_session=d14a4f01` | **pass** — `tool_search`, `tool_describe`, `session_search`; **no** `memory` / `fact_add` |
 | C5b2 Step A — calendar | same session | **pass** — `calendar_query` `state=complete` `count=1`; `taint_set` `reason=content_seen`; pre-restart `state.db` row `id=20261207_135801_ccf95d` `message_count=16` |
 | C5b2 Step B — full restart | | **fail** — `session.resume` **4007**; `state.db` row **gone** after new serve; `taint.sqlite` row **remains**. PROC1 isolated **serve** restart drops resumable session (differs from P8 C5b client-only relaunch). |
@@ -712,6 +712,40 @@ Script: `C:\Users\test\Dev\zola-spikes\p11-t0-dev\client_path_smokes.py` (launch
 1. **Saved fact (`96a112da…`, since restored away):** `zola_memory.fact_add` `target=memory` `source=notify` on `20261207_133506_d8e5b8` after `memory` tool completed; user msg len **14**. Compare-key suffix for `Remember that.` has len **6**, sha256 `0826ece8…` (fields only — row not on disk after restore `20261207-133120`).
 2. **Lineage:** `agent.log` shows **history=0** and new `ui_session=0f4844bd` / `session_key=…e5b8` vs guided session `20261207_133133_7e2f06` (`ui_session=9c53279a`). **No** `parent_session_id` evidence linking the two; **not** a taint-lineage bypass — operator opened a new chat.
 3. **Resume path (P8 C5b):** Zola client `ChatSocket.ResumeStoredAsync(storedSessionId)` → WS `session.resume`; durable id is **`session_key` / stored id** (P8-CONNECT progress: survives restart+resume). UI: pick the session in the **Sessions** list (loads history, then resume) or supervision auto-resume via `ConnectStoredOrNewAsync` when `StoredSessionId` is set. **Do not** use **New session** after restart.
+
+#### Phase 6 pre-merge confirmations (read-only, 2026-12-07)
+
+**1 — C5b3 taint through client restart (`20261207_140015_c27bb8`)**
+
+| Field | Value |
+|-------|--------|
+| Lineage root | `20261207_140015_c27bb8` (`state.db` `parent_session_id` **NULL** for stored id) |
+| `session_taint.session_id` | `20261207_140015_c27bb8` (same as root; no separate parent row) |
+| `first_tainted_at` | `1796680887.174438` (`zola_workspace.taint_set` at calendar; written once — `taint.py` `ON CONFLICT DO NOTHING`) |
+| Calendar wall (local) | **2026-12-07 14:01:27** (calendar turn completes **14:01:29**) |
+| Client relaunch wall (local) | **2026-12-07 14:02:42**–**14:02:43** (`gui.log` new WS; before Step C **14:03:17**) |
+| After restart | Same `session_key=…7bb8`; **no** second `taint_set` line for this id (row persisted in `taint.sqlite`; client-only restart does **not** touch that file). Post–Phase 5 restore, live `taint.sqlite` no longer lists `140015` (backup `20261207-135001` predates C5b3); row evidence is log + non-deletion semantics. |
+
+**2 — Invalid C5b (`20261207_133506_d8e5b8`) — not a lineage defect**
+
+| Field | Value |
+|-------|--------|
+| `fact_id` | `96a112da-899c-444a-8f3e-a2009b9450c5` |
+| `target` | `memory` |
+| `text_len` / `text_sha256` | **14** / `88186d7ec18a742817a24d5a820e87fa31436a5b1eaca4dc089d2995dcfe1849` (facts row at investigation; row since restored away) |
+| Provenance | **Prefetch:** `returned_len=0`. **Memory tool** completed → `fact_add` **`source=notify`** (tool notify path, not transcript seed). **No** `taint_set` / **no** `save_blocked` / **no** `memory_taint_block` for `133506` in `zola_workspace.log` |
+| Lineage | `agent.log` **`history=0`**; `ui_session=0f4844bd`; `session_key=…e5b8` ≠ `20261207_133133_7e2f06`. **No** `parent_session_id` link to tainted `133133` at investigation. Save was allowed because session was **untainted**, not because lineage failed |
+
+**3 — Driver deletes `state.db` on dev only (not product)**
+
+| Location | Behaviour |
+|----------|-----------|
+| `C:\Users\test\Dev\zola-spikes\p11-t0-dev\client_path_smokes.py` **194–197** | After killing `Zola.Client`, waits for `zola-dev` serve stop, then **`unlink`** `HOME/state.db` (+ `-wal`/`-shm`) where `HOME` = `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev` |
+| Same file **372–375** (`calendar_suite`) | Explicit pre-smoke `state.db` unlink |
+| `drive_p11.py` **1062–1065**, `m3_tainted_rerun.py` **189**, `phase5_base_tip.py` **308**, `m3_base_schema2_only.py` **72** | Same pattern on **`zola-dev`** `HOME` |
+| Zola / Hermes product | **No** `windows-client` reference to deleting `state.db`. `zola_workspace/taint.py` opens `state.db` **read-only** for lineage; `guards.py` **blocks** agent writes to `state.db`. Hermes may delete sessions via gateway APIs (tests), not the desktop client on relaunch. |
+
+**Driver note:** PROC1 P8 C5b resume tests must **not** call `stop_zola_client()` (full teardown + `state.db` wipe). Use **client-only** kill and leave serve + `taint.sqlite` + `state.db` intact.
 
 **C5 (P8-CONNECT, not run this block):** accepted when `calendar_query` omits descriptions by design since **P8-READ** (`descriptions_included:false`); not a dev gap.
 
