@@ -214,7 +214,8 @@ class ZolaMemoryProvider(MemoryProvider):
         if self._conn is None or self._hermes_home is None:
             return
         # Sweep already holds the process lock. Taking provider._lock here
-        # would invert the order against a writer waiting on the marker.
+        # would deadlock a thread that holds provider._lock and is waiting
+        # for that process lock.
         if store.forget_owned_by_current_thread():
             self._mirror_memory_write(action, target, content, metadata)
             return

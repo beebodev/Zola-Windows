@@ -21,8 +21,8 @@ except ImportError:  # P6-STORE: flat unittest discover top — P6-D03
 
 # P6-STORE: locks keyed by id(conn) — Connection rejects attributes / weakrefs — P6-D03
 # P11-T0: every connection also shares one process lock. Order is process lock,
-# then the per-connection lock. The wait for a forget in progress happens before
-# either lock is taken.
+# then the per-connection lock. A second forget waits for the marker outside
+# both locks. Writers do not wait on the marker; they take the process lock.
 _CONN_LOCKS: Dict[int, threading.RLock] = {}
 _CONN_LOCKS_GUARD = threading.Lock()
 _PROCESS_LOCK = threading.RLock()
@@ -35,6 +35,7 @@ _FORGET_CLEARED.set()
 FORGET_READ_WAIT_SECONDS = 2.0
 _NOTED_READ_GENERATION = threading.local()
 _LOCK_HOLD_SAMPLES: Optional[List[float]] = None
+_MARKER_WAIT_HOOK = None
 # Same key as forget.META_CONSOLIDATION_GENERATION. store does not import forget.
 _META_CONSOLIDATION_GENERATION = "consolidation_generation"
 
@@ -180,13 +181,38 @@ def forget_owned_by_current_thread() -> bool:
     return _FORGET_OWNER is not None and _FORGET_OWNER == threading.get_ident()
 
 
-def mark_forget_started() -> None:
-    """Set the in-process marker. The caller must not hold the process lock."""
-    global _FORGET_IN_PROGRESS, _FORGET_OWNER
+def forget_in_progress() -> bool:
+    """True while some thread owns the forget-in-progress marker."""
     with _process_held():
-        _FORGET_IN_PROGRESS = True
-        _FORGET_OWNER = threading.get_ident()
-        _FORGET_CLEARED.clear()
+        return _FORGET_IN_PROGRESS
+
+
+def set_marker_wait_hook_for_tests(hook) -> None:
+    """Called on a thread that is about to wait for another forget. None clears it.
+
+    The hook runs outside every lock. It must not take the process lock.
+    """
+    global _MARKER_WAIT_HOOK
+    _MARKER_WAIT_HOOK = hook
+
+
+def mark_forget_started() -> None:
+    """Take the marker. If another thread holds it, wait outside every lock.
+
+    The wait does not overwrite that thread's marker. Forgets run one at a time.
+    """
+    global _FORGET_IN_PROGRESS, _FORGET_OWNER
+    while True:
+        with _process_held():
+            if not _FORGET_IN_PROGRESS or _FORGET_OWNER == threading.get_ident():
+                _FORGET_IN_PROGRESS = True
+                _FORGET_OWNER = threading.get_ident()
+                _FORGET_CLEARED.clear()
+                return
+        hook = _MARKER_WAIT_HOOK
+        if hook is not None:
+            hook()
+        _FORGET_CLEARED.wait()
 
 
 def mark_forget_finished() -> None:
@@ -198,15 +224,6 @@ def mark_forget_finished() -> None:
         _FORGET_IN_PROGRESS = False
         _FORGET_OWNER = None
         _FORGET_CLEARED.set()
-
-
-def _wait_out_forget() -> None:
-    """Block until the marker is clear. Never call this while holding a lock."""
-    while True:
-        with _process_held():
-            if not _FORGET_IN_PROGRESS or threading.get_ident() == _FORGET_OWNER:
-                return
-        _FORGET_CLEARED.wait()
 
 
 def _generation(conn: sqlite3.Connection) -> int:
@@ -297,28 +314,21 @@ def locked(
 ) -> Iterator[sqlite3.Connection]:
     """Hold the process lock, then this connection's lock.
 
-    Writers wait until a forget in progress has finished, and they wait before
-    taking the process lock. Memory reads pass respect_forget=False and use
-    gate_memory_read instead, so a read gives up after two seconds.
+    Writers do not wait on the forget marker. Cascade and the notebook sweep
+    already share one hold of this lock, so a writer blocks only for that
+    hold. respect_forget is accepted so a read can say it uses
+    gate_memory_read instead; it does not add a wait. A read that sees the
+    marker waits at most FORGET_READ_WAIT_SECONDS inside gate_memory_read.
     """
+    del respect_forget
     conn_lock = _connection_lock(conn)
-    while True:
-        if respect_forget:
-            _wait_out_forget()
-        with _process_held():
-            if (
-                respect_forget
-                and _FORGET_IN_PROGRESS
-                and threading.get_ident() != _FORGET_OWNER
-            ):
-                continue
-            with conn_lock:
-                started = time.perf_counter()
-                try:
-                    yield conn
-                finally:
-                    _record_hold(time.perf_counter() - started)
-            return
+    with _process_held():
+        with conn_lock:
+            started = time.perf_counter()
+            try:
+                yield conn
+            finally:
+                _record_hold(time.perf_counter() - started)
 
 
 def release_lock(conn: sqlite3.Connection) -> None:

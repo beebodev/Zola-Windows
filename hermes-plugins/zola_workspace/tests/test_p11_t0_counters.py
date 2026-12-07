@@ -113,3 +113,16 @@ class CounterTests(unittest.TestCase):
         self.assertIn("reason=exact_words", text)
         self.assertNotIn("Person A", text)
         self.assertNotIn("Vehicle 1", text)
+
+    def test_untainted_save_emits_nothing(self) -> None:
+        _seed("turn-clean", f"Remember {CONTENT}")
+        out = {}
+        with self.assertRaises(AssertionError):
+            with self.assertLogs("zola_workspace", level="INFO"):
+                out["allowed"] = guards.evaluate_memory_taint(
+                    tool_name="memory",
+                    args={"action": "add", "content": CONTENT},
+                    session_id=SESSION,
+                    turn_id="turn-clean",
+                )
+        self.assertIsNone(out["allowed"])

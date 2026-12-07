@@ -7,7 +7,7 @@
 **Worktree:** `C:\Users\test\Dev\zola-windows-p11-t0` · branch `p11-t0` · from plan merge `eb86152`
 **Guardrails:** G-SCOPE · G-NOBEHAVIOR · G-NO-NEW-PATH · G-NO-WEAKEN · G-PRIVACY · G-LIVE · G-NO-RESTART · G-GATE · G-PUSH · G-STOP · G-ARCH
 
-Phase 1b merged the plan. `origin/main` is `eb86152`. Phase 3 is implemented on `p11-t0` and stopped. Nothing is pushed. The live checkout was not pulled.
+Phase 1b merged the plan. `origin/main` is `eb86152`. Phase 4 review fixes are on `p11-t0` and stopped. Nothing is pushed. The live checkout was not pulled.
 
 ---
 
@@ -19,7 +19,7 @@ Phase 1b merged the plan. `origin/main` is `eb86152`. Phase 3 is implemented on 
 | 1b Merge the plan | done | Merge `eb86152` on `origin/main`. Progress doc commit `bcf804c`. `p11-plan` deleted locally, never pushed |
 | 2 Investigate and propose | done | Brian 2026-12-05: "I'm good with the plan." Decisions recorded below |
 | 3 Implement | stopped | Commits `4588574` through `92f4ab0`, plus the Phase 3 record below. Not merged, not pushed |
-| 4 Review fixes | not started | |
+| 4 Review fixes | stopped | This commit. Not merged, not pushed |
 | 5 Dev check | not started | |
 | 6 Commit, merge, tag and closeout | not started | |
 
@@ -432,3 +432,49 @@ Windows opened by not holding `provider._lock` across the forget tool call (`pro
 - `sync_turn` / `on_memory_write` during the network step: `locked` waits for the marker before taking the process lock (`store.py:306`). The forget owner skips that wait. `on_memory_write` skips `provider._lock` for that owner (`provider.py:218`) so the sweep cannot invert the lock order.
 - The cross-database gap stays: proactive rows can be gone while memory rows are still there, until the cascade. Closing it would hold a lock across the network.
 - After prefetch returns, Hermes can still deliver that string. Accepted for T0, owned by T3. Hermes notebook file reads are owned by T6.
+
+## Phase 4 — Review fixes (STOP)
+
+Brian approved Claude's review. Not merged. Not pushed. Live checkout still not pulled.
+
+### Concurrent forgets
+
+`mark_forget_started` (`store.py:199`) no longer overwrites another thread's marker. If a forget is in progress on another thread, this thread waits on the cleared event outside the process lock, then takes the marker. Forgets run one at a time. Only the owner clears the marker (`store.py:218`).
+
+The new race test fails on `cb2586f`: the second forget enters the network step while the first is still there (`AssertionError: 'network' != 'waiting'`). On this commit the second waits, the first still owns the marker through its cascade and sweep, and the marker is clear at the end. The other five race tests are unchanged and pass.
+
+### Writer wait
+
+Option (b). There is no window that requires writers to wait during the network step, before the cascade. The cascade re-reads episodes and pending rows under the process lock, and the sweep re-reads facts in that same hold (`forget.py:2418`). A row committed during the network step is visible to that hold. Consolidation commit stays on `can_commit` (`forget.py:638`). Reads still use `gate_memory_read` and the 2 second limit (`store.py:231`).
+
+`locked` (`store.py:310`) no longer waits on the marker. Writers block only while another thread holds the process lock. The hung-network test blocks the proactive call on a barrier and, before that barrier opens, finishes a pending write, a file check, and `consolidate._commit`. The process lock is not held during that call.
+
+The forget-owner thread does not take `provider._lock` or any lock a waiting thread can hold. During the cascade and sweep it holds the process lock (`forget.py:2418`) and re-enters it through `store.locked` (`store.py:325`), which is the same RLock. The sweep calls `memory_tool` (no lock) and then `on_memory_write`, which skips `provider._lock` when this thread owns the marker (`provider.py:218`). The network step (`forget.py:2327`) is before that hold and does not take `provider._lock`. A thread blocked in `store.locked` does not hold the connection lock yet. Threads that already hold `provider._lock` and then wait for the process lock are prefetch (`provider.py:184`), a non-owner `on_memory_write` (`provider.py:221`), `on_turn_start` (`provider.py:244`), `sync_turn` (`provider.py:278`), and `shutdown` (`provider.py:382`). The owner never takes `provider._lock` on this path, so those waits cannot deadlock.
+
+### Timing
+
+The 0.335 s max hold on the 20/30/40 store, against 0.015 s on the large store, is the first cascade's process-lock hold in the process. It is not the notebook sweep, and it is not sanitize.
+
+Inside that hold, a fresh process spends almost all of the time on one statement, orphan cleanup `DELETE FROM entities` (`forget.py:927`). The hold row and the delete row are separate runs; the delete is the slow statement inside the hold.
+
+| | 20/30/40, fresh process | 1,000/200/100, fresh process |
+|--|-------------------------|------------------------------|
+| First cascade lock hold | 0.464 s | 0.307 s |
+| Later cascade holds in that process | 0.007 s | 0.009 s |
+| Sanitize inside the cascade hold | 0.004 s | 0.004 s |
+| Commit-insert hold | 0.003 s | 0.002 s |
+| Entity delete inside one fresh cascade | 0.483 s of 0.495 s | 0.367 s of 0.381 s |
+
+Run in one process, the second store's first cascade drops to 0.013 s (large after small) or 0.006 s (small after large). A 200 KB notebook on an already-warm process left the cascade hold at 0.005 s. The cascade does not read the notebook. The hold does not grow with store size or notebook size. The Phase 3 numbers are this same first-versus-second effect: the small-store test runs first.
+
+### zola_phone
+
+Not run. `Zola.Client` (pid 20292) holds `Local\ZolaClient` and `Local\ZolaPhone`. Stable was not stopped. The closed comparison of `eb86152` and the branch tip is still open. Floor stays 72.
+
+### Counters
+
+`save_allowed_tainted` is counted only after the tainted checks (`guards.py:785`). An untainted save returns at `guards.py:753` and emits nothing. `test_untainted_save_emits_nothing` covers that case.
+
+### Suites
+
+Hermes venv. `zola_memory` 219 passed. `zola_workspace` 612 passed. Floors raised to those counts. `zola_phone` was not run, for the reason above.

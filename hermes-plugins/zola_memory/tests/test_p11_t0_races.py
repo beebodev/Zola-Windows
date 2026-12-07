@@ -24,9 +24,11 @@ sys.path.insert(0, str(_HERMES))
 sys.path.insert(0, str(_WORKSPACE))
 sys.path.insert(0, str(_MEMORY))
 
+import consolidate
 import fact_index
 import forget
 import log as memlog
+import pending
 import proactive_store
 import retrieve
 import store
@@ -466,6 +468,260 @@ class ForgetToolRaceTests(RaceBase):
             other.close()
         self.assertFalse(watcher.is_alive())
         self.assertEqual("", read["text"])
+
+    def test_second_forget_waits_instead_of_taking_the_marker(self) -> None:
+        """A second forget that starts during the network step waits.
+
+        The first thread keeps the marker through its cascade and sweep.
+        The marker is clear after both finish.
+        """
+        target = self._confirm_person()
+        self._write_notebook(FACT_TEXT)
+        now = "2026-06-01T00:00:00Z"
+        self.conn.execute(
+            "INSERT INTO facts (id, target, text, tag, state, learned_at, indexed_at, "
+            "updated_at, superseded_at, source) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                "fact-notebook",
+                "memory",
+                FACT_TEXT,
+                "",
+                "active",
+                now,
+                now,
+                now,
+                None,
+                "notify",
+            ),
+        )
+        self.conn.commit()
+        other = store.open_store(self.home)
+        provider2 = _ForgetProvider(other)
+        provider2._hermes_home = self.home
+        provider2._current_user_message = "Forget " + PERSON
+        listed = json.loads(
+            forget.handle_forget_memory(
+                provider2,
+                {"description": PERSON, "confirm": False},
+            )
+        )
+        self.assertTrue(listed.get("ok"), listed)
+
+        first_in = threading.Event()
+        observed = threading.Event()
+        progress = threading.Event()
+        first_ident = {"id": None}
+        where = {"v": ""}
+        order: list[str] = []
+        owned = {"cascade": False, "sweep": False}
+        real_network = forget._run_bound_proactive
+        real_cascade = forget.forget_cascade
+        real_sweep = forget._sweep_notebook
+
+        def on_wait() -> None:
+            if not where["v"]:
+                where["v"] = "waiting"
+            progress.set()
+
+        def network(conn, snapshot, turn_id=""):
+            if not first_in.is_set():
+                first_ident["id"] = threading.get_ident()
+                order.append("first-network")
+                first_in.set()
+                observed.wait(8)
+            else:
+                order.append("second-network")
+                if not where["v"]:
+                    where["v"] = "network"
+                progress.set()
+            return real_network(conn, snapshot, turn_id)
+
+        def cascade(*args, **kwargs):
+            ident = threading.get_ident()
+            if ident == first_ident["id"] and "first-cascade" not in order:
+                order.append("first-cascade")
+                owned["cascade"] = store.forget_owned_by_current_thread()
+            elif ident != first_ident["id"] and "second-cascade" not in order:
+                order.append("second-cascade")
+            return real_cascade(*args, **kwargs)
+
+        def sweep(provider, name):
+            if threading.get_ident() == first_ident["id"]:
+                order.append("first-sweep")
+                owned["sweep"] = store.forget_owned_by_current_thread()
+            else:
+                order.append("second-sweep")
+            return real_sweep(provider, name)
+
+        def run(provider) -> None:
+            provider._current_user_message = "Yes forget " + PERSON
+            forget.handle_forget_memory(
+                provider,
+                {
+                    "description": PERSON,
+                    "confirm": True,
+                    "target_ids": [target],
+                },
+            )
+
+        hook = getattr(store, "set_marker_wait_hook_for_tests", None)
+        if hook is not None:
+            hook(on_wait)
+        first = threading.Thread(target=run, args=(self.provider,), daemon=True)
+        second = threading.Thread(target=run, args=(provider2,), daemon=True)
+        try:
+            # The restart check takes store.locked before the marker. On the
+            # old writer wait that holds this thread until the first forget
+            # finishes, so the marker race would never be reached.
+            with mock.patch.object(
+                forget, "expire_orphan_hold_on_restart", lambda _provider: None
+            ), mock.patch.object(forget, "_run_bound_proactive", network), mock.patch.object(
+                forget, "forget_cascade", cascade
+            ), mock.patch.object(forget, "_sweep_notebook", sweep):
+                first.start()
+                self.assertTrue(first_in.wait(5))
+                second.start()
+                self.assertTrue(progress.wait(5), order)
+                self.assertEqual(
+                    where["v"],
+                    "waiting",
+                    "the second forget took the marker during the first network step",
+                )
+                observed.set()
+                first.join(10)
+                second.join(10)
+        finally:
+            observed.set()
+            first.join(10)
+            second.join(10)
+            if hook is not None:
+                hook(None)
+            other.close()
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertLess(order.index("first-cascade"), order.index("second-network"), order)
+        self.assertLess(order.index("first-sweep"), order.index("second-network"), order)
+        self.assertTrue(owned["cascade"], order)
+        self.assertTrue(owned["sweep"], order)
+        self.assertFalse(store.forget_in_progress())
+
+    def test_hung_network_step_does_not_block_writers(self) -> None:
+        """A proactive call stuck before the cascade does not block writers.
+
+        Pending writes, the file check, and a consolidation commit finish
+        while that call is still blocked. They only share the process lock
+        with the cascade and the sweep, which have not started.
+        """
+        target = self._confirm_person()
+        now = "2026-06-01T00:00:00Z"
+        self.conn.execute(
+            "INSERT INTO pending_turns (id, session_id, turn_index, user_text, "
+            "assistant_text, user_time, assistant_time, consolidation_generation, "
+            "forget_hold, created_at, turn_fingerprint) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "pend-weather",
+                "s-race",
+                2,
+                "A note about the weather.",
+                "",
+                now,
+                now,
+                0,
+                0,
+                now,
+                "fp-weather",
+            ),
+        )
+        self.conn.commit()
+        entered = threading.Event()
+        release = threading.Event()
+        held = {"during": None}
+        real = forget._run_bound_proactive
+
+        def network(conn, snapshot, turn_id=""):
+            held["during"] = store.process_lock_held_by_current_thread()
+            entered.set()
+            release.wait(8)
+            return real(conn, snapshot, turn_id)
+
+        other = store.open_store(self.home)
+        commit_provider = _ForgetProvider(other)
+        outcome = {"error": None, "pending_id": None, "check": None, "committed": None}
+
+        def operations() -> None:
+            try:
+                self.assertTrue(entered.wait(5))
+                with store.locked(other):
+                    outcome["pending_id"] = pending.write_pending(
+                        other,
+                        session_id="s-race",
+                        turn_index=3,
+                        user_text="A later note about the yard.",
+                        assistant_text="",
+                        user_time=now,
+                        assistant_time=now,
+                        disposition="keep",
+                    )
+                outcome["check"] = fact_index.run_file_check(other, self.home, force=True)
+                if other.in_transaction:
+                    other.rollback()
+                token = forget.begin_consolidation(other)
+                if other.in_transaction:
+                    other.rollback()
+                rows = list(other.execute("SELECT * FROM pending_turns"))
+                if other.in_transaction:
+                    other.rollback()
+                weather = [row["id"] for row in rows if row["id"] == "pend-weather"]
+                outcome["committed"] = consolidate._commit(
+                    commit_provider,
+                    token,
+                    rows,
+                    [],
+                    weather,
+                )
+            except BaseException as exc:
+                outcome["error"] = exc
+
+        worker = threading.Thread(target=operations, daemon=True)
+        forget_thread = threading.Thread(target=lambda: None, daemon=True)
+        finished_during_hang = False
+        try:
+            with mock.patch.object(forget, "_run_bound_proactive", network):
+                self.provider._current_user_message = "Yes forget " + PERSON
+
+                def run_forget() -> None:
+                    forget.handle_forget_memory(
+                        self.provider,
+                        {
+                            "description": PERSON,
+                            "confirm": True,
+                            "target_ids": [target],
+                        },
+                    )
+
+                forget_thread = threading.Thread(target=run_forget, daemon=True)
+                forget_thread.start()
+                worker.start()
+                self.assertTrue(entered.wait(5))
+                worker.join(5)
+                finished_during_hang = not worker.is_alive()
+        finally:
+            release.set()
+            worker.join(8)
+            forget_thread.join(8)
+            other.close()
+        self.assertTrue(
+            finished_during_hang,
+            "writers waited out the hung network step",
+        )
+        self.assertFalse(worker.is_alive())
+        self.assertIsNone(outcome["error"])
+        self.assertFalse(held["during"])
+        self.assertTrue(outcome["pending_id"])
+        self.assertIsInstance(outcome["check"], dict)
+        self.assertTrue(outcome["committed"])
+        self.assertFalse(forget_thread.is_alive())
 
 
 if __name__ == "__main__":
