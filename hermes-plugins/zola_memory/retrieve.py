@@ -251,6 +251,41 @@ def retrieve_episodes(
     platform: str = "",
     parent_session_id: str = "",
 ) -> str:
+    """Episode text for a prefetch. Empty when a forget is in progress or commits."""
+    generation = store.gate_memory_read(conn)
+    if generation is None:
+        store.note_read_generation(None)
+        memlog.write_event(
+            memlog.LOG_EVENT_RETRIEVE,
+            candidates=0,
+            returned=0,
+            top_score=0,
+            elapsed_ms=0,
+        )
+        return ""
+    with store.locked(conn, respect_forget=False):
+        text = _retrieve_episodes_locked(
+            conn,
+            query,
+            platform=platform,
+            parent_session_id=parent_session_id,
+            generation=generation,
+        )
+        if text and store.memory_read_stale(conn, generation):
+            store.note_read_generation(None)
+            return ""
+        store.note_read_generation(generation if text else None)
+        return text
+
+
+def _retrieve_episodes_locked(
+    conn: sqlite3.Connection,
+    query: str,
+    *,
+    platform: str = "",
+    parent_session_id: str = "",
+    generation: Optional[int] = None,
+) -> str:
     t0 = time.perf_counter()
     # P9-FIX-ARM: no client ticket, no episode text — P8-D02
     # P9-STORE: the pre_llm ContextVar is gone; one matching permit is the ticket — P8-D02
@@ -381,6 +416,9 @@ def retrieve_episodes(
             )
         )
 
+    if generation is not None and store.memory_read_stale(conn, generation):
+        lines = []
+        top_score = 0.0
     memlog.write_event(
         memlog.LOG_EVENT_RETRIEVE,
         candidates=len(candidates),

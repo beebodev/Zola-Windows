@@ -1,0 +1,104 @@
+"""Phase 11 vocabularies. One source. No claim table is created here.
+
+Today's consolidator still writes the six kinds it writes now. ``org`` and
+``other`` stay legal on the existing entities table. The thirteen canonical
+kinds are what a later track's lookup will accept.
+"""
+
+from __future__ import annotations
+
+from typing import Tuple
+
+# Design §4, stored spellings. pet, object, and account are the confirmed forms.
+CANONICAL_KINDS: Tuple[str, ...] = (
+    "self",
+    "principal",
+    "person",
+    "vehicle",
+    "organisation",
+    "place",
+    "event",
+    "project",
+    "device",
+    "pet",
+    "object",
+    "account",
+    "topic",
+)
+
+# Accepted on today's entities table only. Not renamed in T0.
+LEGACY_ENTITY_KINDS: Tuple[str, ...] = ("org", "other")
+
+# Lookup attached to the existing entities table.
+ENTITY_TABLE_KINDS: Tuple[str, ...] = CANONICAL_KINDS + LEGACY_ENTITY_KINDS
+
+# What the consolidator may write today. Includes the legacy spellings.
+CONSOLIDATOR_KINDS: Tuple[str, ...] = (
+    "person",
+    "project",
+    "vehicle",
+    "place",
+    "org",
+    "other",
+)
+
+# Proposed for T1/T2. Not attached to a table until that track imports entities.
+FUTURE_ENTITY_KINDS: Tuple[str, ...] = CANONICAL_KINDS
+
+# Design §5 stored predicates, including why_it_matters. Not a table in T0.
+STORED_PREDICATES: Tuple[str, ...] = (
+    "parent_of",
+    "partner_of",
+    "friend_of",
+    "knows",
+    "neighbour_of",
+    "works_for",
+    "reports_to",
+    "colleague_of",
+    "client_of",
+    "member_of",
+    "lives_at",
+    "household_member_of",
+    "owns",
+    "uses",
+    "leases",
+    "located_at",
+    "works_at",
+    "frequents",
+    "involved_in",
+    "leads",
+    "blocked_by",
+    "attends",
+    "organises",
+    "held_at",
+    "about",
+    "cares_for",
+    "pet_of",
+    "provides_service_to",
+    "device_of",
+    "paired_with",
+    "endpoint_of",
+    "why_it_matters",
+)
+
+# Derived tokens use the _of form, plus the two vehicle phrases Brian kept.
+DERIVED_TOKENS: Tuple[str, ...] = (
+    "child_of",
+    "sibling_of",
+    "half_sibling_of",
+    "grandparent_of",
+    "grandchild_of",
+    "aunt_or_uncle_of",
+    "cousin_of",
+    "in_law_of",
+    "step_relation_of",
+    "friend_of_friend_of",
+    "coworker_of",
+    "co_resident_of",
+    "co_attendee_of",
+    "family_vehicle",
+    "other_owned_vehicle",
+)
+
+# Condition names seeded now. Not stored predicates.
+CONDITIONS: Tuple[str, ...] = ("running_state", "in_shop")

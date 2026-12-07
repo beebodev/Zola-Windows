@@ -25,6 +25,7 @@ import forget
 import log as memlog
 import proactive_store
 import store
+import store_registry
 
 TOKEN = "P9STORE_SYNTHETIC"
 ADDRESS = "p9store-synthetic@example.com"
@@ -146,24 +147,10 @@ class ForgetProactiveTests(unittest.TestCase):
         self.kept_item = kept["id"]
 
     def _memory_counts(self) -> dict:
-        return _counts(
-            self.memory,
-            (
-                "entities",
-                "entity_aliases",
-                "entities_fts",
-                "episodes",
-                "episode_entities",
-                "tombstones",
-                "facts",
-            ),
-        )
+        return _counts(self.memory, store_registry.P9_MEMORY_COUNT_TABLES)
 
     def _proactive_counts(self) -> dict:
-        return _counts(
-            self.proactive,
-            ("items", "loops", "item_attempts", "deliveries"),
-        )
+        return _counts(self.proactive, store_registry.P9_PROACTIVE_COUNT_TABLES)
 
     def _forget(self, description: str, *, confirm: bool, target_ids=None) -> dict:
         self.provider._current_user_message = description

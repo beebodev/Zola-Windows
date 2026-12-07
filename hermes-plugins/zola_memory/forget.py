@@ -251,8 +251,20 @@ def set_erase_failure_hook(hook: Optional[Callable[[], None]]) -> None:
     _erase_failure_hook = hook
 
 
+def _clock():
+    try:
+        from . import time_context
+    except ImportError:
+        import time_context
+    return time_context
+
+
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return _clock().utc_stamp()
+
+
+def _wall_now() -> float:
+    return _clock().wall_timestamp()
 
 
 def _mentions_number(text: str) -> bool:
@@ -1033,7 +1045,7 @@ class ForgetSessionState:
 
 def mark_drop(state: ForgetSessionState, user_text: str) -> None:
     key = normalize_disposition_key(user_text)
-    deadline = time.time() + DISPOSITION_ENTRY_TTL_MINUTES * 60
+    deadline = _wall_now() + DISPOSITION_ENTRY_TTL_MINUTES * 60
     state.disposition_drops[key] = deadline
 
 
@@ -1047,7 +1059,7 @@ def mark_after_notify_cascade(provider: Any, *, ok: bool) -> None:
 
 
 def expire_disposition_drops(state: ForgetSessionState) -> None:
-    now = time.time()
+    now = _wall_now()
     dead = [k for k, exp in state.disposition_drops.items() if exp <= now]
     for k in dead:
         del state.disposition_drops[k]
@@ -1084,7 +1096,7 @@ def hold_active(state: ForgetSessionState) -> bool:
 def hold_expired_wall(state: ForgetSessionState) -> bool:
     if state.hold_started_at is None:
         return False
-    return (time.time() - state.hold_started_at) >= FORGET_HOLD_MAX_MINUTES * 60
+    return (_wall_now() - state.hold_started_at) >= FORGET_HOLD_MAX_MINUTES * 60
 
 
 def set_hold_meta(conn: sqlite3.Connection, session_id: str) -> None:
@@ -1159,6 +1171,30 @@ def _short_label(
 
 
 def search_candidates(
+    conn: sqlite3.Connection,
+    description: str,
+) -> List[Dict[str, Any]]:
+    """Return candidate dicts for confirm=false (may include notebook_fact).
+
+    The scan holds the process lock. A forget that commits during the scan,
+    or a forget already in progress, returns no candidates.
+    """
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+
+    generation = _store.gate_memory_read(conn)
+    if generation is None:
+        return []
+    with _store.locked(conn, respect_forget=False):
+        found = _search_candidates_unlocked(conn, description)
+        if _store.memory_read_stale(conn, generation):
+            return []
+        return found
+
+
+def _search_candidates_unlocked(
     conn: sqlite3.Connection,
     description: str,
 ) -> List[Dict[str, Any]]:
@@ -2070,7 +2106,7 @@ def handle_forget_memory(
         state.candidate_meta = {c["id"]: c for c in cands}
         groups = group_candidates(cands)
         if cands:
-            state.hold_started_at = time.time()
+            state.hold_started_at = _wall_now()
             state.hold_turn_count = 0
             mark_drop(state, provider._current_user_message or "")
             if provider._current_user_message:
@@ -2153,15 +2189,19 @@ def handle_forget_memory(
     if widen_mod is not None and hasattr(widen_mod, "take_forget_widen"):
         widened = widen_mod.take_forget_widen(provider._session_id or "", description)
         if widened and widened.get("ok"):
-            proactive_result = widen_mod.forget_subject_from_profile(
-                {
-                    "entity_id": "",
-                    "address_hashes": list(widened.get("hashes") or []),
-                    "source_ids": [],
-                    "display_names": [widened.get("display_name") or ""],
-                },
-                turn_id=turn_id or None,
-            )
+            _store.mark_forget_started()
+            try:
+                proactive_result = widen_mod.forget_subject_from_profile(
+                    {
+                        "entity_id": "",
+                        "address_hashes": list(widened.get("hashes") or []),
+                        "source_ids": [],
+                        "display_names": [widened.get("display_name") or ""],
+                    },
+                    turn_id=turn_id or None,
+                )
+            finally:
+                _store.mark_forget_finished()
             if not proactive_result.get("ok"):
                 reason = str(proactive_result.get("refused_reason") or "error")
                 return _done(
@@ -2281,52 +2321,10 @@ def handle_forget_memory(
                 },
                 refused="unresolved",
             )
-    if snapshot["active"]:
-        proactive_result = _run_bound_proactive(conn, snapshot, turn_id)
-        if not proactive_result.get("ok"):
-            reason = str(proactive_result.get("refused_reason") or "error")
-            return _done(
-                {
-                    "ok": False,
-                    "confirm": True,
-                    "refused_reason": reason,
-                    "erased": [],
-                    "counts": {},
-                    "message": MSG_NOTHING_CHANGED,
-                },
-                refused=reason,
-            )
-        proactive_result = dict(proactive_result)
-        proactive_result["display_name"] = snapshot["display_name"]
-        proactive_result["has_number"] = snapshot["has_number"]
-        proactive_result["in_contacts"] = snapshot["in_contacts"]
-        proactive_result["state"] = snapshot["state"] or "exact"
-        proactive_result["bound"] = snapshot.get("bound") or ""
-    elif number_targets:
-        for target in number_targets:
-            plan = (state.candidate_meta.get(target["id"]) or {}).get("_plan") or {}
-            mod = _proactive_module()
-            if mod is None:
-                return _done(
-                    {
-                        "ok": False,
-                        "confirm": True,
-                        "refused_reason": "missing",
-                        "erased": [],
-                        "counts": {},
-                        "message": MSG_NOTHING_CHANGED,
-                    },
-                    refused="missing",
-                )
-            proactive_result = mod.forget_subject_from_profile(
-                {
-                    "entity_id": "",
-                    "address_hashes": [plan.get("hash") or ""],
-                    "source_ids": [],
-                    "display_names": [],
-                },
-                turn_id=turn_id or None,
-            )
+    _store.mark_forget_started()
+    try:
+        if snapshot["active"]:
+            proactive_result = _run_bound_proactive(conn, snapshot, turn_id)
             if not proactive_result.get("ok"):
                 reason = str(proactive_result.get("refused_reason") or "error")
                 return _done(
@@ -2341,176 +2339,223 @@ def handle_forget_memory(
                     refused=reason,
                 )
             proactive_result = dict(proactive_result)
-            proactive_result["number_only"] = True
-            proactive_result["display_name"] = plan.get("display_name") or ""
-            if plan.get("display_name") and plan.get("state") == "number":
-                mod.note_forget_widen(provider._session_id or "", plan)
-    episode_ids: List[str] = []
-    pending_ids: List[str] = []
-    entity_ids: List[str] = [target["id"] for target in entity_targets]
-    memory_targets: List[Dict[str, str]] = []
-    for target in plain:
-        if target["kind"] == RECORD_KIND_EPISODE:
-            episode_ids.append(target["id"])
-        else:
-            memory_targets.append(target)
-    for target in targets:
-        if target["kind"] != KIND_PERSON:
-            continue
-        meta = state.candidate_meta.get(target["id"]) or {}
-        for episode_id in meta.get("_episode_ids") or []:
-            if episode_id not in episode_ids:
-                episode_ids.append(episode_id)
-        for entity_id in meta.get("_entity_ids") or []:
-            if entity_id not in entity_ids:
-                entity_ids.append(entity_id)
-        for pending_id in meta.get("_pending_ids") or []:
-            if pending_id not in pending_ids:
-                pending_ids.append(pending_id)
-    memory_targets = (
-        [{"id": episode_id, "kind": RECORD_KIND_EPISODE} for episode_id in episode_ids]
-        + [{"id": pending_id, "kind": RECORD_KIND_PENDING} for pending_id in pending_ids]
-        + memory_targets
-    )
-    memory_attempted = bool(memory_targets or entity_ids)
-    memory_ok = True
-    if memory_targets:
-        memory_ok, counts = forget_cascade(
-            conn,
-            memory_targets,
-            reason=ERASE_REASON_TOOL,
-            terms_source=description,
+            proactive_result["display_name"] = snapshot["display_name"]
+            proactive_result["has_number"] = snapshot["has_number"]
+            proactive_result["in_contacts"] = snapshot["in_contacts"]
+            proactive_result["state"] = snapshot["state"] or "exact"
+            proactive_result["bound"] = snapshot.get("bound") or ""
+        elif number_targets:
+            for target in number_targets:
+                plan = (state.candidate_meta.get(target["id"]) or {}).get("_plan") or {}
+                mod = _proactive_module()
+                if mod is None:
+                    return _done(
+                        {
+                            "ok": False,
+                            "confirm": True,
+                            "refused_reason": "missing",
+                            "erased": [],
+                            "counts": {},
+                            "message": MSG_NOTHING_CHANGED,
+                        },
+                        refused="missing",
+                    )
+                proactive_result = mod.forget_subject_from_profile(
+                    {
+                        "entity_id": "",
+                        "address_hashes": [plan.get("hash") or ""],
+                        "source_ids": [],
+                        "display_names": [],
+                    },
+                    turn_id=turn_id or None,
+                )
+                if not proactive_result.get("ok"):
+                    reason = str(proactive_result.get("refused_reason") or "error")
+                    return _done(
+                        {
+                            "ok": False,
+                            "confirm": True,
+                            "refused_reason": reason,
+                            "erased": [],
+                            "counts": {},
+                            "message": MSG_NOTHING_CHANGED,
+                        },
+                        refused=reason,
+                    )
+                proactive_result = dict(proactive_result)
+                proactive_result["number_only"] = True
+                proactive_result["display_name"] = plan.get("display_name") or ""
+                if plan.get("display_name") and plan.get("state") == "number":
+                    mod.note_forget_widen(provider._session_id or "", plan)
+        episode_ids: List[str] = []
+        pending_ids: List[str] = []
+        entity_ids: List[str] = [target["id"] for target in entity_targets]
+        memory_targets: List[Dict[str, str]] = []
+        for target in plain:
+            if target["kind"] == RECORD_KIND_EPISODE:
+                episode_ids.append(target["id"])
+            else:
+                memory_targets.append(target)
+        for target in targets:
+            if target["kind"] != KIND_PERSON:
+                continue
+            meta = state.candidate_meta.get(target["id"]) or {}
+            for episode_id in meta.get("_episode_ids") or []:
+                if episode_id not in episode_ids:
+                    episode_ids.append(episode_id)
+            for entity_id in meta.get("_entity_ids") or []:
+                if entity_id not in entity_ids:
+                    entity_ids.append(entity_id)
+            for pending_id in meta.get("_pending_ids") or []:
+                if pending_id not in pending_ids:
+                    pending_ids.append(pending_id)
+        memory_targets = (
+            [{"id": episode_id, "kind": RECORD_KIND_EPISODE} for episode_id in episode_ids]
+            + [{"id": pending_id, "kind": RECORD_KIND_PENDING} for pending_id in pending_ids]
+            + memory_targets
         )
-    if memory_ok and entity_ids:
-        _delete_named_entities(conn, entity_ids)
-    notes = {"ok": True, "removed": 0, "failed": 0}
-    person_name = str(snapshot.get("display_name") or "")
-    if memory_ok and person_name and any(target["kind"] == KIND_PERSON for target in targets):
-        notes = _sweep_notebook(provider, person_name)
-        if not notes.get("ok"):
-            ok = False
-    if not memory_ok:
-        ok = False
-    if proactive_result is not None:
-        proactive_result["memory_notes"] = int(notes.get("removed") or 0)
-        proactive_result["memory_episodes"] = int(counts.get("episode_rows") or 0)
-        proactive_result["notes_failed"] = int(notes.get("failed") or 0)
-    state.forget_in_session = True
-    mark_drop(state, provider._current_user_message or "")
-    for ht in state.hold_user_texts:
-        state.disposition_drops[ht] = time.time() + DISPOSITION_ENTRY_TTL_MINUTES * 60
-    held_n = len(state.hold_user_texts)
-    state.clear_hold_process()
-    with _store.locked(conn):
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            clear_hold_meta(conn)
-            conn.execute("COMMIT")
-        except Exception:
+        memory_attempted = bool(memory_targets or entity_ids)
+        with _store.hold_process_lock():
+            memory_ok = True
+            if memory_targets:
+                memory_ok, counts = forget_cascade(
+                    conn,
+                    memory_targets,
+                    reason=ERASE_REASON_TOOL,
+                    terms_source=description,
+                )
+            if memory_ok and entity_ids:
+                _delete_named_entities(conn, entity_ids)
+            notes = {"ok": True, "removed": 0, "failed": 0}
+            person_name = str(snapshot.get("display_name") or "")
+            if memory_ok and person_name and any(target["kind"] == KIND_PERSON for target in targets):
+                notes = _sweep_notebook(provider, person_name)
+                if not notes.get("ok"):
+                    ok = False
+            if not memory_ok:
+                ok = False
+        if proactive_result is not None:
+            proactive_result["memory_notes"] = int(notes.get("removed") or 0)
+            proactive_result["memory_episodes"] = int(counts.get("episode_rows") or 0)
+            proactive_result["notes_failed"] = int(notes.get("failed") or 0)
+        state.forget_in_session = True
+        mark_drop(state, provider._current_user_message or "")
+        for ht in state.hold_user_texts:
+            state.disposition_drops[ht] = _wall_now() + DISPOSITION_ENTRY_TTL_MINUTES * 60
+        held_n = len(state.hold_user_texts)
+        state.clear_hold_process()
+        with _store.locked(conn):
             try:
-                conn.execute("ROLLBACK")
+                conn.execute("BEGIN IMMEDIATE")
+                clear_hold_meta(conn)
+                conn.execute("COMMIT")
             except Exception:
-                pass
-    memlog.write_event(
-        memlog.LOG_EVENT_FORGET_HOLD,
-        action="executed",
-        held_count=held_n,
-        ok=ok,
-    )
-    erased = [{"id": t["id"], "kind": t["kind"]} for t in targets]
-    entity_hits = [] if snapshot.get("in_contacts") else entities_matching(conn, description)
-    if proactive_result is not None and not proactive_result.get("ok") and snapshot.get("in_contacts"):
-        message = _contact_partial_message(
-            name=str(snapshot.get("display_name") or ""),
-            memory_attempted=memory_attempted,
-            memory_ok=memory_ok,
-            has_number=bool(snapshot.get("has_number")),
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+        memlog.write_event(
+            memlog.LOG_EVENT_FORGET_HOLD,
+            action="executed",
+            held_count=held_n,
+            ok=ok,
         )
-    elif memory_attempted and not memory_ok and (
-        snapshot.get("in_contacts") or snapshot.get("display_name")
-    ):
-        message = (
-            "I removed the texts, email, and watches for "
-            + str(snapshot.get("display_name") or "that person")
-            + ". I could not remove the memory."
-        )
-    elif proactive_result is not None and not proactive_result.get("ok"):
-        message = MSG_PROACTIVE_PARTIAL
-    elif proactive_result is not None and proactive_result.get("number_only"):
-        owner = str(proactive_result.get("display_name") or "")
-        if owner:
+        erased = [{"id": t["id"], "kind": t["kind"]} for t in targets]
+        entity_hits = [] if snapshot.get("in_contacts") else entities_matching(conn, description)
+        if proactive_result is not None and not proactive_result.get("ok") and snapshot.get("in_contacts"):
+            message = _contact_partial_message(
+                name=str(snapshot.get("display_name") or ""),
+                memory_attempted=memory_attempted,
+                memory_ok=memory_ok,
+                has_number=bool(snapshot.get("has_number")),
+            )
+        elif memory_attempted and not memory_ok and (
+            snapshot.get("in_contacts") or snapshot.get("display_name")
+        ):
             message = (
-                "I've forgotten the texts from that number. It's saved for "
-                + owner
-                + ". Want me to forget "
-                + owner
-                + " entirely?"
+                "I removed the texts, email, and watches for "
+                + str(snapshot.get("display_name") or "that person")
+                + ". I could not remove the memory."
+            )
+        elif proactive_result is not None and not proactive_result.get("ok"):
+            message = MSG_PROACTIVE_PARTIAL
+        elif proactive_result is not None and proactive_result.get("number_only"):
+            owner = str(proactive_result.get("display_name") or "")
+            if owner:
+                message = (
+                    "I've forgotten the texts from that number. It's saved for "
+                    + owner
+                    + ". Want me to forget "
+                    + owner
+                    + " entirely?"
+                )
+            else:
+                message = "I've forgotten the texts from that number."
+        elif proactive_result is not None and proactive_result.get("ok") and proactive_result.get("display_name"):
+            message = mod.forget_person_message(
+                name=str(proactive_result.get("display_name") or ""),
+                texts=int(proactive_result.get("texts") or 0),
+                emails=int(proactive_result.get("emails") or 0),
+                watches=int(proactive_result.get("watches") or 0),
+                notifications=int(proactive_result.get("notifications") or 0),
+                memory_notes=int(proactive_result.get("memory_notes") or 0),
+                memory_episodes=int(proactive_result.get("memory_episodes") or 0),
+                has_number=bool(proactive_result.get("has_number")),
+                state=str(proactive_result.get("state") or "exact"),
+                bound=str(proactive_result.get("bound") or snapshot.get("bound") or ""),
+            ) if (mod := _proactive_module()) is not None else MSG_PROACTIVE_INCLUDED
+            if int(proactive_result.get("notes_failed") or 0):
+                message += " I could not remove the notes that name them."
+        elif snapshot.get("in_contacts"):
+            message = _contact_partial_message(
+                name=str(snapshot.get("display_name") or ""),
+                memory_attempted=memory_attempted,
+                memory_ok=memory_ok,
+                has_number=bool(snapshot.get("has_number")),
+            )
+        elif len(entity_hits) != 1:
+            message = (
+                "Erased from provider memory. Tell Brian plainly it is gone from your memory; "
+                "conversation logs still have it. "
+                + MSG_PROACTIVE_UNMAPPED
             )
         else:
-            message = "I've forgotten the texts from that number."
-    elif proactive_result is not None and proactive_result.get("ok") and proactive_result.get("display_name"):
-        message = mod.forget_person_message(
-            name=str(proactive_result.get("display_name") or ""),
-            texts=int(proactive_result.get("texts") or 0),
-            emails=int(proactive_result.get("emails") or 0),
-            watches=int(proactive_result.get("watches") or 0),
-            notifications=int(proactive_result.get("notifications") or 0),
-            memory_notes=int(proactive_result.get("memory_notes") or 0),
-            memory_episodes=int(proactive_result.get("memory_episodes") or 0),
-            has_number=bool(proactive_result.get("has_number")),
-            state=str(proactive_result.get("state") or "exact"),
-            bound=str(proactive_result.get("bound") or snapshot.get("bound") or ""),
-        ) if (mod := _proactive_module()) is not None else MSG_PROACTIVE_INCLUDED
-        if int(proactive_result.get("notes_failed") or 0):
-            message += " I could not remove the notes that name them."
-    elif snapshot.get("in_contacts"):
-        message = _contact_partial_message(
-            name=str(snapshot.get("display_name") or ""),
-            memory_attempted=memory_attempted,
-            memory_ok=memory_ok,
-            has_number=bool(snapshot.get("has_number")),
+            message = (
+                "Erased from provider memory. Tell Brian plainly it is gone from your memory; "
+                "conversation logs still have it."
+                + MSG_PROACTIVE_INCLUDED
+            )
+        payload = {
+            "ok": ok,
+            "confirm": True,
+            "erased": erased,
+            "counts": counts,
+            "message": message,
+            "_cand_count": len(erased),
+            "_group_count": 0,
+        }
+        # The two limits are facts she must convey. The message does not script them.
+        tell_number = bool(
+            (proactive_result or {}).get("has_number")
+            or (proactive_result or {}).get("number_only")
+            or snapshot.get("has_number")
         )
-    elif len(entity_hits) != 1:
-        message = (
-            "Erased from provider memory. Tell Brian plainly it is gone from your memory; "
-            "conversation logs still have it. "
-            + MSG_PROACTIVE_UNMAPPED
+        person_result = proactive_result is not None and (
+            proactive_result.get("display_name")
+            or proactive_result.get("number_only")
+            or snapshot.get("display_name")
         )
-    else:
-        message = (
-            "Erased from provider memory. Tell Brian plainly it is gone from your memory; "
-            "conversation logs still have it."
-            + MSG_PROACTIVE_INCLUDED
-        )
-    payload = {
-        "ok": ok,
-        "confirm": True,
-        "erased": erased,
-        "counts": counts,
-        "message": message,
-        "_cand_count": len(erased),
-        "_group_count": 0,
-    }
-    # The two limits are facts she must convey. The message does not script them.
-    tell_number = bool(
-        (proactive_result or {}).get("has_number")
-        or (proactive_result or {}).get("number_only")
-        or snapshot.get("has_number")
-    )
-    person_result = proactive_result is not None and (
-        proactive_result.get("display_name")
-        or proactive_result.get("number_only")
-        or snapshot.get("display_name")
-    )
-    if person_result and message != MSG_NOTHING_CHANGED:
-        tell_mod = _proactive_module()
-        if tell_mod is not None and hasattr(tell_mod, "forget_must_tell"):
-            payload["must_tell"] = tell_mod.forget_must_tell(has_number=tell_number)
-    refused = "-"
-    if not ok:
-        refused = str((proactive_result or {}).get("refused_reason") or "partial")
-        payload["refused_reason"] = refused
-    return _done(payload, refused=refused)
+        if person_result and message != MSG_NOTHING_CHANGED:
+            tell_mod = _proactive_module()
+            if tell_mod is not None and hasattr(tell_mod, "forget_must_tell"):
+                payload["must_tell"] = tell_mod.forget_must_tell(has_number=tell_number)
+        refused = "-"
+        if not ok:
+            refused = str((proactive_result or {}).get("refused_reason") or "partial")
+            payload["refused_reason"] = refused
+        return _done(payload, refused=refused)
+    finally:
+        _store.mark_forget_finished()
 
 
 def end_hold_if_candidate_removed(

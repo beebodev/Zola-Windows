@@ -30,6 +30,11 @@ LOG_EVENT_SPEAK = "proactive.deliver"
 # P10-READ: state, counts, reasons, milliseconds. Never a name, number, message text, or code — G-PRIVACY
 LOG_EVENT_PHONE_READ = "zola_workspace.phone_read"
 LOG_EVENT_PHONE_CODE = "zola_workspace.phone_code"
+# P11-T0: content-free counters. Ids, decisions, reasons, and a timestamp only.
+LOG_EVENT_TAINT_SET = "zola_workspace.taint_set"
+LOG_EVENT_SAVE_BLOCKED = "zola_workspace.save_blocked"
+LOG_EVENT_EXACT_WORDS_BLOCKED = "zola_workspace.exact_words_blocked"
+LOG_EVENT_SAVE_ALLOWED_TAINTED = "zola_workspace.save_allowed_tainted"
 
 _logger = logging.getLogger("zola_workspace")
 _file_handler_ready = False

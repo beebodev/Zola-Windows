@@ -35,6 +35,7 @@ import forget
 import log as memlog
 import registry
 import store
+import store_registry
 import time_context
 from forget import has_forget_intent
 from provider import ZolaMemoryProvider
@@ -146,21 +147,7 @@ class TestSchemaAndAuthority(_TempHome):
                 "SELECT name FROM sqlite_master WHERE type IN ('table','view')"
             )
         }
-        for name in (
-            "meta",
-            "facts",
-            "fact_history",
-            "entities",
-            "entity_aliases",
-            "tombstones",
-            "episodes",
-            "episode_entities",
-            "episode_fact_refs",
-            "pending_turns",
-            "facts_fts",
-            "episodes_fts",
-            "entities_fts",
-        ):
+        for name in store_registry.table_names("memory"):
             self.assertIn(name, tables)
         idx_sql = "\n".join(
             r[0] or ""

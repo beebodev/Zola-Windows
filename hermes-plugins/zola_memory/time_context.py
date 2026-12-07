@@ -82,6 +82,27 @@ def capture_now() -> datetime:
     return hermes_now()
 
 
+def utc_stamp(now: Optional[datetime] = None) -> str:
+    """UTC time stored on memory rows: whole seconds, Z suffix.
+
+    A naive value is read as UTC. An aware value is converted to UTC.
+    """
+    moment = capture_now() if now is None else now
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    else:
+        moment = moment.astimezone(timezone.utc)
+    return moment.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def wall_timestamp() -> float:
+    """Unix seconds from the shared clock. A naive value is read as UTC."""
+    moment = capture_now()
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.timestamp()
+
+
 def get_active_timezone() -> Any:
     """Configured Hermes timezone, or None for server-local (test-overridable)."""
     if _tz_override is not _UNSET:

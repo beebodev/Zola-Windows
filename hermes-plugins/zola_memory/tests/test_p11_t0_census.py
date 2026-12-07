@@ -1,0 +1,449 @@
+"""P11-T0 write census and zero-caller check.
+
+The parser reads plugin Python outside tests/. A second inserter, an unlisted
+non-literal statement, or a registered function with no production caller fails.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+import unittest
+from collections import defaultdict
+from pathlib import Path
+
+import store_registry
+
+_PLUGINS = Path(__file__).resolve().parents[2]
+_PACKAGES = ("zola_memory", "zola_workspace", "zola_phone", "zola_tools")
+_CALLS = {"execute", "executemany", "executescript"}
+_DML = re.compile(
+    r"(?is)\b("
+    r"insert\s+or\s+(?:replace|ignore|abort|fail|rollback)\s+into"
+    r"|insert\s+into"
+    r"|replace\s+into"
+    r"|delete\s+from"
+    r"|update"
+    r")\s+(\{expr\}|[A-Za-z_][A-Za-z0-9_]*)"
+)
+_SKIP_TABLE = {"of", "set", "on", "where", "values", "select", "from", "into"}
+_FTS_FUNCS = {"enable_fts_secure_delete", "sanitize_after_erase"}
+_META_SETTERS = {"meta_set", "_meta_set"}
+
+
+def _production_files():
+    found = []
+    for package in _PACKAGES:
+        root = _PLUGINS / package
+        for path in root.rglob("*.py"):
+            if "tests" in path.parts or path.name.startswith("test_"):
+                continue
+            found.append(path)
+    return found
+
+
+def _function_lookup(tree):
+    spans = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            end = getattr(node, "end_lineno", node.lineno)
+            spans.append((node.lineno, end, end - node.lineno, node.name))
+
+    def lookup(lineno):
+        best = "<module>"
+        best_span = 10**9
+        for start, end, span, name in spans:
+            if start <= lineno <= end and span < best_span:
+                best = name
+                best_span = span
+        return best
+
+    return lookup
+
+
+def _sql_of(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return False, node.value
+    if isinstance(node, ast.JoinedStr):
+        parts = []
+        dynamic = False
+        for part in node.values:
+            if isinstance(part, ast.Constant):
+                parts.append(str(part.value))
+            else:
+                dynamic = True
+                parts.append("{expr}")
+        return dynamic, "".join(parts)
+    return True, ""
+
+
+def _op_of(kind):
+    head = re.sub(r"\s+", " ", kind).upper()
+    if head.startswith("INSERT"):
+        return "INSERT"
+    if head.startswith("REPLACE"):
+        return "REPLACE"
+    if head.startswith("DELETE"):
+        return "DELETE"
+    return "UPDATE"
+
+
+def _statements(sql, start_ok):
+    found = []
+    for match in _DML.finditer(sql):
+        window = sql[max(0, match.start() - 12) : match.start()]
+        if re.search(r"(?i)do\s+$", window):
+            continue
+        table = match.group(2)
+        if table.lower() in _SKIP_TABLE:
+            continue
+        if not start_ok(match.start()):
+            continue
+        found.append((_op_of(match.group(1)), table))
+    return found
+
+
+def _constants(tree):
+    values = {}
+    for node in tree.body:
+        targets = []
+        value = None
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+            value = node.value
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+            value = node.value
+        if not isinstance(value, ast.Constant) or not isinstance(value.value, str):
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                values[target.id] = value.value
+    return values
+
+
+def _resolve(node, module, constants):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    name = None
+    if isinstance(node, ast.Name):
+        name = node.id
+    elif isinstance(node, ast.Attribute):
+        name = node.attr
+    if name is None:
+        return None
+    if name in constants.get(module, {}):
+        return constants[module][name]
+    hits = {table[name] for table in constants.values() if name in table}
+    if len(hits) == 1:
+        return next(iter(hits))
+    return None
+
+
+def _loop_literals(tree, lineno, name):
+    """String constants a ``for name, ... in ((literal, ...),)`` binds around this line."""
+    host = None
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            end = getattr(node, "end_lineno", node.lineno)
+            if node.lineno <= lineno <= end and (host is None or node.lineno >= host.lineno):
+                host = node
+    if host is None:
+        return []
+    found = []
+    for node in ast.walk(host):
+        if not isinstance(node, ast.For):
+            continue
+        end = getattr(node, "end_lineno", node.lineno)
+        if not (node.lineno <= lineno <= end) or not isinstance(node.target, ast.Tuple):
+            continue
+        index = next(
+            (
+                i
+                for i, elt in enumerate(node.target.elts)
+                if isinstance(elt, ast.Name) and elt.id == name
+            ),
+            None,
+        )
+        if index is None or not isinstance(node.iter, ast.Tuple):
+            continue
+        for row in node.iter.elts:
+            if isinstance(row, ast.Tuple) and len(row.elts) > index:
+                item = row.elts[index]
+                if isinstance(item, ast.Constant) and isinstance(item.value, str):
+                    found.append(item.value)
+    return found
+
+
+def _meta_store(module, key, op):
+    if module == "proactive_store" and not (
+        key == "pending_proactive_forget" and op == "DELETE"
+    ):
+        return "proactive"
+    return "memory"
+
+
+def _key_arg(call, sql):
+    """The bound value for a meta key, when this statement is one of the two shapes used."""
+    if not call.args or len(call.args) < 2:
+        return None
+    params = call.args[1]
+    if not isinstance(params, ast.Tuple) or not params.elts:
+        return None
+    compact = re.sub(r"\s+", " ", sql).lower()
+    if "into meta (key, value)" in compact or "from meta where key = ?" in compact:
+        return params.elts[0]
+    return None
+
+
+def parse_writes():
+    """Return (writes, meta_writes, dynamic, phone_executes).
+
+    writes: (module, function, table, op)
+    meta_writes: (module, function, key, op) or key None when it could not be resolved
+    dynamic: (module, function) sites whose SQL is not a literal
+    """
+    constants = {}
+    trees = {}
+    for path in _production_files():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        trees[path] = tree
+        constants[path.stem] = _constants(tree)
+
+    writes = []
+    meta_writes = []
+    dynamic = []
+    phone = []
+    for path, tree in trees.items():
+        module = path.stem
+        lookup = _function_lookup(tree)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else (
+                func.id if isinstance(func, ast.Name) else None
+            )
+            function = lookup(node.lineno)
+            if name in _META_SETTERS and function not in _META_SETTERS and len(node.args) > 1:
+                key = _resolve(node.args[1], module, constants)
+                meta_writes.append((module, function, key, "INSERT"))
+                continue
+            if name not in _CALLS or not node.args:
+                continue
+            if "zola_phone" in path.parts:
+                phone.append(f"{module}:{node.lineno}")
+            dynamic_sql, sql = _sql_of(node.args[0])
+            if dynamic_sql:
+                dynamic.append((module, function))
+            if not sql:
+                continue
+            for op, table in _statements(sql, lambda _start: True):
+                if table == "{expr}":
+                    if module == "taint":
+                        table = "session_taint"
+                    elif module == "store" and function in _FTS_FUNCS:
+                        continue
+                    else:
+                        writes.append((module, function, "{expr}", op))
+                        continue
+                if table == "meta":
+                    if function in _META_SETTERS:
+                        continue
+                    key_node = _key_arg(node, sql)
+                    key = _resolve(key_node, module, constants) if key_node is not None else None
+                    if key is None and isinstance(key_node, ast.Name):
+                        literals = _loop_literals(tree, node.lineno, key_node.id)
+                        if literals:
+                            for literal in literals:
+                                meta_writes.append((module, function, literal, op))
+                            continue
+                    meta_writes.append((module, function, key, op))
+                    continue
+                writes.append((module, function, table, op))
+    return writes, meta_writes, dynamic, phone
+
+
+def _object(table):
+    found = [
+        obj
+        for obj in store_registry.OBJECTS
+        if obj["name"] == table and obj["kind"] in ("table", "virtual")
+    ]
+    return found[0] if len(found) == 1 else None
+
+
+def _scratch(module, function, table):
+    return any(
+        row["module"] == module and row["function"] == function and row["table"] == table
+        for row in store_registry.MIGRATION_SCRATCH
+    )
+
+
+def census_problems(writes, meta_writes, dynamic):
+    problems = []
+    allowed = {(row["module"], row["function"]) for row in store_registry.DYNAMIC_SQL}
+    for module, function in sorted(set(dynamic)):
+        if (module, function) not in allowed:
+            problems.append(f"non-literal SQL in {module}.{function} is not listed")
+    for module, function, table, op in writes:
+        if _scratch(module, function, table):
+            continue
+        obj = _object(table)
+        if obj is None:
+            problems.append(f"unregistered table {table} written by {module}.{function}")
+            continue
+        if op in ("INSERT", "REPLACE", "UPDATE") and module not in obj["writers"]:
+            problems.append(
+                f"{table} is written by {module}.{function}, which is not its writer"
+            )
+    writers = {(row["store"], row["key"]): row for row in store_registry.META_KEYS}
+    exceptions = {
+        (row["module"], row.get("key"), row.get("op"))
+        for row in store_registry.KNOWN_EXCEPTIONS
+        if row.get("key")
+    }
+    for module, function, key, op in meta_writes:
+        if key is None:
+            problems.append(f"unresolved meta key in {module}.{function}")
+            continue
+        row = writers.get((_meta_store(module, key, op), key))
+        if row is None:
+            problems.append(f"unregistered meta key {key} written by {module}.{function}")
+            continue
+        if module in row["writers"]:
+            continue
+        if (module, key, op.lower()) in exceptions or (module, key, "delete") in exceptions:
+            continue
+        problems.append(
+            f"meta key {key} is written by {module}.{function}, which is not its writer"
+        )
+    return problems
+
+
+def _call_name(node):
+    func = node.func
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return ""
+
+
+def _ref(node, module, local_functions, imports):
+    if isinstance(node, ast.Name):
+        if node.id in local_functions:
+            return (module, node.id)
+        return imports.get(node.id)
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        owner = node.value.id
+        if owner in ("self", "cls"):
+            return (module, node.attr)
+        if owner in imports and isinstance(imports[owner], tuple):
+            return (imports[owner][0], node.attr)
+        return (owner, node.attr)
+    return None
+
+
+def reachable_functions():
+    """Functions reachable from a register_hook or register_tool entry."""
+    graph = defaultdict(set)
+    entries = set()
+    for path in _production_files():
+        module = path.stem
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        local_functions = {
+            node.name
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        imports = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                base = (node.module or "").split(".")[-1]
+                for alias in node.names:
+                    imports[alias.asname or alias.name] = (base, alias.name)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    stem = alias.name.split(".")[-1]
+                    imports[alias.asname or stem] = (stem, "")
+
+        class Visitor(ast.NodeVisitor):
+            def __init__(self):
+                self.stack = []
+
+            def visit_FunctionDef(self, node):
+                self.stack.append(node.name)
+                self.generic_visit(node)
+                self.stack.pop()
+
+            visit_AsyncFunctionDef = visit_FunctionDef
+
+            def visit_Call(self, node):
+                caller = (module, self.stack[-1]) if self.stack else (module, "<module>")
+                cname = _call_name(node)
+                if cname in ("register_hook", "register_tool"):
+                    for arg in list(node.args) + [kw.value for kw in node.keywords]:
+                        ref = _ref(arg, module, local_functions, imports)
+                        if ref is not None and ref[1]:
+                            entries.add(ref)
+                callee = _ref(node.func, module, local_functions, imports)
+                if callee is not None and callee[1] and callee[1] in _functions_named(callee[0], local_functions, module):
+                    graph[caller].add(callee)
+                elif callee is not None and callee[0] != module and callee[1]:
+                    graph[caller].add(callee)
+                self.generic_visit(node)
+
+        Visitor().visit(tree)
+    seen = set(entries)
+    queue = list(entries)
+    while queue:
+        caller = queue.pop()
+        for callee in graph.get(caller, ()):
+            if callee not in seen:
+                seen.add(callee)
+                queue.append(callee)
+    return seen
+
+
+def _functions_named(owner, local_functions, module):
+    if owner == module:
+        return local_functions
+    return {owner}
+
+
+def zero_caller_problems(rules, reachable):
+    problems = []
+    for module, function in rules:
+        if (module, function) not in reachable:
+            problems.append(f"{module}.{function} has no production caller")
+    for name in store_registry.STAGE_SWITCHES:
+        problems.append(f"stage switch {name} is not an empty list")
+    return problems
+
+
+class CensusTests(unittest.TestCase):
+    def test_production_writes_match_the_registry(self) -> None:
+        writes, meta_writes, dynamic, phone = parse_writes()
+        self.assertEqual(phone, [])
+        problems = census_problems(writes, meta_writes, dynamic)
+        self.assertEqual(problems, [], "\n".join(problems))
+
+    def test_planted_second_writer_fails(self) -> None:
+        writes, meta_writes, dynamic, _phone = parse_writes()
+        planted = list(writes) + [("planted", "plant_write", "facts", "INSERT")]
+        problems = census_problems(planted, meta_writes, dynamic)
+        self.assertTrue(any("planted.plant_write" in item and "facts" in item for item in problems), problems)
+        print("DEMO census:", next(item for item in problems if "planted.plant_write" in item))
+
+    def test_guard_rules_have_a_production_caller(self) -> None:
+        reachable = reachable_functions()
+        problems = zero_caller_problems(store_registry.GUARD_RULES, reachable)
+        self.assertEqual(problems, [], "\n".join(problems))
+
+    def test_planted_zero_caller_fails(self) -> None:
+        reachable = reachable_functions()
+        planted = store_registry.GUARD_RULES + (("guards", "evaluate_planted"),)
+        problems = zero_caller_problems(planted, reachable)
+        self.assertIn("guards.evaluate_planted has no production caller", problems)
+        print("DEMO zero-caller:", "guards.evaluate_planted has no production caller")
