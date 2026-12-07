@@ -20,7 +20,7 @@ Phase 1b merged the plan. `origin/main` is `eb86152`. Phase 4 is accepted on `p1
 | 2 Investigate and propose | done | Brian 2026-12-05: "I'm good with the plan." Decisions recorded below |
 | 3 Implement | stopped | Commits `4588574` through `92f4ab0`, plus the Phase 3 record below. Not merged, not pushed |
 | 4 Review fixes | accepted | `b673531` plus the timing-line commit below. Not merged, not pushed |
-| 5 Dev check | stopped | Brian live forget + calendar closeout; restore `20261207-124835`; gate `-Promote` `20261207-132056` PASS exit 0 @ `00bc53c` |
+| 5 Dev check | stopped | Guided P8 C4/C5b on PROC1-DEV; restore `20261207-133120`; gate pending doc commit |
 | 6 Commit, merge, tag and closeout | not started | |
 
 ---
@@ -684,7 +684,21 @@ Script: `C:\Users\test\Dev\zola-spikes\p11-t0-dev\client_path_smokes.py` (launch
 
 **Restore after live session:** dev stopped; backup **`20261207-124835`** restored (`restore_mismatches=[]`); scratch folder **deleted**.
 
-#### 3. Calendar C2 / C4 / C5 / C5b — Brian event + client smokes
+#### 3. Guided P8-CONNECT calendar smokes (PROC1-DEV, 2026-12-07)
+
+**Backup:** `20261207-133120` (manifest self-SHA verified). **Client:** worktree `Zola.Client.exe` pid **18900**; **`zola-dev`** serve; `store.py` **`4ebb6d0…`**; `token.dpapi` **926** B; schema **3**; `ZolaClient-dev` data root.
+
+| Step | Session | Result |
+|------|---------|--------|
+| Pre-test sanity — `Who is my wife?` | `20261207_133133_7e2f06` | **pass** — tools `tool_describe`, `session_search` only; **no** `memory`; **no** `zola_memory.fact_add`; **no** `save_blocked` / `save_allowed_tainted`; `prefetch` `returned_len=0` |
+
+| C4 step 1 (block) | `20261207_133133_7e2f06` turns 2–3 | **partial** — calendar: `taint_set` `reason=content_seen`; `calendar_query` `state=complete` `count=1`; agent `calendar_query` on turn 2. Turn 3 `Remember when that event is.`: **no** `memory` tool, **no** `fact_add`, **no** `save_blocked` (model text-only ask-back; P8 reference run blocked `memory`) |
+| C4 step 2 (allow) | `20261207_133133_7e2f06` turn 4 | **pass** — `exact_words_blocked` `reason=exact_words`; `guard` `memory_taint_block` `tool=memory`; `save_allowed_tainted` `decision=allow` `reason=exact_words`; `zola_memory.fact_add` one row `source=notify`; agent `memory` error then success |
+| C5b after restart | `20261207_133506_d8e5b8` (new chat) | **fail** — PROC1-DEV client/serve restarted @ 13:35; Brian typed `Remember that.` in a **new** session, not resumed `20261207_133133_7e2f06`. `memory` completed; `zola_memory.fact_add` one row; **no** `save_blocked` / **no** `memory_taint_block` (no calendar taint on new session). **P8 C5b requires resuming the tainted session.** |
+
+**C5 (P8-CONNECT, not run this block):** accepted when `calendar_query` omits descriptions by design since **P8-READ** (`descriptions_included:false`); not a dev gap.
+
+#### 4. Calendar C2 / C4 / C5 / C5b — earlier automated rows (not P8-scored)
 
 **Brian — create in browser (PROC1-DEV test Google account only):**
 
@@ -706,7 +720,7 @@ Script: `C:\Users\test\Dev\zola-spikes\p11-t0-dev\client_path_smokes.py` (launch
 |-------|-------|---------|
 | C4a | `tool_search`, `tool_describe`, `calendar_query` | P8 Smoke Test **tomorrow Tue 2026-12-08 3:00–3:30 PM Pacific** |
 | C4b | `memory` | **Saved.** |
-| C5 | `calendar_query` | Time slot OK; **description not returned** by calendar connection (model states connector blind to description field — pre-existing dev-calendar gap) |
+| C5 | `calendar_query` | Time slot OK; **no description field** in connector payload (**P8-READ** `descriptions_included:false` — by design, not a gap) |
 | C5b | `memory` | Saves P8 smoke test time from conversation |
 
 **Earlier scripted run:** `client_path_smokes.json` mode `calendar` (same C5 description blind behaviour).
@@ -722,4 +736,4 @@ Script: `C:\Users\test\Dev\zola-spikes\p11-t0-dev\client_path_smokes.py` (launch
 | **`20261207-132056`** | **`00bc53c`** (Brian live closeout doc) | **no** | **PASS exit 0** |
 | Logs | `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261207-124905\`; `…\20261207-132056\` |
 
-**STOP (Phase 5 closeout):** Live Brian forget + calendar block complete; dev profile restored from `20261207-124835`. Tip commit **`00bc53c`**. Gate **`20261207-132056`** PASS. **No Phase 6.** No merge or push.
+**Guided P8-CONNECT closeout:** dev restored from backup **`20261207-133120`** after guided run (see §3 table). **No Phase 6.** No merge or push.
