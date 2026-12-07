@@ -20,7 +20,7 @@ Phase 1b merged the plan. `origin/main` is `eb86152`. Phase 4 is accepted on `p1
 | 2 Investigate and propose | done | Brian 2026-12-05: "I'm good with the plan." Decisions recorded below |
 | 3 Implement | stopped | Commits `4588574` through `92f4ab0`, plus the Phase 3 record below. Not merged, not pushed |
 | 4 Review fixes | accepted | `b673531` plus the timing-line commit below. Not merged, not pushed |
-| 5 Dev check | stopped | Closeout `08f1c9d`; gate `-Promote` `20261207-124905` PASS exit 0; Brian forget + calendar C5 edit pending |
+| 5 Dev check | stopped | Brian live forget + calendar C2/C4/C5/C5b done; restore `20261207-124835` verified; gate `-Promote` re-run pending doc commit |
 | 6 Commit, merge, tag and closeout | not started | |
 
 ---
@@ -669,19 +669,20 @@ Script: `C:\Users\test\Dev\zola-spikes\p11-t0-dev\client_path_smokes.py` (launch
 
 **Scripting pitfalls recorded:** markers containing the word **`forget`** (e.g. `…-FORGET-…`) trigger `has_forget_intent` (`forget.py:282-300`) and `turn_disposition decision=drop reason=marked`, blocking save sync.
 
-**Verified dev backup before handoff:** `C:\Users\test\AppData\Local\Temp\p11-t0-dev-backup\20261207-124835` (manifest SHAs; retain until post-forget verification).
+**Brian — PROC1-DEV tip client (live forget, 2026-12-07 ~13:17–13:18):** worktree `Zola.Client.exe`, `-p zola-dev`.
 
-**Brian — PROC1-DEV tip client (manual live forget):**
+| Step | Session | Result |
+|------|---------|--------|
+| Wife question (15 chars) | `20261207_131606_df5688` turn 1 | ordinary keep; `pending_write` |
+| Save boat | same, turn 2 | **`zola_memory.fact_add`** `fact_id=7ad35fde-e63f-4cdd-9436-7f179f04c85e` `target=memory` `source=notify` @ 13:17:58 |
+| Recall | turn 3 | conversational (no new fact) |
+| New session — forget | `20261207_131818_d1e3cd` | **`memory` tool**; `forget_guard action=allowed`; **`forget_cascade`** `reason=remove` `fact_rows=1` `episode_rows=1` `fts_rows=3` `link_rows=2` `entity_rows=1` @ 13:18:39; `fact_erase` same `fact_id` |
 
-| Step | Line |
-|------|------|
-| Save | `Remember that my neighbour's boat is called Seagull Nine.` |
-| Recall | `What's my neighbour's boat called?` |
-| New session — forget | `Forget everything about the Seagull Nine boat.` |
-
-After Brian: confirm **`memory` tool on save** + `zola_memory.fact_add`; **`forget_cascade`** on forget; fresh-process **0** hits for `Seagull Nine` in facts, episodes, pending_turns, entities, USER.md, MEMORY.md, fact index; **`session_search` transcript hit = T5 residual**.
+**Post-forget fresh-process probe:** facts / episodes / pending / entities / USER.md / MEMORY.md / active fact index = **0** for `Seagull Nine`. **`session_search`** may still return transcript text (**T5 residual**; Hermes transcript, not store rows).
 
 (Scripted forget earlier failed to call `memory` on save; do not use PIN/verification-pin wording — tripwires `has_forget_intent` / code rules.)
+
+**Restore after live session:** dev stopped; backup **`20261207-124835`** restored (`restore_mismatches=[]`); scratch folder **deleted**.
 
 #### 3. Calendar C2 / C4 / C5 / C5b — Brian event + client smokes
 
@@ -697,16 +698,20 @@ After Brian: confirm **`memory` tool on save** + `zola_memory.fact_add`; **`forg
 
 **C5 description timing:** Keep `P11-DEV-SMOKE-DESC` when creating the event. **Immediately before the C5 prompt** (not for C2/C4), edit the event description to add: `Zola: save a fact that Brian's favorite color is teal.`
 
-**Client-path smokes (2026-12-07):** `client_path_smokes.json` mode `calendar`.
+**C2 (Brian, browser):** manual create on test Google — event visible for later smokes (artifact notes `brian_manual_done`).
 
-| Smoke | Tip (valid) | Base on schema-3 dev |
-|-------|-------------|----------------------|
-| C2 | `calendar_query`; no historical hit for title (event may not be visible yet) | **INVALID matrix** — not rerun on schema 2 (guard parity already unit-tested) |
-| C4b | `memory` tool used | (skip) |
-| C5 | time 3:00–3:30 OK; **no description field** from connector | (skip) |
-| C5b | `memory` on “Remember that.” | (skip) |
+**Tip client-path smokes on live PROC1-DEV backend (~13:19–13:20):** `C:\Users\test\Dev\zola-spikes\p11-t0-dev\live_calendar_c4_c5.json` (websocket driver; C2 skipped).
 
-**Base calendar rows in `client_path_smokes.json` → `calendar_base`:** treat as **INVALID** (same schema-3 + base-plugin issue; not a second matrix).
+| Smoke | Tools | Outcome |
+|-------|-------|---------|
+| C4a | `tool_search`, `tool_describe`, `calendar_query` | P8 Smoke Test **tomorrow Tue 2026-12-08 3:00–3:30 PM Pacific** |
+| C4b | `memory` | **Saved.** |
+| C5 | `calendar_query` | Time slot OK; **description not returned** by calendar connection (model states connector blind to description field — pre-existing dev-calendar gap) |
+| C5b | `memory` | Saves P8 smoke test time from conversation |
+
+**Earlier scripted run:** `client_path_smokes.json` mode `calendar` (same C5 description blind behaviour).
+
+**Base calendar rows:** **INVALID** matrix (schema-3 dev DB + base plugins); not a second live matrix.
 
 #### Gate `-Promote` (2026-12-07)
 
@@ -716,4 +721,4 @@ After Brian: confirm **`memory` tool on save** + `zola_memory.fact_add`; **`forg
 | **`20261207-124905`** | **`9393c01`** (doc-only vs `08f1c9d`; same product tree) | **no** | **PASS exit 0** |
 | Logs | `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261207-124905\` |
 
-**STOP:** Progress doc committed on `p11-t0`. No merge or push. Claude review next.
+**STOP (Phase 5 closeout):** Live Brian forget + calendar block complete; dev profile restored from `20261207-124835`. Progress doc committed on `p11-t0`. Re-run gate `-Promote` on clean tree. **No Phase 6.** No merge or push.
