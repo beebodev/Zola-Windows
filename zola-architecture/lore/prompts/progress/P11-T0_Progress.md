@@ -20,7 +20,7 @@ Phase 1b merged the plan. `origin/main` is `eb86152`. Phase 4 is accepted on `p1
 | 2 Investigate and propose | done | Brian 2026-12-05: "I'm good with the plan." Decisions recorded below |
 | 3 Implement | stopped | Commits `4588574` through `92f4ab0`, plus the Phase 3 record below. Not merged, not pushed |
 | 4 Review fixes | accepted | `b673531` plus the timing-line commit below. Not merged, not pushed |
-| 5 Dev check | stopped | Blocked: stable still running for phone / promote gate; dev work not started |
+| 5 Dev check | stopped | Phone and promote gate done; live D1–D4 and experience check need Brian on dev |
 | 6 Commit, merge, tag and closeout | not started | |
 
 ---
@@ -489,12 +489,37 @@ Measured at `3643270` (fresh process per store size): first cascade hold **0.388
 
 ### Phase 5 — Dev check (STOP)
 
-**Brian: close stable Zola** (`Zola.Client`, pid 20292 at last check) so `Local\ZolaClient` and `Local\ZolaPhone` are free. Stable must stay on the pre-track build until merge; dev only for the scripted check.
+Stable closed for phone and gate. Tip `64e4acc`. Stable was not restarted.
 
-Not run yet while stable is up:
+**zola_phone** (Hermes venv, sequential runs; do not run the suite in parallel with itself):
 
-- `zola_phone` on `eb86152` and on the branch tip (floor 72 each)
-- Gate `-Promote` on the committed tip
-- Dev backup, migration, D1–D4, C2/C4/C5/C5b, M1–M3, experience question, restore-by-hash
+| Commit | Result |
+|--------|--------|
+| `eb86152` | 72 passed, 0 failed |
+| `64e4acc` | 72 passed, 0 failed |
 
-Dev profile root: `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev` (schema 2 before track; expect v3 after migration on first dev start).
+A parallel pair of runs briefly failed one isolation test each (`test_f4_second_process_refuses_the_pipe_and_mutex` on `eb86152`; `test_isolation_on_the_real_startup_path` on the tip). Sequential reruns passed. Not a track regression.
+
+**Gate `-Promote`** `20261207-075616`: OVERALL **PASS**, exit **0**, dirty=False before and after at `64e4acc`. `zola_phone` 72/72. `assemble_debug` included. Logs: `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261207-075616\`.
+
+**Dev prep** (dev serve not started for the live steps):
+
+| Step | Result |
+|------|--------|
+| Backup | `C:\Users\test\AppData\Local\Temp\p11-t0-dev-backup\20261207-075707` — `zola_memory.db`, `notebook.sha256`, `proactive.db`, `taint.sqlite`, `USER.md`, `MEMORY.md`; each backup copy matches its original SHA-256 |
+| Plugin sync | `Sync-DevPlugins.ps1 -Replace` from the worktree; 58 files |
+| Migration | Before: schema **2**, entities **3** (`person` 2, `project` 1). After `store.open_store` on dev: schema **3**, entities **3** unchanged, `entity_kind` rows **15** |
+
+Restore script ready at `C:\Users\test\AppData\Local\Temp\p11_dev_restore.py` (not run; live steps below still open).
+
+**Still needed (Brian on dev Zola, invented content only):**
+
+1. D1 normal memory — untainted save, recall in a new session, consolidating episode
+2. D2 forget during consolidation (×3)
+3. D3 prefetch timing (20+ turns, with/without consolidation vs 8 s budget)
+4. D4 counters — four scripted taint/save steps and content-free log lines
+5. Keep-passing smokes **C2/C4/C5/C5b** and **M1–M3** on dev (unit guards pass; live smokes not rerun)
+6. Experience check: *"Did anything about how she remembers or forgets feel different?"* (verbatim answer)
+7. Restore dev from the verified backup and confirm hashes; delete the scratch backup
+
+Dev profile: `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev`.
