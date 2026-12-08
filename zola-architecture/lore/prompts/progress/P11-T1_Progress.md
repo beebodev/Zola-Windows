@@ -526,5 +526,5 @@ The diff since `3a8503e` has one profile check this track added: `sender_link_en
 
 ### Step 6
 
-Named forget matches a name link as well as a display name. Forgetting that entity clears its links, mentions, and candidates. The behavioural forget test already clears the marker from the four identity tables. A planted forget key `session_id` on `identity_links` fails inside the test run: `wrong forget key for identity_links: session_id`.
+Named forget matches a name link as well as a display name. Forgetting that entity clears its links, mentions, and candidates. The behavioural forget test already clears the marker from the four identity tables. A planted forget key `session_id` on `identity_links` fails inside the test run: `wrong forget key for identity_links: session_id`. Commit `aa55ddabe403c583c2bc643db8354f6f331a00e1`.
 
