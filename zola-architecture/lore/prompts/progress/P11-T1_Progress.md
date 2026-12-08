@@ -528,3 +528,7 @@ The diff since `3a8503e` has one profile check this track added: `sender_link_en
 
 Named forget matches a name link as well as a display name. Forgetting that entity clears its links, mentions, and candidates. The behavioural forget test already clears the marker from the four identity tables. A planted forget key `session_id` on `identity_links` fails inside the test run: `wrong forget key for identity_links: session_id`. Commit `aa55ddabe403c583c2bc643db8354f6f331a00e1`.
 
+### Step 7
+
+`entities` and `entities_fts` list `identity` as their only writer. `entity_aliases` has no production inserter. The `T1-entities` exception is removed. `confirm_link` and `resolve_mention` stay deferred and unreached. A planted `consolidate` insert of `identity_links` fails inside the test run, and the real write list has no consolidator insert or update of an identity table.
+

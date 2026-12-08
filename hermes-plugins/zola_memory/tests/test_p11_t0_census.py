@@ -458,6 +458,32 @@ class CensusTests(unittest.TestCase):
         self.assertTrue(any("planted.plant_write" in item and "facts" in item for item in problems), problems)
         print("DEMO census:", next(item for item in problems if "planted.plant_write" in item))
 
+    def test_planted_identity_writer_fails_census(self) -> None:
+        writes, meta_writes, dynamic, _phone = parse_writes()
+        identity_tables = {
+            "entities",
+            "entities_fts",
+            "entity_aliases",
+            "identity_links",
+            "identity_mentions",
+            "identity_mention_candidates",
+            "identity_resolutions",
+        }
+        owned = [
+            item for item in writes
+            if item[0] == "consolidate"
+            and item[2] in identity_tables
+            and item[3] in ("INSERT", "REPLACE", "UPDATE")
+        ]
+        self.assertEqual(owned, [])
+        planted = list(writes) + [("consolidate", "plant_write", "identity_links", "INSERT")]
+        problems = census_problems(planted, meta_writes, dynamic)
+        self.assertTrue(
+            any("consolidate.plant_write" in item and "identity_links" in item for item in problems),
+            problems,
+        )
+        print("DEMO census:", next(item for item in problems if "consolidate.plant_write" in item))
+
     def test_guard_rules_have_a_production_caller(self) -> None:
         reachable = reachable_functions()
         problems = zero_caller_problems(store_registry.GUARD_RULES, reachable)

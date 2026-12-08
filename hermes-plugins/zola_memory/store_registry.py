@@ -115,17 +115,6 @@ DEFERRED_CALLS = (
 # track that owns it.
 KNOWN_EXCEPTIONS = (
     {
-        "id": "T1-entities",
-        "store": "memory",
-        "tables": ("entities", "entities_fts", "entity_aliases"),
-        "module": "consolidate",
-        "track": "T1",
-        "detail": (
-            "The consolidator is the only inserter until T1 adds the identity "
-            "writer. A second inserter is not this exception."
-        ),
-    },
-    {
         "id": "T5-pending-forget",
         "store": "memory",
         "table": "meta",
@@ -212,9 +201,9 @@ OBJECTS = (
     _obj("memory", "facts", "table", personal=True, forget_key="fact id when the fact is a target", writers=("fact_index",), content=("text",)),
     _obj("memory", "facts_fts", "virtual", personal=True, forget_key="fact id when the fact is a target", writers=("fact_index",), content=("text",)),
     _obj("memory", "fact_history", "table", personal=True, forget_key="fact id when the fact is a target", writers=("fact_index",), content=("text",)),
-    _obj("memory", "entities", "table", personal=True, forget_key="entity id", writers=("consolidate", "identity"), content=("name",), note="identity inserts; consolidate is still listed until the T1 exception comes off"),
-    _obj("memory", "entities_fts", "virtual", personal=True, forget_key="entity id", writers=("consolidate", "identity"), content=("name",), note="identity inserts; consolidate is still listed until the T1 exception comes off"),
-    _obj("memory", "entity_aliases", "table", personal=True, forget_key="entity id", writers=("consolidate",), content=("alias",), note="T1 owns the identity writer; consolidate is the only inserter until then"),
+    _obj("memory", "entities", "table", personal=True, forget_key="entity id", writers=("identity",), content=("name",), note="the identity writer is the only inserter"),
+    _obj("memory", "entities_fts", "virtual", personal=True, forget_key="entity id", writers=("identity",), content=("name",), note="the identity writer maintains display names and name links"),
+    _obj("memory", "entity_aliases", "table", personal=True, forget_key="entity id", writers=(), content=("alias",), note="migrated rows only; no production inserter"),
     _obj("memory", "entity_kind", "table", writers=("store",), note="kind vocabulary; no subject's words"),
     _obj("memory", "tombstones", "table", writers=("forget",), note="id, kind, time, and counts"),
     _obj("memory", "episodes", "table", personal=True, forget_key="episode id, or term match of the episode text", writers=("consolidate",), content=("summary", "significance", "event_time_evidence", "open_items_json")),
