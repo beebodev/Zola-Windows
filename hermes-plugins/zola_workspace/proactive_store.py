@@ -1447,6 +1447,8 @@ def _mark_watch_evaluated(
     return _ok()
 
 
+# T1 retires items.entity_id in place. This writer stays for tests.
+# A kept surface row links through identity.link_sender and does not call this.
 def set_sender_resolution(
     conn: sqlite3.Connection,
     item_id: str,

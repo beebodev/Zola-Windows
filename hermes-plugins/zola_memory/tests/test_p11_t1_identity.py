@@ -33,6 +33,7 @@ import log as memlog
 import retrieve
 import store
 import store_registry
+import surface
 import vocabulary
 
 PERSON = "Person A"
@@ -61,6 +62,7 @@ class _StoreCase(unittest.TestCase):
             pass
         forget.set_client_origin_override_for_tests(None)
         contact_index.set_people_for_tests(None)
+        surface.set_sender_link_for_tests(None)
         memlog.reset_log_handler_for_tests()
         if self._old_home is None:
             os.environ.pop("HERMES_HOME", None)
@@ -595,6 +597,82 @@ class _ConnProvider:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
         self._shutting_down = False
+
+
+class SenderTests(_StoreCase):
+    def test_kept_phone_row_links_unshared_hash_and_leaves_entity_id(self) -> None:
+        surface.set_sender_link_for_tests(True)
+        contact_index.set_people_for_tests(
+            [_person("contact-1", PERSON, phone_hash="hash-phone-1", email_hash="hash-mail-1")]
+        )
+        row = {
+            "id": "item-1",
+            "source": "sms",
+            "sender_kind": "e164",
+            "sender_address_hash": "hash-phone-1",
+            "entity_id": None,
+        }
+        mail = {
+            "id": "item-2",
+            "source": "gmail",
+            "sender_address_hash": "hash-mail-1",
+            "entity_id": None,
+        }
+        surface.link_kept_senders([row, mail])
+        self.assertIsNone(row["entity_id"])
+        self.assertIsNone(mail["entity_id"])
+        kinds = {
+            item["value"]: item["identifier_type"]
+            for item in self.conn.execute(
+                "SELECT value, identifier_type FROM identity_links WHERE link_kind = 'identifier' "
+                "AND identifier_type IN ('phone', 'email')"
+            )
+        }
+        self.assertEqual(kinds, {"hash-phone-1": "phone", "hash-mail-1": "email"})
+
+    def test_kept_row_on_the_stable_profile_does_not_link(self) -> None:
+        surface.set_sender_link_for_tests(None)
+        self.assertFalse(surface.sender_link_enabled())
+        contact_index.set_people_for_tests(
+            [_person("contact-1", PERSON, phone_hash="hash-phone-1")]
+        )
+        surface.link_kept_senders(
+            [{
+                "source": "sms",
+                "sender_kind": "e164",
+                "sender_address_hash": "hash-phone-1",
+                "entity_id": None,
+            }]
+        )
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM identity_links").fetchone()[0],
+            0,
+        )
+
+    def test_shared_kept_number_and_shortcode_do_not_link(self) -> None:
+        surface.set_sender_link_for_tests(True)
+        contact_index.set_people_for_tests([
+            _person("contact-1", "Person A One", phone_hash="hash-shared"),
+            _person("contact-2", "Person A Two", phone_hash="hash-shared"),
+        ])
+        surface.link_kept_senders([
+            {
+                "source": "sms",
+                "sender_kind": "e164",
+                "sender_address_hash": "hash-shared",
+            },
+            {
+                "source": "sms",
+                "sender_kind": "shortcode",
+                "sender_address_hash": "hash-short",
+            },
+        ])
+        values = {
+            item["value"]
+            for item in self.conn.execute("SELECT value FROM identity_links")
+        }
+        self.assertNotIn("hash-shared", values)
+        self.assertNotIn("hash-short", values)
 
 
 class KindTests(_StoreCase):

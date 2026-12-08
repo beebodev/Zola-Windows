@@ -514,5 +514,9 @@ Claude's review: after v4 the model input lists stored rows as `organisation` wh
 
 On `60cd35a`, before the fix, `test_stored_organisation_kind_in_model_input_does_not_drop_episode` failed: `AssertionError: False is not true : organisation echo dropped the batch`.
 
-The enum and validation now offer the 11 canonical kinds that are not anchors. `org` still stores as `organisation`. `other` stores as `topic`, with provenance `identity; model_kind=other`, and the episode is linked. Each consolidation logs `identity_kind_fallback` with the count of those two mappings.
+The enum and validation now offer the 11 canonical kinds that are not anchors. `org` still stores as `organisation`. `other` stores as `topic`, with provenance `identity; model_kind=other`, and the episode is linked. Each consolidation logs `identity_kind_fallback` with the count of those two mappings. Commit `1938ab541c22b4168c3fdf9b2205388cb24c4cd2`.
+
+### Step 5
+
+When the surface block keeps a row for the turn, and the profile directory is named `zola-dev`, serve calls `link_sender` with the stored hash. A phone text from an e164 sender uses `phone`. A gmail row uses `email`. A shared hash, a short code, and any other source link nobody. `items.entity_id` is not written. Any other profile, including stable, does not call it.
 
