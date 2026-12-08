@@ -443,6 +443,8 @@ Expected: stable hasn't been promoted since before T0, so v3 never ran on it. At
 
 The progress doc's decision 5 says "when the stable app is about to show it". Record it as: serve links the sender when the surface block keeps an item for a turn. Dev only until T7. Stable is unchanged by this track.
 
+**Correction.** "Dev only until T7" means stable does not run this code until it is promoted at T7 (PD-07). It is not a runtime switch on the profile directory name. Stable stays protected because this track is not promoted.
+
 ### Not changed
 
 - G4 finding the car as well as the person ("Jordan" inside "Jordan Vale") is today's forget behaviour asking which one. That's not a T1 question and not a failure. If Brian is asked which, he picks the person; record the exact groups offered (labels by kind and id only).
@@ -518,5 +520,5 @@ The enum and validation now offer the 11 canonical kinds that are not anchors. `
 
 ### Step 5
 
-When the surface block keeps a row for the turn, and the profile directory is named `zola-dev`, serve calls `link_sender` with the stored hash. A phone text from an e164 sender uses `phone`. A gmail row uses `email`. A shared hash, a short code, and any other source link nobody. `items.entity_id` is not written. Any other profile, including stable, does not call it.
+When the surface block keeps a row for the turn, serve calls `link_sender` with the stored hash on any profile. A phone text from an e164 sender uses `phone`. A gmail row uses `email`. A shared hash, a short code, and any other source link nobody. `items.entity_id` is not written. The profile-name gate was removed. Stable does not run the code until promotion.
 

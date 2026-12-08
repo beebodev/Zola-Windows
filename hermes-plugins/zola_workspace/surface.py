@@ -450,27 +450,6 @@ def _annotate_phone(rows: List[Dict[str, Any]]) -> None:
             row["phone_tier"] = TIER_PHONE_CONTACT
 
 
-_sender_link_override: Optional[bool] = None
-
-
-def set_sender_link_for_tests(enabled: Optional[bool]) -> None:
-    """Force sender linking on or off. None follows the profile name."""
-    global _sender_link_override
-    _sender_link_override = enabled
-
-
-def sender_link_enabled() -> bool:
-    """Dev profile only, until T7. The stable profile name does not link."""
-    if _sender_link_override is not None:
-        return bool(_sender_link_override)
-    try:
-        from hermes_constants import get_hermes_home
-
-        return Path(get_hermes_home()).name == "zola-dev"
-    except Exception:
-        return False
-
-
 def _sender_link_token(row: Dict[str, Any]) -> Optional[Tuple[str, str]]:
     digest = str(row.get("sender_address_hash") or "")
     if not digest:
@@ -487,8 +466,6 @@ def _sender_link_token(row: Dict[str, Any]) -> Optional[Tuple[str, str]]:
 
 def link_kept_senders(rows: List[Dict[str, Any]]) -> None:
     """Link each kept row's unshared hash. Never writes items.entity_id. Never raises."""
-    if not sender_link_enabled():
-        return
     try:
         from hermes_constants import get_hermes_home
 

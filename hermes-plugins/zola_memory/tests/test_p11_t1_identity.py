@@ -62,7 +62,6 @@ class _StoreCase(unittest.TestCase):
             pass
         forget.set_client_origin_override_for_tests(None)
         contact_index.set_people_for_tests(None)
-        surface.set_sender_link_for_tests(None)
         memlog.reset_log_handler_for_tests()
         if self._old_home is None:
             os.environ.pop("HERMES_HOME", None)
@@ -601,7 +600,6 @@ class _ConnProvider:
 
 class SenderTests(_StoreCase):
     def test_kept_phone_row_links_unshared_hash_and_leaves_entity_id(self) -> None:
-        surface.set_sender_link_for_tests(True)
         contact_index.set_people_for_tests(
             [_person("contact-1", PERSON, phone_hash="hash-phone-1", email_hash="hash-mail-1")]
         )
@@ -630,9 +628,8 @@ class SenderTests(_StoreCase):
         }
         self.assertEqual(kinds, {"hash-phone-1": "phone", "hash-mail-1": "email"})
 
-    def test_kept_row_on_the_stable_profile_does_not_link(self) -> None:
-        surface.set_sender_link_for_tests(None)
-        self.assertFalse(surface.sender_link_enabled())
+    def test_link_sender_runs_regardless_of_profile_name(self) -> None:
+        self.assertNotEqual(self.home.name, "zola-dev")
         contact_index.set_people_for_tests(
             [_person("contact-1", PERSON, phone_hash="hash-phone-1")]
         )
@@ -644,13 +641,13 @@ class SenderTests(_StoreCase):
                 "entity_id": None,
             }]
         )
-        self.assertEqual(
-            self.conn.execute("SELECT COUNT(*) FROM identity_links").fetchone()[0],
-            0,
-        )
+        linked = self.conn.execute(
+            "SELECT identifier_type FROM identity_links WHERE value = ?",
+            ("hash-phone-1",),
+        ).fetchone()
+        self.assertEqual(linked["identifier_type"], "phone")
 
     def test_shared_kept_number_and_shortcode_do_not_link(self) -> None:
-        surface.set_sender_link_for_tests(True)
         contact_index.set_people_for_tests([
             _person("contact-1", "Person A One", phone_hash="hash-shared"),
             _person("contact-2", "Person A Two", phone_hash="hash-shared"),
