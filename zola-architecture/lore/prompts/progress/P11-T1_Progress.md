@@ -530,5 +530,5 @@ Named forget matches a name link as well as a display name. Forgetting that enti
 
 ### Step 7
 
-`entities` and `entities_fts` list `identity` as their only writer. `entity_aliases` has no production inserter. The `T1-entities` exception is removed. `confirm_link` and `resolve_mention` stay deferred and unreached. A planted `consolidate` insert of `identity_links` fails inside the test run, and the real write list has no consolidator insert or update of an identity table.
+`entities` and `entities_fts` list `identity` as their only writer. `entity_aliases` has no production inserter. The `T1-entities` exception is removed. `confirm_link` and `resolve_mention` stay deferred and unreached. A planted `consolidate` insert of `identity_links` fails inside the test run, and the real write list has no consolidator insert or update of an identity table. Commit `799da64108575ab3ca80002685dfb945b93f870b`.
 
