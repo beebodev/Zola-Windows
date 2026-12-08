@@ -576,3 +576,13 @@ Forget has no path that targets an entity by an identifier hash. `forget.entitie
 
 Suites after these edits: `zola_memory` 253 passed in 33.4 s (floor stays 251). `zola_workspace` 612 passed in 90.0 s. `zola_phone` again 72 ran and the same two failed while stable is running.
 
+Brian's decision (verbatim): (b) Prove the separation, defer the pathur words here
+
+No production forget path by identifier hash is added. `test_forget_one_person_by_identifier_leaves_the_other` resolves an active `came_from` identifier link in the test, then runs `forget_cascade` on that entity's episodes and `_delete_named_entities` on that id. From a fresh connection the numbered person's episodes, links, mentions, and candidates are gone. The other person's entity, episode, name links, and mention rows are unchanged. `test_name_forget_offers_both_same_name_people` pins the name path: both people and both episodes are offered, `ask_brian` is set, and confirming one episode deletes that episode and its entity. The other person and episode stay, because one name token does not sweep the second episode. `zola_memory` after these tests: 255 passed.
+
+### Carried — forget one of two same-name people (owners T3/T5)
+
+A production way for Brian to forget one of two same-name people, by identifier or by choosing which, with the identity link as the selector. Not in T1.
+
+Phase 5 scripted step 6 uses the same approach as the test: resolve the hash in the check, then the existing by-entity forget.
+

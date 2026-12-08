@@ -7,6 +7,7 @@ existing entity. They are not edited when that join stops.
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import sys
@@ -224,6 +225,210 @@ class ForgetPinTests(_StoreCase):
         )
         self.assertIsNone(
             self.conn.execute("SELECT id FROM entities WHERE id = ?", (entity_id,)).fetchone()
+        )
+
+
+def _active_came_from_entity(conn: sqlite3.Connection, hash_value: str) -> str:
+    """Test-only lookup. Production forget does not resolve an identifier hash."""
+    row = conn.execute(
+        "SELECT entity_id FROM identity_links "
+        "WHERE link_kind = 'identifier' AND state = 'active' AND source = ? "
+        "AND reverses IS NULL AND value = ?",
+        (identity.SOURCE_CAME_FROM, hash_value),
+    ).fetchone()
+    if row is None:
+        raise AssertionError("no active came_from identifier")
+    return row["entity_id"]
+
+
+class _ForgetProvider:
+    def __init__(self, conn: sqlite3.Connection, message: str) -> None:
+        self._conn = conn
+        self._forget_state = forget.ForgetSessionState()
+        self._platform = "tui"
+        self._parent_session_id = ""
+        self._session_id = "s-t1"
+        self._current_user_message = message
+        self._forget_turn_id = ""
+
+
+class SameNameForgetTests(_StoreCase):
+    def test_forget_one_person_by_identifier_leaves_the_other(self) -> None:
+        phone_hash = "hash-unshared-1"
+        other = consolidate._upsert_entity(self.conn, None, PERSON, "person", None)
+        identity.add_name(self.conn, other, "Shop Pal", "test")
+        identity.record_mention(
+            self.conn,
+            PERSON,
+            None,
+            [(other, identity.REASON_SAME_NAME)],
+            other,
+            "test",
+        )
+        other_episode = self._episode("Person A called from the shop.", other)
+        numbered = consolidate._upsert_entity(self.conn, None, PERSON, "person", None)
+        identity.add_identifier(
+            self.conn,
+            numbered,
+            "phone",
+            phone_hash,
+            identity.SOURCE_CAME_FROM,
+        )
+        numbered_episode = self._episode("Person A left a radio on the bench.", numbered)
+        self.conn.commit()
+        kept_links = [
+            (row["id"], row["link_kind"], row["state"], row["value"])
+            for row in self.conn.execute(
+                "SELECT id, link_kind, state, value FROM identity_links "
+                "WHERE entity_id = ? ORDER BY id",
+                (other,),
+            )
+        ]
+        kept_mentions = [
+            (row["id"], row["subject_entity_id"], row["text_form"], row["state"])
+            for row in self.conn.execute(
+                "SELECT id, subject_entity_id, text_form, state FROM identity_mentions "
+                "WHERE subject_entity_id = ? ORDER BY id",
+                (other,),
+            )
+        ]
+        self.assertGreaterEqual(len(kept_links), 1)
+        self.assertGreaterEqual(len(kept_mentions), 1)
+        resolved = _active_came_from_entity(self.conn, phone_hash)
+        self.assertEqual(resolved, numbered)
+        episode_ids = [
+            row["episode_id"]
+            for row in self.conn.execute(
+                "SELECT episode_id FROM episode_entities WHERE entity_id = ?",
+                (resolved,),
+            )
+        ]
+        self.assertEqual(episode_ids, [numbered_episode])
+        ok, _counts = forget.forget_cascade(
+            self.conn,
+            [{"id": episode_id, "kind": "episode"} for episode_id in episode_ids],
+            reason="tool",
+        )
+        self.assertTrue(ok)
+        forget._delete_named_entities(self.conn, [resolved])
+        self.conn.close()
+        fresh = store.open_store(self.home)
+        self.conn = fresh
+        self.assertIsNone(
+            fresh.execute("SELECT id FROM entities WHERE id = ?", (numbered,)).fetchone()
+        )
+        self.assertIsNone(
+            fresh.execute("SELECT id FROM episodes WHERE id = ?", (numbered_episode,)).fetchone()
+        )
+        self.assertEqual(
+            fresh.execute(
+                "SELECT COUNT(*) FROM episode_entities WHERE entity_id = ?",
+                (numbered,),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            fresh.execute(
+                "SELECT COUNT(*) FROM identity_links WHERE entity_id = ?",
+                (numbered,),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            fresh.execute(
+                "SELECT COUNT(*) FROM identity_mentions WHERE subject_entity_id = ?",
+                (numbered,),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            fresh.execute(
+                "SELECT COUNT(*) FROM identity_mention_candidates WHERE entity_id = ?",
+                (numbered,),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertIsNotNone(
+            fresh.execute("SELECT id FROM entities WHERE id = ?", (other,)).fetchone()
+        )
+        self.assertIsNotNone(
+            fresh.execute("SELECT id FROM episodes WHERE id = ?", (other_episode,)).fetchone()
+        )
+        self.assertEqual(
+            [
+                (row["id"], row["link_kind"], row["state"], row["value"])
+                for row in fresh.execute(
+                    "SELECT id, link_kind, state, value FROM identity_links "
+                    "WHERE entity_id = ? ORDER BY id",
+                    (other,),
+                )
+            ],
+            kept_links,
+        )
+        self.assertEqual(
+            [
+                (row["id"], row["subject_entity_id"], row["text_form"], row["state"])
+                for row in fresh.execute(
+                    "SELECT id, subject_entity_id, text_form, state FROM identity_mentions "
+                    "WHERE subject_entity_id = ? ORDER BY id",
+                    (other,),
+                )
+            ],
+            kept_mentions,
+        )
+
+    def test_name_forget_offers_both_same_name_people(self) -> None:
+        first = consolidate._upsert_entity(self.conn, None, PERSON, "person", None)
+        first_episode = self._episode("Person A left a radio on the bench.", first)
+        second = consolidate._upsert_entity(self.conn, None, PERSON, "person", None)
+        second_episode = self._episode("Person A called from the shop.", second)
+        provider = _ForgetProvider(self.conn, "Forget Person A")
+        listed = json.loads(
+            forget.handle_forget_memory(
+                provider,
+                {"description": PERSON, "confirm": False},
+            )
+        )
+        self.assertTrue(listed["ok"], listed)
+        offered = sorted(
+            (item["id"], item["kind"])
+            for group in listed["groups"]
+            for item in group["candidates"]
+        )
+        self.assertIn((first, "entity"), offered)
+        self.assertIn((second, "entity"), offered)
+        self.assertIn((first_episode, "episode"), offered)
+        self.assertIn((second_episode, "episode"), offered)
+        self.assertTrue(any(group["ask_brian"] for group in listed["groups"]))
+        confirmed = json.loads(
+            forget.handle_forget_memory(
+                provider,
+                {
+                    "description": PERSON,
+                    "confirm": True,
+                    "target_ids": [first_episode],
+                },
+            )
+        )
+        self.assertTrue(confirmed["ok"], confirmed)
+        self.assertEqual(
+            sorted((item["id"], item["kind"]) for item in confirmed["erased"]),
+            [(first_episode, "episode")],
+        )
+        self.assertIsNone(
+            self.conn.execute("SELECT id FROM entities WHERE id = ?", (first,)).fetchone()
+        )
+        self.assertIsNone(
+            self.conn.execute("SELECT id FROM episodes WHERE id = ?", (first_episode,)).fetchone()
+        )
+        self.assertIsNotNone(
+            self.conn.execute("SELECT id FROM entities WHERE id = ?", (second,)).fetchone()
+        )
+        self.assertIsNotNone(
+            self.conn.execute(
+                "SELECT id FROM episodes WHERE id = ?",
+                (second_episode,),
+            ).fetchone()
         )
 
 
