@@ -1330,6 +1330,10 @@ def entities_matching(conn: sqlite3.Connection, description: str) -> List[Dict[s
     found: List[Dict[str, str]] = []
     seen: Set[str] = set()
     for entity in conn.execute("SELECT id, name FROM entities"):
+        # Anchors are named Zola and Brian. Those words occur in ordinary
+        # turns, and a match here starts a forget hold. The row stays anyway.
+        if _is_anchor(entity["id"]):
+            continue
         surfaces = [entity["name"] or ""]
         for alias in conn.execute(
             "SELECT alias FROM entity_aliases WHERE entity_id = ?",
