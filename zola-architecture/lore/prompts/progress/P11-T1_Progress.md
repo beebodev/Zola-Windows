@@ -607,5 +607,19 @@ Backup, dev stopped, each original matches its copy. Folder `%LOCALAPPDATA%\Temp
 | state.db-shm | 32768 | 13D913294884A3A428207D41883E8A9737732DD7C1BB63965F05B0203B7C269E |
 | projects.db | 45056 | 0203E84B7750ED2405517ECEF246C9C2DDF4DC2E97FB9FC86F51040B82C4CB08 |
 
-Copy of the memory store, before migration: schema 3, entities 0, episodes 0, episode links 0, facts 0. Identity tables absent. Live dev file not migrated.
+Copy of the memory store, before migration: schema 3, entities 0, episodes 0, episode links 0, facts 0. Identity tables absent.
+
+Stable was closed (`NO_ZOLA_PROCESS`). The live file was read again before migration: schema 3, entities 0, episodes 0, episode links 0, facts 0. `open_store` migrated it. A second connection read schema 4, entities 2 (`self` kind self, `principal` kind principal, both `created_by` migration, provenance `anchor`), episodes 0, links 0, facts 0, identity tables 0. There were no existing entities to label `migrated, merge unverified` (count 0).
+
+Scripted writes used copies under `%LOCALAPPDATA%\Temp\p11-t1-phase5`. The live dev store stayed at the two anchors.
+
+| Check | Result |
+| --- | --- |
+| 2 Consolidation | Copy of the migrated store. One pending turn, stub model proposed person with model id `self`. Commit ok. Episodes 1, episode links 1. New row `26c45fc6-6534-4a34-baad-cd8b9fee3a60`, kind person, created_by identity, provenance identity. Log `identity_propose entity_id=26c45fc6-6534-4a34-baad-cd8b9fee3a60 kind=person candidates=0 model_id_ignored=true` and `identity_kind_fallback count=0`. The stored id is not the model id. |
+| 3 Forget | By-entity cascade of that episode, then `_delete_named_entities`. Fresh process: entity, episode text, links, mentions, candidates, and FTS for that id are 0. Anchors 2. Hits for the invented name in the scratch notebook, proactive db, and taint db are 0, and in the live notebook, proactive db, taint db, and memory db are 0. |
+| 4 Timing | Live dev store, 20 prefetches after one warmup: p50 0.000103 s, p95 0.000134 s, max 0.000200 s. Scratch 20-episode lock holds: first 0.005754 s, later max 0.002919 s. Lines are first hold 2 s, later and prefetch p95 0.5 s. Not crossed. |
+| 5 Base comparison | Same invented history. Base `3a8503e` plugins on a schema-3 store and tip plugins on a schema-4 store. Recall SHA-256 both `e849b1bc09fd95009d4e0e70574d667135a9cef37dbec4d627c716462070fced`. The kept episode was not in either result. Base plugins were not opened on the migrated store. |
+| 6 Same-name | Two person ids, no shared link, one active `came_from` identifier owner. Test-side hash lookup, then the existing by-entity forget. Fresh process: numbered entity, episode, links, mentions, and candidates are 0. The other person, episode, 1 name link, and 1 mention remain. Resolutions 0. |
+
+Plugins synced from the worktree (`synced 59`). Loaded `store.py` SHA-256 `899f6cec5fc497ea2473bff5557a5910535c9ca32fdb1bb8c33c12e269edea98`, same as the worktree file. Dev schema 4. Client exe built at the worktree Release `win-x64` path. `build-role.json` is not beside it. Dev `token.dpapi` is 926 bytes, SHA-256 `3faeba06431ee0bf9180e07af9a41d5edb473863c21e7e1cb615e794f56727ac`. The stable profile token is a different hash. Guided steps have not started.
 
