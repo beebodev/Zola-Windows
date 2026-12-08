@@ -16,8 +16,8 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed i
 
 | Phase | Status | Notes |
 |-------|--------|-------|
-| 1 Setup | done | This commit. Worktree `p11-t2` from `origin/main` `9534399` |
-| 2 Investigate and propose | not started | |
+| 1 Setup | done | `f87acd3` `docs(P11-T2): progress doc`. Worktree from `origin/main` `9534399` |
+| 2 Investigate and propose | done | This commit. Read-only. Decisions below are waiting |
 | 3 Implement | not started | |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
@@ -85,9 +85,315 @@ Expected after T1's restore: schema 3 and empty. Matches. Schema 3 has an `entit
 
 ---
 
+## Phase 2 — Investigate and propose
+
+Labels: **EVIDENCE** (file:line) / **INFERENCE** / **UNKNOWN**. Read-only, on the worktree at `9534399` plus the Phase 1 commit. No live database was opened in this phase. Line numbers are the worktree.
+
+Design sections read: §3.4–§3.7, §4, §5, §5.1, §6 through §6.5, §7 through §7.4, §8, §8.1, §9 through §9.3, §10, §11, §11.1, §13, §14.1, §14.2, §14.5, §15.1. Build plan PD-01–PD-09 and Track T2. Decisions table in the plan (DQ-2, DQ-4, DQ-5, DQ-7, DQ-8, DQ-9). Lore bindings P6-D02, P6-D07, P7-D08, P8-D09, PR-D05, PR-D06 were located and not edited.
+
+### 1. What exists today
+
+**Predicates, conditions, derived tokens.** **EVIDENCE** `vocabulary.py:55-110`. Stored predicates are the 33 names from `parent_of` through `why_it_matters`. Derived tokens are the `_of` forms plus `family_vehicle` and `other_owned_vehicle`. Conditions are `running_state` and `in_shop`, and the comment says they are not stored predicates. The vocabulary test requires the condition set and the stored set to be disjoint (`tests/test_p11_t0_vocabulary.py:97`).
+
+**Schema enforcement today.** **EVIDENCE** `store.py:541-563`. Entity kind is a lookup table `entity_kind` plus insert and update triggers. That is the pattern T2 should copy. **EVIDENCE** `store.py:45` schema version is 4. There is no predicate lookup, no claim-kind lookup, and no claim table. **EVIDENCE** `tests/test_p11_t0_vocabulary.py:118-136` opens a store and asserts `claim` and `claims` are absent. That test has to change when v5 creates the table. It is a test pin, not production behaviour.
+
+**fact_history.** **EVIDENCE** `store.py:436-441` columns are `id`, `fact_id`, `text`, `superseded_at`. **EVIDENCE** `fact_index.py:165-184` a replace copies the old fact text into `fact_history` and then `UPDATE`s the fact row in place. History is a derived copy of notebook text. The claim engine does not read or migrate it (G-NOBEHAVIOR, T6).
+
+**What claims will attach to.** **EVIDENCE** `identity.py:41-98` and `identity.py:187-205`. Entities have id, name, kind, created_at, and v4 adds status, sensitivity, created_by, provenance. Anchors are `self` and `principal` (`vocabulary.py:33-35`, inserted in `identity.py:230`). Mentions always store `subject_entity_id` NOT NULL (`identity.py:64-71`, `identity.py:458-472`). `resolve_mention` writes a resolution and marks the mention resolved; it does not move claims (`identity.py:539-571`). `confirm_link` and `resolve_mention` are deferred to T3 (`store_registry.py:108-112`). A new `other` proposal becomes `topic` (T1 tests `test_p11_t1_identity.py:1022`). **INFERENCE** a claim subject in T2 is an entity id that already exists. The view must not walk candidates (Known Context).
+
+**Nothing in production would read or write a claim table.** **EVIDENCE** the only `claim` hits under `hermes-plugins/` are proactive speech and ranker functions (`claim_speech`, `claim_rank`, delivery state `claimed`). Those are not world-model claims. `zola_memory/` has no claim table and no claim writer. `retrieve.py` reads episodes. **INFERENCE** after T2, if the new modules have no production caller, recall and consolidate still do not touch claims. The census has to keep it that way.
+
+### 2. Where the code lives (PD-01)
+
+PD-01 puts the world model in `zola_memory/world/`. **EVIDENCE** `identity.py` is a top-level module. The census names a module by file stem (`tests/test_p11_t0_census.py:354`) and the deferred check imports that string (`tests/test_p11_t0_census.py:434`). Top-level `identity` imports because the plugin directory is on the path. A file `world/claim_engine.py` would be stem `claim_engine` in the reachability graph and `world.claim_engine` as an import. Those two ids have to be the same or a planted caller is invisible.
+
+| Option | Trade-off |
+|--------|-----------|
+| (a) New modules in `world/`. `identity.py` stays put. Census module id for a subpackage file becomes the dotted path (`world.claim_engine`). Existing `identity` ids stay. | Matches PD-01 for new code. One census change, covered by the existing deferred tests plus a planted caller under the new id. No import churn for T1. Drift recorded: the identity writer is not in `world/` yet. |
+| (b) Same, and move `identity.py` in its own commit. | Clears the drift. Touches every identity import, the deferred rows, and the writer census. No intended behaviour change, but it is a large move inside a track that must not change what Brian sees. |
+| (c) Stay flat beside `identity.py`. Record PD-01 as not followed for this layout. | Census ids stay simple. The plan's package is not created. |
+
+**Recommendation: (a).** T2 does not move a working writer. The census learns dotted ids for files under `world/` and the current identity checks stay green.
+
+### 3. Schema proposal (migration v5, forward-only)
+
+`store.migrate` calls `world.claim_schema.apply_v5` after v4, the same way v4 calls `identity.apply_v4` (`store.py:397-403`). Lookup rows are inserted from `vocabulary.py`. Triggers read those tables. There is no second list in SQL.
+
+**`claims`** — one row per §3.4 field:
+
+| Column | Rule |
+|--------|------|
+| `id` | TEXT primary key |
+| `subject_kind` | `entity` or `mention` |
+| `subject_id` | the entity id or the mention id. No name and no copy of mention text |
+| `predicate` | NOT NULL |
+| `object_kind` | `entity`, `mention`, `text`, `number`, `date`, or `place` |
+| `object_entity_id` | set for `entity` and `place`; null otherwise |
+| `object_mention_id` | set for `mention`; null otherwise |
+| `value_text` | set for `text`; null otherwise; length ≤ 300 |
+| `value_number` | set for `number`; null otherwise |
+| `value_date` | set for `date`; null otherwise |
+| `claim_kind` | NOT NULL, from the kind lookup |
+| `source_party_id` | NOT NULL entity id. The engine refuses an id that is not in `entities`. It does not create one |
+| `channel` | NOT NULL, from the channel lookup: `conversation`, `text`, `email`, `calendar`, `contacts`, `notification`, `zola_inference`, `tool_result` |
+| `source_ref` | NOT NULL, length ≤ 128. An id only. No body column exists (L4) |
+| `lineage_root` | NOT NULL, length ≤ 128. The sentinel `unknown` is stored and is not independent |
+| `observed_at` | NOT NULL, from `time_context` |
+| `event_time`, `valid_from`, `valid_to` | nullable text times |
+| `event_time_basis`, `valid_from_basis`, `valid_to_basis` | NOT NULL, `stated` / `inferred` / `unknown` |
+| `record_state` | NOT NULL, `active` / `superseded` / `retracted` / `forgotten` |
+| `sensitivity` | NOT NULL, `ordinary` / `personal` / `sensitive` |
+| `writer` | NOT NULL |
+| `batch_id` | NOT NULL |
+| `direct_knowledge` | 0 or 1, default 0. See item 5. Not a model-typed knowledge state |
+
+A CHECK requires exactly one payload for `object_kind`. Text length is a CHECK (L1). Missing source party, channel, writer, or record state cannot be inserted (L7).
+
+**Links.** A `claim_links` table, not columns on the claim. One claim can dispute or support more than one other claim. Columns: `id`, `from_claim_id`, `to_claim_id`, `link_kind` (`supersedes`, `retracts`, `disputes`, `supports`, `derived_from`), `support_role` (`evidence`, `confirmation`, `echo`, or empty when the kind is not `supports`), `batch_id`, `created_at`. `derived_from` is reserved. T2 writes none, because derived relationships are not stored.
+
+**Batches.** `claim_batches`: `id`, `writer` NOT NULL, `created_at` NOT NULL, `undone_at`, `undo_reason`. The undo reason is a code (`undone_by_brian`), never words. The batch row is the undo record. Claim bodies are not edited to record the undo.
+
+**Lookups.** `claim_predicate(predicate, stored)` seeded from the stored list (`stored=1`) and the derived list (`stored=0`). `claim_kind(kind)`. `claim_channel(channel)`. Insert trigger on `claims`: unknown predicate, unknown kind, unknown channel, or `stored=0` raises. Record state is a CHECK, same as identity link state.
+
+**Indexes for the view.** `(subject_id, predicate, record_state)`, `(object_entity_id)`, `(batch_id)`, `(source_party_id)`, links `(from_claim_id, link_kind)`, links `(to_claim_id, link_kind)`.
+
+**Registry, same commit.** Personal tables and forget keys:
+
+- `claims`: subject entity, or object entity, or a mention whose `subject_entity_id` is the forgotten entity
+- `claim_links`: either claim id
+- `claim_batches`: the row goes only when that batch has no claims left
+- lookups, triggers, indexes: not personal
+
+**Forget of part of a chain.** In the same transaction, before the entity row goes: delete the targeted claims; delete every link whose `from_claim_id` or `to_claim_id` is one of those claims. A claim forget did not target stays, including when it had been the newer end of a chain. It no longer has a link to the forgotten id. No link row is left with a missing end. The batch row is deleted only if `COUNT(*)` of its claims is 0, so an untargeted claim keeps its batch.
+
+**Mention as subject.** The column exists, because §3.4 allows it. **Recommendation: `write_batch` refuses `subject_kind=mention` with `mention_subject_deferred`.** T1 mentions already have a subject entity (`identity.py:66`). Known Context says claims attach to an entity id and the view does not read through candidates. Object-kind `mention` is also refused in T2, so a value is an entity, a place entity, or a typed scalar. T3 owns letting a mention be a subject and deciding whether `believed()` follows a resolution. Until then the view never reads `identity_resolutions`.
+
+### 4. Claim engine API
+
+Package `zola_memory/world/`. Census ids are dotted. Each public function below is a `DEFERRED_CALLS` row. The check still fails if the function is missing or if a production hook can reach it (`tests/test_p11_t0_census.py:425-444`).
+
+| Function | Module | Rule |
+|----------|--------|------|
+| `write_batch(conn, spec)` | `world.claim_engine` | One transaction. Refuses a missing source party, channel, or writer; an unknown predicate; a derived predicate; a contract break; text over 300; a mention subject. Rolls back the whole batch |
+| `update_claim(...)` | same | Same source only. New claim plus `supersedes`. Old `record_state` becomes `superseded` in that transaction |
+| `end_relationship(...)` | same | One batch: an event claim, plus a new claim with `valid_to`, plus `supersedes` on the open claim |
+| `correct(...)` | same | Brian (`principal`) or the same source. New claim `supersedes` the old. The old row's `source_party_id` is not updated |
+| `retract(...)` | same | Same source only. New retraction link. Target `record_state` becomes `retracted` |
+| `record_dispute(...)` | same | Different source. New claim plus `disputes`. Nothing is superseded |
+| `undo_batch(conn, batch_id, reason)` | same | Whole batch or nothing. See below |
+| `believed(conn, subject, predicate, at=None)` | `world.believed` | The only state computation. `at is None` uses `time_context.capture_now` |
+| `history(conn, subject, predicate)` | `world.believed` | Rows, not a second state machine |
+| `derived(conn, subject)` | `world.believed` | Read-time relationships |
+
+`resolve_mention` stays deferred to T3 and still does not move claims. T2 does not call it. Claims do not follow a resolution at read time, because mention subjects are refused and the view does not walk candidates.
+
+**Reopen.** Undo does not flip the pre-close row back to `active`. That would be an in-place change without a new record of the restored meaning. For a two-record "he fixed it yesterday" batch, undo writes one new batch that:
+
+- adds a retraction for the repair event and sets that event to `retracted`;
+- adds a new condition (or relationship) claim with the pre-close value and an open `valid_to`, with `supersedes` pointing at the closed revision, and sets the closed revision to `superseded`.
+
+The original open row stays `superseded`. The view follows the newest active claim, which is the reopened one. History shows the close and the undo. The original batch gets `undone_at` and `undo_reason=undone_by_brian`.
+
+**Undo after a later revision. Recommendation: refuse the whole undo.** Reason code `undo_refused_later_revision`. A later revision means a later claim has `supersedes` or `retracts` aimed at a claim in this batch, or a later batch changed one of those claims' `record_state`. The function returns before it writes. The later claim's id, state, and value are unchanged, and the earlier claims stay as they were. A later `disputes` or `supports` link is not a revision: undo may still reverse this batch, and it does not delete or deactivate the later claim.
+
+Refusing is the rule that satisfies both constraints. Undoing only the untouched rows would be part of a batch. Reversing the later claim would overwrite it.
+
+**Undo after forget. Recommendation: refuse the whole undo.** Reason code `undo_refused_forgotten`. If any claim of the batch is gone, undo writes nothing and recreates nothing. Reversing only the survivors would be part of a batch. The forgotten id is still absent.
+
+**Batch metadata.** Forget deletes a `claim_batches` row only when that batch has zero claims. A claim forget did not name stays, and so does the batch.
+
+**Callers.** No production caller. Deferred rows, owning track:
+
+- `write_batch`, `update_claim`, `end_relationship`, `correct`, `retract`, `record_dispute`, `undo_batch` → T4
+- `believed`, `history`, `derived` → T3
+
+### 5. Knowledge states and one view
+
+`believed()` loads active claims for that subject and predicate, applies `at` (default the T0 clock), and returns one result: state, reason code, claim ids, and a value only when a single value wins. It does not merge entities and it does not read candidates.
+
+**Agree.** Two active claims, same value, no `disputes` link. Not a dispute. Agreement does not add a lineage. With `lineage_root=unknown` or no positive-independence flag, the state is **uncertain**, reason `agreed_not_independent`, both claim ids kept. Both rows stay active.
+
+**Disagree, no authority.** Two active claims, different values, neither source is authoritative for that predicate. State **disputed**. Reason `disputed` plus both claim ids. `believed()` returns no winning value. Both rows and the `disputes` link stay.
+
+**Authority outranks (PR-4).** Example predicate `held_at`, and `occurs_at` if item 6 is approved. Calendar channel wins over email even when the email's `observed_at` is later. Both claims and the `disputes` link stay. State **established**. Reason `pr4_outranks` plus the outranked claim id. The value is the calendar claim's value.
+
+**States.**
+
+| State | Rule | Reason code |
+|-------|------|-------------|
+| unknown | no active claim in time | `no_evidence` |
+| uncertain | evidence that no active promotion establishes; also inside the freshness window with no news for more than 3 days | `no_news_days=N` plus the source claim id and the about-time; or `agreed_not_independent`; or `pr2_gate_closed` |
+| disputed | eligible sources disagree and precedence does not pick one | `disputed` plus both claim ids |
+| expired | a profile applies and the window has passed with no newer evidence | `window_elapsed` plus the source claim id and the about-time |
+| established | PR-1 or PR-4 only, while PR-2 is off | `pr1_confirmed` or `pr4_outranks` |
+
+Precedence when more than one active claim exists: Brian's direct knowledge, then the authoritative source (PR-4), then the subject about their own state (PR-5, off, so no effect), then recency. Recency never creates `established` by itself. An event or a statement does not expire (§7.2). A Brian statement resets the freshness window (§7.3).
+
+**PR-2 tension (flag).** §6.3 and §8.1 say a Brian statement in his own domain is established. DQ-5 says PR-2 stays off until its gate tests pass, and until then the claim stays attributed and not promoted. **Recommendation:** `direct_knowledge=1` is accepted on the row, but `pr2` returns false while its gate is closed, so the view does not establish from it. The winning value can still be Brian's by precedence, with state **uncertain** and reason `pr2_gate_closed`. The 4Runner fixture does not need this: it is an outside condition report.
+
+**PR-1.** A confirmation is a new claim by `principal`, same subject, predicate, and value, with a `supports` link whose `support_role` is `confirmation`, and the same `lineage_root` as the confirmed claim. `pr1` sees that link and returns **established** / `pr1_confirmed`. T2 does not read a session. T4 writes this claim only once the session record exists. The function is tested now by inserting the confirmation directly.
+
+**Other rules.** `pr2`, `pr3`, and `pr5` exist and return no promotion while their gates are closed. `pr6`, `pr7`, and `pr8` return no promotion always. `pr9` demotes to expired from the freshness window. E-1: a `supports` link with `support_role=echo` and the same `lineage_root` confirms through PR-1 and does not increase the independent-lineage count.
+
+**Lineage.** The claim stores `lineage_root`. `unknown` is not independent. A separate `independence_evidence` column is null unless the caller supplies a code (`firsthand`, `unshared_detail`, `before_contact`). Null is not independent. T4 decides when that code is true. T2 does not infer it from text.
+
+**G-ONE-VIEW.** Extend the census. SELECT on `claims` or `claim_links` is allowed from `world.believed` (meaning), `world.claim_engine` (row by id to attach a link or set `record_state` only), and `forget` (ids it is about to delete). Any other module fails. A planted SELECT in `retrieve.py` fails inside the test. State codes are assigned only in `world.believed`.
+
+### 6. Predicate contracts and freshness
+
+Contracts live in `world/contracts.py`, built from the vocabulary tuples so there is still one list. Each stored predicate gets subject kinds, object kinds, cardinality, contradiction rule, and authority. T2 runs every contract test now. The stage table does not skip them. A later stage's switch-on reruns that predicate's tests; it does not wait until then to write them.
+
+**Freshness constants** in the same module, from §7.3: `located_at` 6 hours; vehicle/device conditions 10 days; health or mood 7 days; plan until due plus 1 day; job, school, membership 18 months; `lives_at` 24 months; `owns` and `uses` 36 months; `parent_of` and attributes never. A claim whose source is `principal` resets the window from its about-time, or from `observed_at` when no about-time was stated. The 3-day "no news" rule applies inside the window.
+
+**Vocabulary versus §5.1 (G-ARCH, not fixed here).**
+
+| Design row | In `vocabulary.py`? |
+|------------|---------------------|
+| Named relationship predicates, including `why_it_matters` | Yes (`vocabulary.py:55-88`) |
+| `running_state`, `in_shop` | Only as `CONDITIONS`, and the test forbids them in `STORED_PREDICATES` |
+| event time (attribute) | No token. `held_at` is the place predicate, and calendar authority for a place is already specified |
+| attribute (model year, birthday) | No token |
+
+**Recommendation.** Add `running_state` and `in_shop` to the storable predicate list as condition predicates (one current value; two different current values contradict; Brian, and the subject as weight only while PR-5 is off). Add `occurs_at` (event → date, one current per event, two times contradict, calendar authoritative). Do not invent model-year or birthday tokens in T2. The attribute row stays an open naming gap, recorded here, not a silent predicate.
+
+Cardinality used by the tests: `owns` many, so two vehicles is not a dispute; `occurs_at` one, so two times for one event is **disputed**.
+
+### 7. Stage table
+
+`world/stages.py` holds `PREDICATE_STAGE`. Every predicate maps to `None`. `store_registry.STAGE_SWITCHES` stays an empty tuple. **EVIDENCE** `tests/test_p11_t0_census.py:420-421`: any entry in `STAGE_SWITCHES` fails the zero-caller check. The stage table is the new dict, not that tuple.
+
+`write_batch` refuses a predicate whose stage is `None`, reason `stage_off`, unless the caller is inside `stages.harness(predicates)`. That helper is a context manager used only by tests. The census fails if a production file calls `harness`. There is no production flag and no config switch.
+
+**Recommendation:** this shape. Tests pass the harness. Production calls, of which there are none, would be refused by the stage table and by the deferred-call check.
+
+### 8. Derived relationships
+
+Computed in `world.believed.derived` from active `parent_of`, `owns`, and `uses`. Never inserted.
+
+- `child_of`: the inverse of one `parent_of`
+- `sibling_of`: two people who share two parents. One known parent is not enough to call them siblings
+- `half_sibling_of`: exactly one shared parent
+- `grandparent_of` / `grandchild_of`: a `parent_of` chain of two
+- `other_owned_vehicle`: another vehicle that the same person `owns` or `uses`
+
+The other derived tokens (`aunt_or_uncle_of`, `cousin_of`, `in_law_of`, `step_relation_of`, `friend_of_friend_of`, `coworker_of`, `co_resident_of`, `co_attendee_of`, `family_vehicle`) are refused at insert and have a read function that returns an empty result until the stored facts they need are specified. They are not stored to fill the gap. **INFERENCE** sibling, half-sibling, grandparent, and "other car" are the ones the prompt names and the ones T2 tests.
+
+Schema: predicate lookup `stored=0` plus the insert trigger. Census: no production or engine write uses a derived token.
+
+### 9. Forget completeness
+
+By-entity and named delete already call `_drop_identity_for` and then delete the entity unless it is an anchor (`forget.py:1323-1324`, `forget.py:1886-1914`, orphan path `forget.py:902-931`). T2 adds claim, link, and empty-batch deletes beside those calls, before the entity row goes. Anchors are skipped by `_is_anchor` (`forget.py:1319-1320`) and by the entity delete triggers (`identity.py:113-123`). Their rows stay. Claims that have an anchor as subject or object are removed when that entity is the forget target; the anchor row still stays.
+
+The behavioural registry test (`tests/test_p11_t0_registry.py:422`) and the planted wrong-key test (`tests/test_p11_t0_registry.py:174`) gain the new tables. A planted wrong key on `claims` fails inside the test run.
+
+No production claim rows exist, so today's forget results on real episodes and facts do not change. The known over-deletion stays: fact text becomes search terms (`forget.py:808`), episode term match (`forget.py:841-887`), and the orphan sweep (`forget.py:902-931`). Not touched.
+
+### 10. Timing
+
+Prefetch is `retrieve.py`. It does not read claims. v5 does not add work there. The orphan sweep will run extra deletes that match zero rows on today's stores. **INFERENCE** that stays inside the T0 lines (steady hold and prefetch p95 ≤ 0.5 s, cold first hold ≤ 2 s). Phase 3 and Phase 5 measure it. A regression past those lines stops the track.
+
+`believed()` is measured on a scratch store of at least 5,000 claims across 500 entities, with revision chains. The line is p95 ≤ 0.05 s per call. Over that line, stop.
+
+### 11. Tests to add
+
+Pins already on `main`, re-run before any T2 edit, no new pin commit if they pass:
+
+- recall across the same lines: `test_recall_lines_for_one_person_match_across_sessions` (`test_p11_t1_identity.py:109`)
+- forget completeness: `test_forget_still_clears_aliases_fts_and_episode_links` and the registry behavioural test
+- consolidation: `test_pending_survives_and_consolidates_on_new_provider` (`test_episodes_phase4.py:1179`)
+
+New tests, one line each:
+
+- `test_runner_day8_uncertain_day11_expired` — mocked clock, `no_news_days=8` then `window_elapsed`
+- `test_same_source_update_supersedes` — old row `superseded`, one `supersedes` link
+- `test_other_source_disputes_and_both_named` — nothing superseded; reason names both ids
+- `test_agreeing_sources_are_not_a_dispute` — uncertain, `agreed_not_independent`, both rows kept
+- `test_disagree_without_authority_is_disputed` — no winning value
+- `test_calendar_outranks_a_newer_email` — calendar value, `established`, email kept
+- `test_sold_in_june_closes_owns_and_keeps_history` — `valid_to` set, both rows still present
+- `test_failed_batch_writes_nothing` — counts stay 0
+- `test_undo_reverses_both_records` — event retracted, condition reopened by a new row, undo reason stored
+- `test_undo_refuses_after_a_later_revision` — later claim unchanged
+- `test_undo_refuses_after_forget` — forgotten id still absent
+- `test_batch_row_survives_until_every_claim_is_gone` — untargeted claim and its batch stay
+- `test_owns_two_vehicles_is_not_a_contradiction` and `test_two_times_for_one_event_are_disputed`
+- one contract test per stored predicate, including the two conditions and `occurs_at` if approved
+- `test_grandparent_and_sibling_are_derived` plus the census derived-token check
+- `test_missing_source_party_or_channel_is_refused`
+- `test_derived_predicate_is_refused`
+- `test_value_over_l1_is_refused`
+- `test_pr6_pr7_pr8_never_promote`
+- `test_e1_confirms_without_a_new_lineage`
+- `test_unknown_lineage_is_not_independent`
+- `test_planted_claim_reader_fails_census`
+- `test_planted_engine_caller_fails_zero_caller`
+- `test_forget_entity_removes_claims_as_subject_and_object` — anchors remain
+- `test_migrate_v2_v3_and_v4_to_v5`
+- `test_believed_timing_on_the_large_scratch_store`
+
+### 12. Files to change
+
+Migration number 5. Sizes are estimates.
+
+| File | Change | Size |
+|------|--------|------|
+| `vocabulary.py` | claim kinds, channels, and the predicate additions Brian approves | ~40 lines |
+| `store.py` | call `apply_v5` | ~15 lines |
+| `world/claim_schema.py` | tables, lookups, triggers, indexes | ~280 lines |
+| `world/contracts.py` | contracts and freshness constants | ~350 lines |
+| `world/stages.py` | all stages off, test harness | ~70 lines |
+| `world/claim_engine.py` | batch, revisions, undo | ~550 lines |
+| `world/believed.py` | states, promotion, derived | ~650 lines |
+| `world/__init__.py` | package marker | ~5 lines |
+| `store_registry.py` | tables, forget keys, deferred rows | ~90 lines |
+| `forget.py` | claim deletes beside the entity deletes | ~80 lines |
+| `tests/test_p11_t0_census.py` | dotted module ids, reader census | ~120 lines |
+| `tests/test_p11_t0_vocabulary.py` | the empty-store assertion learns v5 | ~20 lines |
+| `tests/test_p11_t0_registry.py` | planted wrong key on `claims` | ~40 lines |
+| `tests/test_p11_t2_claims.py` | schema, engine, view, contracts | ~900 lines |
+| `tools/test-gate/floors.json` | raise `zola_memory` after the count is known | 1 line |
+
+`identity.py` is not modified. Current floor is 251 (`floors.json:25`). T1's last recorded suite run was 255 with the floor left at 251. T2 raises the floor to the new passed count. No production caller, so `zola_workspace` and `zola_phone` should stay at their floors.
+
+### 13. Dev check design (Phase 5)
+
+Scripted by the agent, invented data only, after a backup of the dev profile with hashes recorded:
+
+1. Dev stopped. Starting schema expected 3. Migrate to 5. Anchors present. Claim tables empty. Counts only.
+2. Scratch copy of that store, mocked clock. Day 8 uncertain with source id, about-time, and `no_news_days`. Day 11 expired. A dispute names both ids. "Sold in June" closes `owns`. Undo reverses a two-record batch. Delete the copy.
+3. Scripted dev session. Consolidation and recall run. Claim tables stay empty. Log fields only.
+4. Forget an invented person. A fresh process sees zero hits in every Zola store, including identity and claim tables.
+5. Prefetch p50, p95, and max over at least 20 turns, plus lock holds, against the T0 lines.
+
+Guided, one at a time, after the pre-flight (exe path, data folder, serve command, `store.py` hash, dev schema, Google account) and after "Who is my wife?" comes back unknown. Each conversation is ended so it consolidates. The agent checks logs and reports counts, kinds, and ids before the next step.
+
+- **G1.** Brian: "My neighbour Tamsin Okafor just started keeping bees in her back garden." Expect an episode, one person from the identity writer, and zero claim rows.
+- **G2.** New conversation. Brian: "What's my neighbour Tamsin Okafor up to these days?" Expect the bees. The agent records which episode id the prefetch and retrieve logs used.
+- **G3.** New conversation. Brian: "Forget everything about Tamsin Okafor." He confirms if asked. End the session.
+- **G4.** Fresh conversation. Brian: "What do you know about Tamsin Okafor?" Expect she doesn't know her. Stores from a fresh process: zero hits, including identity and claim tables. Any store hit is a fail. A `session_search` transcript hit is the known T5 residual, recorded and not a T2 failure. Words that came from a Zola store are a fail.
+- **Experience.** "Did anything about how she remembers or forgets things feel different from last time?" Record his words. Expected: "Nothing visible yet, and nothing broke."
+
+Then stop dev, restore the backup, verify every hash, delete the scratch backup, commit the progress doc, and run gate `-Promote` with Zola closed. Exit 0, `zola_phone` at floor.
+
+### 14. Decisions for Brian
+
+1. **Layout.** Recommend (a): new code in `world/`, `identity.py` stays, census uses dotted module ids.
+2. **Schema.** Recommend the three tables above (claims, links, batches) plus lookups and triggers. Mention subjects and mention objects are columns but `write_batch` refuses them until T3.
+3. **Undo reopen.** Recommend a new open claim that supersedes the closed one, plus a retraction of the event. Do not flip the old row back to `active`.
+4. **Undo after a later revision.** Recommend refuse the whole batch (`undo_refused_later_revision`). The later change stays.
+5. **Undo after forget.** Recommend refuse the whole batch (`undo_refused_forgotten`). Recreate nothing.
+6. **PR-1.** Recommend a confirmation claim by `principal` with a `supports` link of role `confirmation` and the same lineage root. The session record is T4's.
+7. **PR-2 gate versus "Brian establishes".** Recommend: while the gate is closed, Brian's claim can win precedence and the state stays **uncertain** / `pr2_gate_closed`. It does not become established.
+8. **G-ONE-VIEW.** Recommend the reader census in item 5, with engine reads limited to a row by id.
+9. **Stage table.** Recommend `PREDICATE_STAGE` all `None`, `STAGE_SWITCHES` left empty, tests use the harness.
+10. **Vocabulary gaps.** Recommend storing `running_state`, `in_shop`, and `occurs_at`. Leave model year and birthday unnamed.
+11. **Deferred rows.** The nine public functions in item 4, owned by T3 or T4. No other deferred entry.
+
+---
+
 ## Brian's decisions
 
-None yet.
+None yet. Phase 2 is waiting on the decisions in section 14, Claude's review, and "proceed to phase 3".
 
 ## Claude's reviews
 
@@ -95,7 +401,13 @@ None yet.
 
 ## Discrepancies and flags
 
-None yet.
+- **G-ARCH.** `running_state` and `in_shop` are conditions, not stored predicates (`vocabulary.py:109-110`, `tests/test_p11_t0_vocabulary.py:97`). Design §5.1 gives them contracts, and the 4Runner exit test needs `running_state`. Not changed in this phase.
+- **G-ARCH.** Design §5.1 "event time (attribute)" has no vocabulary token. The exit criterion that two times for one occurrence are disputed needs one. Recommended name: `occurs_at`. Not added in this phase.
+- **G-ARCH.** Design §5.1 "attribute (model year, birthday)" has no token. Left unnamed on purpose.
+- **G-ARCH.** §6.3 and §8.1 establish Brian's own-domain statements. DQ-5 leaves PR-2 off. The recommendation is uncertain plus `pr2_gate_closed`, not a silent choice of established.
+- **Census id.** File stem versus import path for a `world/` module. Handled in the layout recommendation, not by moving `identity.py`.
+- **Floor.** `floors.json` `zola_memory` `min_passed` is 251. T1 recorded 255 passing without raising it. T2 raises it when the new tests exist.
+- **Expected test edit.** `test_build_from_empty_has_no_claim_table` asserts no claim table at schema 4 (`tests/test_p11_t0_vocabulary.py:118-136`). v5 makes that assertion false for a migrated store. The replacement asserts v5 creates the tables and a schema-4 file does not have them until migrate.
 
 ## Known-issue candidates
 
