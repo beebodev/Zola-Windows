@@ -8,7 +8,7 @@
 **Previous track:** P11-T0 · merge `3a8503e` · tag `p11-t0`
 **Guardrails:** G-SCOPE · G-NOBEHAVIOR · G-NO-NEW-PATH · G-NO-WEAKEN · G-NO-GUESS · G-PRIVACY · G-LIVE · G-DEV-LAUNCH · G-BASE-COMPARE · G-GUIDED · G-NO-RESTART · G-GATE · G-PUSH · G-STOP · G-ARCH
 
-Phase 1 is done. Nothing is pushed. The live checkout was not modified.
+Phases 1–5 are recorded below. This commit is the Phase 6 closeout record. Nothing is pushed in this commit. The live checkout was not modified by the track until the fast-forward pull after the merge.
 
 ---
 
@@ -18,10 +18,10 @@ Phase 1 is done. Nothing is pushed. The live checkout was not modified.
 |-------|--------|-------|
 | 1 Setup | done | Commit `de015be`. Worktree `p11-t1` from `origin/main` `3a8503e` |
 | 2 Investigate and propose | done | Review and Brian's decision recorded below |
-| 3 Implement | in progress | Steps 1–3 are below. Stable was started again after the rehearsal |
-| 4 Review fixes | not started | |
-| 5 Dev check | not started | |
-| 6 Commit, merge, tag and closeout | not started | Only on "proceed to commit and merge" |
+| 3 Implement | done | Steps 1–9 and the rehearsal are below |
+| 4 Review fixes | done | Identifier separation is a test. No production forget-by-hash path |
+| 5 Dev check | done | Scripted 1–6, guided G1–G5, experience check, restore. Known issues recorded |
+| 6 Commit, merge, tag and closeout | closeout commit | Merge, tag, and push follow this commit. No promotion |
 
 ---
 
@@ -743,7 +743,37 @@ Car notebook fact `300eef26-68af-4231-a169-ab00364226b3` is still active, target
 
 **Experience check.** Asked: "Did anything about how she remembers people and things, or forgets them, feel different?" Brian, verbatim: "Yes.  Previously, she wouldn't save unless I told her explicitly to remember things.  Now she remembers things that I told her even if I didn't tell her to do so."
 
-Investigated against G-NOBEHAVIOR before closeout. The path that keeps a conversation without the word "remember" is episode consolidation when the session ends. That write is on base `3a8503e`. The T1 diff in `consolidate.py` changes which entity row is stored (`_upsert_entity` calls `identity.propose_entity` and does not merge on the name). It does not change the decision to write the episode. `provider.system_prompt_block` is still empty. The forget tool description is unchanged against base. The notebook lines from the guided sessions were the existing memory tool: agent log 13934 at 11:32:01, and 13953 and 13960 at 11:34:48 and 11:35:05. That tool is in the pinned hermes-agent, which this track does not edit. G-NOBEHAVIOR requires that episodes still consolidate. This difference is that existing path, not a new T1 save. Closeout continues.
+The episode half of that answer is above. The notebook half is the save-phrase investigation below.
+
+### Save-phrase guard (notebook lines without "Remember")
+
+Brian's experience, verbatim: "Yes.  Previously, she wouldn't save unless I told her explicitly to remember things.  Now she remembers things that I told her even if I didn't tell her to do so."
+
+**1. Live G1 and G2 writes.**
+
+- 11:32:01, session `20261208_112659_3f5e3a`, 85 chars. `memory` completed (agent log 13934). `fact_add fact_id=2b832133-9f4d-4ca6-9380-80a53501d80f target=user source=notify` (memory log 12119). No `forget_guard` line. An add does not enter the forget guard (`forget.py:2807-2808`).
+- 11:34:48, session `20261208_113235_2c8403`, 67 chars. `memory` completed (agent log 13953). `fact_add fact_id=300eef26-68af-4231-a169-ab00364226b3 target=memory source=notify` (memory log 12187). No `forget_guard` line.
+- 11:35:05, same session, 58 chars. `memory` completed (agent log 13960). `forget_guard action=allowed tool=memory ok=true` (memory log 12211). `fact_replace` of `300eef26` `history=1` (12213). That allow is the forget wait (`forget.py:2826-2831`), not the save phrase.
+
+`zola_workspace.log` has no `taint_set`, `save_blocked`, `save_allowed_tainted`, or `exact_words_blocked` for either session. The next `taint_set` that day is G5 session `20261208_134637_d733fd`.
+
+The save-phrase guard is `evaluate_memory_taint`, called from `pre_tool_call_hook` (`guards.py:956`). It returns before the phrase when the session is not tainted (`guards.py:753-754`) and writes no line there. The phrase check is `guards.py:764-773`, and it logs `save_blocked` / `reason=save_phrase` only on that branch. These two sessions have no taint mark, so the phrase rule was not the one that ran. The hook is registered at plugin load (`zola_workspace/__init__.py:149`). The same process later wrote a `taint_set`, so the plugin was loaded.
+
+**2. Replay.** Scratch only. The same three calls (user add, memory add, memory replace) on the stable commit `be9a929`, base `3a8503e`, and the tip. Each message is 85, 67, and 58 characters, and none starts with a save phrase.
+
+Untainted, all three trees: allow, reason `untainted`. Tainted, all three trees: block, reason `save_phrase`.
+
+T1 did not change this. `git diff 3a8503e HEAD` for `guards.py`, `taint.py`, and `origin.py` is empty. T0 did not change the allow or the block. `ac6ae1f` and `c1c90c8` add the counter log and the shared clock. The returns stay the same.
+
+**3. Stable versus main.** Stable build `C:\Users\test\Zola\stable\fix-memfile-guard` is commit `be9a929`. Its installed `guards.py` SHA-256 is `29efb11d9c39fb21a76c7bcf0d65afa87e203ceeae138ef3189d62aab8398499`, the manifest hash. Main and the tip are the same file, blob `08a19ba`. The diff from `be9a929` to `3a8503e` in `evaluate_memory_taint` is the log lines only. No stable database was read.
+
+**4. Dev profile.** `GUARD_MEMORY_TAINT_ENABLED` is the constant `True` (`guards.py:21`). The guard does not read profile config. Dev `config.yaml` SHA-256 `b08b4af64b5f2f9f3c49d27ceaa5b0c067db19c2642a7096b3dffc1d51d59106`. Stable config matches its manifest, `664666e8e765f8d9f69c08a136df0efca7a650724b51e00b0177e1232ebfae82`. The only key difference is that stable has `browser`, `computer_use`, and two toolset lists. None of those is this guard. The dev copy of `guards.py` matches the tip hash `a63cde13d65d7a9b7e2ed02eecaf683af1a287429a4de5b0bc51773b9e410c6f`.
+
+**Finding.** Claude's review of the save-phrase check: accepted. Base, the tip, and stable (`be9a929`) make the same guard decisions (untainted: allow; tainted: block, `save_phrase`). T0 and T1 do not change `guards.py`, `taint.py`, or `origin.py`. Brian's experience difference is explained by the dev chats being untainted. These notebook writes were allowed because the sessions were not tainted, so the save phrase was not required (`guards.py:753-754`). A tainted session on the same code blocks the same calls (`guards.py:764-773`). This is not a T1 or T0 regression.
+
+**For T4/T7.** The save-phrase rule applies per session once taint is set (`guards.py:753-773`). On stable, Brian's own words need "Remember" after any Workspace content appears in the session. T4/T7's per-statement attribution replaces that. Stable's taint rate was not read and is not needed for T1.
 
 Dev Zola (worktree client pid 17360 and its serve, watcher, and speech-owner children) is stopped. Stable was not running. The twelve backup files were copied back. Every SHA-256 matches the backup table above. The scratch backup folder is deleted after that check.
+
+**Gate `-Promote`** `20261208-140141` on `b9d2c3e`, dirty false before and after, Zola closed, no overrides: OVERALL PASS, exit 0. `client_checks` 424, `stable_scripts` 60, `dev_tools` 16, `zola_workspace` 612, `zola_memory` 255 (floor 251), `zola_tools` 44, `zola_phone` 72 (floor 72), `speech_owner` 69, `kotlin_unit` 98, `assemble_debug` 1, `gate_self` 34. Logs: `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261208-140141\`. The gates on this closeout commit and on the merge are run after this commit and are not in this file.
 
