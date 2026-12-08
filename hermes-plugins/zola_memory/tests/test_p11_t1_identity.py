@@ -586,5 +586,212 @@ class WriterTests(_StoreCase):
             self.assertNotIn("resolve_mention", text)
 
 
+TOPIC = "Topic Thing"
+SHOP = "Shop 1"
+SUMMARY_NO_TOPIC = "Left the radio on the bench overnight."
+
+
+class _ConnProvider:
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+        self._shutting_down = False
+
+
+class KindTests(_StoreCase):
+    def _pending(self, user_text: str) -> sqlite3.Row:
+        pending_id = str(uuid.uuid4())
+        self.conn.execute(
+            "INSERT INTO pending_turns (id, session_id, turn_index, user_text, "
+            "assistant_text, user_time, assistant_time, consolidation_generation, "
+            "forget_hold, created_at, turn_fingerprint) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                pending_id,
+                "s-t1",
+                1,
+                user_text,
+                "Noted.",
+                NOW,
+                NOW,
+                0,
+                0,
+                NOW,
+                "fp-t1",
+            ),
+        )
+        self.conn.commit()
+        return self.conn.execute(
+            "SELECT * FROM pending_turns WHERE id = ?",
+            (pending_id,),
+        ).fetchone()
+
+    def _payload(self, row: sqlite3.Row, entities: list, summary: str) -> dict:
+        return {
+            "episodes": [
+                {
+                    "summary": summary,
+                    "significance": "event",
+                    "entities": entities,
+                    "fact_refs": [],
+                    "source_turn_range": {
+                        "start_pending_id": row["id"],
+                        "end_pending_id": row["id"],
+                    },
+                    "event_time": None,
+                    "event_time_basis": "unknown",
+                    "event_time_evidence": None,
+                    "open_items": [],
+                }
+            ]
+        }
+
+    def _commit(self, row: sqlite3.Row, episodes: list) -> bool:
+        token = forget.begin_consolidation(self.conn)
+        return consolidate._commit(
+            _ConnProvider(self.conn),
+            token,
+            [row],
+            episodes,
+            [row["id"]],
+        )
+
+    def test_other_proposal_creates_topic_and_recalls_episode_without_name_in_summary(self) -> None:
+        row = self._pending(f"We covered {TOPIC} today.")
+        ok, episodes = consolidate.validate_episodes(
+            self._payload(
+                row,
+                [{"name": TOPIC, "kind": "other", "id": None, "alias": None}],
+                SUMMARY_NO_TOPIC,
+            ),
+            [row],
+            self.conn,
+        )
+        self.assertTrue(ok)
+        self.assertTrue(self._commit(row, episodes))
+        linked = self.conn.execute(
+            "SELECT e.kind AS kind FROM episode_entities ee "
+            "JOIN entities e ON e.id = ee.entity_id WHERE e.name = ?",
+            (TOPIC,),
+        ).fetchone()
+        self.assertIsNotNone(linked)
+        self.assertEqual(linked["kind"], "topic")
+        text = retrieve.retrieve_episodes(
+            self.conn,
+            f"What is going on with {TOPIC}",
+            platform="tui",
+            parent_session_id="",
+        )
+        self.assertIn(SUMMARY_NO_TOPIC, text)
+
+    def test_other_proposal_records_model_kind_in_provenance_not_mention(self) -> None:
+        row = self._pending(f"We covered {TOPIC} today.")
+        ok, episodes = consolidate.validate_episodes(
+            self._payload(
+                row,
+                [{"name": TOPIC, "kind": "other", "id": None, "alias": None}],
+                SUMMARY_NO_TOPIC,
+            ),
+            [row],
+            self.conn,
+        )
+        self.assertTrue(ok)
+        self.assertTrue(self._commit(row, episodes))
+        stored = self.conn.execute(
+            "SELECT provenance FROM entities WHERE name = ?",
+            (TOPIC,),
+        ).fetchone()
+        self.assertEqual(stored["provenance"], "identity; model_kind=other")
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM identity_mentions"
+            ).fetchone()[0],
+            0,
+        )
+
+    def test_stored_organisation_kind_in_model_input_does_not_drop_episode(self) -> None:
+        self.conn.execute(
+            "INSERT INTO entities (id, name, kind, created_at) VALUES (?, ?, ?, ?)",
+            ("ent-shop", SHOP, "organisation", NOW),
+        )
+        self.conn.commit()
+        row = self._pending(f"{SHOP} sent a note.")
+        model_input = consolidate._build_model_input(self.conn, [row])
+        self.assertIn("kind=organisation", model_input)
+        ok, episodes = consolidate.validate_episodes(
+            self._payload(
+                row,
+                [{"name": SHOP, "kind": "organisation", "id": "ent-shop", "alias": None}],
+                SUMMARY_NO_TOPIC,
+            ),
+            [row],
+            self.conn,
+        )
+        self.assertTrue(ok, "organisation echo dropped the batch")
+        self.assertTrue(self._commit(row, episodes))
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM episodes").fetchone()[0],
+            1,
+        )
+        linked = self.conn.execute(
+            "SELECT e.kind AS kind FROM episode_entities ee "
+            "JOIN entities e ON e.id = ee.entity_id"
+        ).fetchall()
+        self.assertTrue(linked)
+        self.assertTrue(all(item["kind"] == "organisation" for item in linked))
+
+    def test_legacy_org_and_other_tokens_never_drop_batch(self) -> None:
+        row = self._pending(f"{SHOP} and {TOPIC} came up.")
+        ok, episodes = consolidate.validate_episodes(
+            self._payload(
+                row,
+                [
+                    {"name": SHOP, "kind": "org", "id": None, "alias": None},
+                    {"name": TOPIC, "kind": "other", "id": None, "alias": None},
+                ],
+                SUMMARY_NO_TOPIC,
+            ),
+            [row],
+            self.conn,
+        )
+        self.assertTrue(ok, "legacy kind token dropped the batch")
+        self.assertTrue(self._commit(row, episodes))
+        kinds = {
+            row["name"]: row["kind"]
+            for row in self.conn.execute(
+                "SELECT name, kind FROM entities WHERE name IN (?, ?)",
+                (SHOP, TOPIC),
+            )
+        }
+        self.assertEqual(kinds[SHOP], "organisation")
+        self.assertEqual(kinds[TOPIC], "topic")
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM episode_entities").fetchone()[0],
+            2,
+        )
+
+    def test_anchor_kinds_not_offered_to_model(self) -> None:
+        enum = consolidate.EPISODE_JSON_SCHEMA["properties"]["episodes"]["items"][
+            "properties"
+        ]["entities"]["items"]["properties"]["kind"]["enum"]
+        offered = set(enum)
+        self.assertEqual(
+            offered,
+            set(vocabulary.CANONICAL_KINDS) - set(vocabulary.ANCHOR_IDS),
+        )
+        self.assertTrue(offered.isdisjoint(vocabulary.ANCHOR_IDS))
+        self.assertTrue(offered.isdisjoint(vocabulary.LEGACY_ENTITY_KINDS))
+        row = self._pending("A note about Person A.")
+        ok, _episodes = consolidate.validate_episodes(
+            self._payload(
+                row,
+                [{"name": PERSON, "kind": "self", "id": None, "alias": None}],
+                SUMMARY_NO_TOPIC,
+            ),
+            [row],
+            self.conn,
+        )
+        self.assertFalse(ok)
+
+
 if __name__ == "__main__":
     unittest.main()

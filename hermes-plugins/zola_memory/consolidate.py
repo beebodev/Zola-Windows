@@ -38,7 +38,11 @@ CONSOLIDATE_MAX_ATTEMPTS = 5
 SIGNIFICANCE_VALUES = frozenset(
     {"decision", "plan", "event", "preference_change", "problem", "other"}
 )
-ENTITY_KINDS = frozenset(vocabulary.CONSOLIDATOR_KINDS)
+# The 11 canonical kinds that are not anchors. org and other stay out of the enum.
+ENTITY_KINDS = frozenset(
+    kind for kind in vocabulary.CANONICAL_KINDS if kind not in vocabulary.ANCHOR_IDS
+)
+LEGACY_PROPOSAL_KINDS = frozenset(vocabulary.LEGACY_ENTITY_KINDS)
 WEEKDAYS = {
     "monday": 0,
     "tuesday": 1,
@@ -830,7 +834,7 @@ def validate_episodes(
             kind = ent.get("kind")
             if not isinstance(name, str) or not name.strip():
                 return False, []
-            if kind not in ENTITY_KINDS:
+            if kind not in ENTITY_KINDS and kind not in LEGACY_PROPOSAL_KINDS:
                 return False, []
             alias = ent.get("alias")
             if alias is not None and not isinstance(alias, str):
@@ -1135,6 +1139,7 @@ def _commit(
                 )
                 return False
             now = time_context.marker_iso(time_context.capture_now())
+            fallback = 0
             for ep in episodes:
                 eid = str(uuid.uuid4())
                 start = by_id[ep["source_turn_range"]["start_pending_id"]]
@@ -1166,6 +1171,8 @@ def _commit(
                     (eid, ep["summary"]),
                 )
                 for ent in ep["entities"]:
+                    if ent.get("kind") in LEGACY_PROPOSAL_KINDS:
+                        fallback += 1
                     ent_id = _upsert_entity(
                         conn, ent.get("id"), ent["name"], ent["kind"], ent.get("alias")
                     )
@@ -1185,6 +1192,7 @@ def _commit(
             for pid in pending_ids:
                 conn.execute("DELETE FROM pending_turns WHERE id = ?", (pid,))
             conn.execute("COMMIT")
+            memlog.write_event("identity_kind_fallback", count=fallback)
             # P6-EPISODES: G-ERASE sanitize after every consolidate commit (episodes or zero)
             # so deleted pending frames leave the WAL — Phase 7-WAL
             try:
@@ -1209,10 +1217,18 @@ def _upsert_entity(
     kind: str,
     alias: Optional[str],
 ) -> str:
-    """Propose one entity. A model id is ignored. ``other`` is not inserted."""
+    """Propose one entity. A model id is ignored.
+
+    ``org`` is stored as organisation. ``other`` is stored as topic, and the
+    original token is kept on that row's provenance.
+    """
+    model_kind = None
+    mapped = kind
     if kind == "other":
-        return ""
-    mapped = "organisation" if kind == "org" else kind
+        mapped = "topic"
+        model_kind = "other"
+    elif kind == "org":
+        mapped = "organisation"
     return identity.propose_entity(
         conn,
         name,
@@ -1220,6 +1236,7 @@ def _upsert_entity(
         alias,
         existing_id,
         "consolidator",
+        model_kind=model_kind,
     )
 
 

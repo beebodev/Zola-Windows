@@ -506,3 +506,13 @@ The identity writer is in `identity.py`. `propose_entity` inserts a new entity a
 
 `_upsert_entity` now calls `propose_entity` and returns that id. A model id is passed through and ignored. `org` is sent as `organisation`. `other` is not inserted, and that episode is still written. The three merge tests pass without a change to their assertions. The recall test still passes. An alias is a candidate name link, and recall and the forget name sweep read those links as well as the old alias rows. The forget pin now expects that name link. One episode test planted a new `other` row on an already-migrated store; that insert is now `object`, because a new `other` row aborts.
 
+### Decision on a new `other` proposal
+
+Brian's decision (verbatim): Let's go with opton (d) with topic.
+
+Claude's review: after v4 the model input lists stored rows as `organisation` while the kind enum offers `org`, and validation rejects `organisation` (`consolidate.py:833-834` at `60cd35a`), which drops the whole batch (`consolidate.py:659-676`). That is fixed with the kind change. The 11 migrated `other` rows stay as they are.
+
+On `60cd35a`, before the fix, `test_stored_organisation_kind_in_model_input_does_not_drop_episode` failed: `AssertionError: False is not true : organisation echo dropped the batch`.
+
+The enum and validation now offer the 11 canonical kinds that are not anchors. `org` still stores as `organisation`. `other` stores as `topic`, with provenance `identity; model_kind=other`, and the episode is linked. Each consolidation logs `identity_kind_fallback` with the count of those two mappings.
+

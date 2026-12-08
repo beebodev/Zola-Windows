@@ -37,7 +37,8 @@ ANCHOR_IDS: Tuple[str, ...] = (ANCHOR_SELF_ID, ANCHOR_PRINCIPAL_ID)
 # Lookup attached to the existing entities table.
 ENTITY_TABLE_KINDS: Tuple[str, ...] = CANONICAL_KINDS + LEGACY_ENTITY_KINDS
 
-# What the consolidator may write today. Includes the legacy spellings.
+# Kinds the consolidator offered before T1. The live enum is the 11
+# non-anchor canonical kinds. These six stay as the record of that older set.
 CONSOLIDATOR_KINDS: Tuple[str, ...] = (
     "person",
     "project",

@@ -256,6 +256,8 @@ def propose_entity(
     model_id: Optional[str] = None,
     source: str = "proposal",
     mention_reason: str = REASON_SAME_NAME,
+    *,
+    model_kind: Optional[str] = None,
 ) -> str:
     """Insert a new entity and return its id. A model id is ignored.
 
@@ -264,13 +266,18 @@ def propose_entity(
     """
     display = _required_name(name)
     _require_kind(kind)
+    provenance = PROVENANCE_IDENTITY
+    if model_kind is not None:
+        if model_kind != "other":
+            raise ValueError("model kind is not recorded")
+        provenance = f"{PROVENANCE_IDENTITY}; model_kind={model_kind}"
     entity_id = str(uuid.uuid4())
     stamp = _stamp()
     conn.execute(
         "INSERT INTO entities ("
         "  id, name, kind, created_at, status, sensitivity, created_by, provenance"
         ") VALUES (?, ?, ?, ?, 'active', 'ordinary', ?, ?)",
-        (entity_id, display, kind, stamp, CREATED_BY_IDENTITY, PROVENANCE_IDENTITY),
+        (entity_id, display, kind, stamp, CREATED_BY_IDENTITY, provenance),
     )
     conn.execute(
         "INSERT INTO entities_fts (entity_id, name) VALUES (?, ?)",

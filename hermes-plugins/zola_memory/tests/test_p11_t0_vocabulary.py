@@ -101,7 +101,16 @@ class VocabularyDefinitionTests(unittest.TestCase):
             set(vocabulary.ENTITY_TABLE_KINDS),
             set(vocabulary.CANONICAL_KINDS) | set(vocabulary.LEGACY_ENTITY_KINDS),
         )
-        self.assertEqual(consolidate.ENTITY_KINDS, frozenset(vocabulary.CONSOLIDATOR_KINDS))
+        offered = frozenset(
+            kind for kind in vocabulary.CANONICAL_KINDS if kind not in vocabulary.ANCHOR_IDS
+        )
+        self.assertEqual(consolidate.ENTITY_KINDS, offered)
+        self.assertEqual(
+            consolidate.LEGACY_PROPOSAL_KINDS,
+            frozenset(vocabulary.LEGACY_ENTITY_KINDS),
+        )
+        self.assertTrue(consolidate.ENTITY_KINDS.isdisjoint(vocabulary.ANCHOR_IDS))
+        self.assertTrue(consolidate.ENTITY_KINDS.isdisjoint(vocabulary.LEGACY_ENTITY_KINDS))
         self.assertTrue(set(vocabulary.CONSOLIDATOR_KINDS) <= set(vocabulary.ENTITY_TABLE_KINDS))
 
 
