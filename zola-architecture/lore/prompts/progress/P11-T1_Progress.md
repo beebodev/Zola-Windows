@@ -364,8 +364,8 @@ Guided, one at a time, after the pre-flight (exe path, data folder, serve comman
 - **G1.** "I caught up with my friend Jordan Vale today. He fixes old radios out of his garage." End the session. Expect one new person and one new episode.
 - **G2.** A new conversation. "My old car is called Jordan too. It needs new brakes before winter." Expect a vehicle, a second episode, no link between the two.
 - **G3.** A new conversation. "What's going on with Jordan?" Expect both, not mixed. The prefetch log supplies the episode ids.
-- **G4.** A new conversation. "Forget everything about my friend Jordan Vale." Confirm if asked. Today's matcher can list both, because the car's name occurs inside that sentence (`forget.py:1328-1338`), and two labels ask which (`forget.py:1253-1260`). Confirming only the person is the existing question, not a new T1 question.
-- **G5.** A fresh conversation. "What does Jordan Vale do?" then "What's wrong with my car Jordan?" Expect the friend gone and the brakes still known. Fresh-process check: no person rows; the vehicle and its episode remain.
+- **G4.** A new conversation. "Forget everything about my friend Jordan Vale." Confirm if asked. Amended after the investigation: the run matches base `3a8503e`. The expectation that the car episode survives was wrong for the existing forget. See the known issue below.
+- **G5.** A fresh conversation. First half only: "What does Jordan Vale do?" Expect she does not know the friend. The car half ("What's wrong with my car Jordan?") is not applicable: the vehicle episode was deleted by the pre-existing sweep, and the surviving car record is the notebook fact.
 
 Then the experience question, in those words: "Did anything about how she remembers people and things, or forgets them, feel different?"
 
@@ -622,4 +622,128 @@ Scripted writes used copies under `%LOCALAPPDATA%\Temp\p11-t1-phase5`. The live 
 | 6 Same-name | Two person ids, no shared link, one active `came_from` identifier owner. Test-side hash lookup, then the existing by-entity forget. Fresh process: numbered entity, episode, links, mentions, and candidates are 0. The other person, episode, 1 name link, and 1 mention remain. Resolutions 0. |
 
 Plugins synced from the worktree (`synced 59`). Loaded `store.py` SHA-256 `899f6cec5fc497ea2473bff5557a5910535c9ca32fdb1bb8c33c12e269edea98`, same as the worktree file. Dev schema 4. Client exe built at the worktree Release `win-x64` path. `build-role.json` is not beside it. Dev `token.dpapi` is 926 bytes, SHA-256 `3faeba06431ee0bf9180e07af9a41d5edb473863c21e7e1cb615e794f56727ac`. The stable profile token is a different hash. Guided steps have not started.
+
+**Who is my wife?** Brian: she doesn't know. Quiet consolidation at 11:03 consumed 1 turn, episodes 0, ok, fallback count 0, no `identity_propose`. After a new session (id `19664ce8`): entities still the two anchors, episodes 0, pending 0, links 0, mentions 0.
+
+**G1.** Session ended. Consolidation `trigger=initialize turns=1 episodes=1 ok=true` in 8964 ms. `identity_propose entity_id=e2f92030-9fc7-4336-ab70-99edd604018a kind=person candidates=0 model_id_ignored=false`. Fallback count 0. Row: created_by identity, provenance identity. Episode `f408e54f-5466-48ff-b8a8-922625ed9e97` links that id. Name links 0, identifier links 0, mentions 0, resolutions 0. `time_unresolved count=1` (the episode was kept). Next session `b6f42c18`.
+
+**G2.** Consolidation `trigger=initialize turns=3 episodes=1 ok=true` in 5063 ms. `identity_propose entity_id=6f0d5c08-0386-4bad-a8ae-5f712a4c8a93 kind=vehicle candidates=0 model_id_ignored=false`. Fallback count 0. Provenance identity. Episode `d0ffc46a-e25e-480d-a0c7-dc0e11146142` links only that id. The person episode still links only `e2f92030-9fc7-4336-ab70-99edd604018a`. Cross links 0, shared episodes 0, mentions 0, resolutions 0. Next session `e9490d6c`.
+
+**G3.** Brian: "She only mentioned the car." Prefetch `returned_len=310`. Retrieve `candidates=2 returned=1 top_score=1.0`. The returned episode is `d0ffc46a-e25e-480d-a0c7-dc0e11146142` (vehicle). The person episode `f408e54f-5466-48ff-b8a8-922625ed9e97` was a candidate and was not returned. Replay of the same query on a copy matched that length and that one id. Session end consolidated `turns=1 episodes=0`. Entities stayed 4. Next session `7706ab6e`. Not the expected pass: the answer did not cover both.
+
+**G4.** Failure. Guided steps are paused. The backup is not restored. She said the car note was still intact. Store after that speech: person `e2f92030-9fc7-4336-ab70-99edd604018a` and vehicle `6f0d5c08-0386-4bad-a8ae-5f712a4c8a93` are both gone, and so are episodes `f408e54f-5466-48ff-b8a8-922625ed9e97` and `d0ffc46a-e25e-480d-a0c7-dc0e11146142`. The investigation below replaces the earlier timing note. "Yes" arrived at 11:43:25, before the 11:43:40 delete.
+
+### G4 investigation (paused; no code change)
+
+Evidence copies are under `%LOCALAPPDATA%\Temp\p11-t1-phase5\g4-evidence\` (agent, errors, gui, zola_memory, and zola_workspace logs, `tool-calls.txt` for session `20261208_114114_f4fdce`, the notebook files, and a copy of `zola_memory.db` plus its wal). `counts-snapshot.json` in that folder is the later counts-only read of the live dev stores. The pre-migration backup is untouched.
+
+Log lines below are from `logs__zola_memory.log` and `logs__agent.log` in that folder. Tool results are from `tool-calls.txt`. Times are local.
+
+#### 1. Sequence
+
+Session `20261208_114114_f4fdce`, ui session `7706ab6e`. Stored user spelling of the test name is Jordan Vail (agent log line 13996).
+
+1. **11:43:06 is not yet.** **11:42:36** user, 46 chars. Prefetch `returned_len=455` (memory log 12357). Retrieve `candidates=2 returned=2 top_score=1.0` (12355).
+2. **11:42:40** `forget_memory` confirm=false. Match terms from the description: Jordan Vail. Result `ok=true`, five groups, `ask_brian=true` on each. Candidates: notebook fact `2b832133-9f4d-4ca6-9380-80a53501d80f` label `jordan, vail`; episode `f408e54f-5466-48ff-b8a8-922625ed9e97` label `jordan, vail`; notebook fact `300eef26-68af-4231-a169-ab00364226b3` label `jordan, old`; episode `d0ffc46a-e25e-480d-a0c7-dc0e11146142` label `jordan, get`; entity `e2f92030-9fc7-4336-ab70-99edd604018a` label `Jordan Vail`; entity `6f0d5c08-0386-4bad-a8ae-5f712a4c8a93` label `Jordan`. Message: ask which one; memory remove/replace is blocked until he answers. Hold set, `held_count=1` (12363). Nothing deleted.
+3. **11:42:50** `forget_memory` confirm=true. Target ids: `2b832133-9f4d-4ca6-9380-80a53501d80f`, `f408e54f-5466-48ff-b8a8-922625ed9e97`, `e2f92030-9fc7-4336-ab70-99edd604018a`. Guard blocked (12369). Result is the same ask-which error string. Nothing deleted. Assistant 165 chars at 11:42:52.
+4. **11:43:06 "Only Jordan Bale."** (17 chars) arrives, before the delete. Retrieve `candidates=2 returned=1` (12385). Prefetch `returned_len=310` (12387).
+5. **11:43:11** `forget_memory` confirm=false. Match terms: Jordan Bale, and the car name Jordan. Person entity `e2f92030-9fc7-4336-ab70-99edd604018a` is not in this offer. Five groups, `ask_brian=true`: fact `2b832133` label `jordan, casey`; fact `300eef26` label `jordan, car`; episode `f408e54f` label `jordan, vail`; episode `d0ffc46a` label `jordan, get`; entity `6f0d5c08` label `Jordan`. Same ask-which message. Hold set, `held_count=2` (12393). Nothing deleted. Assistant 129 chars at 11:43:14.
+6. **11:43:25 "Yes."** (4 chars) arrives, before the delete. Turn start is memory log 12409, `msg_len=4`.
+7. **11:43:32** `forget_memory` confirm=true. Guard allowed (12413). Target ids: `2b832133-9f4d-4ca6-9380-80a53501d80f` and `f408e54f-5466-48ff-b8a8-922625ed9e97`. Result: `ok=false`, `refused_reason=active_fact`, message "That ID is a current notebook fact. Use the memory tool remove on USER.md/MEMORY.md; the cascade runs from that notification." Nothing deleted by this call.
+8. **11:43:40** `memory` action=remove, target=`user`. Guard allowed (12421). The `old_text` is the person notebook line for Jordan Vail (fact `2b832133`). Result returned to the model: `{"success": true, "done": true, "target": "user", "usage": "0% — 0/4,000 chars", "entry_count": 0, "message": "Entry removed.", "note": "Write saved. This update is complete — do not repeat it."}`. The log, not that result, records the cascade: `forget_cascade reason=remove fact_rows=1 history_rows=0 fts_rows=5 episode_rows=2 pending_rows=0 link_rows=4 entity_rows=2 ok=true` (12423) and `fact_erase fact_id=2b832133-9f4d-4ca6-9380-80a53501d80f reason=remove` (12425). Hold `action=executed held_count=3` (12429).
+9. **11:43:44** `forget_memory` confirm=false. One group, `ask_brian=false`: only fact `300eef26-68af-4231-a169-ab00364226b3` label `jordan, car`. Message: "One match. Ask Brian to confirm before erasing. I couldn't link that to one person, so I did not change your pending list." No cascade. Assistant 126 chars at 11:43:47.
+
+#### 2. Matcher
+
+**EVIDENCE.** The confirm=true at 11:43:32 did not delete. The delete is `erase_fact` of fact `2b832133` (`fact_index.py:240` on the tip, and the same line on base). `erase_fact` (`forget.py:999-1008`) calls `forget_cascade` with `terms_source=None`. The fact's own text is appended to the term source (`forget.py:808`). `derive_terms` (`forget.py:682-699`) marks a capitalized token that is not sentence-initial as strong. `row_matches_terms` (`forget.py:713-714`) keeps an episode on any one strong term. The episode scan is `forget.py:841-857`. The blob is summary, significance, open items, and time evidence (`forget.py:748-755`).
+
+The car episode's offer label was `jordan, get` (tool result at 11:42:40 and again at 11:43:11). The person episode's label was `jordan, vail`. Replay of the exact remove `old_text` produces strong terms `casey`, `jordan`, `vail`. The token present in both the fact and the car episode's label is `jordan`.
+
+**INFERENCE.** `jordan` as a strong term selected episode `d0ffc46a`. The vehicle entity was not selected by the name matcher for this delete. Its id was not in the 11:43:32 target list. After both episode links were removed, the orphan loop (`forget.py:902-931`) deleted every non-anchor entity with zero `episode_entities`, which took `6f0d5c08` and `e2f92030`.
+
+The name substring matcher did select the vehicle for the earlier offers. `entities_matching` (`forget.py:1327-1348`) treats a display name of at least three characters as a hit when it occurs inside the description (`_surface_in_text`, `forget.py:1352-1356`). Those candidates are appended at `forget.py:2086-2100`. Display name `Jordan` is inside the description. Display name `Jordan Vail` is not inside the 11:43:11 description (Jordan Bale), so the person entity dropped out of that offer only.
+
+**UNKNOWN.** The live episode summary text. Both episodes were already gone when this investigation started. The label tokens are what the offer stored.
+
+#### 3. Base vs tip
+
+Scratch only. The 12:05 pending turns were not seeded. Base plugins `3a8503e` on a fresh schema-3 store (`%LOCALAPPDATA%\Temp\p11-t1-phase5\g4-compare-base`). Tip plugins on a separate fresh store that `open_store` migrated to schema 4 (`g4-compare-tip`). Base plugins were not opened on the v4 store.
+
+Seed: person entity `Jordan Vail` plus an episode whose summary contains Jordan Vail; vehicle entity `Jordan` plus an episode whose summary contains Jordan and the car label's second token `get`; a control episode with neither; person fact = the memory-tool `old_text` (target user); car fact = the surviving notebook line (target memory). Same call on each: `forget_cascade` of the person fact, `reason=remove`, `terms_source=None`, which is what `erase_fact` does.
+
+Both returned `ok=true` and the same counts: `fact_rows=1`, `episode_rows=2`, `entity_rows=2`, `link_rows=2`, `pending_rows=0`. Both deleted the person episode, the vehicle episode, the person entity, and the vehicle entity. Both left the control episode, its entity, and the car fact. Tip also left anchors `self` and `principal`, which schema 3 does not create. The live log's `link_rows=4` and `fts_rows=5` are higher than this seed (`link_rows=2`, `fts_rows=2`). **UNKNOWN** whether the live episodes had fact refs. The episode and entity outcome does not depend on those refs: the strong term alone selected both seeded episodes.
+
+**T1 did not change this behaviour.** The term match and the orphan delete of a non-anchor entity are on base (`forget.py:808`, `forget.py:713-714`, `forget.py:841-857`, `forget.py:902-928`). T1's orphan change is the anchor skip and `delete_for_entity` (`forget.py:902-911` on the tip). These two rows were not anchors and had no identity links.
+
+#### 4. "Car note is still intact"
+
+**EVIDENCE.** No result told the model what was deleted by kind. The 11:43:32 result is the `active_fact` refusal and names no rows. The 11:43:40 result is an ack: `success`, `target=user`, `entry_count=0`, `message=Entry removed.` The string is `tools/memory_tool_store.py:289` in the pinned hermes-agent, which both trees use. The plugin does not add cascade counts to that result. The 11:43:44 result lists one surviving notebook fact, label `jordan, car`, and does not mention episodes or entities. The cascade counts exist only in the memory log (12423).
+
+**Base.** The same ack string is in that shared file. Base's confirm refusal is the same sentence (`base forget.py:2266-2270`). The replay's cascade counts are the same shape and are not a tool result.
+
+#### 5. Leftovers
+
+**EVIDENCE.** Fact `300eef26-68af-4231-a169-ab00364226b3`, target `memory`, state `active`, is the car note. The 11:43:11 and 11:43:44 offers label it `jordan, car`. `MEMORY.md` is that same car line (74 bytes, one occurrence of the shared name). `USER.md` is 0 bytes. The friend's notebook fact was `2b832133-9f4d-4ca6-9380-80a53501d80f`. Tombstone id is that fact, `record_kind=fact`. Proactive and taint token hits for the shared name are 0.
+
+Neither leftover is the friend's. The cascade deletes the targeted fact (`forget.py:801-820`) and then episodes and pending rows that match its terms. It does not scan other facts. The memory remove's target was `user`, which matched `2b832133`, not `300eef26`.
+
+**Base leaves the car fact too.** The replay's remaining fact is the car fact on schema 3 and on schema 4.
+
+#### 6. Confirmation
+
+**EVIDENCE.** The delete was supposed to wait, and the first confirm did wait. `group_candidates` sets `ask_brian` when there is more than one label (`forget.py:1256-1263`). That sets `ask_brian_pending` (`forget.py:2170-2172`). While it is set, `pre_tool_call_hook` blocks `forget_memory` confirm=true (`forget.py:2837-2844`) and memory remove/replace (`forget.py:2810-2817`). The 11:42:50 confirm hit that block.
+
+The next user turn clears the flag before any tool runs (`on_turn_start_forget_hooks`, `forget.py:2691-2693`), with no look at the words. "Only Jordan Bale" cleared it, and the 11:43:11 search set it again. "Yes" cleared it again at 11:43:25 (memory log 12409). The 11:43:32 confirm was therefore allowed. It included a notebook fact, so it returned `active_fact` and did not delete (`forget.py:2299-2311`). That message tells the model to use memory remove and says the cascade runs from that notification. Memory remove was allowed because the flag was already false, and "Yes." does not start with "forget " (`_spoken_person`, `forget.py:1296-1308`; the memory check is `forget.py:2818-2825`). The cascade ran in that same turn at 11:43:40. There is no second confirmation of the episodes the cascade will match.
+
+Base has the same turn-boundary clear (`base forget.py:2653-2655`) and the same `active_fact` message.
+
+#### 7. "Who is Jordan?"
+
+**EVIDENCE.** New session, not the G4 session. Agent log 14052-14058: ui session `2f1d2cbd`, agent session `20261208_120539_ff0aad`, 12:05:44, `history=0`, chars=14, the question is "Who is Jordan?", `tool_turns=0`, `response_len=58`. Memory log 12505-12508: `retrieve candidates=0 returned=0 top_score=0`, `prefetch returned_len=0`. No `session_search` in this session. The last `session_search` in the copied agent log is a different session at 10:53 (line 13915).
+
+Episodes were already 0. The only remaining stored text with the name is fact `300eef26` / `MEMORY.md`, the car line. The built-in prompt loads that file (`agent/system_prompt.py:460-469`, `agent/agent_init.py:1228-1229`). A follow-up turn in the same new session at 12:05:54 is 21 chars, `history=2`, `tool_turns=0`, `response_len=83`, retrieve 0, prefetch 0 (agent log 14064-14068, memory log 12533-12536).
+
+**INFERENCE.** The car answer was the notebook line in the system prompt. Episode recall and session search supplied nothing.
+
+Pending writes from that session: `a957a65c-98df-4fc5-9716-1af6d0e63abc` turn_index=1 (12513) and `b0d1626c-cca4-4f7e-aa0b-a0c532fd391e` turn_index=2 (12545). Consolidation `trigger=session_end turns=1 episodes=0 ok=false` (12551) and `consolidate.discard reason=generation_or_ids` (12549). Current live store: pending 0, episodes 0. Those turns were excluded from item 3. They did not become the two seeded episodes.
+
+An earlier 12:05:14 turn is still the G4 session (`7706ab6e` / `f4fdce`), 40 chars, retrieve 0, prefetch 0 (12457-12460). It is not the new-session question.
+
+#### Current store (counts)
+
+Schema 4. Entities: `self`, `principal` only. Episodes 0, episode links 0, facts 1 (`300eef26`, active, target memory), pending 0, tombstones 1 (`2b832133`, fact), identity links/mentions/candidates/resolutions 0, aliases 0. `MEMORY.md` 74 bytes, one hit. `USER.md` 0. Proactive and taint hits 0.
+
+### Known issue — forget sweep (serious; present on stable)
+
+Brian's decision (verbatim): Option a
+
+Claude's review of the G4 investigation: accepted. Base `3a8503e` deletes the same rows and the counts match, so this is not a T1 regression under G-NOBEHAVIOR. No T1 code change.
+
+The two placements offered were, in order, a T1 edit of the cascade, and carrying that edit to T5. Option a is recorded as the second placement, because the review forbids a T1 code change and names T5 as the home. **Named must-fix for T5.** The selector is the episode or entity Brian confirmed. Removing a notebook fact must not strong-term-sweep another subject's episodes, and the result the model sees must name the deleted kinds.
+
+Severity serious: data loss, and an inaccurate report to Brian. Present on stable (base `3a8503e`):
+
+1. The fact-text strong-term sweep deletes every episode containing the removed fact's terms, then the orphan cleanup deletes entities left without episodes (`forget.py:808`, `713-714`, `841-857`, `902-931`).
+2. Brian's next turn clears the ask-which wait, so a memory remove in that turn runs a cascade whose matched episodes were never offered for confirmation (`forget.py:2691-2693`, `2810-2844`).
+3. The memory tool returns only "Entry removed." (`memory_tool_store.py:289`), so the model cannot know what the cascade deleted. In G4 it reported the car as intact.
+
+**G4 result.** Matches base. The guided expectation "car survives" was wrong for the existing forget and is amended. **G5 car half:** not applicable, for the same reason. The surviving car record is notebook fact `300eef26-68af-4231-a169-ab00364226b3`.
+
+Phase 5 resumed. The backup stays until the guided half and the experience check are recorded, then it is restored and checked by hash.
+
+### Scripted friend check (fresh process)
+
+A new process, read-only, after G4. Friend entity `e2f92030-9fc7-4336-ab70-99edd604018a`: 0 entity rows. Hits for that id, for "Jordan Vail", and for "Jordan Vale" are 0 in `zola_memory.db` (including the identity tables, episodes, facts, and FTS), `MEMORY.md`, `USER.md`, `proactive.db`, `taint.sqlite`, and `projects.db`. Episodes 0, episode links 0, identity links 0, mentions 0, candidates 0, resolutions 0, aliases 0, pending 0. Entities remaining: `self`, `principal`.
+
+Car notebook fact `300eef26-68af-4231-a169-ab00364226b3` is still active, target memory. That is the expected leftover under base behaviour. `MEMORY.md` is 74 bytes and does not contain the friend's name.
+
+`state.db` still has the name: `messages.content` 7, `messages.tool_calls` 6, plus the message FTS copies, `messages.reasoning` 4, `messages.reasoning_content` 4, `messages.codex_message_items` 8, `messages.api_content` 2, `sessions.title` 2, `system_prompts.prompt` 2. The entity id appears in `messages.content` and `messages.tool_calls` (1 each, plus FTS). Those are the session transcript. That residual is the known T5 item. No other store has it.
+
+**G5, first half.** Brian: she doesn't have anything on Jordan Vale. Fresh session `20261208_134637_d733fd`, ui session `4e2ef0e1`, 13:49:41, `history=0`, the line is "What does Jordan Vale do?" (25 chars). Agent log 14082. Retrieve `candidates=0 returned=0` and prefetch `returned_len=0` (memory log 12615–12618). No episode was returned. She called `session_search` (466 chars). That result contains the spelling in the question and does not contain the stored spelling or entity `e2f92030`. `contacts_lookup` does not contain the name. Assistant 99 chars. Turn disposition keep, ordinary. Pending `37041d3a-5ca2-4479-82d3-095378acd4e3` on that session; the session is still open, so it has not consolidated. After the turn: episodes 0, entities still the two anchors, car fact `300eef26-68af-4231-a169-ab00364226b3` still active. Pass for the friend half. The car half was not asked.
+
+**Experience check.** Asked: "Did anything about how she remembers people and things, or forgets them, feel different?" Brian, verbatim: "Yes.  Previously, she wouldn't save unless I told her explicitly to remember things.  Now she remembers things that I told her even if I didn't tell her to do so."
+
+Investigated against G-NOBEHAVIOR before closeout. The path that keeps a conversation without the word "remember" is episode consolidation when the session ends. That write is on base `3a8503e`. The T1 diff in `consolidate.py` changes which entity row is stored (`_upsert_entity` calls `identity.propose_entity` and does not merge on the name). It does not change the decision to write the episode. `provider.system_prompt_block` is still empty. The forget tool description is unchanged against base. The notebook lines from the guided sessions were the existing memory tool: agent log 13934 at 11:32:01, and 13953 and 13960 at 11:34:48 and 11:35:05. That tool is in the pinned hermes-agent, which this track does not edit. G-NOBEHAVIOR requires that episodes still consolidate. This difference is that existing path, not a new T1 save. Closeout continues.
+
+Dev Zola (worktree client pid 17360 and its serve, watcher, and speech-owner children) is stopped. Stable was not running. The twelve backup files were copied back. Every SHA-256 matches the backup table above. The scratch backup folder is deleted after that check.
 
