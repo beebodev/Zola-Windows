@@ -11,11 +11,13 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 try:
     from . import forget
+    from . import identity
     from . import log as memlog
     from . import store
     from . import time_context
 except ImportError:  # P6-EPISODES: flat unittest discover top — P6-D04
     import forget
+    import identity
     import log as memlog
     import store
     import time_context
@@ -204,15 +206,22 @@ def _parse_iso(value: Optional[str]) -> Optional[datetime]:
         return None
 
 
+def _entity_surfaces(conn: sqlite3.Connection, entity_id: str, display: str) -> List[str]:
+    surfaces = [display or ""]
+    for alias in conn.execute(
+        "SELECT alias FROM entity_aliases WHERE entity_id = ?",
+        (entity_id,),
+    ):
+        surfaces.append(alias["alias"] or "")
+    surfaces.extend(identity.name_surfaces(conn, entity_id))
+    return surfaces
+
+
 def _entity_name_hits(conn: sqlite3.Connection, query: str) -> Set[str]:
-    """Episode ids linked to entities whose name/alias matches query on word boundaries."""
+    """Episode ids linked to entities whose name or name link matches the query."""
     hits: Set[str] = set()
     for e in conn.execute("SELECT id, name FROM entities"):
-        surfaces = [e["name"] or ""]
-        for a in conn.execute(
-            "SELECT alias FROM entity_aliases WHERE entity_id = ?", (e["id"],)
-        ):
-            surfaces.append(a["alias"] or "")
+        surfaces = _entity_surfaces(conn, e["id"], e["name"] or "")
         if not any(surface_matches_text(s, query) for s in surfaces if s.strip()):
             continue
         for r in conn.execute(
@@ -241,6 +250,14 @@ def _episode_blob(conn: sqlite3.Connection, episode_id: str) -> str:
         (episode_id,),
     ):
         parts.append(r["alias"] or "")
+    for r in conn.execute(
+        "SELECT l.value AS value FROM episode_entities ee "
+        "JOIN identity_links l ON l.entity_id = ee.entity_id "
+        "WHERE ee.episode_id = ? AND l.link_kind = 'name' "
+        "AND l.state IN ('active', 'candidate')",
+        (episode_id,),
+    ):
+        parts.append(r["value"] or "")
     return "\n".join(parts)
 
 
@@ -337,12 +354,11 @@ def _retrieve_episodes_locked(
                 ent = conn.execute(
                     "SELECT name FROM entities WHERE id = ?", (r["entity_id"],)
                 ).fetchone()
-                surfaces = [ent["name"] if ent else ""]
-                for a in conn.execute(
-                    "SELECT alias FROM entity_aliases WHERE entity_id = ?",
-                    (r["entity_id"],),
-                ):
-                    surfaces.append(a["alias"] or "")
+                surfaces = _entity_surfaces(
+                    conn,
+                    r["entity_id"],
+                    ent["name"] if ent else "",
+                )
                 if not any(
                     surface_matches_text(s, query) for s in surfaces if s and s.strip()
                 ):

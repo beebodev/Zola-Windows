@@ -189,6 +189,9 @@ class ToolCase(unittest.TestCase):
             os.environ.pop("HERMES_HOME", None)
         else:
             os.environ["HERMES_HOME"] = self._old_home
+        import memory_log_cleanup
+
+        memory_log_cleanup.close_memory_log()
         self._dir.cleanup()
 
     def _turn(self, message: str = "hello", brian: bool = True, turn_id: str = TURN):

@@ -105,20 +105,15 @@ GUARD_RULES = (
 # No stage table. Switches are an empty tuple on purpose.
 STAGE_SWITCHES = ()
 
+# Present, and not called from production. The list may only shrink.
+DEFERRED_CALLS = (
+    {"module": "identity", "function": "confirm_link", "track": "T3"},
+    {"module": "identity", "function": "resolve_mention", "track": "T3"},
+)
+
 # Second writers that are not the table's owner. Do not add one without a
 # track that owns it.
 KNOWN_EXCEPTIONS = (
-    {
-        "id": "T1-entities",
-        "store": "memory",
-        "tables": ("entities", "entities_fts", "entity_aliases"),
-        "module": "consolidate",
-        "track": "T1",
-        "detail": (
-            "The consolidator is the only inserter until T1 adds the identity "
-            "writer. A second inserter is not this exception."
-        ),
-    },
     {
         "id": "T5-pending-forget",
         "store": "memory",
@@ -206,9 +201,9 @@ OBJECTS = (
     _obj("memory", "facts", "table", personal=True, forget_key="fact id when the fact is a target", writers=("fact_index",), content=("text",)),
     _obj("memory", "facts_fts", "virtual", personal=True, forget_key="fact id when the fact is a target", writers=("fact_index",), content=("text",)),
     _obj("memory", "fact_history", "table", personal=True, forget_key="fact id when the fact is a target", writers=("fact_index",), content=("text",)),
-    _obj("memory", "entities", "table", personal=True, forget_key="entity id", writers=("consolidate",), content=("name",), note="T1 owns the identity writer; consolidate is the only inserter until then"),
-    _obj("memory", "entities_fts", "virtual", personal=True, forget_key="entity id", writers=("consolidate",), content=("name",), note="T1 owns the identity writer; consolidate is the only inserter until then"),
-    _obj("memory", "entity_aliases", "table", personal=True, forget_key="entity id", writers=("consolidate",), content=("alias",), note="T1 owns the identity writer; consolidate is the only inserter until then"),
+    _obj("memory", "entities", "table", personal=True, forget_key="entity id", writers=("identity",), content=("name",), note="the identity writer is the only inserter"),
+    _obj("memory", "entities_fts", "virtual", personal=True, forget_key="entity id", writers=("identity",), content=("name",), note="the identity writer maintains display names and name links"),
+    _obj("memory", "entity_aliases", "table", personal=True, forget_key="entity id", writers=(), content=("alias",), note="migrated rows only; no production inserter"),
     _obj("memory", "entity_kind", "table", writers=("store",), note="kind vocabulary; no subject's words"),
     _obj("memory", "tombstones", "table", writers=("forget",), note="id, kind, time, and counts"),
     _obj("memory", "episodes", "table", personal=True, forget_key="episode id, or term match of the episode text", writers=("consolidate",), content=("summary", "significance", "event_time_evidence", "open_items_json")),
@@ -216,14 +211,29 @@ OBJECTS = (
     _obj("memory", "episode_entities", "table", forget_key="deleted with the episode or the entity", writers=("consolidate",), note="ids only"),
     _obj("memory", "episode_fact_refs", "table", forget_key="deleted with the episode or the fact", writers=("consolidate",), note="ids only"),
     _obj("memory", "pending_turns", "table", personal=True, forget_key="pending id, or term match of the turn text", writers=("pending",), content=("user_text", "assistant_text")),
+    _obj("memory", "identity_links", "table", personal=True, forget_key="entity id", writers=("identity",), content=("value",), note="name or identifier; reversal is a new row"),
+    _obj("memory", "identity_mentions", "table", personal=True, forget_key="subject entity id", writers=("identity",), content=("text_form",), note="subject_entity_id is the entity the mention was recorded for"),
+    _obj("memory", "identity_mention_candidates", "table", personal=True, forget_key="entity id or mention id", writers=("identity",), content=("reason",), note="a candidate is not a link"),
+    _obj("memory", "identity_resolutions", "table", personal=True, forget_key="deleted with the mention or the entity", writers=("identity",), content=("reason",), note="mention to entity; no claim move in T1"),
     _obj("memory", "entities_kind_insert", "trigger", writers=("store",), note="rejects an unknown entity kind"),
     _obj("memory", "entities_kind_update", "trigger", writers=("store",), note="rejects an unknown entity kind"),
+    _obj("memory", "entities_legacy_kind_insert", "trigger", writers=("identity",), note="rejects a new org or other row"),
+    _obj("memory", "entities_legacy_kind_update", "trigger", writers=("identity",), note="other may stay other; org may not be written"),
+    _obj("memory", "entities_anchor_delete", "trigger", writers=("identity",), note="self and principal cannot be deleted"),
+    _obj("memory", "entities_anchor_update", "trigger", writers=("identity",), note="self and principal cannot change id or kind"),
     _index("memory", "idx_facts_target_state", ("store",)),
     _index("memory", "idx_facts_state", ("store",)),
     _index("memory", "idx_facts_active_text", ("store",)),
     _index("memory", "idx_fact_history_fact_id", ("store",)),
     _index("memory", "idx_entities_name", ("store",)),
     _index("memory", "idx_entity_aliases_alias", ("store",)),
+    _index("memory", "idx_identity_links_entity", ("identity",)),
+    _index("memory", "idx_identity_links_value", ("identity",)),
+    _index("memory", "idx_identity_mentions_subject", ("identity",)),
+    _index("memory", "idx_identity_mention_candidates_mention", ("identity",)),
+    _index("memory", "idx_identity_mention_candidates_entity", ("identity",)),
+    _index("memory", "idx_identity_resolutions_mention", ("identity",)),
+    _index("memory", "idx_identity_resolutions_entity", ("identity",)),
     _index("memory", "idx_pending_dedupe", ("store",)),
     _obj("proactive", "meta", "table", writers=("proactive_store",), note="per key; no subject's words"),
     _obj(

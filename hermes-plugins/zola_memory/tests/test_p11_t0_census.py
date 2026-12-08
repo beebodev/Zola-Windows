@@ -422,6 +422,28 @@ def zero_caller_problems(rules, reachable):
     return problems
 
 
+def deferred_call_problems(calls, reachable):
+    """A deferred call must exist and must not be reachable from production."""
+    import importlib
+
+    problems = []
+    for row in calls:
+        module = row["module"]
+        function = row["function"]
+        try:
+            owner = importlib.import_module(module)
+        except ImportError:
+            problems.append(f"{module}.{function} is deferred but the module is missing")
+            continue
+        if not callable(getattr(owner, function, None)):
+            problems.append(f"{module}.{function} is deferred but the function is missing")
+        if (module, function) in reachable:
+            problems.append(
+                f"{module}.{function} is deferred to {row['track']} but has a production caller"
+            )
+    return problems
+
+
 class CensusTests(unittest.TestCase):
     def test_production_writes_match_the_registry(self) -> None:
         writes, meta_writes, dynamic, phone = parse_writes()
@@ -436,6 +458,51 @@ class CensusTests(unittest.TestCase):
         self.assertTrue(any("planted.plant_write" in item and "facts" in item for item in problems), problems)
         print("DEMO census:", next(item for item in problems if "planted.plant_write" in item))
 
+    def test_consolidator_writes_no_identity_table(self) -> None:
+        writes, _meta_writes, _dynamic, _phone = parse_writes()
+        identity_tables = {
+            "entities",
+            "entities_fts",
+            "entity_aliases",
+            "identity_links",
+            "identity_mentions",
+            "identity_mention_candidates",
+            "identity_resolutions",
+        }
+        owned = [
+            item for item in writes
+            if item[0] == "consolidate"
+            and item[2] in identity_tables
+            and item[3] in ("INSERT", "REPLACE", "UPDATE")
+        ]
+        self.assertEqual(owned, [])
+
+    def test_planted_identity_writer_fails_census(self) -> None:
+        writes, meta_writes, dynamic, _phone = parse_writes()
+        identity_tables = {
+            "entities",
+            "entities_fts",
+            "entity_aliases",
+            "identity_links",
+            "identity_mentions",
+            "identity_mention_candidates",
+            "identity_resolutions",
+        }
+        owned = [
+            item for item in writes
+            if item[0] == "consolidate"
+            and item[2] in identity_tables
+            and item[3] in ("INSERT", "REPLACE", "UPDATE")
+        ]
+        self.assertEqual(owned, [])
+        planted = list(writes) + [("consolidate", "plant_write", "identity_links", "INSERT")]
+        problems = census_problems(planted, meta_writes, dynamic)
+        self.assertTrue(
+            any("consolidate.plant_write" in item and "identity_links" in item for item in problems),
+            problems,
+        )
+        print("DEMO census:", next(item for item in problems if "consolidate.plant_write" in item))
+
     def test_guard_rules_have_a_production_caller(self) -> None:
         reachable = reachable_functions()
         problems = zero_caller_problems(store_registry.GUARD_RULES, reachable)
@@ -447,3 +514,27 @@ class CensusTests(unittest.TestCase):
         problems = zero_caller_problems(planted, reachable)
         self.assertIn("guards.evaluate_planted has no production caller", problems)
         print("DEMO zero-caller:", "guards.evaluate_planted has no production caller")
+
+    def test_confirm_link_is_deferred_and_unreached(self) -> None:
+        reachable = reachable_functions()
+        problems = deferred_call_problems(store_registry.DEFERRED_CALLS, reachable)
+        self.assertEqual(problems, [], "\n".join(problems))
+        names = {(row["module"], row["function"]) for row in store_registry.DEFERRED_CALLS}
+        self.assertEqual(
+            names,
+            {("identity", "confirm_link"), ("identity", "resolve_mention")},
+        )
+
+    def test_planted_deferred_caller_fails(self) -> None:
+        reachable = reachable_functions() | {("identity", "confirm_link")}
+        problems = deferred_call_problems(store_registry.DEFERRED_CALLS, reachable)
+        self.assertTrue(any("confirm_link" in item and "production caller" in item for item in problems))
+        print("DEMO deferred-caller:", next(item for item in problems if "confirm_link" in item))
+
+    def test_planted_missing_deferred_fails(self) -> None:
+        planted = list(store_registry.DEFERRED_CALLS) + [
+            {"module": "identity", "function": "confirm_link_missing", "track": "T3"},
+        ]
+        problems = deferred_call_problems(planted, set())
+        self.assertIn("identity.confirm_link_missing is deferred but the function is missing", problems)
+        print("DEMO deferred-missing:", "identity.confirm_link_missing is deferred but the function is missing")

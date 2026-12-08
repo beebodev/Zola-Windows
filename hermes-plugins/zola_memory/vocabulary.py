@@ -27,12 +27,18 @@ CANONICAL_KINDS: Tuple[str, ...] = (
 )
 
 # Accepted on today's entities table only. Not renamed in T0.
+# v4 rewrites org to organisation. other stays on rows already stored.
 LEGACY_ENTITY_KINDS: Tuple[str, ...] = ("org", "other")
+
+ANCHOR_SELF_ID = "self"
+ANCHOR_PRINCIPAL_ID = "principal"
+ANCHOR_IDS: Tuple[str, ...] = (ANCHOR_SELF_ID, ANCHOR_PRINCIPAL_ID)
 
 # Lookup attached to the existing entities table.
 ENTITY_TABLE_KINDS: Tuple[str, ...] = CANONICAL_KINDS + LEGACY_ENTITY_KINDS
 
-# What the consolidator may write today. Includes the legacy spellings.
+# Kinds the consolidator offered before T1. The live enum is the 11
+# non-anchor canonical kinds. These six stay as the record of that older set.
 CONSOLIDATOR_KINDS: Tuple[str, ...] = (
     "person",
     "project",

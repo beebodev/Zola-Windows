@@ -6,6 +6,7 @@ import hashlib
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 try:
@@ -447,6 +448,47 @@ def _annotate_phone(rows: List[Dict[str, Any]]) -> None:
             row["person_handle"] = person.handle
             row["person_name"] = _clip(person.display_name, SURFACE_NAME_CAP) or NAMELESS_CONTACT_PHRASE
             row["phone_tier"] = TIER_PHONE_CONTACT
+
+
+def _sender_link_token(row: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    digest = str(row.get("sender_address_hash") or "")
+    if not digest:
+        return None
+    if row.get("source") == "gmail":
+        return digest, "email"
+    if (
+        row.get("source") in PHONE_TEXT_SOURCES
+        and row.get("sender_kind") == phone_ids.KIND_E164
+    ):
+        return digest, "phone"
+    return None
+
+
+def link_kept_senders(rows: List[Dict[str, Any]]) -> None:
+    """Link each kept row's unshared hash. Never writes items.entity_id. Never raises."""
+    try:
+        from hermes_constants import get_hermes_home
+
+        try:
+            from zola_memory import identity
+            from zola_memory import store as memory_store
+        except ImportError:
+            import identity
+            import store as memory_store
+
+        conn = memory_store.open_store(Path(get_hermes_home()))
+        try:
+            with memory_store.locked(conn):
+                for row in rows:
+                    token = _sender_link_token(row)
+                    if token is None:
+                        continue
+                    identity.link_sender(conn, token[0], token[1])
+                conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        _warn("sender_link_failed")
 
 
 def _collapse_key(row: Dict[str, Any]) -> Optional[Tuple]:
@@ -1054,6 +1096,7 @@ def _post_speech_note(conn, session_id, task_id, turn_id, now, item, speech_atte
         "rows": {row["id"]: row},
     }
     returned = _present(text, _has_loop([row]), _phone_watch([row]))
+    link_kept_senders([row])
     _log("ok", gap=0, returned=1, items=1, chars=len(returned), ms=_ms(started))
     return returned
 
@@ -1180,6 +1223,7 @@ def _pre_llm(**kwargs: Any) -> Optional[str]:
         }
         _seen_block.add(session_id)
         returned = _present(text, _has_loop(kept), _phone_watch(kept))
+        link_kept_senders(kept)
         _log(
             "ok",
             gap=1,

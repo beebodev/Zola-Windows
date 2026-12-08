@@ -59,6 +59,9 @@ class StoreTests(unittest.TestCase):
         self.conn.close()
         proactive_store.set_ticket_override_for_tests(None)
         proactive_store.set_db_path_for_tests(None)
+        import memory_log_cleanup
+
+        memory_log_cleanup.close_memory_log()
         self._dir.cleanup()
 
     def _gmail(self, message_id: str = "m1", **kwargs):
@@ -518,6 +521,9 @@ class LoopTests(unittest.TestCase):
         turn_context.clear_all_for_tests()
         proactive_store.set_db_path_for_tests(None)
         proactive_store.set_ticket_override_for_tests(None)
+        import memory_log_cleanup
+
+        memory_log_cleanup.close_memory_log()
         self._dir.cleanup()
 
     def _ticket(self, session_id: str = "sess-1", turn_id: str = "turn-1"):
@@ -841,6 +847,9 @@ class LoopTests(unittest.TestCase):
                 os.environ.pop("HERMES_HOME", None)
             else:
                 os.environ["HERMES_HOME"] = previous
+            import memory_log_cleanup
+
+            memory_log_cleanup.close_memory_log()
 
     def test_each_close_intent_is_stored_and_watch_intent_stays(self) -> None:
         for index, closed_intent in enumerate(

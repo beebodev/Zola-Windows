@@ -96,6 +96,9 @@ class RankerTests(unittest.TestCase):
             os.environ.pop("HERMES_HOME", None)
         else:
             os.environ["HERMES_HOME"] = self._old_home
+        import memory_log_cleanup
+
+        memory_log_cleanup.close_memory_log()
         self._dir.cleanup()
         self._assert_logs_clean()
 

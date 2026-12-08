@@ -111,6 +111,9 @@ class _Base(unittest.TestCase):
         proactive_store.set_db_path_for_tests(None)
         proactive_store.set_ticket_override_for_tests(None)
         wslog.reset_log_handler_for_tests()
+        import memory_log_cleanup
+
+        memory_log_cleanup.close_memory_log()
         if self._old_home is None:
             os.environ.pop("HERMES_HOME", None)
         else:

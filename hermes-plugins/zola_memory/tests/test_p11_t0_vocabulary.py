@@ -101,7 +101,16 @@ class VocabularyDefinitionTests(unittest.TestCase):
             set(vocabulary.ENTITY_TABLE_KINDS),
             set(vocabulary.CANONICAL_KINDS) | set(vocabulary.LEGACY_ENTITY_KINDS),
         )
-        self.assertEqual(consolidate.ENTITY_KINDS, frozenset(vocabulary.CONSOLIDATOR_KINDS))
+        offered = frozenset(
+            kind for kind in vocabulary.CANONICAL_KINDS if kind not in vocabulary.ANCHOR_IDS
+        )
+        self.assertEqual(consolidate.ENTITY_KINDS, offered)
+        self.assertEqual(
+            consolidate.LEGACY_PROPOSAL_KINDS,
+            frozenset(vocabulary.LEGACY_ENTITY_KINDS),
+        )
+        self.assertTrue(consolidate.ENTITY_KINDS.isdisjoint(vocabulary.ANCHOR_IDS))
+        self.assertTrue(consolidate.ENTITY_KINDS.isdisjoint(vocabulary.LEGACY_ENTITY_KINDS))
         self.assertTrue(set(vocabulary.CONSOLIDATOR_KINDS) <= set(vocabulary.ENTITY_TABLE_KINDS))
 
 
@@ -110,7 +119,7 @@ class SchemaV3Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             conn = store.open_store(Path(folder))
             try:
-                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "3")
+                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "4")
                 kinds = {
                     row[0]
                     for row in conn.execute("SELECT kind FROM entity_kind").fetchall()
@@ -163,9 +172,17 @@ class SchemaV3Tests(unittest.TestCase):
                         "SELECT id, name, kind, created_at FROM entities ORDER BY id"
                     ).fetchall()
                 ]
-                self.assertEqual(after, before)
-                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "3")
-                self.assertIn("org", {row[2] for row in after})
+                before_ids = {row[0] for row in before}
+                kept = [row for row in after if row[0] in before_ids]
+                self.assertEqual(
+                    [(row[0], row[1], row[3]) for row in kept],
+                    [(row[0], row[1], row[3]) for row in before],
+                )
+                kinds = {row[0]: row[2] for row in after}
+                self.assertEqual(kinds["ent-org"], "organisation")
+                self.assertEqual(kinds["ent-other"], "other")
+                self.assertEqual(kinds["ent-person"], "person")
+                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "4")
                 self.assertIn("other", {row[2] for row in after})
                 self._assert_kind_rules(conn)
             finally:
@@ -176,10 +193,16 @@ class SchemaV3Tests(unittest.TestCase):
             "INSERT INTO entities (id, name, kind, created_at) VALUES (?, ?, ?, ?)",
             ("ent-rule-pet", "Animal 1", "pet", "2026-01-01T00:00:00Z"),
         )
-        conn.execute(
-            "INSERT INTO entities (id, name, kind, created_at) VALUES (?, ?, ?, ?)",
-            ("ent-rule-org", "Shop 1", "org", "2026-01-01T00:00:00Z"),
-        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO entities (id, name, kind, created_at) VALUES (?, ?, ?, ?)",
+                ("ent-rule-org", "Shop 1", "org", "2026-01-01T00:00:00Z"),
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO entities (id, name, kind, created_at) VALUES (?, ?, ?, ?)",
+                ("ent-rule-other", "Thing 1", "other", "2026-01-01T00:00:00Z"),
+            )
         with self.assertRaises(sqlite3.IntegrityError):
             conn.execute(
                 "INSERT INTO entities (id, name, kind, created_at) VALUES (?, ?, ?, ?)",

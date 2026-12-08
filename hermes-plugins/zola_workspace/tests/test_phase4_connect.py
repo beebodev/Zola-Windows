@@ -109,6 +109,9 @@ class _TempHome(SocketGuardMixin, unittest.TestCase):
         turn_context.clear_all_for_tests()
         # Release FileHandler lock before deleting temp home (Windows).
         wslog.reset_log_handler_for_tests()
+        import memory_log_cleanup
+
+        memory_log_cleanup.close_memory_log()
         if self._home_patch is not None:
             self._home_patch.stop()
         self._env.stop()
