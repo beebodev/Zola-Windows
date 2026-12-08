@@ -574,6 +574,45 @@ class WriterTests(_StoreCase):
             self.conn.execute("SELECT id FROM entities WHERE id = ?", (other,)).fetchone()
         )
 
+    def test_forget_clears_links_and_mentions(self) -> None:
+        entity_id = identity.propose_entity(self.conn, KEPT, "person")
+        identity.add_name(self.conn, entity_id, PERSON, "test")
+        episode_id = self._episode(KEPT_SUMMARY, entity_id)
+        identity.record_mention(
+            self.conn, PERSON, episode_id, [(entity_id, "same_name")], entity_id, "test"
+        )
+        self.conn.commit()
+        found = [row["id"] for row in forget.entities_matching(self.conn, PERSON)]
+        self.assertIn(entity_id, found)
+        ok, _counts = forget.forget_cascade(
+            self.conn,
+            [{"id": episode_id, "kind": "episode"}],
+            reason="tool",
+            terms_source=PERSON,
+        )
+        self.assertTrue(ok)
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM identity_links WHERE entity_id = ?",
+                (entity_id,),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM identity_mentions WHERE subject_entity_id = ?",
+                (entity_id,),
+            ).fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM identity_mention_candidates WHERE entity_id = ?",
+                (entity_id,),
+            ).fetchone()[0],
+            0,
+        )
+
     def test_confirm_link_is_deferred_and_unreached(self) -> None:
         names = {(row["module"], row["function"]) for row in store_registry.DEFERRED_CALLS}
         self.assertEqual(names, {("identity", "confirm_link"), ("identity", "resolve_mention")})

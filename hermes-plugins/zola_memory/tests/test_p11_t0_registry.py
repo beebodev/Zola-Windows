@@ -171,6 +171,28 @@ class ClassificationTests(unittest.TestCase):
         self.assertIn("session_id", str(caught.exception))
         print("DEMO forget key:", caught.exception)
 
+    def test_planted_wrong_forget_key_fails(self) -> None:
+        now = "2026-06-01T00:00:00Z"
+        self.conn.execute(
+            "INSERT INTO entities (id, name, kind, created_at) VALUES (?, ?, 'person', ?)",
+            ("ent-kept", KEPT, now),
+        )
+        self.conn.execute(
+            "INSERT INTO identity_links (id, entity_id, link_kind, identifier_type, "
+            "value, source, state, created_at, reverses, provenance) "
+            "VALUES ('link-demo', 'ent-kept', 'name', 'alias', ?, 'test', "
+            "'active', ?, NULL, 'identity')",
+            (MARKER, now),
+        )
+        self.conn.commit()
+        copied = [obj for obj in self._copy() if obj["name"] == "identity_links"]
+        copied[0]["forget_key"] = "session_id"
+        with self.assertRaises(AssertionError) as caught:
+            assert_marker_gone(self.conn, "memory", MARKER, copied)
+        self.assertIn("wrong forget key for identity_links", str(caught.exception))
+        self.assertIn("session_id", str(caught.exception))
+        print("DEMO forget key:", caught.exception)
+
 
 class _Provider:
     def __init__(self, conn: sqlite3.Connection) -> None:

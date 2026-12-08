@@ -520,5 +520,11 @@ The enum and validation now offer the 11 canonical kinds that are not anchors. `
 
 ### Step 5
 
-When the surface block keeps a row for the turn, serve calls `link_sender` with the stored hash on any profile. A phone text from an e164 sender uses `phone`. A gmail row uses `email`. A shared hash, a short code, and any other source link nobody. `items.entity_id` is not written. The profile-name gate was removed. Stable does not run the code until promotion.
+When the surface block keeps a row for the turn, serve calls `link_sender` with the stored hash on any profile. A phone text from an e164 sender uses `phone`. A gmail row uses `email`. A shared hash, a short code, and any other source link nobody. `items.entity_id` is not written. The profile-name gate was removed. Stable does not run the code until promotion. Commit `2121a98998910175c8f570758d6c8fab8a3af8d1`.
+
+The diff since `3a8503e` has one profile check this track added: `sender_link_enabled` in `surface.py`, which compared the profile directory name to `zola-dev`. That check is removed. `get_hermes_home` remains only as the path of the memory store for the current process. Test code sets `HERMES_HOME` so a test store is used. No other check of a profile name, role, or path changes identity, consolidation, or forget behaviour.
+
+### Step 6
+
+Named forget matches a name link as well as a display name. Forgetting that entity clears its links, mentions, and candidates. The behavioural forget test already clears the marker from the four identity tables. A planted forget key `session_id` on `identity_links` fails inside the test run: `wrong forget key for identity_links: session_id`.
 
