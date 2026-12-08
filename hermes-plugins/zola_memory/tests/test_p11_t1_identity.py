@@ -122,6 +122,51 @@ class RecallTests(_StoreCase):
         self.assertIn(SUMMARY_WITH_NAME, text)
         self.assertNotIn(KEPT_SUMMARY, text)
 
+    def test_same_name_recall_does_not_share_an_entity(self) -> None:
+        numbered_summary = "Person A left a radio on the bench."
+        other_summary = "Person A called from the shop."
+        numbered = consolidate._upsert_entity(self.conn, None, PERSON, "person", None)
+        identity.add_identifier(self.conn, numbered, "phone", "hash-unshared-1", "test")
+        self._episode(numbered_summary, numbered)
+        other = consolidate._upsert_entity(self.conn, None, PERSON, "person", None)
+        self._episode(other_summary, other)
+        self.assertNotEqual(numbered, other)
+        text = retrieve.retrieve_episodes(
+            self.conn,
+            "What is going on with Person A",
+            platform="tui",
+            parent_session_id="",
+        )
+        self.assertIn(numbered_summary, text)
+        self.assertIn(other_summary, text)
+        owners = {
+            row["entity_id"]
+            for row in self.conn.execute(
+                "SELECT entity_id FROM identity_links WHERE link_kind = 'identifier' "
+                "AND identifier_type = 'phone' AND value = ?",
+                ("hash-unshared-1",),
+            )
+        }
+        self.assertEqual(owners, {numbered})
+        linked = {
+            row["episode_id"]: row["entity_id"]
+            for row in self.conn.execute(
+                "SELECT episode_id, entity_id FROM episode_entities"
+            )
+        }
+        self.assertEqual(len(set(linked.values())), 2)
+        resolutions = self.conn.execute(
+            "SELECT COUNT(*) FROM identity_resolutions WHERE entity_id IN (?, ?)",
+            (numbered, other),
+        ).fetchone()[0]
+        self.assertEqual(resolutions, 0)
+        joins = self.conn.execute(
+            "SELECT COUNT(*) FROM identity_links "
+            "WHERE (entity_id = ? AND value = ?) OR (entity_id = ? AND value = ?)",
+            (numbered, other, other, numbered),
+        ).fetchone()[0]
+        self.assertEqual(joins, 0)
+
 
 class ForgetPinTests(_StoreCase):
     def test_forget_still_clears_aliases_fts_and_episode_links(self) -> None:

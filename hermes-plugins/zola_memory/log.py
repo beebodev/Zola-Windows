@@ -96,8 +96,8 @@ def write_event(event: str, *, level: int = logging.INFO, **fields: Any) -> None
         pass
 
 
-def reset_log_handler_for_tests() -> None:
-    """Test helper: drop handlers so a new HERMES_HOME can attach a fresh file."""
+def close_file_handler() -> None:
+    """Close the log file this process opened. The next write opens it again."""
     global _file_handler_ready
     for handler in list(_logger.handlers):
         _logger.removeHandler(handler)
@@ -106,6 +106,11 @@ def reset_log_handler_for_tests() -> None:
         except Exception:
             pass
     _file_handler_ready = False
+
+
+def reset_log_handler_for_tests() -> None:
+    """Test helper: drop handlers so a new HERMES_HOME can attach a fresh file."""
+    close_file_handler()
 
 
 def log_path_for_tests() -> Optional[Path]:

@@ -471,16 +471,11 @@ def link_kept_senders(rows: List[Dict[str, Any]]) -> None:
 
         try:
             from zola_memory import identity
-            from zola_memory import log as memlog
             from zola_memory import store as memory_store
         except ImportError:
             import identity
-            import log as memlog
             import store as memory_store
 
-        # A test home is deleted after the call. Leave a handler the memory
-        # plugin already opened; close one this call created.
-        already_logging = memlog._file_handler_ready
         conn = memory_store.open_store(Path(get_hermes_home()))
         try:
             with memory_store.locked(conn):
@@ -492,8 +487,6 @@ def link_kept_senders(rows: List[Dict[str, Any]]) -> None:
                 conn.commit()
         finally:
             conn.close()
-            if not already_logging:
-                memlog.reset_log_handler_for_tests()
     except Exception:
         _warn("sender_link_failed")
 

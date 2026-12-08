@@ -554,3 +554,25 @@ Production inserts and updates of `entities`, `entities_fts`, and the four ident
 
 `consolidate._commit` calls `_upsert_entity`, which returns `identity.propose_entity`. `_post_speech_note` and `_pre_llm` call `link_kept_senders`, which calls `identity.link_sender`.
 
+The gate on `442ada4` was INFRA, exit 2. `zola_phone` did not run: stable Zola was running and the phone pipe was held. The two failures seen when the phone suite was started anyway were `test_f4_second_process_refuses_the_pipe_and_mutex` and `test_isolation_on_the_real_startup_path`. The `-Promote` gate in Phase 5, with Zola closed, must show `zola_phone` passing at floor 72.
+
+### Carried — consolidator entity list (owner T3, memory interface)
+
+The consolidator's entity list in its model input has no cap. It grows about 67 characters per entity: 2,911 characters at 43 entities, 27,647 at 410. No change in T1.
+
+## Phase 4 — Review fixes
+
+`test_same_name_recall_does_not_share_an_entity` is in the tree. Two invented people share a name, in separate episodes, and only one has an unshared phone hash. Recall returns both episodes. The episodes do not share an entity. The hash belongs to one of them. No resolution and no link joins the two ids. A same-name mention may still list the other as a candidate.
+
+`test_consolidator_writes_no_identity_table` is the census assertion. The real write list has no consolidator insert or update of an identity table.
+
+Forget has no path that targets an entity by an identifier hash. `forget.entities_matching` (`forget.py:1327`) matches display names, aliases, and name links. `identity.name_surfaces` (`identity.py:135`) reads `link_kind = 'name'` only. `identity.delete_for_entity` (`identity.py:142`) deletes by an entity id that some other call already chose. `identity.link_sender` (`identity.py:369`) looks up an identifier hash to attach a sender, not to forget. `proactive_store.forget_subject` matches `items.entity_id` and the item's address hash, not `identity_links`. No forget-by-hash path was added.
+
+`log.close_file_handler` closes the memory log file. `link_kept_senders` does not call a test helper and does not read `_file_handler_ready`. The surface test that deletes its home closes that handler itself.
+
+`open_store` (`store.py:110`) always takes `locked`, calls `migrate` (`store.py:342`), then `enable_fts_secure_delete` (`store.py:139`) and `meta_set` (`store.py:706`), then commits. `migrate` always starts `BEGIN IMMEDIATE` and commits. On a store already at schema 4 it does not rewrite entities. The FTS secure-delete inserts and the meta write still run on every open. `locked` (`store.py:312`) acquires the module-level `_PROCESS_LOCK` (`store.py:30`) and then the per-connection lock. That process lock is the one T0 added. It is not a separate lock per connection.
+
+`link_kept_senders`, 20 steady calls after one warmup, on a scratch store of 412 entities (410 plus the two anchors): p50 0.0057 s, p95 0.0066 s, max 0.0067 s. The steady line is 0.5 s. Not crossed.
+
+Suites after these edits: `zola_memory` 253 passed in 33.4 s (floor stays 251). `zola_workspace` 612 passed in 90.0 s. `zola_phone` again 72 ran and the same two failed while stable is running.
+

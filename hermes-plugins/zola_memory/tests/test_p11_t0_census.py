@@ -458,6 +458,25 @@ class CensusTests(unittest.TestCase):
         self.assertTrue(any("planted.plant_write" in item and "facts" in item for item in problems), problems)
         print("DEMO census:", next(item for item in problems if "planted.plant_write" in item))
 
+    def test_consolidator_writes_no_identity_table(self) -> None:
+        writes, _meta_writes, _dynamic, _phone = parse_writes()
+        identity_tables = {
+            "entities",
+            "entities_fts",
+            "entity_aliases",
+            "identity_links",
+            "identity_mentions",
+            "identity_mention_candidates",
+            "identity_resolutions",
+        }
+        owned = [
+            item for item in writes
+            if item[0] == "consolidate"
+            and item[2] in identity_tables
+            and item[3] in ("INSERT", "REPLACE", "UPDATE")
+        ]
+        self.assertEqual(owned, [])
+
     def test_planted_identity_writer_fails_census(self) -> None:
         writes, meta_writes, dynamic, _phone = parse_writes()
         identity_tables = {
