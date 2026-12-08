@@ -586,3 +586,26 @@ A production way for Brian to forget one of two same-name people, by identifier 
 
 Phase 5 scripted step 6 uses the same approach as the test: resolve the hash in the check, then the existing by-entity forget.
 
+## Phase 5
+
+Held before migration. Stable `Zola.Client` pid 23064 is running from `C:\Users\test\Zola\stable\fix-memfile-guard\Zola.Client.exe`. Not stopped. No dev client was running.
+
+Backup, dev stopped, each original matches its copy. Folder `%LOCALAPPDATA%\Temp\p11-t1-dev-backup`.
+
+| File | Bytes | SHA-256 |
+| --- | --- | --- |
+| zola_memory.db | 192512 | B9DF181E9E250AB30BFF926126AFFA1F68FADE8A0BED28E7BEEE57A6B4C47EAF |
+| zola_memory.db-wal | 0 | E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855 |
+| zola_memory.db-shm | 32768 | FD4C9FDA9CD3F9AE7C962B0DDF37232294D55580E1AA165AA06129B8549389EB |
+| notebook.sha256 | 65 | 026C16E0F11A0F00350ADC3E9DC98B8539B2FB8DE6011DF3E16D504AAA5EF9BA |
+| memories/MEMORY.md | 203 | F525E304025383D6651938D274C4FEB2108839B0F153F3FCCF0C6496D70BA487 |
+| memories/USER.md | 351 | 612E9CF6F384DDAACFB1B6BAB0DACC13ADD69CC5C20B91192F336941DC30671E |
+| proactive.db | 110592 | 74A84FCCC6019924C487A127B4E8EFEC3B8E6A84D8D748930EE3BE6D76C36A99 |
+| taint.sqlite | 12288 | 8658AF2149870FA69186E6E932E83D7E23A7103F5A7EB3B216BEABF2F6851BA6 |
+| state.db | 376832 | E477A35718CF173069067E0398A4909E5CB6AF757DAC570C29BDEF9417C52079 |
+| state.db-wal | 329632 | EB9D7F048C3EA49CEAD386C47EEB01958CAAA8BD9038F8BC51D4C5CD3D468FE8 |
+| state.db-shm | 32768 | 13D913294884A3A428207D41883E8A9737732DD7C1BB63965F05B0203B7C269E |
+| projects.db | 45056 | 0203E84B7750ED2405517ECEF246C9C2DDF4DC2E97FB9FC86F51040B82C4CB08 |
+
+Copy of the memory store, before migration: schema 3, entities 0, episodes 0, episode links 0, facts 0. Identity tables absent. Live dev file not migrated.
+
