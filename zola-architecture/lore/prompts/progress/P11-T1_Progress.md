@@ -532,3 +532,25 @@ Named forget matches a name link as well as a display name. Forgetting that enti
 
 `entities` and `entities_fts` list `identity` as their only writer. `entity_aliases` has no production inserter. The `T1-entities` exception is removed. `confirm_link` and `resolve_mention` stay deferred and unreached. A planted `consolidate` insert of `identity_links` fails inside the test run, and the real write list has no consolidator insert or update of an identity table. Commit `799da64108575ab3ca80002685dfb945b93f870b`.
 
+### Step 8
+
+The dev store, read only, is still schema 3 with 0 entities, 0 episodes, 0 episode links, 0 facts, and 0 pending turns. It has no episode rate. The recorded snapshot has 41 entities and 70 episode links, and it has no episode count and no date span, so a year rate is not measured. Each proposal adds one entity. A same-kind name that is already stored also adds one mention. The snapshot had 0 same names within a kind. Its 70 links on 41 entities are 29 repeats of an entity the old merger kept. Under this writer those repeats would be 29 more entities and 29 mentions across that history, not a rate per year.
+
+The consolidator's entity list is unchanged. On a scratch store its block is 2 lines and 102 characters for the anchors, 43 lines and 2911 characters at the post-migration count, and 410 lines and 27647 characters at the timing size. That is about 67 characters per added entity. Carried: the list grows by one line per entity and has no cap.
+
+`test_timing_on_the_large_identity_store` seeds 410 entities, each with a name link and a mention, and runs the same lines. First cascade hold 0.073 s, later holds 0.005 s, prefetch p95 0.007 s. The small store was 0.006 / 0.004 / 0.004. The thousand-episode store was 0.016 / 0.011 / 0.013. The lines are 2 s, 0.5 s, and 0.5 s. None crossed. v4 does not change the orphan `DELETE FROM entities`. The large case deletes those 410 rows, with their mentions and name links, on the first cascade.
+
+`entities_matching` skips the two anchors. Their names are Zola and Brian, and a match starts a forget hold. Before the skip, `test_brian_turn_then_same_thread_without_pre_llm_refuses` failed: the pending count was 0 and the disposition was `drop marked`. It passes after. The anchor row is still not deleted.
+
+`link_kept_senders` closes a memory log handler that this call opened, so a test home can be removed. A handler the memory plugin already opened stays.
+
+Suites, hermes venv, this worktree, stable client running: `zola_memory` 251 passed in 35.4 s; `zola_workspace` 612 passed in 96.9 s; `zola_phone` 72 ran and 2 failed because the phone pipe is already held (`test_f4_second_process_refuses_the_pipe_and_mutex`, `test_isolation_on_the_real_startup_path`). The memory floor moves from 219 to 251. The workspace and phone floors stay 612 and 72.
+
+### Step 9
+
+Production inserts and updates of `entities`, `entities_fts`, and the four identity tables are in `identity.py` only. Tests insert rows of their own. `entity_aliases` has no production insert. `consolidate.py` writes `episode_entities` and does not write an identity table.
+
+`propose_entity` always inserts a new id. A same-kind name becomes a mention. `link_sender` returns an existing id only when an active identifier link already has that hash. The model id is the fourth argument of `propose_entity` and is only logged as ignored.
+
+`consolidate._commit` calls `_upsert_entity`, which returns `identity.propose_entity`. `_post_speech_note` and `_pre_llm` call `link_kept_senders`, which calls `identity.link_sender`.
+

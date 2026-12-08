@@ -73,7 +73,13 @@ class LockTimingTests(unittest.TestCase):
             os.environ["HERMES_HOME"] = self._old_home
         self._dir.cleanup()
 
-    def _seed(self, episodes: int, facts: int, pending: int) -> None:
+    def _seed(
+        self,
+        episodes: int,
+        facts: int,
+        pending: int,
+        extra_entities: int = 0,
+    ) -> None:
         now = "2026-06-01T00:00:00Z"
         self.conn.execute(
             "INSERT INTO entities (id, name, kind, created_at) VALUES (?,?,?,?)",
@@ -157,10 +163,79 @@ class LockTimingTests(unittest.TestCase):
                 for i in range(pending)
             ],
         )
+        if extra_entities:
+            self.conn.executemany(
+                "INSERT INTO entities (id, name, kind, created_at) VALUES (?,?,?,?)",
+                [
+                    (f"ent-bulk-{i}", f"Topic Thing {i}", "topic", now)
+                    for i in range(extra_entities)
+                ],
+            )
+            self.conn.executemany(
+                "INSERT INTO entities_fts (entity_id, name) VALUES (?, ?)",
+                [
+                    (f"ent-bulk-{i}", f"Topic Thing {i}")
+                    for i in range(extra_entities)
+                ],
+            )
+            self.conn.executemany(
+                "INSERT INTO identity_links ("
+                "id, entity_id, link_kind, identifier_type, value, source, state, "
+                "created_at, reverses, provenance) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        f"link-bulk-{i}",
+                        f"ent-bulk-{i}",
+                        "name",
+                        "alias",
+                        f"Thing {i}",
+                        "test",
+                        "active",
+                        now,
+                        None,
+                        "identity",
+                    )
+                    for i in range(extra_entities)
+                ],
+            )
+            self.conn.executemany(
+                "INSERT INTO identity_mentions ("
+                "id, subject_entity_id, text_form, state, source, episode_id, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        f"mention-bulk-{i}",
+                        f"ent-bulk-{i}",
+                        f"Topic Thing {i}",
+                        "open",
+                        "test",
+                        None,
+                        now,
+                    )
+                    for i in range(extra_entities)
+                ],
+            )
         self.conn.commit()
 
-    def _contend(self, episodes: int, facts: int, pending: int) -> None:
-        self._seed(episodes, facts, pending)
+    def _contend(
+        self,
+        episodes: int,
+        facts: int,
+        pending: int,
+        extra_entities: int = 0,
+    ) -> None:
+        self._seed(episodes, facts, pending, extra_entities)
+        if extra_entities:
+            entities = self.conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0]
+            mentions = self.conn.execute(
+                "SELECT COUNT(*) FROM identity_mentions"
+            ).fetchone()[0]
+            names = self.conn.execute(
+                "SELECT COUNT(*) FROM identity_links WHERE link_kind = 'name'"
+            ).fetchone()[0]
+            self.assertGreaterEqual(entities, 410)
+            self.assertGreaterEqual(mentions, 410)
+            self.assertGreaterEqual(names, 410)
         # Drop open/seed holds so the pass line measures the contended work.
         self.holds.clear()
         reader = _Reader(self.conn)
@@ -242,6 +317,9 @@ class LockTimingTests(unittest.TestCase):
 
     def test_timing_on_the_thousand_episode_store(self) -> None:
         self._contend(1000, 200, 100)
+
+    def test_timing_on_the_large_identity_store(self) -> None:
+        self._contend(20, 30, 40, extra_entities=410)
 
 
 if __name__ == "__main__":
