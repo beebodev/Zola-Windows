@@ -544,7 +544,7 @@ The consolidator's entity list is unchanged. On a scratch store its block is 2 l
 
 `link_kept_senders` closes a memory log handler that this call opened, so a test home can be removed. A handler the memory plugin already opened stays.
 
-Suites, hermes venv, this worktree, stable client running: `zola_memory` 251 passed in 35.4 s; `zola_workspace` 612 passed in 96.9 s; `zola_phone` 72 ran and 2 failed because the phone pipe is already held (`test_f4_second_process_refuses_the_pipe_and_mutex`, `test_isolation_on_the_real_startup_path`). The memory floor moves from 219 to 251. The workspace and phone floors stay 612 and 72.
+Suites, hermes venv, this worktree, stable client running: `zola_memory` 251 passed in 35.4 s; `zola_workspace` 612 passed in 96.9 s; `zola_phone` 72 ran and 2 failed because the phone pipe is already held (`test_f4_second_process_refuses_the_pipe_and_mutex`, `test_isolation_on_the_real_startup_path`). The memory floor moves from 219 to 251. The workspace and phone floors stay 612 and 72. Commits `88a0d47134893834be4a5ce50f334d84c28c0faf` and `6d468e7e6a8a347a9faaa58b3f8451184fcb176a`.
 
 ### Step 9
 
