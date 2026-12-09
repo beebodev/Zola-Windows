@@ -20,8 +20,8 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed i
 | 2 Investigate and propose | done | `e2a61d6` proposal, `50dd843` review |
 | 3 Implement | done | `303a7f7`. Gate PASS exit 0. Diff `P11-T2_Phase3.diff` |
 | 4 Review fixes | done | `fix(P11-T2): review fixes`. Floor 302. Diff `P11-T2_Phase3.diff` |
-| 5 Dev check | done | Guided check recorded. Restore verified on this commit. Gate runs on the clean tip. |
-| 6 Commit, merge, tag and closeout | not started | |
+| 5 Dev check | done | G2 expected outcome not met, pre-existing cause. Brian accepted it. |
+| 6 Commit, merge, tag and closeout | in progress | Exit criteria recorded on this commit. |
 
 ---
 
@@ -637,6 +637,7 @@ P4-4 Re-run the zola_memory suite and the gate. Commit as `fix(P11-T2): splitter
 ## Known-issue candidates
 
 - By-entity forget does not remove claims whose only link to the entity is `source_party_id`. Forgetting a person leaves that person's statements about others, attributed to a deleted id. Owner T5 (forget scopes). Brian decides there.
+- A name heard through speech can be spelled differently from the stored name; recall finds the episode as a candidate but scores it 0 and drops it. Owner T3. Separate from the partial-name item.
 
 ## Carried items
 
@@ -644,6 +645,7 @@ P4-4 Re-run the zola_memory suite and the gate. Commit as `fix(P11-T2): splitter
 |------|-------|
 | Forget over-deletion (notebook text used as search terms) | T5 |
 | Partial-name recall weakness | T3 |
+| A name heard through speech can be spelled differently from the stored name; recall finds the episode as a candidate but scores it 0 and drops it | T3 |
 | `read_context`, assembler, "which X?" | T3 |
 | Attribution by channel, live-turn saving, save cap, undo tool | T4 |
 | Fact and notebook import into claims | T6 |
@@ -709,7 +711,7 @@ The next launch consumed that pending turn: `trigger=initialize turns=1 episodes
 
 **G1.** Session `20261208_201559_0b0ccb`. The following initialize consolidated it: `trigger=initialize turns=1 episodes=1 ok=true` in 4709 ms. `identity_propose entity_id=5df38375-61cd-49e0-a619-31c9d28c59d3 kind=person candidates=0 model_id_ignored=false`. Fallback count 0. Row: created_by identity, kind person. Episode `c59500e4-5dd5-40e0-9f6e-c9d24728c601` links that id. `time_unresolved count=1`. Name links 0, mentions 0, resolutions 0. Claims 0, batches 0. Pending 0. A notebook fact was also written: `69b61c38-c788-456f-82f5-12f0d50e7c29`, target memory, source notify.
 
-**G2.** Session `20261208_201651_2d6f14`. Prefetch `returned_len=0`. Retrieve `candidates=1 returned=0 top_score=0.0`. Episode `c59500e4-5dd5-40e0-9f6e-c9d24728c601` was the candidate and was not returned. Brian: the spoken name was spelled differently from the name he asked with. `MEMORY.md` is 91 bytes and no longer matches the backup. `USER.md` is 0 bytes and no longer matches the backup. The earlier notebook files are still in the backup.
+**G2.** Session `20261208_201651_2d6f14`. Expected outcome not met, pre-existing cause. Prefetch `returned_len=0`. Retrieve `candidates=1 returned=0 top_score=0.0`. Episode `c59500e4-5dd5-40e0-9f6e-c9d24728c601` was the candidate and was not returned. Brian: the spoken name was spelled differently from the name he asked with. `retrieve.py` is unchanged in the T2 diff. Claim tables stayed empty. Brian's decision: I accept G2 as a pre-existing recall issue, not a T2 failure. `MEMORY.md` is 91 bytes and no longer matches the backup. `USER.md` is 0 bytes and no longer matches the backup. The earlier notebook files are still in the backup.
 
 **G3.** Session `20261209_081127_5cf601`. Brian confirmed when asked. First `forget_tool confirm=false candidate_count=0 group_count=0`. Next `confirm=false candidate_count=3 group_count=2`, hold set, `held_count=1`. `confirm=true` refused `active_fact`. The memory remove then cascaded: `fact_rows=1 episode_rows=1 entity_rows=1 link_rows=2 fts_rows=3 ok=true`. `fact_erase fact_id=69b61c38-c788-456f-82f5-12f0d50e7c29`. A later `confirm=true` refused `authority`. After that, non-anchor entities 0, episodes 0, claims 0, batches 0, identity links 0, mentions 0, active facts 0, pending 0, anchors 2. `MEMORY.md` and `USER.md` are both 0 bytes.
 
@@ -721,4 +723,32 @@ Dev was stopped. All ten restored files match the hashes above. The memory wal a
 
 ### Pre-flight
 
-Plugins synced from the worktree (`synced 65`). Loaded `store.py` SHA-256 `53e31a1325c9728d145303233e367b21788651ccb28f859d784361fecb4a4de7`, same as the worktree file. Dev schema 5. Claim rows 0. Client exe is the worktree Release `win-x64` build. `build-role.json` is not beside it. Data folder `%LOCALAPPDATA%\ZolaClient-dev`. Profile `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev`. The client starts `python -m hermes_cli.main -p zola-dev serve --isolated --host 127.0.0.1 --port 0`. `config.yaml` has no `beebodev` marker. `auth.json` was not opened.
+Plugins synced from the worktree (`synced 65`). Loaded `store.py` SHA-256 `53e31a1325c9728d145303233e367b21788651ccb28f859d784361fecb4a4de7`, same as the worktree file. Dev schema 5. Claim rows 0. Client exe is the worktree Release `win-x64` build. `build-role.json` is not beside it. Data folder `%LOCALAPPDATA%\ZolaClient-dev`. Profile `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev`. The client starts `python -m hermes_cli.main -p zola-dev serve --isolated --host 127.0.0.1 --port 0`. `config.yaml` has no `beebodev` marker. `auth.json` was not opened. The Google account was not verified. T2 made no Google calls.
+
+## Phase 5 review
+
+Brian's decision on Phase 5: I accept G2 as a pre-existing recall issue, not a T2 failure.
+
+Claude's review:
+
+- G2 did not meet its expected outcome. The candidate episode c59500e4… was found but scored 0.0 and not returned, because the speech-to-text spelling of the name differed from the stored spelling. Not a T2 regression: retrieve.py is unchanged in the T2 diff, and the claim tables stayed empty. Record G2 as "expected outcome not met, pre-existing cause", with Brian's decision above. Add a known-issue candidate, owner T3: "a name heard through speech can be spelled differently from the stored name; recall finds the episode as a candidate but scores it 0 and drops it." Keep it separate from the partial-name item.
+- Pre-flight gap: the Google account could not be verified (no beebodev marker in config.yaml). T2 made no Google calls. List it under "Gaps not verified" in the final message.
+- In the closeout notes, explain the startup line `notebook_unexpected_change restored=false removed=9 put_back=0`: say whether it comes from the restored pre-T1 dev backup (a notebook hash file older than the notebook files), with evidence. If you can't tell, record it as UNKNOWN. Don't change any code for it.
+- In Phase 6's exit-criteria table, the experience check is MET with Brian's words as recorded. The Dev line of the final message states G2's result plainly.
+
+## Closeout notes
+
+`notebook_unexpected_change restored=false removed=9 put_back=0` is the empty-store hold in `fact_index._hold_rebuilt_store`. That path runs when the store has no fact, tombstone, or episode and `notebook.sha256` is already present. The pre-T1 backup is that pair: the seal file is 65 bytes, and the restored database has facts 0, tombstones 0, episodes 0. The notebook files parse to 9 entries, the index is empty, so `removed=9` and `put_back=0`. `restored=false` is the value that function logs. It does not rewrite the files. The code does not compare the seal's age with the notebook files, and those times were not recorded, so "older than" is not established. The cause is the seal beside the empty pre-T1 store.
+
+## Exit criteria
+
+| Criterion | Result | Evidence |
+| --- | --- | --- |
+| Day 8 uncertain, day 11 expired | MET | `ViewTests.test_runner_day8_uncertain_day11_expired` |
+| Same-source supersedes; a different source disputes, both named | MET | `EngineTests.test_same_source_update_supersedes`, `EngineTests.test_other_source_does_not_supersede` |
+| "Sold in June" closes owns and keeps history | MET | `EngineTests.test_sold_in_june_closes_owns_and_keeps_history` |
+| A failed batch writes nothing; undo reverses both records | MET | `EngineTests.test_stage_off_writes_nothing`, `UndoTests.test_undo_reverses_both_records` |
+| Every predicate contract tested; contradiction rules differ | MET | 33 stored predicates and 2 conditions. `ContractTests.test_each_stored_predicate_and_condition`, `ViewTests.test_contracts_cover_every_stored_predicate_and_condition` |
+| Grandparent and sibling derived, never stored | MET | `ViewTests.test_full_sibling_and_half_sibling_and_grandparent`. Census `test_claim_readers_are_only_the_view_and_helpers` rejects a planted derived insert |
+| Gate `-Promote` PASS; registry and census for the new tables | MET | Tip `48b2e37` exit 0. `test_empty_stores_match_the_registry`. This commit is gated before the merge |
+| Experience check | MET | Brian: "It feels the same.  She can remember and forget.  If she isn't clear, she will ask." |
