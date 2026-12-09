@@ -16,9 +16,9 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 
 | Phase | Status | Notes |
 |-------|--------|-------|
-| 1 Setup | done | (commit SHA recorded after commit) |
-| 2 Investigate and propose | in progress | |
-| 3 Implement | pending | |
+| 1 Setup | done | `bde5b58` `docs(P11-T3): progress doc` |
+| 2 Investigate and propose | done | `docs(P11-T3): Phase 2 decisions and review` (commit pending with this update) |
+| 3 Implement | in progress | |
 | 4 Review fixes | pending | |
 | 5 Dev check | pending | |
 | 6 Commit, merge, tag and closeout | pending | |
@@ -68,15 +68,243 @@ Expected after T2 restore: schema 3 and empty. Matches.
 
 ---
 
+## Phase 2 — Investigate and propose
+
+Labels: **EVIDENCE** (`file:line`) · **INFERENCE** · **UNKNOWN**. Read-only on worktree `6b98519` + Phase 1 commit `bde5b58`, design v0.5 (hash verified, spikes copy only), Hermes pin `345cd2b`. Lore and architecture docs were not edited.
+
+Documents read: build plan PD-01–PD-09 and Track T3; design §2 principles 7–8, §3.6 (skim), §12–§13, §14.4–§14.5, §15.2–§15.4; audit `…_08_Retrieval.md` §1–§2; `…_SYNTHESIS.md` §2 Q8; P11-T0/T1/T2 progress; `claude/PHASE11_DECISIONS.md` and `claude/P12_NEEDS_FROM_P11.md` were **not present in the worktree** — binding text taken from the build plan decisions table and the prompt's Brian 2026-12-09 N-1/N-2 wording.
+
+### 1. Context path inventory
+
+| # | Path | Owner | EVIDENCE | Content kinds (not text) | When | Inside authoritative fence? | Proposed fate |
+|---|------|-------|----------|--------------------------|------|----------------------------|---------------|
+| 1 | SOUL / identity tier in system prompt | Hermes + lore | `hermes-agent/agent/system_prompt.py` ~489–623 | Identity instructions | Session build / compression rebuild | N/A (not memory) | **(c)** not memory |
+| 2 | Hermes `USER.md` / `MEMORY.md` in system prompt | Hermes builtin memory store | `system_prompt.py:461–467`; `agent_init.py` init load | Frozen notebook facts (profile display) | Agent init; frozen until compression | Treated as authoritative in compaction notes (`context_compressor.py:4457`) | **(b)** T6 notebook renderer cutover; until then **unchanged** — assembler must not duplicate fact text already in notebook for G-SAME-CONTENT |
+| 3 | `zola_memory.system_prompt_block()` | zola_memory | `provider.py:160–161` | None (`""`) | — | — | **(c)** already empty |
+| 4 | `on_turn_start` (forget hooks, file check) | zola_memory | `turn_context.py:774–777` → `provider.py:243–268` | None injected | Before prefetch | — | **(c)** side effects only; stays |
+| 5 | **Prefetch → `<memory-context>`** | zola_memory → Hermes wrap | `turn_context.py:780–782, 990` → `memory_manager.py:394–433, 266–280` → `provider.prefetch` → `retrieve.retrieve_episodes` | Episode summaries, dates, entity-linked recall | Per Brian turn (non-trivial prompt) | **Yes** — fence + “authoritative reference data” (`memory_manager.py:274–277`) | **(a)** move episode/fact retrieval behind assembler; **`prefetch` returns `""` after T3** (recommended) |
+| 6a | `pre_llm_call`: time + gap | zola_memory | `zola_memory/__init__.py:208`; `time_context.py:262–364` | Wall-clock stamp, gap line | Per Brian turn hook | No (plugin context after fence in `compose_user_api_content`, `turn_context.py:90–94`) | **(a)** keep hook; **do not** move time into assembler (ordering / G-ORDER) |
+| 6b | MEMFILE-GUARD notebook notice | zola_memory | `time_context.py:345–364` appended to 6a block | Content-free notice that external notebook changed | Same hook, after time line | No | **(a)** unchanged placement (after `[Time:…]`, before workspace block) |
+| 6c | `pre_llm_call`: workspace turn_context | zola_workspace | `zola_workspace/__init__.py:141`; `turn_context.py:207–280` | Turn binding, origin ticket, send gate, taint; returns surfacing block | Same | No | **(b)** surfacing text stays T9/T12 supplier until migrated; **phone/mail lines are not Zola store memory** — list owner **Phase 12 / proactive**; no T3 move except ensuring assembler does not re-emit same proactive lines |
+| 6d | Gateway / surface-switch notes | Hermes | `turn_context.py:720–744` | Gateway notes | After plugin hooks | No | **(c)** Hermes |
+| 7 | Tool results (`frame_untrusted`) | zola_workspace | `framing.py:27–38` | External mail/drive/phone payloads | Mid-turn tools | No | **(c)** live channel evidence (T4 attribution), not memory read path |
+| 8 | `session_search` | Hermes tool | `system_prompt.py` SESSION_SEARCH guidance | Transcript hits | Model-invoked | No | **(b)** T5 past-chat filter / disclosure |
+| 9 | **Replay** of `api_content` | Hermes SessionDB | `turn_context.py:797–808, 1046–1048`; prefetch spill note `memory_manager.py:442–443` | Prior turns' fenced prefetch + hook context | Every later turn | Prior turns keep old fence if it was prefetched | **(b)** T5 replay residual (G6, G5 scoring separate from adapter) |
+| 10 | Builtin `memory` tool writes → file mirror | Hermes + zola_memory | `on_memory_write` → `fact_index` | USER/MEMORY files | Tool use | Updates notebook source for path 2 | **(b)** T6/T4 — not a read path |
+
+**Duplicate-knowledge risk (must not contradict):**
+- **Notebook fact vs episode vs future claim:** same subject can appear in frozen `MEMORY.md` (path 2) and assembled episodes (path 5 today). **INFERENCE:** T3 assembler should not add episode lines whose knowledge is already represented in the frozen notebook block for this session (hash/id dedupe on fact_id / episode_id), or G-SAME-CONTENT may drift. **Recommend:** assembler dedupe prefers notebook authority for overlapping facts until T6 cutover; episodes remain for conversation recall not in notebook.
+- **Surfacing vs memory:** proactive mail/phone lines (6c) vs episodes (5) — different channels today; no duplicate if assembler only reads store.
+
+**Unowned paths after T3 (target):** none — every row has (a), (b), or (c).
+
+### 2. Hermes ordering and the fence
+
+**Turn assembly order (EVIDENCE):** `prepare_turn_context` (`turn_context.py:980–1001`): (1) `_collect_pre_llm_call_context` — all `pre_llm_call` hooks; (2) gateway notes merge; (3) `_memory_turn_start_and_prefetch` — `on_turn_start` + `prefetch_all`; (4) `compose_user_api_content` — **prefetch fenced block first**, then plugin hook text (`turn_context.py:90–94`).
+
+**`pre_llm_call` hook order:** Callbacks run in registration order (`plugins_dispatch.py:190`). **EVIDENCE:** `pre_llm_call` is in `_HOOK_TIMEOUT_BOUNDED_HOOKS` (`plugins_dispatch.py:41–44`); default timeout 30 s (`plugins_dispatch.py:138–139`, config `plugins.hook_callback_timeout`). On timeout the callback is **skipped** for later turns until suppression expires — not fail-closed (`plugins_dispatch.py:220–223`). **`pre_llm_call` is not fail-closed** (only `pre_tool_call` is, `:48`).
+
+**Prefetch fence (EVIDENCE):** `build_memory_context_block` (`memory_manager.py:266–280`) wraps with `<memory-context>` and “Treat as authoritative reference data”.
+
+**Prefetch timeout (EVIDENCE):** External provider (`zola_memory`) `thread.join(8.0)` (`memory_manager.py:32, 427–433`); on timeout returns `""` and leaves thread running until it finishes.
+
+**Adapter without Hermes edit (EVIDENCE):** `pre_llm_call` may return `{"context": "..."}` (`plugins_dispatch.py:179`); injected **after** fenced prefetch in `compose_user_api_content`. Assembler output belongs here, **outside** the fence.
+
+**Proposed adapter (recommend):**
+- New module `hermes-plugins/zola_memory/world/hermes_adapter.py` (or `adapter.py`): registers a **second** `pre_llm_call` hook (or extends registration order so adapter runs after `time_context` — see ordering note below).
+- Calls `read_context(caller="hermes_turn", purpose="conversation", …)` under adapter deadline ≤ 8 s; returns plain text block (no `<memory-context>`).
+- **`provider.prefetch` → `""`** always for `zola_memory` (retrieval only via assembler). Drops Hermes recall indicator for external prefetch when empty (**INFERENCE:** acceptable; episode cue moves to assembler framing).
+
+**Hook registration order note:** **EVIDENCE** dev `config.yaml` `plugins.enabled`: `zola_tools`, `zola_workspace` (no `zola_memory` in list); `memory.provider: zola_memory`. **UNKNOWN:** whether `zola_memory.register()` runs before or after `zola_workspace` in the Desktop serve process. Audit **INFERENCE:** time (6a) then workspace (6c). **T3 action:** add unit test that documents observed concat order on harness; adapter must register **after** `time_context` so order is: time + MEMFILE-GUARD notice → **assembled memory** → workspace surfacing.
+
+**MEMFILE-GUARD:** Leave in `time_context.handle_pre_llm_call` (`time_context.py:345–364`); adapter must not absorb it.
+
+### 3. The interface (design §15.2)
+
+**Location (recommend):** `hermes-plugins/zola_memory/world/interface.py` (PD-01 `world/` package).
+
+**`read_context(caller, purpose, query, budget)` →** list of attributed items + generation stamp + content-free metadata for logs. Each item: `kind`, `state`, `reason`, `age`, `source` (party/channel ids), `provenance_id` (episode/claim/fact id), sensitivity class.
+
+**Write surface (T3 status — all deferred, no production caller):**
+
+| Call | Routes to (when connected) | T3 status |
+|------|---------------------------|-----------|
+| `propose_claim` | `world.claim_engine.write_batch` | `DEFERRED_CALLS` entry, track **T4** |
+| `confirm` / `correct` / `retract` | claim_engine | **T4** |
+| `link` | `identity.confirm_link` | remove T3 deferral when connected; until then deferred |
+| `resolve_mention` | `identity.resolve_mention` | same |
+| `forget` | `forget.handle_*` / scopes | **T5** for full scopes; T3 may expose stub refusing scope not yet wired |
+
+**G-ARCH flag:** Plan wording “source assigned by code from caller and channel” is **T4 attribution**, not T3. T3 write stubs return refusal codes only.
+
+**Callers & purposes (closed registry):**
+
+| Caller | Allowed purposes | Entry point |
+|--------|------------------|-------------|
+| `hermes_turn` | `conversation` | Hermes adapter only |
+| `background` | `judgment` | tests + future P12 |
+| `test` | `conversation`, `judgment`, `recall_tool` | test harness |
+
+**Pairs policy:** Allowed tuples only, e.g. `(hermes_turn, conversation)`, `(background, judgment)`, `(test, *)`. **`(background, conversation)` → nothing** + content-free log. Model/tool arguments never select caller or purpose.
+
+**`who_is(caller, identifier_hash, kind)` →** entity id + link state or `unknown` + reason; same pair policy; **G-READ-ONLY-READS**.
+
+### 4. The assembler (DQ-8)
+
+**Module (recommend):** `hermes-plugins/zola_memory/world/assembler.py`.
+
+| Step | Rule | Source |
+|------|------|--------|
+| Sources | `believed` / `history` / `derived` for predicates allowed by `stages` (production: **none**); `retrieve` episodes; `fact_index` read-only facts; identity entities/roles read-only | design §12.1, §12.2; T2 `stages.py` |
+| Attribution / age / doubt | Render phrasing per state: unknown, uncertain, disputed, expired, established, ended; inferences marked as hers | design §12.2 |
+| Dedup/precedence | Same knowledge from fact vs claim: one line; state from view only — **no re-rank** | design §12, G-ONE-VIEW |
+| Sensitivity (N-1) | Table keyed by `(caller, purpose)`; `judgment` row **fail-closed** (no sensitive); `conversation` follows §13 | Brian 2026-12-09 N-1 |
+| “Brian asked about subject” | **Recommend fail-closed for sensitive in T3** (no subject classifier); ordinary personal OK | defer per-subject disclosure to **T7** unless Brian approves keyword/entity query match |
+| Suppression | Hook reads T5 suppression records | **now:** no-op pass-through; forget generation + `forget.is_suppressed` for episodes |
+| Budget | Character budget aligned with today (~episode block size); drop lowest-score items first | PD-06 |
+| `believed()` many | Expand list results per value; render each allowed predicate independently | T2 carry |
+| Output | Plain-text block for adapter + generation stamp + item ids for logs | |
+
+**G-ONE-VIEW:** Assembler imports only `world.believed` APIs; census extended to fail on `SELECT` from `claims` / state computation in assembler.
+
+### 5. Generation stamps and stale context
+
+**Today (EVIDENCE):** `meta.consolidation_generation` bumped on forget (`forget.py:598+`); `gate_memory_read` / `memory_read_stale` (`store.py:271+`); prefetch/post-read check (`provider.py:191–204`, `retrieve.py:291–294`).
+
+**T3 adds:** Single **read generation** exposed to adapter (same consolidation_generation plus **test-harness** bump on `claim_engine.correct` when T4 connects; until T4, correction staleness proven in tests via harness-only `correct`).
+
+**Adapter behaviour:** Snapshot generation after assemble; immediately before return, re-check; if changed → **one rebuild** within adapter deadline, else **`""`** for memory block (never partial).
+
+**Window (plain language):** After assembler reads, a forget on another thread can commit before the hook returns — re-check closes that window for adapter output; once returned, Hermes owns the bytes — next turn handles further forgets.
+
+**Resumed session / replay:** Adapter withholds forgotten items and adds changed-since note; **replay scored separately (T5)** per prompt G6.
+
+### 6. Read-only identifier lookup (N-2)
+
+**`who_is(caller, identifier_hash, kind)`** — lookup `identity_links` / entities by hash only; exact unshared match → entity id; shared/candidate-only → `unknown`. Census: **zero writes** on all read paths (`read_context`, assembler, `who_is`).
+
+### 7. Retrieval order and carried items
+
+**Entity-anchored (stages off):** `derived(parent_of)` etc. return nothing in production; harness-on tests only.
+
+| Item | Cause (EVIDENCE) | Options | Risk | Recommendation |
+|------|------------------|---------|------|------------------|
+| **Partial-name recall** | `surface_matches_text` requires full surface token chain (`retrieve.py:64–70`, `_entity_name_hits` 220–232) | A: first-token match when exactly one entity; B: defer T7; C: alias table | Wrong person | **Recommend A narrow:** if exactly one person entity's **first token** matches query term and episode linked → `entity_hit` with uncertain framing in assembler; test with two “Ingrid”s must not fire |
+| **Speech-spelled names** | FTS candidate, entity gate fails → score 0 (T2 G2) | A: phonetic widen read-only in assembler only; B: defer T11 | Wrong person | **Recommend defer** to T11 (P2-D17); no fuzzy identity link (DQ-2) |
+| **“Which X?”** | Multiple `identity_mention_candidates` | T3: assembler emits **content-free candidate count + mention ids** in block for model; T7 enables live ask | — | **Recommend:** build candidate summary line; no auto-resolve |
+
+### 8. “Changed since” note (design §15.3)
+
+**Detect resumed session:** `parent_session_id` set or Hermes session resume flag (**EVIDENCE** `on_session_switch` `provider.py:336–363`); first user turn after resume with meaningful gap (`MEANINGFUL_GAP_MINUTES`, `time_context.py:22`).
+
+**Notebook time:** Session-stored notebook seal / `meta.files_sha256` at resume (**EVIDENCE** `fact_index` seals).
+
+**Note content:** “Since this conversation began, some remembered details were corrected or removed” — **no forgotten content**; log counts only.
+
+**Placement:** In adapter block after time line, only first resumed turn.
+
+### 9. Zola's memory tools (T6 prep)
+
+Register schemas in toolset **`zola_memory_cmds`** (new) or under `zola_tools` with `offered=False` pattern — **EVIDENCE** Hermes gates tools via `platform_toolsets` / `disabled_toolsets` (`memory_manager.py:79–96`). Dev config already enables builtin `memory` toolset; Zola tools **not** added to `platform_toolsets` list. Handlers call interface write stubs (deferred). Existing `forget_memory` on provider **unchanged** for G-SAME-CONTENT until T6.
+
+### 10. Failure table (design §15.4)
+
+| Row | Trigger | Read behaviour | Write | Test |
+|-----|---------|----------------|-------|------|
+| Store slow/unavailable | `open_store` / lock timeout | nothing | refuse deferred writes | timeout test |
+| Stale generation | `memory_read_stale` | withhold / rebuild | — | forget + correction tests |
+| Policy unavailable | sensitivity table missing | sensitive+unknown class withheld; ordinary with known class only | refuse | policy failure test |
+| Unknown caller/purpose | registry miss | nothing | refuse | binding tests |
+| Adapter deadline | monotonic clock > 8 s | `""` | — | stalled source + lock hold |
+| Unidentified item sensitivity | class None | withhold item | — | planted item |
+
+### 11. Timing
+
+| Line | Today (EVIDENCE) | Proposed |
+|------|------------------|----------|
+| T0 prefetch p95 | ≤ 0.5 s steady (`test_p11_t0_timing.py`) | prefetch → `""` → trivial |
+| T0 lock hold | ≤ 0.5 s steady, 2 s cold (`test_p11_t0_timing.py`) | unchanged |
+| `read_context` p95 | n/a | **≤ 0.1 s** on scratch 5k claims / 500 entities / 200 episodes, harness on |
+| Adapter added wait p95 | prefetch dominated | **≤ 0.5 s** including assemble (align T0 user-perceived) |
+| Adapter deadline | Hermes 8 s prefetch cap | **8.0 s** max; on expiry same as prefetch timeout → **deliver nothing** |
+
+**STOP line:** If `read_context` p95 cannot meet 0.1 s with claims assembled in harness, stop in Phase 3 implementation for Brian decision (before floors change).
+
+### 12. Behaviour pins
+
+| Pin | Existing test | Action |
+|-----|---------------|--------|
+| Recall across sessions | `test_recall_lines_for_one_person_match_across_sessions` (`test_p11_t1_identity.py:109`) | keep |
+| Forget completeness | `test_forget_still_clears_aliases_fts_and_episode_links` | keep |
+| Consolidation | `test_pending_survives_and_consolidates_on_new_provider` (T2 progress) | keep |
+| **Context snapshot** | none | **Add** `test_context_snapshot_fingerprint` — SHA-256 per section of composed user API content for fixtures |
+| **T2 rollback** | none | **Add** `test_failed_mid_batch_rolls_back` — must pass on unchanged T2 engine before any T3 code (Phase 3 BLOCKED gate) |
+
+### 13. Tests to add (named)
+
+Listed in prompt §Phase 2 item 13 — all accounted for in files section: background `read_context`; fence absence; generation stale (forget + correction + mid-assembly); resumed note; caller binding; policy failure; adapter deadline; failure-table rows; N-1/N-2; census no state compute / no claim read / zero writes; 4Runner render fixture; dedupe; entity-anchored harness; tools registered-not-offered; snapshot + rollback; retrieval item 7 tests; `read_context` timing.
+
+### 14. Files to change (estimate)
+
+| File | Change size |
+|------|-------------|
+| `world/interface.py` | ~200 lines new |
+| `world/assembler.py` | ~350 lines new |
+| `world/hermes_adapter.py` | ~120 lines new |
+| `world/identifier_lookup.py` | ~80 lines new |
+| `provider.py` | ~15 lines (prefetch empty) |
+| `store_registry.py` | ~40 lines (deferred updates, callers) |
+| `__init__.py` | ~20 lines (adapter hook register) |
+| `tests/test_p11_t3_*.py` | ~4 files, ~1200 lines total |
+| `tests/test_context_snapshot.py` | ~150 lines |
+| `tools/test-gate/floors.json` | +25–40 tests |
+| `zola_workspace/*` | **0** unless Brian approves moving a path (none recommended) |
+
+### 15. Dev check design (Phase 5 preview)
+
+Scripted: migrate dev 3→5; log assert no `<memory-context>` around assembler output; background read on scratch copy; 4Runner harness renders; stale forget + resume note; timing 20 turns.
+
+Guided G1–G6 per prompt (Ingrid Vasquez-Holt scenario); G3 only if partial-name approved; G6 adapter vs replay scored separately.
+
+### 16. Decisions for Brian
+
+Each includes Cursor's recommendation.
+
+**D1 — Context paths (item 1):** Accept table fates above; prefetch empty; assembler via `pre_llm_call`; notebook + replay listed T6/T5. **Recommend: accept** with dedupe rule against frozen notebook.
+
+**D2 — Adapter & prefetch (item 2):** `prefetch` → `""`; adapter hook after time_context; deadline 8 s, expiry → nothing. **Recommend: accept.**
+
+**D3 — Interface (item 3):** Caller/purpose registry and pair list as §3; all writes deferred T4/T5. **Recommend: accept.**
+
+**D4 — N-1 sensitivity (item 4):** `judgment` fail-closed; `conversation` sensitive fail-closed until T7. **Recommend: accept fail-closed** (safest DQ-2).
+
+**D7 — Retrieval (item 7):** Partial-name narrow fix **A**; speech-spelled **defer T11**; “which X?” candidate line **yes**. **Recommend as stated.**
+
+**D8 — Changed-since note (item 8):** First resumed turn only, content-free in logs. **Recommend: accept.**
+
+**D11 — `read_context` timing (item 11):** p95 ≤ 0.1 s on large scratch store; adapter p95 ≤ 0.5 s. **Recommend: accept**; implement measurement in Phase 3.
+
+**Deferred entries:** Engine writes T4; full forget scopes T5; `link`/`resolve_mention` wired when assembler calls them in tests only — production caller still adapter reads only until T4/T6.
+
+**G-ARCH:** None blocking beyond write attribution deferred to T4 (noted above).
+
+---
+
 ## Brian's decisions
 
-(Recorded verbatim when provided.)
+Brian, 2026-12-09, word for word:
+
+- Proposal: "Accept with Claude's corrections (Recommended)"
+- Partial-name recall (D7): "Option A, narrow (Recommended)"
+- Speech-spelled names (D7): "Defer, owned by T7 (Recommended)"
 
 ---
 
 ## Claude's reviews
 
-(Recorded when provided.)
+**P11-T3 Phase 2 review v1.0** · path `C:\Users\test\Dev\zola-spikes\prompts\P11-T3_Phase2_Review_v1.0.md` · SHA-256 `dba7358f5b9d65d012488c689929e54d872e024caee88522beb0d87a3634fd78a` (verified 2026-12-09). Recorded below as Claude's.
+
+Claude (2026-12-09): Overall — investigation thorough; shape right (adapter on `pre_llm_call` outside fence, prefetch empty, closed pairs, writes deferred, replay scored apart). Five must-change points (R1–R5) and corrections S1–S9 before/during Phase 3. Accept D1–D3, D8, D11 with changes; D4/D7 under R2/R4. R1: Phase 3 step 0 on replay; R2: episode/fact sensitivity from kind; no withhold unknown class for episodes; R3: no notebook dedupe, assembler sources = prefetch today; R4: which-X behind stage off; R5: adapter worker + join 8s; S1 changed-since on forget/correction vs session time without read writes; S2 drop test caller wildcard; S3 assembler never calls writes; S4 carry correction bump to T4; S5 hook order dev log Phase 5; S6 recall indicator visibility; S7 `zola_memory_cmds` toolset; S8 snapshot incl system + replay turn; S9 decision docs OK. D7: partial-name A with two-Ingrid tests; speech defer **T7 not T11**.
 
 ---
 
@@ -89,3 +317,16 @@ Expected after T2 restore: schema 3 and empty. Matches.
 ---
 
 ## Carried items (owning track)
+
+| Item | Owner |
+|------|-------|
+| Replay residual / past-chat (`session_search`) | T5 |
+| Notebook renderer & `memory` toolset off | T6 |
+| Attribution, live save, `claim_engine` production writes | T4 |
+| Suppression records, forget scopes, over-delete fix | T5 |
+| PR-2 gate, stage switches, sensitive per-subject disclosure | T7 |
+| Speech-spelled / phonetic recall ("which X?" at ask-on) | T7 (Brian 2026-12-09; Claude review) |
+| Notebook vs episode overlap dedupe | T6 |
+| Replay stale memory in historical `api_content` | T5 (R1; same class of issue as today prefetch replay) |
+| Production `correct` bumps read generation | T4 (S4) |
+| `claude/PHASE11_DECISIONS.md` missing from repo — use build plan table | lore sync (out of T3 scope) |
