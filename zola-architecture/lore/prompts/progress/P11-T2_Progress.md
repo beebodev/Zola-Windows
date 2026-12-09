@@ -20,7 +20,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed i
 | 2 Investigate and propose | done | `e2a61d6` proposal, `50dd843` review |
 | 3 Implement | done | `303a7f7`. Gate PASS exit 0. Diff `P11-T2_Phase3.diff` |
 | 4 Review fixes | done | `fix(P11-T2): review fixes`. Floor 302. Diff `P11-T2_Phase3.diff` |
-| 5 Dev check | not started | |
+| 5 Dev check | done | Guided check recorded. Restore verified on this commit. Gate runs on the clean tip. |
 | 6 Commit, merge, tag and closeout | not started | |
 
 ---
@@ -621,7 +621,7 @@ P4-4 Re-run the zola_memory suite and the gate. Commit as `fix(P11-T2): splitter
 
 `_split_sql` accumulates lines and ends a statement only when `sqlite3.complete_statement` is true. `test_split_migration_matches_executescript` applies the v4 and v5 scripts with `executescript` and with `execute_statements` on fresh in-memory stores. The sorted `sqlite_master` rows (`type`, `name`, `tbl_name`, `sql`) are identical. The v4 script is the one `identity.apply_v4` runs, so that schema matches what `executescript` builds. `test_splitter_keeps_case_end_and_a_comment_semicolon` keeps a trigger that contains `CASE … END` and a comment that contains a semicolon as one statement.
 
-`zola_memory` discover: 304 passed, 0 failed, 43.893 s. Floor raised from 302 to 304.
+`zola_memory` discover: 304 passed, 0 failed, 43.893 s. Floor raised from 302 to 304. Commit `8c3b979`. Gate OVERALL PASS exit 0, dirty false before and after. `zola_memory` 304, `zola_workspace` 612, `zola_phone` 72.
 
 ## Discrepancies and flags
 
@@ -654,3 +654,71 @@ P4-4 Re-run the zola_memory suite and the gate. Commit as `fix(P11-T2): splitter
 | By-entity forget leaves claims where the entity is only the source | T5 |
 | Engine writes join the T0 lock order, with an engine write in the T0 race test, before the first production caller. identity.py's writes don't take store.locked either; T4 decides for both | T4 |
 | believed() returns a list for cardinality "many" and a single result otherwise. T3's read_context must handle both | T3 |
+
+## Phase 5 — Dev check
+
+Stable was not running. No `Zola.Client` process and the `Local\ZolaClient` mutex was not held. Dev was stopped.
+
+Backup folder `%LOCALAPPDATA%\Temp\p11-t2-phase5\dev-backup`. The memory database hash is the pre-migration file. The wal was empty and the shm was a companion; a later read of the backup checkpointed them, so they are not in the folder. Every other backed-up file still matches the live file.
+
+| File | Bytes | SHA-256 |
+| --- | --- | --- |
+| zola_memory.db | 192512 | B9DF181E9E250AB30BFF926126AFFA1F68FADE8A0BED28E7BEEE57A6B4C47EAF |
+| notebook.sha256 | 65 | 026C16E0F11A0F00350ADC3E9DC98B8539B2FB8DE6011DF3E16D504AAA5EF9BA |
+| memories/MEMORY.md | 203 | F525E304025383D6651938D274C4FEB2108839B0F153F3FCCF0C6496D70BA487 |
+| memories/USER.md | 351 | 612E9CF6F384DDAACFB1B6BAB0DACC13ADD69CC5C20B91192F336941DC30671E |
+| proactive.db | 110592 | 74A84FCCC6019924C487A127B4E8EFEC3B8E6A84D8D748930EE3BE6D76C36A99 |
+| taint.sqlite | 12288 | 8658AF2149870FA69186E6E932E83D7E23A7103F5A7EB3B216BEABF2F6851BA6 |
+| state.db | 376832 | E477A35718CF173069067E0398A4909E5CB6AF757DAC570C29BDEF9417C52079 |
+| state.db-wal | 329632 | EB9D7F048C3EA49CEAD386C47EEB01958CAAA8BD9038F8BC51D4C5CD3D468FE8 |
+| state.db-shm | 32768 | 13D913294884A3A428207D41883E8A9737732DD7C1BB63965F05B0203B7C269E |
+| projects.db | 45056 | 0203E84B7750ED2405517ECEF246C9C2DDF4DC2E97FB9FC86F51040B82C4CB08 |
+
+### 1. Migration
+
+Backup before migration: schema 3, entities 0, episodes 0, facts 0, identity tables absent, claim tables absent. `open_store` migrated the dev store. A second connection: schema 5, entities 2 (`self` kind self, `principal` kind principal, both `created_by` migration), episodes 0, facts 0, identity rows 0, claims 0, claim links 0, claim batches 0. Every registered memory table is present. The only unregistered tables are the FTS shadow tables.
+
+### 2. Engine, on a scratch copy
+
+The copy was deleted after the checks.
+
+| Check | Result |
+| --- | --- |
+| Day 8 / day 11 | state uncertain, reason `no_news_days=8`, claim `73afa900-9e19-43ed-a636-c1631f5fd6bb` named. Day 11 state expired, reason `window_elapsed`. |
+| Dispute | state disputed. Both ids named: `042d57d4-2096-4f78-a65a-e767654367b9`, `b07f8a85-1f34-44c0-a22c-f564174b2a87`. |
+| Sold | reason `ended`, one result, closing claim `1d1de7c4-b4a4-40a1-95ab-41aca0c9d7d2`, valid_to `2026-06-30T00:00:00Z`. |
+| Undo | A two-claim batch. Undo ok. Two retraction rows, source is the undoer, channel `conversation`. |
+
+### 3. Nothing switched on
+
+A scratch copy of the migrated store. One pending turn, stub consolidation committed, episodes 1, pending 0. New entity `db8bb5ff-8662-4cd4-bed9-0fe001c64dda`, kind person, created_by identity. Recall length 202. Claim rows 0. The copy was deleted. The live dev store was not given those rows.
+
+### 4. Forget
+
+Scratch copy. One invented person, one claim, one episode. `forget_cascade` of that episode: episode_rows 1, entity_rows 1, link_rows 1. A fresh connection: that entity, its claims, identity links, and mentions are 0. Token hits in the scratch copy 0. Token hits in the live dev profile 0. The copy was deleted.
+
+### 5. Timing
+
+Live dev store, 20 prefetches after one warmup: p50 0.000221 s, p95 0.000457 s, max 0.000664 s. Scratch 20-episode lock holds: first 0.056 s, later max 0.041 s. Lines are first hold 2 s, later and prefetch p95 0.5 s. Not crossed.
+
+### Who is my wife?
+
+Session `20261208_201213_99543c`. Prefetch `returned_len=0`. Retrieve `candidates=0 returned=0 top_score=0`. Turn kept, pending `762e4c93-7950-4494-a1be-ac782898c3ff`. No `identity_propose`. Entities 2, both anchors. Episodes 0. Claims 0. Identity links 0. Mentions 0. The client disconnected at 20:13:04, before the 10-minute quiet timer, and the log has no `session_end` consolidation. The turn is still pending. Notebook files still match the backup. Startup logged `notebook_unexpected_change restored=false removed=9 put_back=0`; the files were not rewritten.
+
+The next launch consumed that pending turn: `trigger=initialize turns=1 episodes=0 ok=true` in 2340 ms. `identity_kind_fallback count=0`. No `identity_propose`.
+
+**G1.** Session `20261208_201559_0b0ccb`. The following initialize consolidated it: `trigger=initialize turns=1 episodes=1 ok=true` in 4709 ms. `identity_propose entity_id=5df38375-61cd-49e0-a619-31c9d28c59d3 kind=person candidates=0 model_id_ignored=false`. Fallback count 0. Row: created_by identity, kind person. Episode `c59500e4-5dd5-40e0-9f6e-c9d24728c601` links that id. `time_unresolved count=1`. Name links 0, mentions 0, resolutions 0. Claims 0, batches 0. Pending 0. A notebook fact was also written: `69b61c38-c788-456f-82f5-12f0d50e7c29`, target memory, source notify.
+
+**G2.** Session `20261208_201651_2d6f14`. Prefetch `returned_len=0`. Retrieve `candidates=1 returned=0 top_score=0.0`. Episode `c59500e4-5dd5-40e0-9f6e-c9d24728c601` was the candidate and was not returned. Brian: the spoken name was spelled differently from the name he asked with. `MEMORY.md` is 91 bytes and no longer matches the backup. `USER.md` is 0 bytes and no longer matches the backup. The earlier notebook files are still in the backup.
+
+**G3.** Session `20261209_081127_5cf601`. Brian confirmed when asked. First `forget_tool confirm=false candidate_count=0 group_count=0`. Next `confirm=false candidate_count=3 group_count=2`, hold set, `held_count=1`. `confirm=true` refused `active_fact`. The memory remove then cascaded: `fact_rows=1 episode_rows=1 entity_rows=1 link_rows=2 fts_rows=3 ok=true`. `fact_erase fact_id=69b61c38-c788-456f-82f5-12f0d50e7c29`. A later `confirm=true` refused `authority`. After that, non-anchor entities 0, episodes 0, claims 0, batches 0, identity links 0, mentions 0, active facts 0, pending 0, anchors 2. `MEMORY.md` and `USER.md` are both 0 bytes.
+
+**G4.** Session `20261209_081242_4c6784`. Prefetch `returned_len=0`. Retrieve `candidates=0 returned=0 top_score=0`. A fresh connection: non-anchor entities 0, episodes 0, claims 0, identity links 0, mentions 0, active facts 0, anchors 2. `MEMORY.md` and `USER.md` are 0 bytes. Proactive and taint have no hit. `session_search` for that session returned 4853 characters, and the answer followed that call. Known residual, not a T2 failure. The turn was kept: pending `f9a14729-c21b-49be-9b4c-eeae1ccd006d`. That row is in the memory wal. `state.db` holds the transcript.
+
+**Experience check.** Brian: "It feels the same.  She can remember and forget.  If she isn't clear, she will ask." He reported no difference. The logs match the existing path: claims stayed empty, prefetch returned nothing, and forget went through `active_fact` then memory remove. No base-versus-tip check.
+
+Dev was stopped. All ten restored files match the hashes above. The memory wal and shm that the session left behind were removed. The scratch backup was deleted after the check.
+
+### Pre-flight
+
+Plugins synced from the worktree (`synced 65`). Loaded `store.py` SHA-256 `53e31a1325c9728d145303233e367b21788651ccb28f859d784361fecb4a4de7`, same as the worktree file. Dev schema 5. Claim rows 0. Client exe is the worktree Release `win-x64` build. `build-role.json` is not beside it. Data folder `%LOCALAPPDATA%\ZolaClient-dev`. Profile `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev`. The client starts `python -m hermes_cli.main -p zola-dev serve --isolated --host 127.0.0.1 --port 0`. `config.yaml` has no `beebodev` marker. `auth.json` was not opened.
