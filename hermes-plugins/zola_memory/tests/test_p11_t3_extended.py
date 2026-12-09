@@ -85,15 +85,20 @@ class PolicyFailureTests(_Case):
     def test_episode_visible_when_policy_fails(self) -> None:
         entity = consolidate._upsert_entity(self.conn, None, PERSON, "person", None)
         self._episode(SUMMARY, entity)
-        out = interface.read_context(
-            self.conn,
-            "hermes_turn",
-            "conversation",
-            "Person Gamma",
-            platform="tui",
-            parent_session_id="",
-            policy_ok=False,
-        )
+        from world import sensitivity
+
+        sensitivity.set_policy_fail_for_tests(True)
+        try:
+            out = interface.read_context(
+                self.conn,
+                "hermes_turn",
+                "conversation",
+                "Person Gamma",
+                platform="tui",
+                parent_session_id="",
+            )
+        finally:
+            sensitivity.set_policy_fail_for_tests(False)
         self.assertIn(SUMMARY, out["text"])
 
     def test_unknown_claim_class_withheld_on_policy_failure(self) -> None:
@@ -147,14 +152,23 @@ class ChangedSinceTests(_Case):
             (episode_id, entity),
         )
         self.conn.commit()
+        from world import generation as read_gen
+
+        before = forget.get_consolidation_generation(self.conn)
+        read_gen.record_session_context_generation(self.conn, "parent-sess")
         interface.note_session_open("sess-resume", self.conn)
-        ok, _counts = forget.forget_cascade(
-            self.conn,
-            [{"id": episode_id, "kind": "episode"}],
-            reason="tool",
-            terms_source=PERSON,
+        with store.locked(self.conn):
+            forget._bump_consolidation_generation(self.conn)
+            self.conn.commit()
+        self.assertGreater(forget.get_consolidation_generation(self.conn), before)
+        self.assertIn(
+            "possibly out of date",
+            interface.changed_since_note_text(
+                self.conn,
+                session_id="sess-resume",
+                parent_session_id="parent-sess",
+            ),
         )
-        self.assertTrue(ok)
         out = interface.read_context(
             self.conn,
             "hermes_turn",
@@ -162,7 +176,7 @@ class ChangedSinceTests(_Case):
             "hello",
             platform="tui",
             session_id="sess-resume",
-            parent_session_id="parent-1",
+            parent_session_id="parent-sess",
         )
         self.assertIn("possibly out of date", out["text"])
 
