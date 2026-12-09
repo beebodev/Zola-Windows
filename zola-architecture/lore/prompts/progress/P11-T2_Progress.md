@@ -393,18 +393,80 @@ Then stop dev, restore the backup, verify every hash, delete the scratch backup,
 
 ## Brian's decisions
 
-None yet. Phase 2 is waiting on the decisions in section 14, Claude's review, and "proceed to phase 3".
+Brian, 2026-12-08, word for word: "I approve all eleven recommendations with Claude's changes."
 
 ## Claude's reviews
 
-None yet.
+Claude's review of Phase 2, recorded as Claude's:
+
+R1 Layout (a) accepted. The census test must catch a planted production caller under every import spelling: `import world.claim_engine`, `from world import claim_engine`, `from world.claim_engine import write_batch`.
+
+R2 Schema accepted, with these fixes:
+ a. `independence_evidence` is described in item 5 but missing from the claims column table. Add it: nullable, values from a closed lookup.
+ b. `direct_knowledge` is supplied only by the caller, defaults to 0, and is refused as 1 unless the source party is `principal`. The engine never sets it from text or channel (G-NO-GUESS). T4 decides when it is true.
+ c. Do not move `running_state` and `in_shop` into STORED_PREDICATES. Seed the `claim_predicate` lookup from STORED_PREDICATES ∪ CONDITIONS, with a class column (`relation` / `condition`). The T0 disjointness test stays unchanged (G-NO-WEAKEN).
+ d. Add `batch_kind` (`write` / `undo`) to `claim_batches`.
+ e. Confirm the `sensitivity` values against design §13. If they differ, flag it (G-ARCH). Don't pick values.
+
+R3 Undo "reopen" accepted, with these requirements:
+ a. The reopened claim copies the original open claim's source party, channel, source_ref, lineage_root, observed_at, about-times and bases, sensitivity, direct_knowledge and independence_evidence. Only id, batch_id and writer differ. Brian triggering an undo never makes him the source, and undo never resets a freshness window.
+ b. Undo is the only supersession outside a same-source update or Brian's correction, and it may only act on records written by the batch being undone. Enforce this in code, with a test.
+ c. New test `test_undo_restores_the_prior_belief`: at the same mocked time, `believed()` returns the same state, reason code and value after write-then-undo as before the batch. 4Runner case: day 8 is still uncertain with no_news_days=8 after the undo, not reset.
+ d. Undo also refuses an already-undone batch (`undo_refused_already_undone`) and an undo batch (`undo_refused_undo_batch`). Undo never becomes a redo. Which batch "undo that" targets is decided in T4.
+
+R4/R5 Refusing the whole batch is accepted for both. A refusal writes nothing, leaves `undone_at` null, returns a content-free code plus the ids of the claims blocking it, and logs a content-free event. Test each.
+
+R6 PR-1 accepted as proposed.
+
+R7 PR-2 accepted. This is not a design conflict. Design §10 says gated rules leave claims "attributed, not promoted" until their gate passes. Record the flag as resolved by §10. Carried item: PR-2's gate must pass before any stage switches on a predicate in Brian's own domain. Owner T4 (echo versus firsthand), checked at T7.
+
+R8 G-ONE-VIEW, tightened:
+ a. The engine reads claim tables only through named helpers: load rows by id, and find links aimed at given ids (for undo's later-revision check). The census allows a SELECT in the engine only inside those helpers. Any other SELECT in the engine fails, with a planted case shown.
+ b. `write_batch` checks only the shape of a claim: subject and object kinds, value type, L1, stage, derived predicate, attribution fields. It never compares against other claims to judge contradiction or cardinality. The view alone does that. The only cross-row read is the same-source or principal check on the target row for update, correct and retract. Test: two different-source `occurs_at` values both write successfully, and only `believed()` reports disputed.
+
+R9 Stage table accepted as proposed.
+
+R10 Vocabulary per Brian's decision. If approved: `occurs_at` is a stored predicate, and the conditions are seeded per R2c. Model year and birthday stay unnamed. Carry "name the attribute predicates (birthday, model year)" with owner T6, because the notebook import needs them.
+
+R11 Derived relationships, fix: full sibling means both parents are known and shared. Half-sibling means one shared parent AND a known, different other parent for each. One shared parent with an unknown other parent gives sibling with detail `full_or_half_unknown`, never half-sibling. Add a test for exactly that case. A derived result carries the ids of the claims it came from, and its state is the weakest of those claims' states, computed inside `world.believed` (still one view).
+
+R12 Tests: add the tests from R2–R11. Re-run the existing pins before any T2 edit and record the results.
+
+R13 Run `git branch --unset-upstream p11-t2` now and record it. No push (G-PUSH).
+
+### R2e sensitivity, confirmed
+
+Design §13 names four classes: Never stored, Sensitive, Personal, Ordinary. Never stored is not a stored value. The entity column already uses `ordinary` (`identity.py` default). The claim column uses those same three tokens: `ordinary`, `personal`, `sensitive`. They do not differ. No new value was chosen.
+
+### R7 flag
+
+Resolved by design §10. PR-2 stays off, so a Brian statement is attributed and not promoted. Carried below.
+
+### R12 pins, before any T2 edit
+
+Run on `e2a61d6`, before this phase changed `zola_memory`. Four tests, 0.493s, OK:
+
+- `test_recall_lines_for_one_person_match_across_sessions`
+- `test_forget_still_clears_aliases_fts_and_episode_links`
+- `test_pending_survives_and_consolidates_on_new_provider`
+- `test_forget_clears_the_marker_from_personal_tables`
+
+The pins already exist. No pin commit.
+
+### R13 upstream
+
+`git branch --unset-upstream p11-t2` completed. `git status -sb` shows `## p11-t2` with no upstream. Nothing was pushed.
+
+## Phase 3 — Implement
+
+In progress. Commits are recorded as they land.
 
 ## Discrepancies and flags
 
 - **G-ARCH.** `running_state` and `in_shop` are conditions, not stored predicates (`vocabulary.py:109-110`, `tests/test_p11_t0_vocabulary.py:97`). Design §5.1 gives them contracts, and the 4Runner exit test needs `running_state`. Not changed in this phase.
 - **G-ARCH.** Design §5.1 "event time (attribute)" has no vocabulary token. The exit criterion that two times for one occurrence are disputed needs one. Recommended name: `occurs_at`. Not added in this phase.
 - **G-ARCH.** Design §5.1 "attribute (model year, birthday)" has no token. Left unnamed on purpose.
-- **G-ARCH.** §6.3 and §8.1 establish Brian's own-domain statements. DQ-5 leaves PR-2 off. The recommendation is uncertain plus `pr2_gate_closed`, not a silent choice of established.
+- **Resolved by §10 (R7).** A gated rule leaves the claim attributed and not promoted until its gate passes. PR-2 stays off. Carried to T4, checked at T7.
 - **Census id.** File stem versus import path for a `world/` module. Handled in the layout recommendation, not by moving `identity.py`.
 - **Floor.** `floors.json` `zola_memory` `min_passed` is 251. T1 recorded 255 passing without raising it. T2 raises it when the new tests exist.
 - **Expected test edit.** `test_build_from_empty_has_no_claim_table` asserts no claim table at schema 4 (`tests/test_p11_t0_vocabulary.py:118-136`). v5 makes that assertion false for a migrated store. The replacement asserts v5 creates the tables and a schema-4 file does not have them until migrate.
@@ -424,3 +486,5 @@ None yet.
 | Fact and notebook import into claims | T6 |
 | Switching a stage on; removing the save-phrase rule | T7 |
 | Forget one of two same-name people by identifier, in production | T3/T5 |
+| PR-2 gate (echo versus firsthand) before a stage switches on a predicate in Brian's own domain. Checked at T7 | T4 |
+| Name the attribute predicates (birthday, model year). The notebook import needs them | T6 |
