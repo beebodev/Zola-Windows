@@ -109,6 +109,17 @@ STAGE_SWITCHES = ()
 DEFERRED_CALLS = (
     {"module": "identity", "function": "confirm_link", "track": "T3"},
     {"module": "identity", "function": "resolve_mention", "track": "T3"},
+    # P11-T2: the engine and the view have no production caller.
+    {"module": "world.claim_engine", "function": "write_batch", "track": "T4"},
+    {"module": "world.claim_engine", "function": "update_claim", "track": "T4"},
+    {"module": "world.claim_engine", "function": "end_relationship", "track": "T4"},
+    {"module": "world.claim_engine", "function": "correct", "track": "T4"},
+    {"module": "world.claim_engine", "function": "retract", "track": "T4"},
+    {"module": "world.claim_engine", "function": "record_dispute", "track": "T4"},
+    {"module": "world.claim_engine", "function": "undo_batch", "track": "T4"},
+    {"module": "world.believed", "function": "believed", "track": "T3"},
+    {"module": "world.believed", "function": "history", "track": "T3"},
+    {"module": "world.believed", "function": "derived", "track": "T3"},
 )
 
 # Second writers that are not the table's owner. Do not add one without a

@@ -361,6 +361,156 @@ def _ref(node, module, local_functions, imports):
     return None
 
 
+def _world_bindings(tree):
+    modules = set()
+    aliases = {}
+    functions = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if not alias.name.startswith("world."):
+                    continue
+                if alias.asname:
+                    aliases[alias.asname] = alias.name
+                else:
+                    modules.add(alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module == "world":
+                for alias in node.names:
+                    aliases[alias.asname or alias.name] = "world." + alias.name
+            elif node.module.startswith("world."):
+                for alias in node.names:
+                    functions[alias.asname or alias.name] = (node.module, alias.name)
+    return modules, aliases, functions
+
+
+def _chain(node):
+    parts = []
+    current = node
+    while isinstance(current, ast.Attribute):
+        parts.append(current.attr)
+        current = current.value
+    if not isinstance(current, ast.Name):
+        return None
+    parts.append(current.id)
+    parts.reverse()
+    return parts
+
+
+def _world_callee(func, modules, aliases, functions):
+    if isinstance(func, ast.Name):
+        return functions.get(func.id)
+    chain = _chain(func)
+    if not chain:
+        return None
+    if len(chain) == 2 and chain[0] in aliases:
+        return (aliases[chain[0]], chain[1])
+    if len(chain) >= 2:
+        prefix = ".".join(chain[:-1])
+        if prefix in modules or prefix in aliases.values():
+            return (prefix, chain[-1])
+    return None
+
+
+def world_callees(source: str):
+    tree = ast.parse(source)
+    modules, aliases, functions = _world_bindings(tree)
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            callee = _world_callee(node.func, modules, aliases, functions)
+            if callee is not None:
+                found.add(callee)
+    return found
+
+
+_CLAIM_READ = re.compile(r"(?is)\bselect\b[\s\S]*?\bfrom\s+(claims|claim_links)\b")
+
+
+def claim_reads():
+    """SELECT of claim tables, as (module, function, table)."""
+    found = []
+    for path in _production_files():
+        module = _module_id(path)
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        lookup = _function_lookup(tree)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else (
+                func.id if isinstance(func, ast.Name) else None
+            )
+            if name not in _CALLS:
+                continue
+            _dynamic, sql = _sql_of(node.args[0])
+            if not sql:
+                continue
+            match = _CLAIM_READ.search(sql)
+            if match:
+                found.append((module, lookup(node.lineno), match.group(1)))
+    return found
+
+
+def claim_read_problems(reads):
+    # P11-T2: meaning is read in the view. The engine may only use its two helpers.
+    problems = []
+    for module, function, table in reads:
+        if module == "world.believed":
+            continue
+        if module == "forget":
+            continue
+        if (
+            module == "world.claim_engine"
+            and function == "load_claims_by_ids"
+            and table == "claims"
+        ):
+            continue
+        if (
+            module == "world.claim_engine"
+            and function == "links_aimed_at"
+            and table == "claim_links"
+        ):
+            continue
+        problems.append(f"{module}.{function} reads {table}")
+    return problems
+
+
+def derived_insert_problems(extra=()):
+    """A derived predicate is never an inserted value."""
+    import vocabulary
+
+    problems = []
+    blobs = list(extra)
+    for path in _production_files():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                blobs.append(node.value)
+    for sql in blobs:
+        folded = re.sub(r"\s+", " ", sql).upper()
+        if "INSERT" not in folded and "REPLACE" not in folded:
+            continue
+        for token in vocabulary.DERIVED_TOKENS:
+            if token.upper() in folded:
+                problems.append(f"derived predicate {token} is written")
+    return problems
+
+
+def harness_calls():
+    found = []
+    for path in _production_files():
+        if path.name == "stages.py":
+            continue
+        module = _module_id(path)
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        lookup = _function_lookup(tree)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and _call_name(node) == "use_harness":
+                found.append(f"{module}.{lookup(node.lineno)}")
+    return found
+
+
 def reachable_functions():
     """Functions reachable from a register_hook or register_tool entry."""
     graph = defaultdict(set)
@@ -374,6 +524,7 @@ def reachable_functions():
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         }
         imports = {}
+        world_modules, world_aliases, world_functions = _world_bindings(tree)
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 base = (node.module or "").split(".")[-1]
@@ -408,6 +559,10 @@ def reachable_functions():
                     graph[caller].add(callee)
                 elif callee is not None and callee[0] != module and callee[1]:
                     graph[caller].add(callee)
+                # P11-T2: dotted world imports are a caller even when the stem map misses them.
+                world_callee = _world_callee(node.func, world_modules, world_aliases, world_functions)
+                if world_callee is not None:
+                    graph[caller].add(world_callee)
                 self.generic_visit(node)
 
         Visitor().visit(tree)
@@ -536,10 +691,9 @@ class CensusTests(unittest.TestCase):
         problems = deferred_call_problems(store_registry.DEFERRED_CALLS, reachable)
         self.assertEqual(problems, [], "\n".join(problems))
         names = {(row["module"], row["function"]) for row in store_registry.DEFERRED_CALLS}
-        self.assertEqual(
-            names,
-            {("identity", "confirm_link"), ("identity", "resolve_mention")},
-        )
+        self.assertIn(("identity", "confirm_link"), names)
+        self.assertIn(("world.claim_engine", "write_batch"), names)
+        self.assertIn(("world.believed", "believed"), names)
 
     def test_planted_deferred_caller_fails(self) -> None:
         reachable = reachable_functions() | {("identity", "confirm_link")}
@@ -554,3 +708,40 @@ class CensusTests(unittest.TestCase):
         problems = deferred_call_problems(planted, set())
         self.assertIn("identity.confirm_link_missing is deferred but the function is missing", problems)
         print("DEMO deferred-missing:", "identity.confirm_link_missing is deferred but the function is missing")
+
+    def test_import_spellings_reach_write_batch(self) -> None:
+        samples = (
+            "import world.claim_engine\n"
+            "def hook():\n    world.claim_engine.write_batch()\n",
+            "from world import claim_engine\n"
+            "def hook():\n    claim_engine.write_batch()\n",
+            "from world.claim_engine import write_batch\n"
+            "def hook():\n    write_batch()\n",
+        )
+        for source in samples:
+            self.assertIn(("world.claim_engine", "write_batch"), world_callees(source))
+        reachable = reachable_functions() | {("world.claim_engine", "write_batch")}
+        problems = deferred_call_problems(store_registry.DEFERRED_CALLS, reachable)
+        self.assertTrue(
+            any("write_batch" in item and "production caller" in item for item in problems)
+        )
+        print("DEMO import-caller:", next(item for item in problems if "write_batch" in item))
+
+    def test_claim_readers_are_only_the_view_and_helpers(self) -> None:
+        problems = claim_read_problems(claim_reads())
+        self.assertEqual(problems, [], "\n".join(problems))
+        planted = claim_reads() + [("world.claim_engine", "plant_read", "claims")]
+        problems = claim_read_problems(planted)
+        self.assertIn("world.claim_engine.plant_read reads claims", problems)
+        print("DEMO claim-reader:", "world.claim_engine.plant_read reads claims")
+
+    def test_stage_harness_has_no_production_caller(self) -> None:
+        self.assertEqual(derived_insert_problems(), [])
+        planted = derived_insert_problems(("INSERT INTO claims (predicate) VALUES ('sibling_of')",))
+        self.assertIn("derived predicate sibling_of is written", planted)
+        print("DEMO derived-write:", "derived predicate sibling_of is written")
+        self.assertEqual(harness_calls(), [])
+        from world import stages
+
+        self.assertTrue(all(value is None for value in stages.PREDICATE_STAGE.values()))
+        self.assertEqual(store_registry.STAGE_SWITCHES, ())
