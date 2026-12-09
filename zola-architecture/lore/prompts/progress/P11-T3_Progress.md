@@ -392,6 +392,16 @@ Existing demos still print: `planted.plant_write`, `guards.evaluate_planted`, de
 
 Order: **B2** (origin ticket → adapter) first; **B3** (changed-since baseline); then A and remaining B/C per `P11-T3_Phase3_Review_v1.0.md`. Section **D** recorded below, not coded. Each fix committed separately; SHAs appended as commits land.
 
+| Fix | Commit | Result |
+|-----|--------|--------|
+| Records | `b5d3aa3` | Brian R1, Claude P3 review hash, Phase 3 not accepted, A1 discrepancy, D recorded |
+| B2 | `e22bf76` | `origin_allows_recall`, adapter `_arm_origin_for_recall`, `test_p11_t4_origin` — **not STOP BLOCKED** |
+| B3 | `e1f7664` | `session_context_generations` meta on **session end** only; baseline from parent session id — **not STOP BLOCKED** |
+| B4–B6 | `39f5847` | Missing claim class withheld; per-episode probable prefix; `evaluate_policy()` trigger |
+| Floor | `ec7ce60` | `zola_memory` floor **325** |
+
+**Remaining (Phase 4 STOP not reached):** A2–A3, B1 snapshot compare, B7 adapter recall tests, C1–C13, full gates, large-store timing (C12), UTF-8 diff.
+
 ### Section D (recorded, not blocking)
 
 - **D1:** `background_judgment=True` bypasses client ticket for `(background, judgment)` only — Phase 12 must define background ticket policy; census to prove only interface passes the flag.
