@@ -693,7 +693,7 @@ class CensusTests(unittest.TestCase):
         names = {(row["module"], row["function"]) for row in store_registry.DEFERRED_CALLS}
         self.assertIn(("identity", "confirm_link"), names)
         self.assertIn(("world.claim_engine", "write_batch"), names)
-        self.assertIn(("world.believed", "believed"), names)
+        self.assertNotIn(("world.believed", "believed"), names)
 
     def test_planted_deferred_caller_fails(self) -> None:
         reachable = reachable_functions() | {("identity", "confirm_link")}

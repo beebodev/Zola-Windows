@@ -179,29 +179,13 @@ class ZolaMemoryProvider(MemoryProvider):
         )
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
+        # P11-T3: recall is assembled on pre_llm_call, outside the authoritative fence.
         text = ""
-        if self._conn is not None:
-            with self._lock:
-                text = retrieve.retrieve_episodes(
-                    self._conn,
-                    query or "",
-                    platform=self._platform,
-                    parent_session_id=self._parent_session_id,
-                )
-        generation = store.noted_read_generation()
         memlog.write_event(
             memlog.LOG_EVENT_PREFETCH,
             session_id=session_id or self._session_id or "-",
             returned_len=len(text),
         )
-        # The log line sits after the snapshot. A forget that commits there
-        # must not be returned.
-        if (
-            text
-            and self._conn is not None
-            and store.memory_read_stale(self._conn, generation)
-        ):
-            text = ""
         return text
 
     def on_memory_write(
@@ -348,6 +332,12 @@ class ZolaMemoryProvider(MemoryProvider):
         registry.rekey(old, new, self)
         self._session_id = new
         self._parent_session_id = parent_session_id or ""
+        try:
+            from .world import interface as mem_interface
+        except ImportError:
+            from world import interface as mem_interface  # type: ignore
+        if self._conn is not None and parent_session_id:
+            mem_interface.note_session_open(new, self._conn)
         with self._lock:
             # P6-FORGET: E1 — disposition drops survive switch; E3 — hold ends — P6-D06
             forget.on_session_switch_forget_hooks(self)

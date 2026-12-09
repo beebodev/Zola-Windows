@@ -232,6 +232,34 @@ def _entity_name_hits(conn: sqlite3.Connection, query: str) -> Set[str]:
     return hits
 
 
+def _first_token(name: str) -> str:
+    parts = _TOKEN_RE.findall(name or "")
+    return parts[0].casefold() if parts else ""
+
+
+def _sole_first_name_entity_eps(conn: sqlite3.Connection, query: str) -> Set[str]:
+    """P11-T3: one person entity's first name matches; episode-only names don't count."""
+    terms = distinctive_terms(query)
+    hits: Set[str] = set()
+    for term in terms:
+        matching: List[str] = []
+        for e in conn.execute("SELECT id, name, kind FROM entities"):
+            if (e["kind"] or "") != "person":
+                continue
+            if _first_token(e["name"] or "") != term:
+                continue
+            matching.append(e["id"])
+        if len(matching) != 1:
+            continue
+        entity_id = matching[0]
+        for r in conn.execute(
+            "SELECT episode_id FROM episode_entities WHERE entity_id = ?",
+            (entity_id,),
+        ):
+            hits.add(r["episode_id"])
+    return hits
+
+
 def _episode_blob(conn: sqlite3.Connection, episode_id: str) -> str:
     row = conn.execute(
         "SELECT summary FROM episodes WHERE id = ?", (episode_id,)
@@ -261,6 +289,35 @@ def _episode_blob(conn: sqlite3.Connection, episode_id: str) -> str:
     return "\n".join(parts)
 
 
+def retrieve_episodes_for_assembler(
+    conn: sqlite3.Connection,
+    query: str,
+    *,
+    platform: str = "",
+    parent_session_id: str = "",
+    background_judgment: bool = False,
+) -> tuple[str, Set[str]]:
+    """Same recall as retrieve_episodes; returns probable first-name episode ids."""
+    generation = store.gate_memory_read(conn)
+    if generation is None:
+        store.note_read_generation(None)
+        return "", set()
+    with store.locked(conn, respect_forget=False):
+        text, probable = _retrieve_episodes_locked_ex(
+            conn,
+            query,
+            platform=platform,
+            parent_session_id=parent_session_id,
+            generation=generation,
+            background_judgment=background_judgment,
+        )
+        if text and store.memory_read_stale(conn, generation):
+            store.note_read_generation(None)
+            return "", set()
+        store.note_read_generation(generation if text else None)
+        return text, probable
+
+
 def retrieve_episodes(
     conn: sqlite3.Connection,
     query: str,
@@ -281,7 +338,7 @@ def retrieve_episodes(
         )
         return ""
     with store.locked(conn, respect_forget=False):
-        text = _retrieve_episodes_locked(
+        text, _probable = _retrieve_episodes_locked_ex(
             conn,
             query,
             platform=platform,
@@ -295,14 +352,15 @@ def retrieve_episodes(
         return text
 
 
-def _retrieve_episodes_locked(
+def _retrieve_episodes_locked_ex(
     conn: sqlite3.Connection,
     query: str,
     *,
     platform: str = "",
     parent_session_id: str = "",
     generation: Optional[int] = None,
-) -> str:
+    background_judgment: bool = False,
+) -> tuple[str, Set[str]]:
     t0 = time.perf_counter()
     # P9-FIX-ARM: no client ticket, no episode text — P8-D02
     # P9-STORE: the pre_llm ContextVar is gone; one matching permit is the ticket — P8-D02
@@ -313,7 +371,12 @@ def _retrieve_episodes_locked(
         origin_ok = bool(
             tc is not None and tc.resolve_turn_from_permit(query or "")
         )
-    if not forget.is_brian_conversation(platform, parent_session_id) or not origin_ok:
+    if background_judgment:
+        origin_ok = True
+    if (
+        not background_judgment
+        and (not forget.is_brian_conversation(platform, parent_session_id) or not origin_ok)
+    ):
         memlog.write_event(
             memlog.LOG_EVENT_RETRIEVE,
             candidates=0,
@@ -321,11 +384,14 @@ def _retrieve_episodes_locked(
             top_score=0,
             elapsed_ms=int((time.perf_counter() - t0) * 1000),
         )
-        return ""
+        return "", set()
 
     terms = distinctive_terms(query)
     query_numbers = extract_numbers(query)
     entity_eps = _entity_name_hits(conn, query)
+    first_name_eps = _sole_first_name_entity_eps(conn, query)
+    probable_eps = set(first_name_eps) - entity_eps
+    entity_eps = entity_eps | first_name_eps
 
     # Pool: FTS hits + entity-linked episodes (gate is per-candidate, not query-level)
     candidates: Dict[str, float] = {}
@@ -383,7 +449,7 @@ def _retrieve_episodes_locked(
             top_score=0,
             elapsed_ms=int((time.perf_counter() - t0) * 1000),
         )
-        return ""
+        return "", set()
 
     suppressed = forget.is_suppressed(conn, list(candidates.keys()))
     qualified: List[Tuple[str, float]] = []
@@ -443,5 +509,24 @@ def _retrieve_episodes_locked(
         elapsed_ms=int((time.perf_counter() - t0) * 1000),
     )
     if not lines:
-        return ""
-    return EPISODES_BLOCK_HEADER + "\n" + "\n".join(lines)
+        return "", set()
+    delivered_probable = {eid for eid, _ in top if eid in probable_eps}
+    return EPISODES_BLOCK_HEADER + "\n" + "\n".join(lines), delivered_probable
+
+
+def _retrieve_episodes_locked(
+    conn: sqlite3.Connection,
+    query: str,
+    *,
+    platform: str = "",
+    parent_session_id: str = "",
+    generation: Optional[int] = None,
+) -> str:
+    text, _probable = _retrieve_episodes_locked_ex(
+        conn,
+        query,
+        platform=platform,
+        parent_session_id=parent_session_id,
+        generation=generation,
+    )
+    return text

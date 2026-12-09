@@ -209,6 +209,12 @@ def register(ctx) -> None:
     except Exception:
         pass
     try:
+        from .world import hermes_adapter
+
+        ctx.register_hook("pre_llm_call", hermes_adapter.pre_llm_call_hook)
+    except Exception:
+        pass
+    try:
         ctx.register_hook("on_session_end", time_context.on_session_end_hook)
     except Exception:
         pass
@@ -219,5 +225,19 @@ def register(ctx) -> None:
     try:
         # P6-EPISODES: G2 forget guard — block memory remove/replace + confirm=true while ask pending — P6-D04
         ctx.register_hook("pre_tool_call", forget.pre_tool_call_hook)
+    except Exception:
+        pass
+    try:
+        from .world import memory_tools
+
+        for spec in memory_tools.schemas():
+            ctx.register_tool(
+                name=spec["name"],
+                toolset=memory_tools.TOOLSET,
+                schema=spec,
+                handler=memory_tools.handle,
+                description=spec.get("description", ""),
+                is_async=False,
+            )
     except Exception:
         pass

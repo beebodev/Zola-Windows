@@ -733,7 +733,12 @@ class TestRetrieve(_TempHome):
         time_context.set_clock_for_tests(lambda: now, timezone=_LA)
         src = "2026-10-03T15:00:00-07:00"  # yesterday
         self._seed_episode(p._conn, SYN_EP_SUMMARY, "Alpine Quill", src, "2026-10-02")
-        text = p.prefetch("Tell me about Alpine Quill Cedar demo", session_id="sess-ep")
+        text = retrieve.retrieve_episodes(
+            p._conn,
+            "Tell me about Alpine Quill Cedar demo",
+            platform=p._platform,
+            parent_session_id=p._parent_session_id,
+        )
         self.assertTrue(text.startswith(retrieve.EPISODES_BLOCK_HEADER + "\n"))
         self.assertEqual(
             retrieve.EPISODES_BLOCK_HEADER,
@@ -804,10 +809,20 @@ class TestRetrieve(_TempHome):
             p.prefetch("I'm also tired today", session_id="sess-ep"),
             "",
         )
-        hit_al = p.prefetch("Al called earlier", session_id="sess-ep")
+        hit_al = retrieve.retrieve_episodes(
+            p._conn,
+            "Al called earlier",
+            platform=p._platform,
+            parent_session_id=p._parent_session_id,
+        )
         self.assertTrue(hit_al.startswith(retrieve.EPISODES_BLOCK_HEADER + "\n"))
         self.assertIn("Al", hit_al)
-        hit_phrase = p.prefetch("Project Larkspur status?", session_id="sess-ep")
+        hit_phrase = retrieve.retrieve_episodes(
+            p._conn,
+            "Project Larkspur status?",
+            platform=p._platform,
+            parent_session_id=p._parent_session_id,
+        )
         self.assertTrue(hit_phrase.startswith(retrieve.EPISODES_BLOCK_HEADER + "\n"))
         self.assertIn("Larkspur", hit_phrase)
 
