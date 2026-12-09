@@ -31,6 +31,22 @@ _FTS_FUNCS = {"enable_fts_secure_delete", "sanitize_after_erase"}
 _META_SETTERS = {"meta_set", "_meta_set"}
 
 
+def _module_id(path: Path) -> str:
+    # P11-T2: files under a subpackage keep a dotted id. Top-level ids stay the stem.
+    resolved = path.resolve()
+    for package in _PACKAGES:
+        root = (_PLUGINS / package).resolve()
+        try:
+            rel = resolved.relative_to(root)
+        except ValueError:
+            continue
+        parts = rel.with_suffix("").parts
+        if len(parts) == 1:
+            return parts[0]
+        return ".".join(parts)
+    return path.stem
+
+
 def _production_files():
     found = []
     for package in _PACKAGES:
@@ -208,14 +224,14 @@ def parse_writes():
     for path in _production_files():
         tree = ast.parse(path.read_text(encoding="utf-8"))
         trees[path] = tree
-        constants[path.stem] = _constants(tree)
+        constants[_module_id(path)] = _constants(tree)
 
     writes = []
     meta_writes = []
     dynamic = []
     phone = []
     for path, tree in trees.items():
-        module = path.stem
+        module = _module_id(path)
         lookup = _function_lookup(tree)
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
@@ -350,7 +366,7 @@ def reachable_functions():
     graph = defaultdict(set)
     entries = set()
     for path in _production_files():
-        module = path.stem
+        module = _module_id(path)
         tree = ast.parse(path.read_text(encoding="utf-8"))
         local_functions = {
             node.name

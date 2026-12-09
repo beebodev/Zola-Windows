@@ -525,7 +525,7 @@ class SchemaTests(unittest.TestCase):
             self.assertIsNotNone(anchor)
             self.assertEqual(anchor["kind"], kind)
             self.assertEqual(anchor["provenance"], identity.PROVENANCE_ANCHOR)
-        self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "4")
+        self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "5")
 
     def test_migrate_v2_to_v4_keeps_every_entity(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

@@ -77,6 +77,8 @@ STORED_PREDICATES: Tuple[str, ...] = (
     "attends",
     "organises",
     "held_at",
+    # P11-T2: event time. Conditions stay in CONDITIONS so that list stays disjoint.
+    "occurs_at",
     "about",
     "cares_for",
     "pet_of",
@@ -107,4 +109,51 @@ DERIVED_TOKENS: Tuple[str, ...] = (
 )
 
 # Condition names seeded now. Not stored predicates.
+# P11-T2: the claim lookup unions this tuple with STORED_PREDICATES. It is not appended here.
 CONDITIONS: Tuple[str, ...] = ("running_state", "in_shop")
+
+# P11-T2: closed claim vocabularies. Sensitivity matches the entity column and design §13.
+CLAIM_KINDS: Tuple[str, ...] = (
+    "event",
+    "statement",
+    "condition",
+    "relationship",
+    "attribute",
+    "plan",
+    "preference",
+    "commitment",
+    "inference",
+    "request",
+    "intention",
+    "attempt",
+    "confirmed",
+    "downstream",
+)
+CLAIM_CHANNELS: Tuple[str, ...] = (
+    "conversation",
+    "text",
+    "email",
+    "calendar",
+    "contacts",
+    "notification",
+    "zola_inference",
+    "tool_result",
+)
+INDEPENDENCE_EVIDENCE: Tuple[str, ...] = (
+    "firsthand",
+    "unshared_detail",
+    "before_contact",
+)
+SENSITIVITY_VALUES: Tuple[str, ...] = ("ordinary", "personal", "sensitive")
+RECORD_STATES: Tuple[str, ...] = ("active", "superseded", "retracted", "forgotten")
+BATCH_KINDS: Tuple[str, ...] = ("write", "undo")
+LINK_KINDS: Tuple[str, ...] = (
+    "supersedes",
+    "retracts",
+    "disputes",
+    "supports",
+    "derived_from",
+)
+SUPPORT_ROLES: Tuple[str, ...] = ("evidence", "confirmation", "echo")
+L1_TEXT_LIMIT = 300
+SOURCE_REF_LIMIT = 128
