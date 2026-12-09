@@ -18,7 +18,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 |-------|--------|-------|
 | 1 Setup | done | `bde5b58` `docs(P11-T3): progress doc` |
 | 2 Investigate and propose | done | `6728b9d` `docs(P11-T3): Phase 2 decisions and Claude review` |
-| 3 Implement | done (STOP) | `9f26c95` + `8b6d520`; full diff `P11-T3_Phase3.diff` |
+| 3 Implement | done (STOP) | `9f26c95` + `019f0f8`; full diff `P11-T3_Phase3.diff` |
 | 4 Review fixes | pending | |
 | 5 Dev check | pending | |
 | 6 Commit, merge, tag and closeout | pending | |
@@ -328,7 +328,7 @@ Hermes pin for R1 evidence: `C:\Users\test\Dev\hermes-agent` @ `345cd2b`. Worktr
 | Step | Commit | Summary |
 |------|--------|---------|
 | 1–11 | `9f26c95` | `test(P11-T3): pins and suite for adapter memory path` — pins, `world/*` adapter path, partial-name A, floor **323** |
-| 11 gate | `8b6d520` | `Run-TestGate.ps1 -Only zola_memory` **PASS** 323/0/0 |
+| 11 gate | `019f0f8` | `Run-TestGate.ps1 -Only zola_memory` **PASS** 323/0/0 |
 
 ### R1–R5 and S1–S9 applied
 
