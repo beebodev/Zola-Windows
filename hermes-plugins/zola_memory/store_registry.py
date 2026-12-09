@@ -161,6 +161,11 @@ META_KEYS = (
     {"store": "memory", "key": "forget_hold", "writers": ("forget",)},
     {
         "store": "memory",
+        "key": "session_context_generations",
+        "writers": ("world.generation",),
+    },
+    {
+        "store": "memory",
         "key": "pending_proactive_forget",
         "writers": ("forget",),
         "exception": "T5-pending-forget",

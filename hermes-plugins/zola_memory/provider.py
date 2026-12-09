@@ -310,6 +310,13 @@ class ZolaMemoryProvider(MemoryProvider):
         # P6-EPISODES: signal only — never inline consolidate (E5) — P6-D04
         # S51M-FIX: safe if Hermes fires twice or after shutdown
         if self._conn is not None and not self._shutting_down:
+            try:
+                from .world import generation as read_gen
+            except ImportError:
+                from world import generation as read_gen  # type: ignore
+            read_gen.record_session_context_generation(
+                self._conn, self._session_id or ""
+            )
             consolidate.request_consolidate(self, "session_end")
         memlog.write_event(
             memlog.LOG_EVENT_ON_SESSION_END,
