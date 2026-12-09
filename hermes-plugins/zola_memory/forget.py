@@ -379,6 +379,30 @@ def _turn_context_module() -> Any:
     return None
 
 
+def origin_allows_recall(
+    *,
+    query: str,
+    platform: str = "",
+    parent_session_id: str = "",
+    turn_id: str = "",
+    background_judgment: bool = False,
+) -> bool:
+    """P8-D02 ticket: bound brian turn_id or exactly one permit match."""
+    if background_judgment:
+        return True
+    if not is_brian_conversation(platform, parent_session_id):
+        return False
+    if _origin_override is not None:
+        return bool(_origin_override)
+    tc = _turn_context_module()
+    if tc is None:
+        return False
+    tid = str(turn_id or "")
+    if tid and callable(getattr(tc, "is_brian_turn", None)) and tc.is_brian_turn(tid):
+        return True
+    return bool(tc.resolve_turn_from_permit(query or ""))
+
+
 def _log_origin_unresolved(path: str, reason: str) -> None:
     tc = _turn_context_module()
     if tc is not None and callable(getattr(tc, "log_origin_unresolved", None)):

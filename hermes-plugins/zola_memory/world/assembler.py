@@ -31,9 +31,6 @@ except ImportError:
 
 LOG_ASSEMBLE = "zola_memory.assemble"
 WHICH_X_STAGE = "identity_ask_which"
-PROBABLE_PREFIX = "[Probably about this person, not certain] "
-
-
 @dataclass
 class AssembledItem:
     kind: str
@@ -63,6 +60,7 @@ def assemble(
     budget_chars: int,
     platform: str = "",
     parent_session_id: str = "",
+    turn_id: str = "",
     policy_ok: bool = True,
     resumed_note: str = "",
 ) -> AssembleResult:
@@ -71,11 +69,12 @@ def assemble(
     items: List[AssembledItem] = []
     withheld = 0
 
-    episode_text, probable_ids = retrieve.retrieve_episodes_for_assembler(
+    episode_text, _probable_ids = retrieve.retrieve_episodes_for_assembler(
         conn,
         query or "",
         platform=platform,
         parent_session_id=parent_session_id,
+        turn_id=turn_id or "",
         background_judgment=(caller == "background" and purpose == "judgment"),
     )
     if episode_text:
@@ -130,7 +129,7 @@ def assemble(
     text_parts: List[str] = []
     if resumed_note:
         text_parts.append(resumed_note)
-    body = _render_items(items, probable_ids, budget_chars)
+    body = _render_items(items, budget_chars)
     if body:
         text_parts.append(body)
     text = "\n\n".join(text_parts)
@@ -155,15 +154,11 @@ def assemble(
     )
 
 
-def _render_items(
-    items: Sequence[AssembledItem], probable_ids: Set[str], budget: int
-) -> str:
+def _render_items(items: Sequence[AssembledItem], budget: int) -> str:
     out: List[str] = []
     used = 0
     for item in items:
         chunk = item.text
-        if item.kind == "episode_block" and probable_ids:
-            chunk = _apply_probable_prefix(chunk, probable_ids)
         if not chunk:
             continue
         if used + len(chunk) + 2 > budget and budget > 0:
@@ -171,12 +166,6 @@ def _render_items(
         out.append(chunk)
         used += len(chunk) + 2
     return "\n\n".join(out)
-
-
-def _apply_probable_prefix(block: str, probable_ids: Set[str]) -> str:
-    if not probable_ids:
-        return block
-    return PROBABLE_PREFIX + block
 
 
 def _claim_items(
@@ -190,9 +179,7 @@ def _claim_items(
         result = believed.believed(conn, vocabulary.ANCHOR_PRINCIPAL_ID, predicate)
         rows = result if isinstance(result, list) else [result]
         for row in rows:
-            cls = sensitivity.item_sensitivity_class(
-                "claim", row.get("sensitivity") or "ordinary"
-            )
+            cls = sensitivity.item_sensitivity_class("claim", row.get("sensitivity"))
             if not sensitivity.policy_allows(
                 caller=caller,
                 purpose=purpose,

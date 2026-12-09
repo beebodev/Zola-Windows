@@ -32,6 +32,7 @@ EPISODES_BLOCK_HEADER = (
     '[Episodes — past conversations. If you use one, mention roughly when it was '
     '(e.g. "yesterday", "last week").]'
 )
+PROBABLE_EPISODE_PREFIX = "[Probably about this person, not certain] "
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9]+", re.UNICODE)
 _NUMBER_RE = re.compile(r"\d+")
@@ -295,6 +296,7 @@ def retrieve_episodes_for_assembler(
     *,
     platform: str = "",
     parent_session_id: str = "",
+    turn_id: str = "",
     background_judgment: bool = False,
 ) -> tuple[str, Set[str]]:
     """Same recall as retrieve_episodes; returns probable first-name episode ids."""
@@ -308,6 +310,7 @@ def retrieve_episodes_for_assembler(
             query,
             platform=platform,
             parent_session_id=parent_session_id,
+            turn_id=turn_id,
             generation=generation,
             background_judgment=background_judgment,
         )
@@ -359,24 +362,18 @@ def _retrieve_episodes_locked_ex(
     platform: str = "",
     parent_session_id: str = "",
     generation: Optional[int] = None,
+    turn_id: str = "",
     background_judgment: bool = False,
 ) -> tuple[str, Set[str]]:
     t0 = time.perf_counter()
-    # P9-FIX-ARM: no client ticket, no episode text — P8-D02
-    # P9-STORE: the pre_llm ContextVar is gone; one matching permit is the ticket — P8-D02
-    if forget._origin_override is not None:
-        origin_ok = bool(forget._origin_override)
-    else:
-        tc = forget._turn_context_module()
-        origin_ok = bool(
-            tc is not None and tc.resolve_turn_from_permit(query or "")
-        )
-    if background_judgment:
-        origin_ok = True
-    if (
-        not background_judgment
-        and (not forget.is_brian_conversation(platform, parent_session_id) or not origin_ok)
-    ):
+    origin_ok = forget.origin_allows_recall(
+        query=query or "",
+        platform=platform,
+        parent_session_id=parent_session_id,
+        turn_id=turn_id,
+        background_judgment=background_judgment,
+    )
+    if not origin_ok:
         memlog.write_event(
             memlog.LOG_EVENT_RETRIEVE,
             candidates=0,
@@ -488,15 +485,16 @@ def _retrieve_episodes_locked_ex(
             open_items = []
         if not isinstance(open_items, list):
             open_items = []
-        lines.append(
-            format_episode_line(
-                source_user_time=row["source_user_time"],
-                event_time=row["event_time"],
-                summary=row["summary"] or "",
-                open_items=[str(x) for x in open_items],
-                now=now,
-            )
+        line = format_episode_line(
+            source_user_time=row["source_user_time"],
+            event_time=row["event_time"],
+            summary=row["summary"] or "",
+            open_items=[str(x) for x in open_items],
+            now=now,
         )
+        if eid in probable_eps:
+            line = PROBABLE_EPISODE_PREFIX + line
+        lines.append(line)
 
     if generation is not None and store.memory_read_stale(conn, generation):
         lines = []
