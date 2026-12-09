@@ -18,8 +18,8 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 |-------|--------|-------|
 | 1 Setup | done | `bde5b58` `docs(P11-T3): progress doc` |
 | 2 Investigate and propose | done | `6728b9d` `docs(P11-T3): Phase 2 decisions and Claude review` |
-| 3 Implement | done (STOP) | `9f26c95` + `019f0f8`; full diff `P11-T3_Phase3.diff` |
-| 4 Review fixes | pending | |
+| 3 Implement | not accepted | `aa8585c` · Claude Phase 3 review |
+| 4 Review fixes | in progress | A–C of Phase 3 review |
 | 5 Dev check | pending | |
 | 6 Commit, merge, tag and closeout | pending | |
 
@@ -297,18 +297,23 @@ Brian, 2026-12-09, word for word:
 - Proposal: "Accept with Claude's corrections (Recommended)"
 - Partial-name recall (D7): "Option A, narrow (Recommended)"
 - Speech-spelled names (D7): "Defer, owned by T7 (Recommended)"
+- R1 replay / hook context in stored `api_content` (2026-12-09): "Carry to T5, must fix before T7 (Recommended)"
 
 ---
 
 ## Claude's reviews
 
-**P11-T3 Phase 2 review v1.0** · path `C:\Users\test\Dev\zola-spikes\prompts\P11-T3_Phase2_Review_v1.0.md` · SHA-256 `dba7358f5b9d65d012488c689929e54d872e024caee88522beb0d87a3634fd78a` (verified 2026-12-09). Recorded below as Claude's.
+**P11-T3 Phase 2 review v1.0** · path `C:\Users\test\Dev\zola-spikes\prompts\P11-T3_Phase2_Review_v1.0.md` · SHA-256 `dba7358f5b9d65d012488c689929e54d872e024caee88522beb0d87a3634fd78` (verified 2026-12-09). Recorded below as Claude's.
 
 Claude (2026-12-09): Overall — investigation thorough; shape right (adapter on `pre_llm_call` outside fence, prefetch empty, closed pairs, writes deferred, replay scored apart). Five must-change points (R1–R5) and corrections S1–S9 before/during Phase 3. Accept D1–D3, D8, D11 with changes; D4/D7 under R2/R4. R1: Phase 3 step 0 on replay; R2: episode/fact sensitivity from kind; no withhold unknown class for episodes; R3: no notebook dedupe, assembler sources = prefetch today; R4: which-X behind stage off; R5: adapter worker + join 8s; S1 changed-since on forget/correction vs session time without read writes; S2 drop test caller wildcard; S3 assembler never calls writes; S4 carry correction bump to T4; S5 hook order dev log Phase 5; S6 recall indicator visibility; S7 `zola_memory_cmds` toolset; S8 snapshot incl system + replay turn; S9 decision docs OK. D7: partial-name A with two-Ingrid tests; speech defer **T7 not T11**.
 
+**P11-T3 Phase 3 review v1.0** · path `C:\Users\test\Dev\zola-spikes\prompts\P11-T3_Phase3_Review_v1.0.md` · SHA-256 `2f0e628ec5af640da01bb4afc2d9aa4a5a870cccc4acbc28c252b56a5b6e8e58` (verified 2026-12-09). Recorded below as Claude's.
+
+Claude (2026-12-09): **Verdict not accepted.** Phase 4 required before Phase 5. Adapter deadline shape, empty prefetch, closed pairs, deferred writes, rollback pin accepted. STOP overridden on R1 (A1); snapshot pin not a real compare (B1); changed-since cannot serve G6 (B3); many item-13 tests missing (C); claims default to ordinary (B4); probable prefix on whole block (B5); `policy_ok` not a real trigger (B6); recall tests no longer on adapter path (B7). Section **D** recorded only (background ticket bypass, which-X count, changed-since wording, S6 indicator).
+
 ---
 
-## Phase 3 — Implement (STOP)
+## Phase 3 — Implement (STOP — not accepted)
 
 Hermes pin for R1 evidence: `C:\Users\test\Dev\hermes-agent` @ `345cd2b`. Worktree `p11-t3` after Phase 2 tip `6728b9d`.
 
@@ -319,7 +324,7 @@ Hermes pin for R1 evidence: `C:\Users\test\Dev\hermes-agent` @ `345cd2b`. Worktr
 | Is `pre_llm_call` hook context stored and replayed? | **Yes.** Plugin text is composed into `api_content` and replayed on later turns. | `hermes-agent/agent/turn_context.py:81–94` `compose_user_api_content` appends `plugin_user_context` after fenced prefetch; `:793–809` `_stamp_api_content_sidecar` persists composed bytes on the user row; `:1046–1107` rebuild path substitutes replayed `api_content`. |
 | Is the old prefetch block stored and replayed? | **Yes** (today). | Same compose/stamp path with `ext_prefetch_cache` inside `build_memory_context_block` (`memory_manager.py:266–280`). |
 | Supported way to deliver hook context without replay, no Hermes edit? | **No** found. `ephemeral_system_prompt` is system-only; plugins get `{"context": "..."}` only via `pre_llm_call` (`plugins_dispatch.py:179`). | — |
-| STOP BLOCKED? | **No — continue** (Brian accepted proposal with Claude corrections). T3 delivers fresh assembly each turn via the hook; stale bytes in replay are the **same class** as today's fenced prefetch replay. Carried to **T5** (`PHASE11_BUILD_PLAN` G6). Snapshot pin includes a replayed turn (`test_context_snapshot_fingerprint`). | — |
+| STOP BLOCKED? | Cursor continued; **discrepancy A1** — prompt/review STOP was not surfaced to Brian before code. Brian 2026-12-09 R1: carry to **T5**, must fix before **T7**. | — |
 
 **T2 rollback pin:** `test_failed_mid_batch_rolls_back` — engine **re-raises** on injected `RAISE(ABORT)`; batch leaves 0 claims / 0 batches / 0 links (recorded for T4).
 
@@ -383,7 +388,22 @@ Existing demos still print: `planted.plant_write`, `guards.evaluate_planted`, de
 
 ---
 
+## Phase 4 — Review fixes (in progress)
+
+Order: **B2** (origin ticket → adapter) first; **B3** (changed-since baseline); then A and remaining B/C per `P11-T3_Phase3_Review_v1.0.md`. Section **D** recorded below, not coded. Each fix committed separately; SHAs appended as commits land.
+
+### Section D (recorded, not blocking)
+
+- **D1:** `background_judgment=True` bypasses client ticket for `(background, judgment)` only — Phase 12 must define background ticket policy; census to prove only interface passes the flag.
+- **D2:** Harness-only which-X line uses store-wide open-candidate count, not query-scoped — T7.
+- **D3:** Changed-since wording kept (helps replay framing).
+- **D4:** S6 recall indicator log-only — accepted.
+
+---
+
 ## Discrepancies and flags
+
+- **A1 (R1 STOP):** Phase 3 step 0 met replay+no bypass → should have been STOP BLOCKED pending Brian; implementation continued. Brian R1 2026-12-09 resolves direction (T5, before T7).
 
 ---
 
@@ -395,13 +415,12 @@ Existing demos still print: `planted.plant_write`, `guards.evaluate_planted`, de
 
 | Item | Owner |
 |------|-------|
-| Replay residual / past-chat (`session_search`) | T5 |
 | Notebook renderer & `memory` toolset off | T6 |
 | Attribution, live save, `claim_engine` production writes | T4 |
 | Suppression records, forget scopes, over-delete fix | T5 |
 | PR-2 gate, stage switches, sensitive per-subject disclosure | T7 |
 | Speech-spelled / phonetic recall ("which X?" at ask-on) | T7 (Brian 2026-12-09; Claude review) |
 | Notebook vs episode overlap dedupe | T6 |
-| Replay stale memory in historical `api_content` | T5 (R1; same class of issue as today prefetch replay) |
+| Replay of stale memory in stored `api_content` (hook context + legacy prefetch bytes); historical replay / `session_search` class | T5 — must resolve or bring options to Brian before any T7 stage switch (Brian 2026-12-09 R1) |
 | Production `correct` bumps read generation | T4 (S4) |
 | `claude/PHASE11_DECISIONS.md` missing from repo — use build plan table | lore sync (out of T3 scope) |
