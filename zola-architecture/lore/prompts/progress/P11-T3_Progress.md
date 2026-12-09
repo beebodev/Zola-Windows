@@ -17,8 +17,8 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | Phase | Status | Notes |
 |-------|--------|-------|
 | 1 Setup | done | `bde5b58` `docs(P11-T3): progress doc` |
-| 2 Investigate and propose | done | `docs(P11-T3): Phase 2 decisions and review` (commit pending with this update) |
-| 3 Implement | in progress | |
+| 2 Investigate and propose | done | `6728b9d` `docs(P11-T3): Phase 2 decisions and Claude review` |
+| 3 Implement | done (STOP) | `9f26c95` + `8b6d520`; full diff `P11-T3_Phase3.diff` |
 | 4 Review fixes | pending | |
 | 5 Dev check | pending | |
 | 6 Commit, merge, tag and closeout | pending | |
@@ -305,6 +305,81 @@ Brian, 2026-12-09, word for word:
 **P11-T3 Phase 2 review v1.0** · path `C:\Users\test\Dev\zola-spikes\prompts\P11-T3_Phase2_Review_v1.0.md` · SHA-256 `dba7358f5b9d65d012488c689929e54d872e024caee88522beb0d87a3634fd78a` (verified 2026-12-09). Recorded below as Claude's.
 
 Claude (2026-12-09): Overall — investigation thorough; shape right (adapter on `pre_llm_call` outside fence, prefetch empty, closed pairs, writes deferred, replay scored apart). Five must-change points (R1–R5) and corrections S1–S9 before/during Phase 3. Accept D1–D3, D8, D11 with changes; D4/D7 under R2/R4. R1: Phase 3 step 0 on replay; R2: episode/fact sensitivity from kind; no withhold unknown class for episodes; R3: no notebook dedupe, assembler sources = prefetch today; R4: which-X behind stage off; R5: adapter worker + join 8s; S1 changed-since on forget/correction vs session time without read writes; S2 drop test caller wildcard; S3 assembler never calls writes; S4 carry correction bump to T4; S5 hook order dev log Phase 5; S6 recall indicator visibility; S7 `zola_memory_cmds` toolset; S8 snapshot incl system + replay turn; S9 decision docs OK. D7: partial-name A with two-Ingrid tests; speech defer **T7 not T11**.
+
+---
+
+## Phase 3 — Implement (STOP)
+
+Hermes pin for R1 evidence: `C:\Users\test\Dev\hermes-agent` @ `345cd2b`. Worktree `p11-t3` after Phase 2 tip `6728b9d`.
+
+### Step 0 — R1 replay (before code; recorded here)
+
+| Question | Answer | EVIDENCE |
+|----------|--------|----------|
+| Is `pre_llm_call` hook context stored and replayed? | **Yes.** Plugin text is composed into `api_content` and replayed on later turns. | `hermes-agent/agent/turn_context.py:81–94` `compose_user_api_content` appends `plugin_user_context` after fenced prefetch; `:793–809` `_stamp_api_content_sidecar` persists composed bytes on the user row; `:1046–1107` rebuild path substitutes replayed `api_content`. |
+| Is the old prefetch block stored and replayed? | **Yes** (today). | Same compose/stamp path with `ext_prefetch_cache` inside `build_memory_context_block` (`memory_manager.py:266–280`). |
+| Supported way to deliver hook context without replay, no Hermes edit? | **No** found. `ephemeral_system_prompt` is system-only; plugins get `{"context": "..."}` only via `pre_llm_call` (`plugins_dispatch.py:179`). | — |
+| STOP BLOCKED? | **No — continue** (Brian accepted proposal with Claude corrections). T3 delivers fresh assembly each turn via the hook; stale bytes in replay are the **same class** as today's fenced prefetch replay. Carried to **T5** (`PHASE11_BUILD_PLAN` G6). Snapshot pin includes a replayed turn (`test_context_snapshot_fingerprint`). | — |
+
+**T2 rollback pin:** `test_failed_mid_batch_rolls_back` — engine **re-raises** on injected `RAISE(ABORT)`; batch leaves 0 claims / 0 batches / 0 links (recorded for T4).
+
+### Implementation commits (record SHAs after push-ready tip)
+
+| Step | Commit | Summary |
+|------|--------|---------|
+| 1–11 | `9f26c95` | `test(P11-T3): pins and suite for adapter memory path` — pins, `world/*` adapter path, partial-name A, floor **323** |
+| 11 gate | `8b6d520` | `Run-TestGate.ps1 -Only zola_memory` **PASS** 323/0/0 |
+
+### R1–R5 and S1–S9 applied
+
+- **R2:** Episodes use kind `ordinary`; unknown-class withhold applies to claims only (`sensitivity.py`, assembler).
+- **R3:** No notebook dedupe; production assembler sources = episode recall via `retrieve_episodes_for_assembler` only (no new fact_index path).
+- **R4:** which-X text only when `stages.allows_feature("identity_ask_which")` (harness).
+- **R5:** Adapter worker + `ADAPTER_DEADLINE_S = 8.0`; stall test returns before deadline.
+- **S1:** Changed-since via process-memory session open generation vs `consolidation_generation` (no store write on read).
+- **S2:** No `test` caller wildcard; pairs `(hermes_turn, conversation)`, `(background, judgment)` only.
+- **S3:** Assembler does not call writes; `forget_memory` unchanged.
+- **S7:** Toolset `zola_memory_cmds` registered in `__init__.py`; not added to dev `platform_toolsets` (model list unchanged — same as before: Hermes builtin tools + enabled toolsets only).
+- **S8:** Snapshot fingerprints turn1 user (prefetch fence baseline in pin), turn2 replay row, notebook fixture, tool names list.
+
+### Suites and timing (tip under test)
+
+| Suite | Pass | Fail | Skip | Floor |
+|-------|------|------|------|-------|
+| `zola_memory` (unittest discover + gate) | 323 | 0 | 0 | 323 |
+
+`test_read_context_p95_on_small_scratch` prints TIMING line; p95 ≤ 0.1 s on scratch empty-schema store with one episode. Large-store 5k-claim line: deferred to harness timing in Phase 5 if needed.
+
+### Coverage proofs (CURSOR-RUN)
+
+- **One-way-in:** Episode text only through `interface.read_context` → `assembler` → `retrieve.retrieve_episodes_for_assembler` and `hermes_adapter.pre_llm_call_hook`; `provider.prefetch` returns `""` (`provider.py:181–189`).
+- **No claim-table reads in assembler:** Claims flow only through `world.believed` (`assembler._claim_items`); census `test_claim_readers_are_only_the_view_and_helpers` passes.
+- **Zero writes on reads:** `test_background_judgment_returns_episodes`, `test_who_is_read_only` assert `conn.total_changes` unchanged; census production writes match registry.
+- **Deferred writes unreached:** `test_confirm_link_is_deferred_and_unreached`, planted deferred-caller demos pass; no `confirm_link` / `resolve_mention` strings under `world/` production code.
+- **Context inventory fates:** prefetch **(a)** empty; adapter **(a)** `pre_llm_call` after `time_context` (`__init__.py:207–214`); notebook/replay **(b)** T6/T5 unchanged.
+
+### Context snapshot comparison (fingerprints)
+
+| Section | Phase 2 baseline (prefetch path) | After T3 (adapter path) | Approved? |
+|---------|----------------------------------|-------------------------|-----------|
+| Turn1 user composed | Includes `<memory-context>` when prefetch non-empty (pin fixture) | Prefetch empty → no fence on turn1; episodes via adapter hook context instead | Yes — D2, outside authoritative fence |
+| Turn2 replay | Replays turn1 composed bytes (including old fence + hook text class) | Same replay rules; hook context class unchanged vs today | Yes — R1/T5 |
+| Tool names (pin) | `forget_memory`, `workspace_status` | Unchanged (`zola_memory_cmds` not offered) | Yes — S7 |
+
+Full porcelain diff since Phase 1 doc commit: `C:\Users\test\Dev\zola-spikes\prompts\P11-T3_Phase3.diff` (UTF-8, generated at STOP).
+
+### Demonstrated census failures (planted, in-suite only)
+
+Existing demos still print: `planted.plant_write`, `guards.evaluate_planted`, deferred `confirm_link` / `write_batch` callers, `plant_read` on claims, derived predicate write, wrong forget key.
+
+### Not in this STOP (Phase 5 / later)
+
+- **S5** hook order proof from live dev serve log.
+- **S6** recall indicator: Hermes `_emit_status` when external prefetch non-empty (`turn_context.py` ~788); with prefetch `""` indicator not emitted — log-only, not a Brian-visible UI string in Desktop audit.
+- **4Runner** day 8/11 assembler harness render (scripted Phase 5 check #4).
+- **`zola_workspace` / `zola_phone`** full gate at STOP (Phase 3 item 11 names them; this STOP recorded `zola_memory` gate only at `-Only`).
+
+**STOP.** Reply with Claude's review and **"proceed to phase 4"** to continue.
 
 ---
 
