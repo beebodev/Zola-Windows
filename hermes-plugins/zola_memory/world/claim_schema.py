@@ -37,13 +37,7 @@ def set_seed_failure_for_tests(enabled: bool) -> None:
     _seed_fails = enabled
 
 
-def apply_v5(conn: sqlite3.Connection) -> None:
-    """Add the claim tables. Does not read or copy facts."""
-    # P11-T2: one claim row per record. Record state is the only field later code updates.
-    store_mod = _store_module()
-    store_mod.execute_statements(
-        conn,
-        """
+_V5_DDL = """
         CREATE TABLE IF NOT EXISTS claim_predicate (
             predicate TEXT PRIMARY KEY,
             stored INTEGER NOT NULL CHECK (stored IN (0, 1)),
@@ -261,7 +255,13 @@ def apply_v5(conn: sqlite3.Connection) -> None:
         WHEN NEW.direct_knowledge = 1 AND NEW.source_party_id != 'principal'
         BEGIN SELECT RAISE(ABORT, 'direct knowledge'); END;
         """
-    )
+
+
+def apply_v5(conn: sqlite3.Connection) -> None:
+    """Add the claim tables. Does not read or copy facts."""
+    # P11-T2: one claim row per record. Record state is the only field later code updates.
+    store_mod = _store_module()
+    store_mod.execute_statements(conn, _V5_DDL)
     _seed(conn)
 
 

@@ -345,39 +345,28 @@ def execute_statements(conn: sqlite3.Connection, script: str) -> None:
     """Run each statement inside the caller's transaction.
 
     sqlite3.executescript commits first, which would publish a half-applied
-    migration. Trigger bodies keep their internal semicolons.
+    migration.
     """
-    # P11-T2: v4 and v5 DDL stay in migrate's BEGIN IMMEDIATE.
+    # P11-T2: a statement ends only when sqlite3.complete_statement says so,
+    # so a CASE end or a semicolon in a comment stays inside the statement.
     for statement in _split_sql(script):
         conn.execute(statement)
 
 
-def _split_sql(script: str):
-    import re
-
-    depth = 0
-    current = []
-    parts = re.split(r"(\bBEGIN\b|\bEND\b|;)", script, flags=re.IGNORECASE)
-    found = []
-    for part in parts:
-        word = part.upper()
-        if word == "BEGIN":
-            depth += 1
-            current.append(part)
-        elif word == "END":
-            depth = max(0, depth - 1)
-            current.append(part)
-        elif part == ";" and depth == 0:
-            statement = "".join(current).strip()
+def _split_sql(script: str) -> list[str]:
+    statements: list[str] = []
+    buf = ""
+    for line in script.splitlines(keepends=True):
+        buf += line
+        if sqlite3.complete_statement(buf):
+            statement = buf.strip()
             if statement:
-                found.append(statement)
-            current = []
-        else:
-            current.append(part)
-    tail = "".join(current).strip()
+                statements.append(statement)
+            buf = ""
+    tail = buf.strip()
     if tail:
-        found.append(tail)
-    return found
+        statements.append(tail)
+    return statements
 
 
 def migrate(conn: sqlite3.Connection) -> None:

@@ -231,5 +231,59 @@ class RefusalTests(unittest.TestCase):
         self.assertEqual(count, 0)
 
 
+def _master_rows(conn: sqlite3.Connection) -> list:
+    return sorted(
+        tuple(row)
+        for row in conn.execute(
+            "SELECT type, name, tbl_name, sql FROM sqlite_master"
+        )
+    )
+
+
+class SplitterTests(unittest.TestCase):
+    def test_splitter_keeps_case_end_and_a_comment_semicolon(self) -> None:
+        script = (
+            "CREATE TRIGGER demo_case\n"
+            "BEFORE INSERT ON demo\n"
+            "FOR EACH ROW\n"
+            "WHEN NEW.n = CASE WHEN 1 THEN 1 END\n"
+            "BEGIN\n"
+            "  SELECT CASE WHEN NEW.n IS NULL THEN 1 ELSE 0 END;\n"
+            "  -- note; still inside\n"
+            "  SELECT 1;\n"
+            "END;\n"
+            "CREATE TABLE after_demo (id TEXT);\n"
+        )
+        parts = store._split_sql(script)
+        self.assertEqual(len(parts), 2)
+        self.assertIn("CASE WHEN NEW.n IS NULL", parts[0])
+        self.assertIn("note; still inside", parts[0])
+        self.assertTrue(parts[0].rstrip().endswith("END;"))
+        self.assertIn("after_demo", parts[1])
+
+    def test_split_migration_matches_executescript(self) -> None:
+        entities = (
+            "CREATE TABLE entities ("
+            "id TEXT PRIMARY KEY, name TEXT, kind TEXT, created_at TEXT)"
+        )
+        for label, script, prelude in (
+            ("v4", identity._V4_DDL, entities),
+            ("v5", claim_schema._V5_DDL, ""),
+        ):
+            with self.subTest(label):
+                via_script = sqlite3.connect(":memory:")
+                via_split = sqlite3.connect(":memory:")
+                try:
+                    if prelude:
+                        via_script.executescript(prelude)
+                        via_split.executescript(prelude)
+                    via_script.executescript(script)
+                    store.execute_statements(via_split, script)
+                    self.assertEqual(_master_rows(via_script), _master_rows(via_split))
+                finally:
+                    via_script.close()
+                    via_split.close()
+
+
 if __name__ == "__main__":
     unittest.main()

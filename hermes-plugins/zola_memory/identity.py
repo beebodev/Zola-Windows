@@ -52,15 +52,7 @@ _ANCHORS = (
 )
 
 
-def apply_v4(conn: sqlite3.Connection) -> None:
-    """Extend entities and add the identity tables. Forward only."""
-    _add_entity_columns(conn)
-    conn.execute("UPDATE entities SET kind = 'organisation' WHERE kind = 'org'")
-    # P11-T2: same transaction as migrate. executescript would commit it.
-    store_mod = _store_module()
-    store_mod.execute_statements(
-        conn,
-        """
+_V4_DDL = """
         CREATE TABLE IF NOT EXISTS identity_links (
             id TEXT PRIMARY KEY,
             entity_id TEXT NOT NULL,
@@ -139,7 +131,15 @@ def apply_v4(conn: sqlite3.Connection) -> None:
         WHEN OLD.id IN ('self', 'principal')
         BEGIN SELECT RAISE(ABORT, 'anchor entity'); END;
         """
-    )
+
+
+def apply_v4(conn: sqlite3.Connection) -> None:
+    """Extend entities and add the identity tables. Forward only."""
+    _add_entity_columns(conn)
+    conn.execute("UPDATE entities SET kind = 'organisation' WHERE kind = 'org'")
+    # P11-T2: same transaction as migrate. executescript would commit it.
+    store_mod = _store_module()
+    store_mod.execute_statements(conn, _V4_DDL)
     _copy_aliases(conn)
     _insert_anchors(conn)
 

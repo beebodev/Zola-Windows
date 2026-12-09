@@ -519,7 +519,9 @@ Public calls and their deferred entries:
 
 ## Phase 4 — Review fixes
 
-**Brian's decision:** [your words]
+**Brian's decision:** I agree with Claude's review.
+
+The placeholder `Brian's decision: [your words]` was recorded by mistake. The line above replaces it, word for word.
 
 **Claude's review of Phase 3:**
 
@@ -596,6 +598,31 @@ A caller-supplied claim id is refused (`caller_id_refused`). The engine generate
 
 Cardinality one returns one dict. Cardinality many returns a list of dicts, one per value. Fields: `state`, `reason`, `value`, `named`, `about_time`, `independent_lineages`. `reason` `ended` also has `valid_to`.
 
+## Phase 4 review
+
+**Brian's decision:** I agree with Claude's review
+
+**Claude's review of Phase 4:**
+
+F1–F15 accepted. The three Phase 3 criteria now have behavioural tests. Before Phase 5:
+
+P4-1 Decision record. Replace the recorded "Brian's decision: [your words]" with the Phase 3 line above, word for word, noting that the placeholder was recorded by mistake. Add the Phase 4 line word for word.
+
+P4-2 SQL splitter. _split_sql decides where statements end by counting BEGIN/END words. A CASE … END inside a trigger, or a semicolon or BEGIN/END in a comment or string literal, would split a statement in the wrong place. Replace it with an accumulator that ends a statement only when sqlite3.complete_statement(buffer) is true. Add test_split_migration_matches_executescript: on fresh in-memory stores, apply the v4 and v5 scripts once with executescript and once with execute_statements, and assert that the sorted sqlite_master (type, name, tbl_name, sql) rows are identical. Add a splitter unit test with a trigger containing CASE … END and a comment containing a semicolon. This also proves identity.apply_v4 builds the same schema as on main.
+
+P4-3 Carried items in the progress doc, by name:
+ - Engine writes join the T0 lock order, with an engine write in the T0 race test, before the first production caller. identity.py's writes don't take store.locked either; T4 decides for both. Owner T4.
+ - believed() returns a list for cardinality "many" and a single result otherwise. T3's read_context must handle both. Owner T3.
+ - Discrepancy: identity.py was modified (v4 DDL, run inside migrate's transaction), contrary to the Phase 2 file plan. In scope, with no behaviour change, proven by P4-2.
+
+P4-4 Re-run the zola_memory suite and the gate. Commit as `fix(P11-T2): splitter and record`. If the equivalence test shows any schema difference, or anything else fails, STOP and report. Otherwise continue straight into Phase 5 as written. The dev check needs Brian, so queue the guided steps one at a time.
+
+### P4-2
+
+`_split_sql` accumulates lines and ends a statement only when `sqlite3.complete_statement` is true. `test_split_migration_matches_executescript` applies the v4 and v5 scripts with `executescript` and with `execute_statements` on fresh in-memory stores. The sorted `sqlite_master` rows (`type`, `name`, `tbl_name`, `sql`) are identical. The v4 script is the one `identity.apply_v4` runs, so that schema matches what `executescript` builds. `test_splitter_keeps_case_end_and_a_comment_semicolon` keeps a trigger that contains `CASE … END` and a comment that contains a semicolon as one statement.
+
+`zola_memory` discover: 304 passed, 0 failed, 43.893 s. Floor raised from 302 to 304.
+
 ## Discrepancies and flags
 
 - **Applied (R2c).** `running_state` and `in_shop` stay in `CONDITIONS`. The claim lookup seeds them with class `condition`. The disjointness test still passes.
@@ -603,8 +630,9 @@ Cardinality one returns one dict. Cardinality many returns a list of dicts, one 
 - **Carried (R10).** Birthday and model year stay unnamed. Owner T6.
 - **Resolved by §10 (R7).** A gated rule leaves the claim attributed and not promoted until its gate passes. PR-2 stays off. Carried to T4, checked at T7.
 - **Census id.** Nested modules use a dotted id (`world.claim_engine`). Top-level files keep the file stem (`identity`).
-- **Floor.** Phase 3 raised it from 251 to 292. Phase 4 raises it to 302.
+- **Floor.** Phase 3 raised it from 251 to 292. Phase 4 raises it to 302. The splitter tests raise it to 304.
 - **Applied.** The empty-store vocabulary test now expects schema 5 and the claim tables. A schema-4 file still has no claim tables until migrate.
+- **identity.py was modified** (v4 DDL, run inside migrate's transaction), contrary to the Phase 2 file plan. In scope, with no behaviour change, proven by P4-2.
 
 ## Known-issue candidates
 
@@ -624,3 +652,5 @@ Cardinality one returns one dict. Cardinality many returns a list of dicts, one 
 | PR-2 gate (echo versus firsthand) before a stage switches on a predicate in Brian's own domain. Checked at T7 | T4 |
 | Name the attribute predicates (birthday, model year). The notebook import needs them | T6 |
 | By-entity forget leaves claims where the entity is only the source | T5 |
+| Engine writes join the T0 lock order, with an engine write in the T0 race test, before the first production caller. identity.py's writes don't take store.locked either; T4 decides for both | T4 |
+| believed() returns a list for cardinality "many" and a single result otherwise. T3's read_context must handle both | T3 |
