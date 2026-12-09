@@ -17,8 +17,8 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed i
 | Phase | Status | Notes |
 |-------|--------|-------|
 | 1 Setup | done | `f87acd3` `docs(P11-T2): progress doc`. Worktree from `origin/main` `9534399` |
-| 2 Investigate and propose | done | This commit. Read-only. Decisions below are waiting |
-| 3 Implement | not started | |
+| 2 Investigate and propose | done | `e2a61d6` proposal, `50dd843` review |
+| 3 Implement | done | `303a7f7`. Gate PASS exit 0. Diff `P11-T2_Phase3.diff` |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
 | 6 Commit, merge, tag and closeout | not started | |
@@ -459,17 +459,73 @@ The pins already exist. No pin commit.
 
 ## Phase 3 — Implement
 
-In progress. Commits are recorded as they land.
+Commits, not pushed:
+
+| SHA | Message |
+|-----|---------|
+| `ad512f5` | feat(P11-T2): migration v5 and claim tables |
+| `75e18b8` | feat(P11-T2): predicate contracts, freshness and the stage table |
+| `18f81e2` | feat(P11-T2): claim engine writes, revisions and undo |
+| `3787922` | feat(P11-T2): believed view, derived relationships and census |
+| `303a7f7` | chore(P11-T2): raise the zola_memory floor to 292 |
+
+Suites and the gate ran on `303a7f7`, clean. `git status -sb` was `## p11-t2`.
+
+| Suite | Result | Passed | Failed | Floor | Seconds |
+|-------|--------|--------|--------|-------|---------|
+| zola_memory | PASS | 292 | 0 | 292 | 39.813 |
+| zola_workspace | PASS | 612 | 0 | 612 | 92.825 |
+| zola_phone | PASS | 72 | 0 | 72 | 21.349 |
+
+Gate `Run-TestGate.ps1` on the worktree: OVERALL PASS exit 0. Every suite PASS. Commit before and after `303a7f767ed351df0ad07e7a13b0004fd5da69ce`, dirty false. Zola was not holding the phone suite.
+
+`believed()` on one subject, scratch store of 500 entities and 5000 claims: p50 0.000025 s, p95 0.000027 s, max 0.000037 s. The line is 0.05 s p95.
+
+### What landed
+
+- Schema 5. `claim_predicate` is seeded from `STORED_PREDICATES` (class `relation`) and `CONDITIONS` (class `condition`). `occurs_at` is stored. `running_state` and `in_shop` stay conditions. The T0 disjointness test is unchanged. `batch_kind` is `write` or `undo`. `independence_evidence` is nullable and closed. `direct_knowledge` defaults to 0 and is refused as 1 unless the source party is `principal`.
+- Sensitivity values are `ordinary`, `personal`, `sensitive`. Design §13's stored classes are Sensitive, Personal, Ordinary. They match. Never stored is not a stored value. No new value was chosen.
+- The engine checks shape only. The view judges contradiction, cardinality, freshness and promotion. Undo is the only other supersession, and it acts only on rows the undone batch wrote.
+- Reopen copies the original open claim. The new row is `active`. Only `id`, `batch_id` and `writer` differ. The closed revision is superseded. The event is retracted. Freshness uses the copied times, so day 8 stays `no_news_days=8`.
+- Derived sibling, half-sibling, grandparent and the other-vehicle edge are computed in `world.believed`. A derived state is the weakest state of the claims it came from. One shared parent with an unknown other parent is `sibling_of` / `full_or_half_unknown`.
+
+### Demonstrated failures
+
+Printed during the `zola_memory` run, each from a planted case inside the test:
+
+- `world.claim_engine.plant_read reads claims`
+- `world.claim_engine.write_batch is deferred to T4 but has a production caller` (all three import spellings resolve to that pair)
+- `identity.confirm_link is deferred to T3 but has a production caller`
+- `identity.confirm_link_missing is deferred but the function is missing`
+- `identity_links is written by consolidate.plant_write, which is not its writer`
+- `facts is written by planted.plant_write, which is not its writer`
+- `guards.evaluate_planted has no production caller`
+- `derived predicate sibling_of is written`
+- `wrong forget key for claims: session_id`
+
+### Coverage
+
+Production SQL that writes `claims` is `world.claim_engine` (`INSERT`, `UPDATE` of `record_state`) and `forget` (`DELETE`, plus the id select that finds those rows). Production SQL that reads `claims` or `claim_links` for meaning is `world.believed`. The engine's only claim reads are `load_claims_by_ids` and `links_aimed_at`. No production file calls `write_batch`, `undo_batch`, or `use_harness`. Derived tokens appear in `vocabulary.py` and in the view's result labels. They are not inserted. `PREDICATE_STAGE` is all `None`. `STAGE_SWITCHES` is empty.
+
+Public calls and their deferred entries:
+
+| Call | Module | Track |
+|------|--------|-------|
+| `write_batch`, `update_claim`, `end_relationship`, `correct`, `retract`, `record_dispute`, `undo_batch` | `world.claim_engine` | T4 |
+| `believed`, `history`, `derived` | `world.believed` | T3 |
+| `confirm_link`, `resolve_mention` | `identity` | T3 |
+
+`resolve_mention` does not move claims. The view does not read `identity_resolutions`.
 
 ## Discrepancies and flags
 
-- **G-ARCH.** `running_state` and `in_shop` are conditions, not stored predicates (`vocabulary.py:109-110`, `tests/test_p11_t0_vocabulary.py:97`). Design §5.1 gives them contracts, and the 4Runner exit test needs `running_state`. Not changed in this phase.
-- **G-ARCH.** Design §5.1 "event time (attribute)" has no vocabulary token. The exit criterion that two times for one occurrence are disputed needs one. Recommended name: `occurs_at`. Not added in this phase.
-- **G-ARCH.** Design §5.1 "attribute (model year, birthday)" has no token. Left unnamed on purpose.
+- **Applied (R2c).** `running_state` and `in_shop` stay in `CONDITIONS`. The claim lookup seeds them with class `condition`. The disjointness test still passes.
+- **Applied (R10).** `occurs_at` is a stored predicate.
+- **Carried (R10).** Birthday and model year stay unnamed. Owner T6.
 - **Resolved by §10 (R7).** A gated rule leaves the claim attributed and not promoted until its gate passes. PR-2 stays off. Carried to T4, checked at T7.
-- **Census id.** File stem versus import path for a `world/` module. Handled in the layout recommendation, not by moving `identity.py`.
-- **Floor.** `floors.json` `zola_memory` `min_passed` is 251. T1 recorded 255 passing without raising it. T2 raises it when the new tests exist.
-- **Expected test edit.** `test_build_from_empty_has_no_claim_table` asserts no claim table at schema 4 (`tests/test_p11_t0_vocabulary.py:118-136`). v5 makes that assertion false for a migrated store. The replacement asserts v5 creates the tables and a schema-4 file does not have them until migrate.
+- **Census id.** Nested modules use a dotted id (`world.claim_engine`). Top-level files keep the file stem (`identity`).
+- **Floor.** Raised from 251 to 292 at `303a7f7`. T1's 255 is inside that count.
+- **Applied.** The empty-store vocabulary test now expects schema 5 and the claim tables. A schema-4 file still has no claim tables until migrate.
 
 ## Known-issue candidates
 
