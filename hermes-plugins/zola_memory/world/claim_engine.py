@@ -123,7 +123,7 @@ def write_batch(conn, writer: str, claims: Sequence[dict]) -> dict:
 
 def update_claim(conn, writer: str, target_id: str, spec: dict) -> dict:
     """Same source only. A new row supersedes the target."""
-    target, reason = _target(conn, target_id)
+    target, reason = _open_target(conn, target_id, spec, same_subject=True)
     if reason:
         return _refused_write(reason)
     source = spec.get("source_party_id")
@@ -134,7 +134,8 @@ def update_claim(conn, writer: str, target_id: str, spec: dict) -> dict:
 
 def correct(conn, writer: str, target_id: str, spec: dict) -> dict:
     """Principal or the same source. The target's source party is not rewritten."""
-    target, reason = _target(conn, target_id)
+    # P11-T2: a correction may name a different subject. The predicate stays.
+    target, reason = _open_target(conn, target_id, spec, same_subject=False)
     if reason:
         return _refused_write(reason)
     source = spec.get("source_party_id")
@@ -145,7 +146,7 @@ def correct(conn, writer: str, target_id: str, spec: dict) -> dict:
 
 def retract(conn, writer: str, target_id: str, spec: dict) -> dict:
     """Same source only. The target becomes retracted."""
-    target, reason = _target(conn, target_id)
+    target, reason = _open_target(conn, target_id, spec, same_subject=True)
     if reason:
         return _refused_write(reason)
     if spec.get("source_party_id") != target["source_party_id"]:
@@ -153,9 +154,9 @@ def retract(conn, writer: str, target_id: str, spec: dict) -> dict:
     return _revise(conn, writer, target, spec, "retracts", "retracted")
 
 
-def end_relationship(conn, writer: str, target_id: str, event: dict, revision: dict) -> dict:
-    """One batch: an event, plus a revision that supersedes the open claim."""
-    target, reason = _target(conn, target_id)
+def end_relationship(conn, writer: str, target_id: str, events, revision: dict) -> dict:
+    """One batch: event claims, plus a revision that supersedes the open claim."""
+    target, reason = _open_target(conn, target_id, revision, same_subject=True)
     if reason:
         return _refused_write(reason)
     if revision.get("source_party_id") != target["source_party_id"] and (
@@ -163,14 +164,14 @@ def end_relationship(conn, writer: str, target_id: str, event: dict, revision: d
     ):
         return _refused_write("same_source_required")
     prepared = []
-    for spec in (event, revision):
+    for spec in list(events) + [revision]:
         reason, row = _prepare(conn, spec, writer, check_stage=True)
         if reason:
             return _refused_write(reason)
         prepared.append(row)
     link = {
         "id": str(uuid.uuid4()),
-        "from_claim_id": prepared[1]["id"],
+        "from_claim_id": prepared[-1]["id"],
         "to_claim_id": target_id,
         "link_kind": "supersedes",
         "support_role": None,
@@ -182,7 +183,7 @@ def end_relationship(conn, writer: str, target_id: str, event: dict, revision: d
 
 def record_dispute(conn, writer: str, target_id: str, spec: dict) -> dict:
     """A different source. Nothing is superseded."""
-    target, reason = _target(conn, target_id)
+    target, reason = _open_target(conn, target_id, spec, same_subject=True)
     if reason:
         return _refused_write(reason)
     if spec.get("source_party_id") == target["source_party_id"]:
@@ -200,10 +201,28 @@ def record_dispute(conn, writer: str, target_id: str, spec: dict) -> dict:
     return _commit(conn, writer, "write", (row,), (link,), ())
 
 
-def undo_batch(conn, batch_id: str, writer: str, reason: str = "undone_by_brian") -> dict:
+def undo_batch(
+    conn,
+    batch_id: str,
+    writer: str,
+    *,
+    source_party_id: str,
+    channel: str,
+    source_ref: str,
+    reason: str = "undone_by_brian",
+) -> dict:
     """Reverse a whole write batch, or write nothing."""
+    # P11-T2: the undoer is an input. A retraction does not inherit the old source.
     if _batch_writer(writer):
         return _refused_undo(batch_id, "missing_writer", [])
+    if not source_party_id:
+        return _refused_undo(batch_id, "missing_source_party", [])
+    if not channel:
+        return _refused_undo(batch_id, "missing_channel", [])
+    if channel not in vocabulary.CLAIM_CHANNELS:
+        return _refused_undo(batch_id, "unknown_channel", [])
+    if not source_ref:
+        return _refused_undo(batch_id, "missing_source_ref", [])
     if not reason or any(ch not in "abcdefghijklmnopqrstuvwxyz0123456789_" for ch in reason):
         return _refused_undo(batch_id, "undo_refused_reason", [])
     batch = conn.execute(
@@ -267,6 +286,9 @@ def undo_batch(conn, batch_id: str, writer: str, reason: str = "undone_by_brian"
             updates.append((claim_id, "superseded"))
             continue
         copied = _copy(by_id[claim_id], writer)
+        copied["source_party_id"] = source_party_id
+        copied["channel"] = channel
+        copied["source_ref"] = source_ref
         prepared.append(copied)
         new_links.append(
             {
@@ -325,6 +347,27 @@ def _target(conn, target_id: str):
     return rows[0], None
 
 
+def _open_target(conn, target_id: str, spec: dict, *, same_subject: bool):
+    """An active assertion with the target's predicate. A retraction is not a target."""
+    target, reason = _target(conn, target_id)
+    if reason:
+        return None, reason
+    if target["record_state"] != "active" or _is_retraction(conn, target["id"]):
+        return None, "target_not_active"
+    if spec.get("predicate") != target["predicate"]:
+        return None, "revision_target_mismatch"
+    if same_subject and spec.get("subject_id") != target["subject_id"]:
+        return None, "revision_target_mismatch"
+    return target, None
+
+
+def _is_retraction(conn, claim_id: str) -> bool:
+    return any(
+        link["link_kind"] == "retracts" and link["from_claim_id"] == claim_id
+        for link in links_aimed_at(conn, [claim_id])
+    )
+
+
 def _copy(row: dict, writer: str) -> dict:
     copied = {name: row[name] for name in _COPY}
     copied["id"] = str(uuid.uuid4())
@@ -334,6 +377,9 @@ def _copy(row: dict, writer: str) -> dict:
 
 
 def _prepare(conn, spec: dict, writer: str, *, check_stage: bool):
+    # P11-T2: a caller-supplied id could carry content. The engine mints every id.
+    if spec.get("id"):
+        return "caller_id_refused", None
     claim_writer = spec.get("writer") or writer
     if not claim_writer:
         return "missing_writer", None

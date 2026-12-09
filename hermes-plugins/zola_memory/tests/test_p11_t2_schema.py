@@ -16,6 +16,7 @@ sys.path.insert(0, str(_MEMORY))
 import identity
 import store
 import vocabulary
+from world import claim_schema
 
 NOW = "2026-06-01T00:00:00Z"
 
@@ -144,6 +145,38 @@ class MigrationTests(unittest.TestCase):
                                 "SELECT name FROM sqlite_master WHERE name = 'claims'"
                             ).fetchone()
                         )
+                    finally:
+                        conn.close()
+
+    def test_failed_v5_seed_leaves_the_schema_where_it_started(self) -> None:
+        for version in (2, 4):
+            with self.subTest(version=version):
+                with tempfile.TemporaryDirectory() as folder:
+                    conn = _at_version(Path(folder), version)
+                    try:
+                        claim_schema.set_seed_failure_for_tests(True)
+                        try:
+                            with self.assertRaises(RuntimeError):
+                                store.migrate(conn)
+                        finally:
+                            claim_schema.set_seed_failure_for_tests(False)
+                        self.assertEqual(
+                            store.meta_get(conn, store.META_SCHEMA_VERSION),
+                            str(version),
+                        )
+                        names = {
+                            row[0]
+                            for row in conn.execute(
+                                "SELECT name FROM sqlite_master WHERE type = 'table'"
+                            )
+                        }
+                        self.assertNotIn("claims", names)
+                        self.assertNotIn("claim_batches", names)
+                        kept = conn.execute(
+                            "SELECT name FROM entities WHERE id = ?",
+                            ("ent-kept",),
+                        ).fetchone()
+                        self.assertEqual(kept["name"], "Person A")
                     finally:
                         conn.close()
 

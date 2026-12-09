@@ -341,6 +341,45 @@ def release_lock(conn: sqlite3.Connection) -> None:
         _CONN_LOCKS.pop(id(conn), None)
 
 
+def execute_statements(conn: sqlite3.Connection, script: str) -> None:
+    """Run each statement inside the caller's transaction.
+
+    sqlite3.executescript commits first, which would publish a half-applied
+    migration. Trigger bodies keep their internal semicolons.
+    """
+    # P11-T2: v4 and v5 DDL stay in migrate's BEGIN IMMEDIATE.
+    for statement in _split_sql(script):
+        conn.execute(statement)
+
+
+def _split_sql(script: str):
+    import re
+
+    depth = 0
+    current = []
+    parts = re.split(r"(\bBEGIN\b|\bEND\b|;)", script, flags=re.IGNORECASE)
+    found = []
+    for part in parts:
+        word = part.upper()
+        if word == "BEGIN":
+            depth += 1
+            current.append(part)
+        elif word == "END":
+            depth = max(0, depth - 1)
+            current.append(part)
+        elif part == ";" and depth == 0:
+            statement = "".join(current).strip()
+            if statement:
+                found.append(statement)
+            current = []
+        else:
+            current.append(part)
+    tail = "".join(current).strip()
+    if tail:
+        found.append(tail)
+    return found
+
+
 def migrate(conn: sqlite3.Connection) -> None:
     """Apply migrations inside BEGIN IMMEDIATE. Fail closed on unknown future version."""
     conn.execute("BEGIN IMMEDIATE")

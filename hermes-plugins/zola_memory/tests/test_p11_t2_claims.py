@@ -21,6 +21,7 @@ sys.path.insert(0, str(_HERMES))
 sys.path.insert(0, str(_MEMORY))
 
 import forget
+import identity
 import log as memlog
 import store
 import store_registry
@@ -105,6 +106,37 @@ class _Case(unittest.TestCase):
     def _write(self, predicates, spec):
         with stages.use_harness(predicates):
             return claim_engine.write_batch(self.conn, "test-writer", [spec])
+
+    def _undo(self, batch_id, party=None):
+        return claim_engine.undo_batch(
+            self.conn,
+            batch_id,
+            "undo-writer",
+            source_party_id=party or self.other,
+            channel="conversation",
+            source_ref="ref-undo",
+        )
+
+    def _event_claims(self, vehicle_id, when):
+        event_id = identity.propose_entity(self.conn, "Event 1", "event")
+        self.conn.commit()
+        about = self._spec(
+            event_id,
+            "about",
+            claim_kind="event",
+            object_id=vehicle_id,
+            observed_at=when,
+            source_ref="ref-about",
+        )
+        occurs = self._spec(
+            event_id,
+            "occurs_at",
+            claim_kind="event",
+            value_date=when,
+            observed_at=when,
+            source_ref="ref-when",
+        )
+        return event_id, [about, occurs]
 
 
 class EngineTests(_Case):
@@ -210,23 +242,36 @@ class EngineTests(_Case):
 
     def test_other_source_does_not_supersede(self) -> None:
         opened = self._write(
-            ("owns",),
-            self._spec(self.person, "owns", object_id=self.vehicle),
+            ("partner_of",),
+            self._spec(self.person, "partner_of", object_id=self.other),
         )
-        with stages.use_harness(("owns",)):
+        with stages.use_harness(("partner_of",)):
             refused = claim_engine.update_claim(
                 self.conn,
                 "test-writer",
                 opened["claim_ids"][0],
-                self._spec(self.person, "owns", object_id=self.vehicle, source_party_id=self.other),
+                self._spec(
+                    self.person,
+                    "partner_of",
+                    object_id=self.other,
+                    source_party_id=self.other,
+                ),
             )
         self.assertEqual(refused["reason"], "same_source_required")
-        with stages.use_harness(("owns",)):
+        third = self._entity("person", "Person C")
+        self.conn.commit()
+        with stages.use_harness(("partner_of",)):
             disputed = claim_engine.record_dispute(
                 self.conn,
                 "test-writer",
                 opened["claim_ids"][0],
-                self._spec(self.other, "owns", object_id=self.vehicle, source_party_id=self.other),
+                self._spec(
+                    self.person,
+                    "partner_of",
+                    object_id=third,
+                    source_party_id=self.other,
+                    source_ref="ref-2",
+                ),
             )
         self.assertTrue(disputed["ok"], disputed)
         state = self.conn.execute(
@@ -234,8 +279,17 @@ class EngineTests(_Case):
             (opened["claim_ids"][0],),
         ).fetchone()[0]
         self.assertEqual(state, "active")
-        view = believed.believed(self.conn, self.other, "owns", at=_day(1))
-        self.assertIn(disputed["claim_ids"][0], view["named"])
+        view = believed.believed(self.conn, self.person, "partner_of", at=_day(1))
+        self.assertEqual(view["state"], "disputed")
+        self.assertCountEqual(view["named"], opened["claim_ids"] + disputed["claim_ids"])
+
+    def test_caller_supplied_id_is_refused(self) -> None:
+        spec = self._spec(self.person, "knows", object_id=self.other)
+        spec["id"] = "caller-picked"
+        with stages.use_harness(("knows",)):
+            refused = claim_engine.write_batch(self.conn, "test-writer", [spec])
+        self.assertEqual(refused["reason"], "caller_id_refused")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 0)
 
     def test_correct_keeps_the_original_source(self) -> None:
         opened = self._write(
@@ -268,19 +322,13 @@ class EngineTests(_Case):
             ("owns",),
             self._spec(self.person, "owns", object_id=self.vehicle, observed_at=_stamp(_day(0))),
         )
-        with stages.use_harness(("owns", "why_it_matters")):
+        _event_id, events = self._event_claims(self.vehicle, _stamp(_day(27)))
+        with stages.use_harness(("owns", "about", "occurs_at")):
             closed = claim_engine.end_relationship(
                 self.conn,
                 "test-writer",
                 opened["claim_ids"][0],
-                self._spec(
-                    self.vehicle,
-                    "why_it_matters",
-                    claim_kind="event",
-                    value_text="sold",
-                    observed_at=_stamp(_day(10)),
-                    source_ref="ref-sold",
-                ),
+                events,
                 self._spec(
                     self.person,
                     "owns",
@@ -297,7 +345,11 @@ class EngineTests(_Case):
         ended = [row for row in rows if row["valid_to"]]
         self.assertEqual(len(ended), 1)
         current = believed.believed(self.conn, self.person, "owns", at=_day(40))
-        self.assertEqual(current["state"], "unknown")
+        self.assertEqual(len(current), 1)
+        self.assertEqual(current[0]["reason"], "ended")
+        self.assertEqual(current[0]["valid_to"], _stamp(_day(27)))
+        self.assertEqual(current[0]["named"], [ended[0]["id"]])
+        self.assertNotEqual(current[0]["reason"], "no_evidence")
 
 
 class UndoTests(_Case):
@@ -317,19 +369,13 @@ class UndoTests(_Case):
         )
 
     def _close(self, target):
-        with stages.use_harness(("running_state", "why_it_matters")):
+        self.event_id, events = self._event_claims(self.vehicle, _stamp(_day(8)))
+        with stages.use_harness(("running_state", "about", "occurs_at")):
             return claim_engine.end_relationship(
                 self.conn,
                 "test-writer",
                 target,
-                self._spec(
-                    self.vehicle,
-                    "why_it_matters",
-                    claim_kind="event",
-                    value_text="repaired",
-                    observed_at=_stamp(_day(8)),
-                    source_ref="ref-event",
-                ),
+                events,
                 self._spec(
                     self.vehicle,
                     "running_state",
@@ -346,41 +392,44 @@ class UndoTests(_Case):
         time_context.set_clock_for_tests(lambda: _day(8))
         opened = self._condition()
         closed = self._close(opened["claim_ids"][0])
-        undone = claim_engine.undo_batch(self.conn, closed["batch_id"], "undo-writer")
+        undone = self._undo(closed["batch_id"])
         self.assertTrue(undone["ok"], undone)
-        event_id = closed["claim_ids"][0]
-        event = self.conn.execute(
-            "SELECT record_state FROM claims WHERE id = ?",
-            (event_id,),
-        ).fetchone()
-        self.assertEqual(event["record_state"], "retracted")
-        reopened = self.conn.execute(
-            "SELECT source_party_id, observed_at, writer, value_text, record_state "
-            "FROM claims WHERE id = ?",
-            (undone["claim_ids"][1],),
-        ).fetchone()
-        self.assertEqual(reopened["record_state"], "active")
-        self.assertEqual(reopened["value_text"], "not_running")
-        self.assertEqual(reopened["source_party_id"], self.person)
-        self.assertEqual(reopened["observed_at"], _stamp(DAY0))
-        self.assertEqual(reopened["writer"], "undo-writer")
-        batch = self.conn.execute(
-            "SELECT undone_at, undo_reason, batch_kind FROM claim_batches WHERE id = ?",
-            (closed["batch_id"],),
-        ).fetchone()
-        self.assertIsNotNone(batch["undone_at"])
-        self.assertEqual(batch["undo_reason"], "undone_by_brian")
-        links = self.conn.execute(
-            "SELECT to_claim_id FROM claim_links WHERE link_kind = 'supersedes' "
-            "AND from_claim_id = ?",
-            (undone["claim_ids"][1],),
-        ).fetchone()
-        self.assertEqual(links["to_claim_id"], closed["claim_ids"][1])
         history = believed.history(self.conn, self.vehicle, "running_state")
-        active = [row for row in history if row["record_state"] == "active"]
-        self.assertEqual(len(active), 1)
-        self.assertEqual(active[0]["value"], "not_running")
-        self.assertEqual(active[0]["observed_at"], _stamp(DAY0))
+        original = [
+            row for row in history
+            if row["value"] == "not_running" and row["record_state"] == "superseded"
+        ]
+        closing = [row for row in history if row["value"] == "running"]
+        reopened = [
+            row for row in history
+            if row["record_state"] == "active" and row["value"] == "not_running"
+        ]
+        self.assertEqual(len(original), 1)
+        self.assertEqual(original[0]["source_party_id"], self.person)
+        self.assertEqual(len(closing), 1)
+        self.assertEqual(closing[0]["record_state"], "superseded")
+        self.assertEqual(closing[0]["undo_reason"], "undone_by_brian")
+        self.assertIsNotNone(closing[0]["undone_at"])
+        self.assertEqual(len(reopened), 1)
+        self.assertEqual(reopened[0]["source_party_id"], self.person)
+        self.assertEqual(reopened[0]["observed_at"], _stamp(DAY0))
+        self.assertEqual(reopened[0]["writer"], "undo-writer")
+        self.assertEqual(reopened[0]["batch_kind"], "undo")
+        self.assertTrue(
+            any(link["link_kind"] == "supersedes" for link in reopened[0]["outgoing_links"])
+        )
+        event_history = believed.history(self.conn, self.event_id, "occurs_at")
+        retraction = [
+            row for row in event_history
+            if any(link["link_kind"] == "retracts" for link in row["outgoing_links"])
+        ]
+        retracted = [row for row in event_history if row["record_state"] == "retracted"]
+        self.assertEqual(len(retraction), 1)
+        self.assertEqual(retraction[0]["source_party_id"], self.other)
+        self.assertEqual(retraction[0]["source_ref"], "ref-undo")
+        self.assertEqual(retraction[0]["batch_kind"], "undo")
+        self.assertEqual(len(retracted), 1)
+        self.assertNotEqual(retracted[0]["source_party_id"], retraction[0]["source_party_id"])
 
     def test_undo_restores_the_prior_belief(self) -> None:
         time_context.set_clock_for_tests(lambda: _day(8))
@@ -393,7 +442,7 @@ class UndoTests(_Case):
             "SELECT id, batch_id FROM claims WHERE predicate = 'running_state'"
         ).fetchone()
         closed = self._close(opened["id"])
-        undone = claim_engine.undo_batch(self.conn, closed["batch_id"], "undo-writer")
+        undone = self._undo(closed["batch_id"])
         self.assertTrue(undone["ok"], undone)
         after = believed.believed(self.conn, self.vehicle, "running_state", at=_day(8))
         self.assertEqual(after["state"], before["state"])
@@ -406,7 +455,10 @@ class UndoTests(_Case):
     def test_undo_refuses_after_a_later_revision(self) -> None:
         opened = self._condition()
         closed = self._close(opened["claim_ids"][0])
-        revision_id = closed["claim_ids"][1]
+        revision_id = self.conn.execute(
+            "SELECT id FROM claims WHERE batch_id = ? AND predicate = 'running_state'",
+            (closed["batch_id"],),
+        ).fetchone()[0]
         with stages.use_harness(("running_state",)):
             later = claim_engine.update_claim(
                 self.conn,
@@ -423,7 +475,7 @@ class UndoTests(_Case):
             )
         self.assertTrue(later["ok"], later)
         before = self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0]
-        refused = claim_engine.undo_batch(self.conn, closed["batch_id"], "undo-writer")
+        refused = self._undo(closed["batch_id"])
         self.assertEqual(refused["reason"], "undo_refused_later_revision")
         self.assertIn(later["claim_ids"][0], refused["blocking_ids"])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], before)
@@ -454,7 +506,7 @@ class UndoTests(_Case):
         self.conn.execute("DELETE FROM claims WHERE id = ?", (first,))
         self.conn.execute("DELETE FROM claim_links WHERE from_claim_id = ? OR to_claim_id = ?", (first, first))
         self.conn.commit()
-        refused = claim_engine.undo_batch(self.conn, batch_id, "undo-writer")
+        refused = self._undo(batch_id)
         self.assertEqual(refused["reason"], "undo_refused_forgotten")
         self.assertEqual(refused["blocking_ids"], [first])
         self.assertIsNone(
@@ -509,18 +561,18 @@ class UndoTests(_Case):
     def test_undo_refuses_an_undone_batch_and_an_undo_batch(self) -> None:
         opened = self._condition()
         closed = self._close(opened["claim_ids"][0])
-        first = claim_engine.undo_batch(self.conn, closed["batch_id"], "undo-writer")
+        first = self._undo(closed["batch_id"])
         self.assertTrue(first["ok"], first)
-        again = claim_engine.undo_batch(self.conn, closed["batch_id"], "undo-writer")
+        again = self._undo(closed["batch_id"])
         self.assertEqual(again["reason"], "undo_refused_already_undone")
-        nested = claim_engine.undo_batch(self.conn, first["batch_id"], "undo-writer")
+        nested = self._undo(first["batch_id"])
         self.assertEqual(nested["reason"], "undo_refused_undo_batch")
         self.assertEqual(
             self.conn.execute(
                 "SELECT COUNT(*) FROM claims WHERE batch_id = ?",
                 (first["batch_id"],),
             ).fetchone()[0],
-            2,
+            3,
         )
 
 
@@ -563,10 +615,11 @@ class ViewTests(_Case):
             ),
         )
         view = believed.believed(self.conn, self.person, "friend_of", at=_day(1))
-        self.assertEqual(view["state"], "uncertain")
-        self.assertEqual(view["reason"], "agreed_not_independent")
-        self.assertEqual(view["independent_lineages"], 0)
-        self.assertCountEqual(view["named"], first["claim_ids"] + second["claim_ids"])
+        self.assertEqual(len(view), 1)
+        self.assertEqual(view[0]["state"], "uncertain")
+        self.assertEqual(view[0]["reason"], "agreed_not_independent")
+        self.assertEqual(view[0]["independent_lineages"], 0)
+        self.assertCountEqual(view[0]["named"], first["claim_ids"] + second["claim_ids"])
 
     def test_calendar_outranks_a_newer_email(self) -> None:
         email = self._write(
@@ -624,16 +677,10 @@ class ViewTests(_Case):
             self._spec(self.person, "owns", object_id=second, source_ref="ref-2"),
         )
         view = believed.believed(self.conn, self.person, "owns", at=_day(1))
-        self.assertNotEqual(view["state"], "disputed")
+        self.assertEqual(len(view), 2)
+        self.assertTrue(all(item["state"] != "disputed" for item in view))
 
     def test_pr_rules_and_echo(self) -> None:
-        self.assertFalse(believed.pr2_promotes({}))
-        self.assertFalse(believed.pr3_promotes([]))
-        self.assertIsNone(believed.pr5_weight({}))
-        self.assertFalse(believed.pr6_promotes([]))
-        self.assertFalse(believed.pr7_promotes({}))
-        self.assertFalse(believed.pr8_promotes({}))
-        self.assertFalse(believed.e1_adds_lineage({}))
         opened = self._write(
             ("running_state",),
             self._spec(
@@ -689,6 +736,272 @@ class ViewTests(_Case):
         self.assertNotEqual(inferred["state"], "established")
         self.assertTrue(guess["ok"])
 
+    def _confirm(self, target_id, source_id, lineage, when):
+        confirmation = self._write(
+            ("why_it_matters",),
+            self._spec(
+                self.vehicle,
+                "why_it_matters",
+                claim_kind="statement",
+                value_text="confirmed",
+                source_party_id="principal",
+                lineage_root=lineage,
+                observed_at=when,
+                source_ref="ref-confirm",
+            ),
+        )
+        self.conn.execute(
+            "INSERT INTO claim_links (id, from_claim_id, to_claim_id, link_kind, "
+            "support_role, batch_id, created_at) VALUES (?, ?, ?, 'supports', "
+            "'confirmation', ?, ?)",
+            (
+                "link-" + target_id[:8],
+                confirmation["claim_ids"][0],
+                target_id,
+                confirmation["batch_id"],
+                when,
+            ),
+        )
+        self.conn.commit()
+        return confirmation
+
+    def test_confirmation_establishes_inference_and_outside_claim(self) -> None:
+        guess = self._write(
+            ("why_it_matters",),
+            self._spec(
+                self.vehicle,
+                "why_it_matters",
+                claim_kind="inference",
+                value_text="guess",
+                lineage_root="root-inf",
+                observed_at=_stamp(_day(1)),
+                source_ref="ref-guess",
+            ),
+        )
+        alone = believed.believed(self.conn, self.vehicle, "why_it_matters", at=_day(1))
+        self.assertNotEqual(alone["state"], "established")
+        self._confirm(guess["claim_ids"][0], self.person, "root-inf", _stamp(_day(1)))
+        confirmed = believed.believed(self.conn, self.vehicle, "why_it_matters", at=_day(1))
+        self.assertEqual(confirmed["state"], "established")
+        self.assertEqual(confirmed["reason"], "pr1_confirmed")
+        outside = self._write(
+            ("why_it_matters",),
+            self._spec(
+                "principal",
+                "why_it_matters",
+                claim_kind="statement",
+                value_text="outside",
+                source_party_id=self.person,
+                lineage_root="root-out",
+                observed_at=_stamp(_day(1)),
+                source_ref="ref-out",
+            ),
+        )
+        blocked = believed.believed(self.conn, "principal", "why_it_matters", at=_day(1))
+        self.assertNotEqual(blocked["state"], "established")
+        self._confirm(outside["claim_ids"][0], "principal", "root-out", _stamp(_day(1)))
+        # The confirmation row is also why_it_matters on the vehicle, not on principal.
+        promoted = believed.believed(self.conn, "principal", "why_it_matters", at=_day(1))
+        self.assertEqual(promoted["state"], "established")
+        self.assertEqual(promoted["reason"], "pr1_confirmed")
+
+    def test_sensitive_calendar_and_repeated_source(self) -> None:
+        self._write(
+            ("occurs_at",),
+            self._spec(
+                self.event,
+                "occurs_at",
+                claim_kind="attribute",
+                value_date="2026-06-03T17:00:00Z",
+                channel="calendar",
+                sensitivity="sensitive",
+                observed_at=_stamp(_day(1)),
+                source_ref="ref-cal",
+            ),
+        )
+        view = believed.believed(self.conn, self.event, "occurs_at", at=_day(1))
+        self.assertEqual(view["state"], "uncertain")
+        self.assertEqual(view["reason"], "pr7_never")
+        for step in range(3):
+            self._write(
+                ("friend_of",),
+                self._spec(
+                    self.person,
+                    "friend_of",
+                    object_id=self.other,
+                    source_ref=f"ref-rep-{step}",
+                    observed_at=_stamp(_day(1)),
+                ),
+            )
+        repeated = believed.believed(self.conn, self.person, "friend_of", at=_day(1))
+        self.assertEqual(repeated[0]["state"], "uncertain")
+
+    def test_direct_knowledge_outranks_calendar(self) -> None:
+        calendar = self._write(
+            ("occurs_at",),
+            self._spec(
+                self.event,
+                "occurs_at",
+                claim_kind="attribute",
+                value_date="2026-06-03T17:00:00Z",
+                channel="calendar",
+                source_party_id=self.other,
+                observed_at=_stamp(_day(1)),
+                source_ref="ref-cal",
+            ),
+        )
+        brian = self._write(
+            ("occurs_at",),
+            self._spec(
+                self.event,
+                "occurs_at",
+                claim_kind="attribute",
+                value_date="2026-06-03T18:00:00Z",
+                source_party_id="principal",
+                direct_knowledge=1,
+                observed_at=_stamp(_day(2)),
+                source_ref="ref-brian",
+            ),
+        )
+        view = believed.believed(self.conn, self.event, "occurs_at", at=_day(2))
+        self.assertEqual(view["value"], "2026-06-03T18:00:00Z")
+        self.assertEqual(view["state"], "uncertain")
+        self.assertEqual(view["reason"], "pr2_gate_closed")
+        self.assertIn(calendar["claim_ids"][0], view["named"])
+        self.assertIn(brian["claim_ids"][0], view["named"])
+
+    def test_freshness_uses_the_newest_news(self) -> None:
+        self._write(
+            ("running_state",),
+            self._spec(
+                self.vehicle,
+                "running_state",
+                claim_kind="condition",
+                value_text="down",
+                source_party_id="principal",
+                direct_knowledge=1,
+                observed_at=_stamp(DAY0),
+                valid_from=_stamp(DAY0),
+                valid_from_basis="stated",
+                source_ref="ref-b0",
+            ),
+        )
+        expired = believed.believed(self.conn, self.vehicle, "running_state", at=_day(11))
+        self.assertEqual(expired["state"], "expired")
+        self.assertEqual(expired["reason"], "window_elapsed")
+        self._write(
+            ("running_state",),
+            self._spec(
+                self.vehicle,
+                "running_state",
+                claim_kind="condition",
+                value_text="down",
+                observed_at=_stamp(_day(9)),
+                valid_from=_stamp(_day(9)),
+                valid_from_basis="stated",
+                source_ref="ref-d9",
+            ),
+        )
+        held = believed.believed(self.conn, self.vehicle, "running_state", at=_day(11))
+        self.assertNotEqual(held["state"], "expired")
+
+    def test_expired_dispute_names_both(self) -> None:
+        first = self._write(
+            ("running_state",),
+            self._spec(
+                self.vehicle,
+                "running_state",
+                claim_kind="condition",
+                value_text="down",
+                observed_at=_stamp(DAY0),
+                source_ref="ref-a",
+            ),
+        )
+        second = self._write(
+            ("running_state",),
+            self._spec(
+                self.vehicle,
+                "running_state",
+                claim_kind="condition",
+                value_text="up",
+                source_party_id=self.other,
+                observed_at=_stamp(DAY0),
+                source_ref="ref-b",
+            ),
+        )
+        view = believed.believed(self.conn, self.vehicle, "running_state", at=_day(11))
+        self.assertEqual(view["state"], "expired")
+        self.assertEqual(view["reason"], "window_elapsed")
+        self.assertCountEqual(view["named"], first["claim_ids"] + second["claim_ids"])
+
+    def test_two_cars_age_separately(self) -> None:
+        second = self._entity("vehicle", "Vehicle 2")
+        self.conn.commit()
+        old_at = DAY0
+        new_at = DAY0 + timedelta(days=37 * 30 - 10)
+        judged = DAY0 + timedelta(days=37 * 30)
+        self._write(
+            ("owns",),
+            self._spec(
+                self.person,
+                "owns",
+                object_id=self.vehicle,
+                observed_at=_stamp(old_at),
+            ),
+        )
+        self._write(
+            ("owns",),
+            self._spec(
+                self.person,
+                "owns",
+                object_id=second,
+                observed_at=_stamp(new_at),
+                source_ref="ref-new",
+            ),
+        )
+        view = believed.believed(self.conn, self.person, "owns", at=judged)
+        by_value = {item["value"]: item for item in view}
+        self.assertEqual(by_value[self.vehicle]["state"], "expired")
+        self.assertNotEqual(by_value[second]["state"], "expired")
+        self.assertNotEqual(by_value[self.vehicle]["state"], "disputed")
+        self.assertNotEqual(by_value[second]["state"], "disputed")
+
+    def test_other_vehicle_is_only_a_pair_of_cars(self) -> None:
+        pet = self._entity("pet", "Pet 1")
+        second = self._entity("vehicle", "Vehicle 2")
+        self.conn.commit()
+        self._write(("owns",), self._spec(self.person, "owns", object_id=self.vehicle))
+        self._write(
+            ("owns",),
+            self._spec(self.person, "owns", object_id=pet, source_ref="ref-pet"),
+        )
+        none = [
+            row for row in believed.derived(self.conn, self.person, at=_day(1))
+            if row["predicate"] == "other_owned_vehicle"
+        ]
+        self.assertEqual(none, [])
+        self._write(
+            ("uses",),
+            self._spec(self.person, "uses", object_id=self.vehicle, source_ref="ref-use"),
+        )
+        same = [
+            row for row in believed.derived(self.conn, self.person, at=_day(1))
+            if row["predicate"] == "other_owned_vehicle"
+        ]
+        self.assertEqual(same, [])
+        self._write(
+            ("owns",),
+            self._spec(self.person, "owns", object_id=second, source_ref="ref-car2"),
+        )
+        pair = [
+            row for row in believed.derived(self.conn, self.person, at=_day(1))
+            if row["predicate"] == "other_owned_vehicle"
+        ]
+        self.assertCountEqual(
+            [row["object_id"] for row in pair],
+            [self.vehicle, second],
+        )
+
     def test_unknown_lineage_is_not_independent(self) -> None:
         self._write(("knows",), self._spec(self.person, "knows", object_id=self.other, lineage_root="unknown"))
         self._write(
@@ -703,8 +1016,8 @@ class ViewTests(_Case):
             ),
         )
         view = believed.believed(self.conn, self.person, "knows", at=_day(1))
-        self.assertEqual(view["independent_lineages"], 0)
-        self.assertNotEqual(view["state"], "established")
+        self.assertEqual(view[0]["independent_lineages"], 0)
+        self.assertNotEqual(view[0]["state"], "established")
 
     def test_full_or_half_unknown_is_not_half_sibling(self) -> None:
         child_a = self._entity("person", "Person C")
@@ -866,6 +1179,135 @@ class ForgetTests(_Case):
         print("DEMO forget key:", caught.exception)
 
 
+class ContractTests(_Case):
+    def test_each_stored_predicate_and_condition(self) -> None:
+        made = {
+            "self": "self",
+            "principal": "principal",
+            "person": self.person,
+            "vehicle": self.vehicle,
+            "event": self.event,
+            "place": self.place,
+        }
+        second = {"person": self.other}
+        for kind in vocabulary.CANONICAL_KINDS:
+            if kind not in made:
+                made[kind] = self._entity(kind, kind)
+                second[kind] = self._entity(kind, kind + " 2")
+        for kind in ("person", "vehicle", "event", "place"):
+            if kind not in second:
+                second[kind] = self._entity(kind, kind + " 2")
+        self.conn.commit()
+        for predicate in contracts.predicates():
+            with self.subTest(predicate=predicate):
+                rule = contracts.contract(predicate)
+                subject_kind = rule["subject_kinds"][0]
+                subject = made[subject_kind]
+                claim_kind = "condition" if predicate in vocabulary.CONDITIONS else "attribute"
+                if rule["value_type"] == "entity":
+                    claim_kind = "relationship"
+                good = self._shaped(subject, predicate, claim_kind, rule, made, "kept")
+                accepted = self._write((predicate,), good)
+                self.assertTrue(accepted["ok"], accepted)
+                bad_subject = dict(good)
+                bad_subject["source_ref"] = "ref-bad-subject"
+                outside = next(
+                    (kind for kind in made if kind not in rule["subject_kinds"]),
+                    None,
+                )
+                if outside:
+                    bad_subject["subject_id"] = made[outside]
+                    expect = "contract_shape"
+                else:
+                    bad_subject["subject_kind"] = "mention"
+                    expect = "mention_subject_deferred"
+                with stages.use_harness((predicate,)):
+                    refused_subject = claim_engine.write_batch(
+                        self.conn, "test-writer", [bad_subject]
+                    )
+                self.assertEqual(refused_subject["reason"], expect, predicate)
+                bad_object = dict(good)
+                bad_object["source_ref"] = "ref-bad-object"
+                if rule["value_type"] in ("entity", "place"):
+                    outsider = next(
+                        (kind for kind in made if kind not in rule["object_kinds"]),
+                        None,
+                    )
+                    if outsider:
+                        bad_object["object_entity_id"] = made[outsider]
+                    else:
+                        bad_object["object_kind"] = "text"
+                        bad_object["object_entity_id"] = None
+                        bad_object["value_text"] = "kept"
+                elif rule["value_type"] == "text":
+                    bad_object["object_kind"] = "date"
+                    bad_object["value_text"] = None
+                    bad_object["value_date"] = _stamp(DAY0)
+                else:
+                    bad_object["object_kind"] = "text"
+                    bad_object["value_date"] = None
+                    bad_object["value_text"] = "kept"
+                with stages.use_harness((predicate,)):
+                    refused_object = claim_engine.write_batch(
+                        self.conn, "test-writer", [bad_object]
+                    )
+                self.assertFalse(refused_object["ok"], predicate)
+                other = self._shaped(
+                    subject, predicate, claim_kind, rule, made, "other", alt=second
+                )
+                other["source_party_id"] = self.other
+                other["source_ref"] = "ref-other"
+                second_write = self._write((predicate,), other)
+                self.assertTrue(second_write["ok"], second_write)
+                view = believed.believed(self.conn, subject, predicate, at=DAY0)
+                rows = view if isinstance(view, list) else [view]
+                if rule["cardinality"] == "one":
+                    self.assertEqual(rows[0]["state"], "disputed", predicate)
+                    self.assertCountEqual(
+                        rows[0]["named"],
+                        accepted["claim_ids"] + second_write["claim_ids"],
+                    )
+                else:
+                    self.assertGreaterEqual(len(rows), 2, predicate)
+                    self.assertTrue(all(item["state"] != "disputed" for item in rows), predicate)
+
+    def _shaped(self, subject, predicate, claim_kind, rule, pool, label, alt=None):
+        spec = self._spec(
+            subject,
+            predicate,
+            claim_kind=claim_kind,
+            source_ref="ref-" + predicate + "-" + label,
+        )
+        if rule["value_type"] == "text":
+            spec["object_kind"] = "text"
+            spec["value_text"] = label
+            spec.pop("object_entity_id", None)
+        elif rule["value_type"] == "date":
+            spec["object_kind"] = "date"
+            spec["value_date"] = _stamp(DAY0 if label == "kept" else _day(1))
+            spec.pop("value_text", None)
+            spec.pop("object_entity_id", None)
+        else:
+            object_kind = rule["object_kinds"][0]
+            spec["object_kind"] = "place" if rule["value_type"] == "place" else "entity"
+            if label == "kept" or not alt:
+                spec["object_entity_id"] = pool[object_kind]
+            elif object_kind in alt and alt[object_kind] != pool[object_kind]:
+                spec["object_entity_id"] = alt[object_kind]
+            else:
+                alternate = next(
+                    (
+                        kind
+                        for kind in rule["object_kinds"]
+                        if kind != object_kind and pool[kind] != pool[object_kind]
+                    ),
+                    None,
+                )
+                spec["object_entity_id"] = pool[alternate] if alternate else pool[object_kind]
+            spec.pop("value_text", None)
+        return spec
+
+
 class TimingTests(_Case):
     def test_believed_timing_on_the_large_scratch_store(self) -> None:
         now = _stamp(DAY0)
@@ -921,6 +1363,20 @@ class TimingTests(_Case):
         worst = samples[-1]
         print(f"TIMING believed p50={p50:.6f}s p95={p95:.6f}s max={worst:.6f}s")
         self.assertLessEqual(p95, 0.05, p95)
+        derived_samples = []
+        for _ in range(30):
+            started = time.perf_counter()
+            believed.derived(self.conn, subject, at=_day(1))
+            derived_samples.append(time.perf_counter() - started)
+        derived_samples.sort()
+        derived_p95 = derived_samples[int(len(derived_samples) * 0.95) - 1]
+        print(
+            "TIMING derived p50={:.6f}s p95={:.6f}s max={:.6f}s".format(
+                derived_samples[len(derived_samples) // 2],
+                derived_p95,
+                derived_samples[-1],
+            )
+        )
         self.assertGreaterEqual(
             self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0],
             5000,

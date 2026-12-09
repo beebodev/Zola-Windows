@@ -60,6 +60,7 @@ P9_PROACTIVE_COUNT_TABLES = (
 # executemany, or executescript. The table names in these functions are a
 # fixed tuple or a migration column list, not a second writer.
 DYNAMIC_SQL = (
+    {"module": "store", "function": "execute_statements", "detail": "migration script split so it stays in the open transaction"},
     {"module": "store", "function": "enable_fts_secure_delete", "detail": "FTS_TABLES only"},
     {"module": "store", "function": "sanitize_after_erase", "detail": "FTS_TABLES only"},
     {"module": "fact_index", "function": "_store_has_history", "detail": "SELECT literals in a fixed tuple"},

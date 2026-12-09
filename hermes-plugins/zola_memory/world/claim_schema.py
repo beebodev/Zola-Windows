@@ -14,10 +14,35 @@ except ImportError:
     import vocabulary
 
 
+_seed_fails = False
+
+
+def _store_module():
+    """The store module, whether this plugin was imported as a package or flat."""
+    import sys
+
+    mod = sys.modules.get("zola_memory.store") or sys.modules.get("store")
+    if mod is not None:
+        return mod
+    try:
+        from zola_memory import store as store_mod
+    except ImportError:
+        import store as store_mod
+    return store_mod
+
+
+def set_seed_failure_for_tests(enabled: bool) -> None:
+    """Raise from the v5 seed. Migration tests use this and then turn it off."""
+    global _seed_fails
+    _seed_fails = enabled
+
+
 def apply_v5(conn: sqlite3.Connection) -> None:
     """Add the claim tables. Does not read or copy facts."""
     # P11-T2: one claim row per record. Record state is the only field later code updates.
-    conn.executescript(
+    store_mod = _store_module()
+    store_mod.execute_statements(
+        conn,
         """
         CREATE TABLE IF NOT EXISTS claim_predicate (
             predicate TEXT PRIMARY KEY,
@@ -241,6 +266,8 @@ def apply_v5(conn: sqlite3.Connection) -> None:
 
 
 def _seed(conn: sqlite3.Connection) -> None:
+    if _seed_fails:
+        raise RuntimeError("v5 seed failed")
     # P11-T2: relations and conditions stay separate tuples and share one lookup.
     for predicate in vocabulary.STORED_PREDICATES:
         conn.execute(

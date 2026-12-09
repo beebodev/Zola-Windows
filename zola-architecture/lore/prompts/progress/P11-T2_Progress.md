@@ -19,7 +19,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed i
 | 1 Setup | done | `f87acd3` `docs(P11-T2): progress doc`. Worktree from `origin/main` `9534399` |
 | 2 Investigate and propose | done | `e2a61d6` proposal, `50dd843` review |
 | 3 Implement | done | `303a7f7`. Gate PASS exit 0. Diff `P11-T2_Phase3.diff` |
-| 4 Review fixes | not started | |
+| 4 Review fixes | done | `fix(P11-T2): review fixes`. Floor 302. Diff `P11-T2_Phase3.diff` |
 | 5 Dev check | not started | |
 | 6 Commit, merge, tag and closeout | not started | |
 
@@ -517,6 +517,85 @@ Public calls and their deferred entries:
 
 `resolve_mention` does not move claims. The view does not read `identity_resolutions`.
 
+## Phase 4 — Review fixes
+
+**Brian's decision:** [your words]
+
+**Claude's review of Phase 3:**
+
+Three exit criteria reported as met are not proven by the Phase 3 tests: "different source disputes, both named" (the dispute in test_other_source_does_not_supersede is about a different subject), "history shows the undo" (history() carries no link or undo info), and "every predicate contract has tests" (one table-shape test). Record that correction in the progress doc. Apply F1–F15, then STOP with the Phase 4 diff.
+
+F1 Revision targets. update_claim and record_dispute require the same subject_id and predicate as the target. correct requires the same predicate (the subject may change: a correction changes only what was wrong). Every revision refuses a target that is not active, or is itself a retraction row (`target_not_active`). Fix test_other_source_does_not_supersede: use a one-cardinality predicate and the same subject, and assert believed() on that subject returns disputed with both claim ids named.
+
+F2 Retractions and history.
+ a. undo_batch takes source_party_id, channel and source_ref as required inputs (refused if any is missing; G-NO-GUESS). The retraction rows an undo writes carry those values, never the retracted claim's source. Reopened copies keep the original's attribution (R3a, unchanged).
+ b. One view helper decides whether a row is an assertion. A retraction row (it has an outgoing `retracts` link) is never an assertion in believed(), derived() or the confirmation check, and never a valid target for any revision or `supports` link.
+ c. history() returns, for each row: its incoming and outgoing links (ids and kinds), its batch_kind, and that batch's undone_at and undo_reason. Test: after an undo, history distinguishes the original claim, the superseded closing revision, the retraction (attributed to the undoer), the reopened copy, and the undo reason.
+
+F3 Precedence follows design §11: Brian's direct knowledge, then PR-4 authority, then PR-5 (off), then recency. Today authority is checked first. Test: a principal direct_knowledge `occurs_at` against a different calendar value → Brian's value, state uncertain / pr2_gate_closed (PR-2 is off), calendar claim named.
+
+F4 Freshness on every path. The direct-knowledge and many-value paths skip expiry. `_age` uses only Brian's rows when any exist. Fix: every condition or relationship result goes through expiry (events and statements have no window). The newest news from any eligible source counts. A Brian statement counts as news; it does not hide newer news. If every claim in a dispute is past its window, the state is expired, naming all of them. Tests: (i) Brian direct running_state on day 0, day 11 → expired; (ii) Brian on day 0 plus an outside report of the same value on day 9, day 11 → not expired; (iii) a dispute where both claims are past the window → expired, both named.
+
+F5 Multi-value predicates. For cardinality "many", believed() returns each value with its own state, reason, claim ids and about-time, judged independently. Remove the "many_current" result with no value. Document the result shape. Tests: two cars → two values, neither disputed; one car's claim 37 months old → that value expired, the other not.
+
+F6 Ended relationships. Once valid_to has passed, believed() must not return unknown / no_evidence. The reason is `ended`, naming the closing claim and its valid_to. The state is the closing claim's own judged state. unknown / no_evidence is only for no claim at all. Fix test_sold_in_june_closes_owns_and_keeps_history, which currently asserts unknown.
+
+F7 Event claims. The sale ("sold") and the repair are stored as `why_it_matters` text. That uses a predicate as a stand-in for an event, which it is not. Represent an event with existing vocabulary: an event entity (created in test setup through identity, the only entity writer), plus `about` → the vehicle and `occurs_at` → the date, claim_kind event, in the same batch as the revision. end_relationship accepts a list of event claims. Apply this to the sold test and the undo tests' close helper. If that does not fit the design, STOP and flag G-ARCH. Do not use another predicate as a stand-in.
+
+F8 PR-1 and PR-7. `_row_confirmed_flag` always returns False, so a Brian-confirmed Zola inference can never be established, and `_blocks_promotion` blocks a Brian-confirmed outside claim about Brian. Design §10: PR-8 means no self-promotion, and PR-7 means never promote without Brian (PR-1). A PR-1 confirmation establishes both. Remove the stub. PR-7 also covers relationship edges and sensitive claims from outside sources: they are blocked from every promotion except PR-1. Replace the stub-only assertions in test_pr_rules_and_echo with behavioural tests: confirmed inference → established / pr1_confirmed; confirmed outside claim about principal → established; unconfirmed inference never established; a sensitive calendar claim is not established by PR-4 (reason pr7_never); the same source repeated three times stays uncertain (PR-6).
+
+F9 Other vehicle. Only objects of entity kind vehicle, de-duplicated by object id. Tests: owns a car and a pet → no other vehicle; owns and uses the same car → none; two cars → each is the other's.
+
+F10 Contract tests. One behavioural case per stored predicate and condition, table-driven with subTest: a valid write is accepted; a wrong subject kind is refused; a wrong object kind or value type is refused; two different values from different sources give disputed for cardinality one and not disputed for many.
+
+F11 Migration atomicity. In Python's sqlite3, `executescript` commits any open transaction before it runs, so apply_v5 may not be inside migrate's transaction. Prove it either way with a failure-injection test: make the v5 seed raise during a v4 → v5 migration, and also from schema 2. The schema stays where it started, no claim tables exist, and earlier rows are intact. Compare with how identity.apply_v4 runs its DDL. If it is not atomic, replace executescript with individual execute calls inside the transaction.
+
+F12 Write locking. `_commit` opens BEGIN IMMEDIATE directly. Use the same store write-lock path identity.py's writes use (T0 lock order), and add an engine write to the T0 race test. If identity.py has no such path, report it without inventing one.
+
+F13 Claim ids. Refuse a caller-supplied `id`. The engine always generates one, so ids carry no content. Forgotten ids left in claim_batches.claim_ids are opaque: record that in the progress doc.
+
+F14 Carry, no code: (a) by-entity forget removes claims where the entity is the subject or object, not where it is the source. Forgetting a person leaves their statements about others, attributed to a deleted id. Known-issue candidate, owner T5 (forget scopes), Brian decides there. (b) derived() reads every parent_of / owns / uses row on each call. Measure derived() p95 on the 5,000-claim scratch store and record it. If it is over 0.05 s, carry to T3.
+
+F15 Re-run the zola_memory, zola_workspace and zola_phone suites, the gate, and believed() timing. Update the progress doc: Phase 4 table, the corrected exit-criteria status, F11 and F12 evidence, and the F14 carries. Commit as `fix(P11-T2): review fixes`. STOP with the updated diff at C:\Users\test\Dev\zola-spikes\prompts\P11-T2_Phase3.diff.
+
+### Exit criteria corrected
+
+Phase 3 reported three criteria as met. The Phase 3 tests did not prove them. Phase 4 replaces those tests:
+
+- A different source on the same subject and a one-cardinality predicate is disputed, and both claim ids are named.
+- After an undo, history shows the original claim, the superseded closing revision, the retraction attributed to the undoer, the reopened copy, and the undo reason.
+- Every stored predicate and both conditions have a behavioural case: a valid write, a refused wrong subject, a refused wrong object or value, and disputed or not according to cardinality.
+
+### F7
+
+An event is an event entity plus `about` and `occurs_at`, claim kind `event`, in the same batch as the revision. That uses stored vocabulary. No G-ARCH flag.
+
+### F11
+
+`sqlite3.Connection.executescript` commits before it runs. `identity.apply_v4` used it the same way, so a failure in the v5 seed could not roll schema 2 or 4 back. Both scripts now run through `store.execute_statements`, which executes one statement at a time inside `migrate`'s `BEGIN IMMEDIATE`. The helper is taken from `zola_memory.store` when the plugin is imported as a package, and from `store` when tests load it flat. `test_failed_v5_seed_leaves_the_schema_where_it_started` raises from the v5 seed on schema 2 and schema 4. The version stays, `claims` and `claim_batches` are absent, and the earlier entity row is intact.
+
+### F12
+
+`identity.py` does not take `store.locked` and does not open a transaction. Its docstring says the caller already holds the store lock. There is no lock path inside identity to share, so none was added, and the T0 race test was not given an engine write. `world.claim_engine._commit` still opens `BEGIN IMMEDIATE` itself.
+
+### F13
+
+A caller-supplied claim id is refused (`caller_id_refused`). The engine generates every id. Ids left in `claim_batches.claim_ids` after a claim row is deleted are opaque identifiers. They are not names, values, or message text.
+
+### F14
+
+(a) Known-issue candidate, owner T5. By-entity forget removes claims where the entity is the subject or the object. It does not remove claims where that entity is only the source. Forgetting a person leaves their statements about others, attributed to a deleted id. Brian decides the forget scope there.
+
+(b) `derived()` on the 5,000-claim scratch store: p50 0.000459 s, p95 0.000760 s, max 0.000915 s. Under 0.05 s. Not carried to T3.
+
+`believed()` on that store: p50 0.000026 s, p95 0.000029 s, max 0.000038 s.
+
+`zola_memory` discover: 302 passed, 0 failed, 34.285 s. Floor raised from 292 to 302. `zola_workspace`: 612 passed, 0 failed, 89.747 s. `zola_phone`: 72 passed, 0 failed, 21.009 s.
+
+### Result shape
+
+Cardinality one returns one dict. Cardinality many returns a list of dicts, one per value. Fields: `state`, `reason`, `value`, `named`, `about_time`, `independent_lineages`. `reason` `ended` also has `valid_to`.
+
 ## Discrepancies and flags
 
 - **Applied (R2c).** `running_state` and `in_shop` stay in `CONDITIONS`. The claim lookup seeds them with class `condition`. The disjointness test still passes.
@@ -524,12 +603,12 @@ Public calls and their deferred entries:
 - **Carried (R10).** Birthday and model year stay unnamed. Owner T6.
 - **Resolved by §10 (R7).** A gated rule leaves the claim attributed and not promoted until its gate passes. PR-2 stays off. Carried to T4, checked at T7.
 - **Census id.** Nested modules use a dotted id (`world.claim_engine`). Top-level files keep the file stem (`identity`).
-- **Floor.** Raised from 251 to 292 at `303a7f7`. T1's 255 is inside that count.
+- **Floor.** Phase 3 raised it from 251 to 292. Phase 4 raises it to 302.
 - **Applied.** The empty-store vocabulary test now expects schema 5 and the claim tables. A schema-4 file still has no claim tables until migrate.
 
 ## Known-issue candidates
 
-None yet.
+- By-entity forget does not remove claims whose only link to the entity is `source_party_id`. Forgetting a person leaves that person's statements about others, attributed to a deleted id. Owner T5 (forget scopes). Brian decides there.
 
 ## Carried items
 
@@ -544,3 +623,4 @@ None yet.
 | Forget one of two same-name people by identifier, in production | T3/T5 |
 | PR-2 gate (echo versus firsthand) before a stage switches on a predicate in Brian's own domain. Checked at T7 | T4 |
 | Name the attribute predicates (birthday, model year). The notebook import needs them | T6 |
+| By-entity forget leaves claims where the entity is only the source | T5 |
