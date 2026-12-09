@@ -57,6 +57,7 @@ DESIGN_STORED = (
     "attends",
     "organises",
     "held_at",
+    "occurs_at",
     "about",
     "cares_for",
     "pet_of",
@@ -119,7 +120,7 @@ class SchemaV3Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             conn = store.open_store(Path(folder))
             try:
-                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "4")
+                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "5")
                 kinds = {
                     row[0]
                     for row in conn.execute("SELECT kind FROM entity_kind").fetchall()
@@ -131,8 +132,10 @@ class SchemaV3Tests(unittest.TestCase):
                         "SELECT name FROM sqlite_master WHERE type = 'table'"
                     ).fetchall()
                 }
-                self.assertNotIn("claim", names)
-                self.assertNotIn("claims", names)
+                # P11-T2: a migrated store has the claim tables. A schema-4 file does not.
+                self.assertIn("claims", names)
+                self.assertIn("claim_links", names)
+                self.assertIn("claim_batches", names)
                 self._assert_kind_rules(conn)
             finally:
                 conn.close()
@@ -182,7 +185,7 @@ class SchemaV3Tests(unittest.TestCase):
                 self.assertEqual(kinds["ent-org"], "organisation")
                 self.assertEqual(kinds["ent-other"], "other")
                 self.assertEqual(kinds["ent-person"], "person")
-                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "4")
+                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "5")
                 self.assertIn("other", {row[2] for row in after})
                 self._assert_kind_rules(conn)
             finally:

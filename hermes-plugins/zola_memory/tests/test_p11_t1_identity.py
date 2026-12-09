@@ -525,7 +525,7 @@ class SchemaTests(unittest.TestCase):
             self.assertIsNotNone(anchor)
             self.assertEqual(anchor["kind"], kind)
             self.assertEqual(anchor["provenance"], identity.PROVENANCE_ANCHOR)
-        self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "4")
+        self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "5")
 
     def test_migrate_v2_to_v4_keeps_every_entity(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
@@ -865,7 +865,9 @@ class WriterTests(_StoreCase):
 
     def test_confirm_link_is_deferred_and_unreached(self) -> None:
         names = {(row["module"], row["function"]) for row in store_registry.DEFERRED_CALLS}
-        self.assertEqual(names, {("identity", "confirm_link"), ("identity", "resolve_mention")})
+        self.assertTrue(
+            {("identity", "confirm_link"), ("identity", "resolve_mention")} <= names
+        )
         self.assertTrue(callable(identity.confirm_link))
         self.assertTrue(callable(identity.resolve_mention))
         for path in _MEMORY.rglob("*.py"):

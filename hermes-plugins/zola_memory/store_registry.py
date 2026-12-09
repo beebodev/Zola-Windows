@@ -60,6 +60,7 @@ P9_PROACTIVE_COUNT_TABLES = (
 # executemany, or executescript. The table names in these functions are a
 # fixed tuple or a migration column list, not a second writer.
 DYNAMIC_SQL = (
+    {"module": "store", "function": "execute_statements", "detail": "migration script split so it stays in the open transaction"},
     {"module": "store", "function": "enable_fts_secure_delete", "detail": "FTS_TABLES only"},
     {"module": "store", "function": "sanitize_after_erase", "detail": "FTS_TABLES only"},
     {"module": "fact_index", "function": "_store_has_history", "detail": "SELECT literals in a fixed tuple"},
@@ -109,6 +110,17 @@ STAGE_SWITCHES = ()
 DEFERRED_CALLS = (
     {"module": "identity", "function": "confirm_link", "track": "T3"},
     {"module": "identity", "function": "resolve_mention", "track": "T3"},
+    # P11-T2: the engine and the view have no production caller.
+    {"module": "world.claim_engine", "function": "write_batch", "track": "T4"},
+    {"module": "world.claim_engine", "function": "update_claim", "track": "T4"},
+    {"module": "world.claim_engine", "function": "end_relationship", "track": "T4"},
+    {"module": "world.claim_engine", "function": "correct", "track": "T4"},
+    {"module": "world.claim_engine", "function": "retract", "track": "T4"},
+    {"module": "world.claim_engine", "function": "record_dispute", "track": "T4"},
+    {"module": "world.claim_engine", "function": "undo_batch", "track": "T4"},
+    {"module": "world.believed", "function": "believed", "track": "T3"},
+    {"module": "world.believed", "function": "history", "track": "T3"},
+    {"module": "world.believed", "function": "derived", "track": "T3"},
 )
 
 # Second writers that are not the table's owner. Do not add one without a
@@ -234,6 +246,55 @@ OBJECTS = (
     _index("memory", "idx_identity_mention_candidates_entity", ("identity",)),
     _index("memory", "idx_identity_resolutions_mention", ("identity",)),
     _index("memory", "idx_identity_resolutions_entity", ("identity",)),
+    # P11-T2: claim tables. The batch row is removed only when its claims are gone.
+    _obj(
+        "memory",
+        "claims",
+        "table",
+        personal=True,
+        forget_key="subject entity, object entity, or mention subject",
+        writers=("world.claim_engine",),
+        content=("value_text",),
+    ),
+    _obj(
+        "memory",
+        "claim_links",
+        "table",
+        personal=True,
+        forget_key="either claim id",
+        writers=("world.claim_engine",),
+        note="ids and link kind",
+    ),
+    _obj(
+        "memory",
+        "claim_batches",
+        "table",
+        personal=True,
+        forget_key="removed when no claim from the batch remains",
+        writers=("world.claim_engine",),
+        content=("claim_ids",),
+        note="writer, time, and undo code",
+    ),
+    _obj("memory", "claim_predicate", "table", writers=("world.claim_schema",), note="predicate vocabulary"),
+    _obj("memory", "claim_kind", "table", writers=("world.claim_schema",), note="claim kind vocabulary"),
+    _obj("memory", "claim_channel", "table", writers=("world.claim_schema",), note="channel vocabulary"),
+    _obj("memory", "claim_evidence", "table", writers=("world.claim_schema",), note="independence evidence vocabulary"),
+    _obj("memory", "claims_predicate_insert", "trigger", writers=("world.claim_schema",), note="rejects an unknown or derived predicate"),
+    _obj("memory", "claims_predicate_update", "trigger", writers=("world.claim_schema",), note="rejects an unknown or derived predicate"),
+    _obj("memory", "claims_kind_insert", "trigger", writers=("world.claim_schema",), note="rejects an unknown claim kind"),
+    _obj("memory", "claims_kind_update", "trigger", writers=("world.claim_schema",), note="rejects an unknown claim kind"),
+    _obj("memory", "claims_channel_insert", "trigger", writers=("world.claim_schema",), note="rejects an unknown channel"),
+    _obj("memory", "claims_channel_update", "trigger", writers=("world.claim_schema",), note="rejects an unknown channel"),
+    _obj("memory", "claims_evidence_insert", "trigger", writers=("world.claim_schema",), note="rejects an unknown independence code"),
+    _obj("memory", "claims_evidence_update", "trigger", writers=("world.claim_schema",), note="rejects an unknown independence code"),
+    _obj("memory", "claims_direct_insert", "trigger", writers=("world.claim_schema",), note="direct knowledge requires principal"),
+    _obj("memory", "claims_direct_update", "trigger", writers=("world.claim_schema",), note="direct knowledge requires principal"),
+    _index("memory", "idx_claims_subject", ("world.claim_schema",)),
+    _index("memory", "idx_claims_object", ("world.claim_schema",)),
+    _index("memory", "idx_claims_batch", ("world.claim_schema",)),
+    _index("memory", "idx_claims_source", ("world.claim_schema",)),
+    _index("memory", "idx_claim_links_from", ("world.claim_schema",)),
+    _index("memory", "idx_claim_links_to", ("world.claim_schema",)),
     _index("memory", "idx_pending_dedupe", ("store",)),
     _obj("proactive", "meta", "table", writers=("proactive_store",), note="per key; no subject's words"),
     _obj(

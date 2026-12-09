@@ -381,6 +381,40 @@ class BehaviouralForgetTests(unittest.TestCase):
                 "pend-persona",
             ),
         )
+        # P11-T2: the marker has to sit in the new personal tables before forget.
+        self.memory.execute(
+            "INSERT INTO claim_batches (id, writer, created_at, undone_at, "
+            "undo_reason, batch_kind, claim_ids) VALUES (?, 'registry', ?, NULL, "
+            "NULL, 'write', ?)",
+            ("batch-Person A", now, '["claim-Person A"]'),
+        )
+        self.memory.execute(
+            "INSERT INTO claims ("
+            "id, subject_kind, subject_id, predicate, object_kind, object_entity_id, "
+            "object_mention_id, value_text, value_number, value_date, claim_kind, "
+            "source_party_id, channel, source_ref, lineage_root, observed_at, "
+            "event_time, valid_from, valid_to, event_time_basis, valid_from_basis, "
+            "valid_to_basis, record_state, sensitivity, writer, batch_id, "
+            "direct_knowledge, independence_evidence"
+            ") VALUES ("
+            "?, 'entity', 'ent-persona', 'why_it_matters', 'text', NULL, NULL, ?, "
+            "NULL, NULL, 'attribute', 'principal', 'conversation', 'ref-persona', "
+            "'unknown', ?, NULL, NULL, NULL, 'unknown', 'unknown', 'unknown', "
+            "'active', 'ordinary', 'registry', ?, 0, NULL)",
+            ("claim-Person A", MARKER, now, "batch-Person A"),
+        )
+        self.memory.execute(
+            "INSERT INTO claim_links (id, from_claim_id, to_claim_id, link_kind, "
+            "support_role, batch_id, created_at) VALUES (?, ?, ?, 'supports', "
+            "'evidence', ?, ?)",
+            (
+                "link-Person A",
+                "claim-Person A",
+                "claim-Person A",
+                "batch-Person A",
+                now,
+            ),
+        )
         self.memory.commit()
 
         seeded = proactive_store.insert_item(

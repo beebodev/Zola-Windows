@@ -29,6 +29,20 @@ REASON_SAME_NAME_ANCHOR = "same_name_anchor"
 REASON_SAME_NAME_CONTACT = "same_name_contact"
 SOURCE_CAME_FROM = "came_from"
 
+
+def _store_module():
+    """The store module, whether this plugin was imported as a package or flat."""
+    import sys
+
+    mod = sys.modules.get("zola_memory.store") or sys.modules.get("store")
+    if mod is not None:
+        return mod
+    try:
+        from zola_memory import store as store_mod
+    except ImportError:
+        import store as store_mod
+    return store_mod
+
 _Candidate = Tuple[str, str]
 _held_ids: dict = {}
 
@@ -38,12 +52,7 @@ _ANCHORS = (
 )
 
 
-def apply_v4(conn: sqlite3.Connection) -> None:
-    """Extend entities and add the identity tables. Forward only."""
-    _add_entity_columns(conn)
-    conn.execute("UPDATE entities SET kind = 'organisation' WHERE kind = 'org'")
-    conn.executescript(
-        """
+_V4_DDL = """
         CREATE TABLE IF NOT EXISTS identity_links (
             id TEXT PRIMARY KEY,
             entity_id TEXT NOT NULL,
@@ -122,7 +131,15 @@ def apply_v4(conn: sqlite3.Connection) -> None:
         WHEN OLD.id IN ('self', 'principal')
         BEGIN SELECT RAISE(ABORT, 'anchor entity'); END;
         """
-    )
+
+
+def apply_v4(conn: sqlite3.Connection) -> None:
+    """Extend entities and add the identity tables. Forward only."""
+    _add_entity_columns(conn)
+    conn.execute("UPDATE entities SET kind = 'organisation' WHERE kind = 'org'")
+    # P11-T2: same transaction as migrate. executescript would commit it.
+    store_mod = _store_module()
+    store_mod.execute_statements(conn, _V4_DDL)
     _copy_aliases(conn)
     _insert_anchors(conn)
 

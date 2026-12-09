@@ -16,10 +16,12 @@ try:
     from . import identity
     from . import log as memlog
     from . import vocabulary
+    from .world import claim_schema
 except ImportError:  # P6-STORE: flat unittest discover top — P6-D03
     import identity
     import log as memlog
     import vocabulary
+    from world import claim_schema
 
 # P6-STORE: locks keyed by id(conn) — Connection rejects attributes / weakrefs — P6-D03
 # P11-T0: every connection also shares one process lock. Order is process lock,
@@ -42,7 +44,7 @@ _MARKER_WAIT_HOOK = None
 _META_CONSOLIDATION_GENERATION = "consolidation_generation"
 
 # P6-STORE: schema and path constants — P6-D03
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 DB_DIRNAME = "zola_memory"
 DB_FILENAME = "zola_memory.db"
 META_SCHEMA_VERSION = "schema_version"
@@ -339,6 +341,34 @@ def release_lock(conn: sqlite3.Connection) -> None:
         _CONN_LOCKS.pop(id(conn), None)
 
 
+def execute_statements(conn: sqlite3.Connection, script: str) -> None:
+    """Run each statement inside the caller's transaction.
+
+    sqlite3.executescript commits first, which would publish a half-applied
+    migration.
+    """
+    # P11-T2: a statement ends only when sqlite3.complete_statement says so,
+    # so a CASE end or a semicolon in a comment stays inside the statement.
+    for statement in _split_sql(script):
+        conn.execute(statement)
+
+
+def _split_sql(script: str) -> list[str]:
+    statements: list[str] = []
+    buf = ""
+    for line in script.splitlines(keepends=True):
+        buf += line
+        if sqlite3.complete_statement(buf):
+            statement = buf.strip()
+            if statement:
+                statements.append(statement)
+            buf = ""
+    tail = buf.strip()
+    if tail:
+        statements.append(tail)
+    return statements
+
+
 def migrate(conn: sqlite3.Connection) -> None:
     """Apply migrations inside BEGIN IMMEDIATE. Fail closed on unknown future version."""
     conn.execute("BEGIN IMMEDIATE")
@@ -400,6 +430,15 @@ def migrate(conn: sqlite3.Connection) -> None:
                 "INSERT INTO meta (key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (META_SCHEMA_VERSION, "4"),
+            )
+            current = 4
+        if current < 5:
+            # P11-T2: claim tables. Forward only. Callers still use facts until T6.
+            claim_schema.apply_v5(conn)
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (META_SCHEMA_VERSION, "5"),
             )
         conn.execute("COMMIT")
     except Exception:

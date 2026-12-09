@@ -1,0 +1,298 @@
+"""Claim tables, migration v5. Forward only.
+
+The lookup is seeded from the vocabulary. A derived predicate is absent, so
+the insert trigger rejects it.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+
+try:
+    from .. import vocabulary
+except ImportError:
+    import vocabulary
+
+
+_seed_fails = False
+
+
+def _store_module():
+    """The store module, whether this plugin was imported as a package or flat."""
+    import sys
+
+    mod = sys.modules.get("zola_memory.store") or sys.modules.get("store")
+    if mod is not None:
+        return mod
+    try:
+        from zola_memory import store as store_mod
+    except ImportError:
+        import store as store_mod
+    return store_mod
+
+
+def set_seed_failure_for_tests(enabled: bool) -> None:
+    """Raise from the v5 seed. Migration tests use this and then turn it off."""
+    global _seed_fails
+    _seed_fails = enabled
+
+
+_V5_DDL = """
+        CREATE TABLE IF NOT EXISTS claim_predicate (
+            predicate TEXT PRIMARY KEY,
+            stored INTEGER NOT NULL CHECK (stored IN (0, 1)),
+            class TEXT NOT NULL CHECK (class IN ('relation', 'condition'))
+        );
+        CREATE TABLE IF NOT EXISTS claim_kind (
+            kind TEXT PRIMARY KEY
+        );
+        CREATE TABLE IF NOT EXISTS claim_channel (
+            channel TEXT PRIMARY KEY
+        );
+        CREATE TABLE IF NOT EXISTS claim_evidence (
+            code TEXT PRIMARY KEY
+        );
+        CREATE TABLE IF NOT EXISTS claim_batches (
+            id TEXT PRIMARY KEY,
+            writer TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            undone_at TEXT,
+            undo_reason TEXT,
+            batch_kind TEXT NOT NULL CHECK (batch_kind IN ('write', 'undo')),
+            claim_ids TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS claims (
+            id TEXT PRIMARY KEY,
+            subject_kind TEXT NOT NULL CHECK (subject_kind IN ('entity', 'mention')),
+            subject_id TEXT NOT NULL,
+            predicate TEXT NOT NULL,
+            object_kind TEXT NOT NULL CHECK (
+                object_kind IN ('entity', 'mention', 'text', 'number', 'date', 'place')
+            ),
+            object_entity_id TEXT,
+            object_mention_id TEXT,
+            value_text TEXT,
+            value_number REAL,
+            value_date TEXT,
+            claim_kind TEXT NOT NULL,
+            source_party_id TEXT NOT NULL,
+            channel TEXT NOT NULL,
+            source_ref TEXT NOT NULL CHECK (
+                length(source_ref) BETWEEN 1 AND 128
+            ),
+            lineage_root TEXT NOT NULL CHECK (
+                length(lineage_root) BETWEEN 1 AND 128
+            ),
+            observed_at TEXT NOT NULL,
+            event_time TEXT,
+            valid_from TEXT,
+            valid_to TEXT,
+            event_time_basis TEXT NOT NULL CHECK (
+                event_time_basis IN ('stated', 'inferred', 'unknown')
+            ),
+            valid_from_basis TEXT NOT NULL CHECK (
+                valid_from_basis IN ('stated', 'inferred', 'unknown')
+            ),
+            valid_to_basis TEXT NOT NULL CHECK (
+                valid_to_basis IN ('stated', 'inferred', 'unknown')
+            ),
+            record_state TEXT NOT NULL CHECK (
+                record_state IN ('active', 'superseded', 'retracted', 'forgotten')
+            ),
+            sensitivity TEXT NOT NULL CHECK (
+                sensitivity IN ('ordinary', 'personal', 'sensitive')
+            ),
+            writer TEXT NOT NULL,
+            batch_id TEXT NOT NULL,
+            direct_knowledge INTEGER NOT NULL DEFAULT 0 CHECK (
+                direct_knowledge IN (0, 1)
+            ),
+            independence_evidence TEXT,
+            CHECK (
+                (
+                    object_kind = 'entity'
+                    AND object_entity_id IS NOT NULL
+                    AND object_mention_id IS NULL
+                    AND value_text IS NULL
+                    AND value_number IS NULL
+                    AND value_date IS NULL
+                )
+                OR (
+                    object_kind = 'place'
+                    AND object_entity_id IS NOT NULL
+                    AND object_mention_id IS NULL
+                    AND value_text IS NULL
+                    AND value_number IS NULL
+                    AND value_date IS NULL
+                )
+                OR (
+                    object_kind = 'mention'
+                    AND object_mention_id IS NOT NULL
+                    AND object_entity_id IS NULL
+                    AND value_text IS NULL
+                    AND value_number IS NULL
+                    AND value_date IS NULL
+                )
+                OR (
+                    object_kind = 'text'
+                    AND value_text IS NOT NULL
+                    AND length(value_text) <= 300
+                    AND object_entity_id IS NULL
+                    AND object_mention_id IS NULL
+                    AND value_number IS NULL
+                    AND value_date IS NULL
+                )
+                OR (
+                    object_kind = 'number'
+                    AND value_number IS NOT NULL
+                    AND object_entity_id IS NULL
+                    AND object_mention_id IS NULL
+                    AND value_text IS NULL
+                    AND value_date IS NULL
+                )
+                OR (
+                    object_kind = 'date'
+                    AND value_date IS NOT NULL
+                    AND object_entity_id IS NULL
+                    AND object_mention_id IS NULL
+                    AND value_text IS NULL
+                    AND value_number IS NULL
+                )
+            )
+        );
+        CREATE TABLE IF NOT EXISTS claim_links (
+            id TEXT PRIMARY KEY,
+            from_claim_id TEXT NOT NULL,
+            to_claim_id TEXT NOT NULL,
+            link_kind TEXT NOT NULL CHECK (
+                link_kind IN (
+                    'supersedes', 'retracts', 'disputes', 'supports', 'derived_from'
+                )
+            ),
+            support_role TEXT CHECK (
+                support_role IS NULL
+                OR support_role IN ('evidence', 'confirmation', 'echo')
+            ),
+            batch_id TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_claims_subject
+            ON claims(subject_id, predicate, record_state);
+        CREATE INDEX IF NOT EXISTS idx_claims_object
+            ON claims(object_entity_id);
+        CREATE INDEX IF NOT EXISTS idx_claims_batch
+            ON claims(batch_id);
+        CREATE INDEX IF NOT EXISTS idx_claims_source
+            ON claims(source_party_id);
+        CREATE INDEX IF NOT EXISTS idx_claim_links_from
+            ON claim_links(from_claim_id, link_kind);
+        CREATE INDEX IF NOT EXISTS idx_claim_links_to
+            ON claim_links(to_claim_id, link_kind);
+
+        CREATE TRIGGER IF NOT EXISTS claims_predicate_insert
+        BEFORE INSERT ON claims
+        FOR EACH ROW
+        WHEN NEW.predicate NOT IN (
+            SELECT predicate FROM claim_predicate WHERE stored = 1
+        )
+        BEGIN SELECT RAISE(ABORT, 'predicate'); END;
+
+        CREATE TRIGGER IF NOT EXISTS claims_predicate_update
+        BEFORE UPDATE OF predicate ON claims
+        FOR EACH ROW
+        WHEN NEW.predicate NOT IN (
+            SELECT predicate FROM claim_predicate WHERE stored = 1
+        )
+        BEGIN SELECT RAISE(ABORT, 'predicate'); END;
+
+        CREATE TRIGGER IF NOT EXISTS claims_kind_insert
+        BEFORE INSERT ON claims
+        FOR EACH ROW
+        WHEN NEW.claim_kind NOT IN (SELECT kind FROM claim_kind)
+        BEGIN SELECT RAISE(ABORT, 'claim kind'); END;
+
+        CREATE TRIGGER IF NOT EXISTS claims_kind_update
+        BEFORE UPDATE OF claim_kind ON claims
+        FOR EACH ROW
+        WHEN NEW.claim_kind NOT IN (SELECT kind FROM claim_kind)
+        BEGIN SELECT RAISE(ABORT, 'claim kind'); END;
+
+        CREATE TRIGGER IF NOT EXISTS claims_channel_insert
+        BEFORE INSERT ON claims
+        FOR EACH ROW
+        WHEN NEW.channel NOT IN (SELECT channel FROM claim_channel)
+        BEGIN SELECT RAISE(ABORT, 'channel'); END;
+
+        CREATE TRIGGER IF NOT EXISTS claims_channel_update
+        BEFORE UPDATE OF channel ON claims
+        FOR EACH ROW
+        WHEN NEW.channel NOT IN (SELECT channel FROM claim_channel)
+        BEGIN SELECT RAISE(ABORT, 'channel'); END;
+
+        CREATE TRIGGER IF NOT EXISTS claims_evidence_insert
+        BEFORE INSERT ON claims
+        FOR EACH ROW
+        WHEN NEW.independence_evidence IS NOT NULL
+        AND NEW.independence_evidence NOT IN (SELECT code FROM claim_evidence)
+        BEGIN SELECT RAISE(ABORT, 'independence evidence'); END;
+
+        CREATE TRIGGER IF NOT EXISTS claims_evidence_update
+        BEFORE UPDATE OF independence_evidence ON claims
+        FOR EACH ROW
+        WHEN NEW.independence_evidence IS NOT NULL
+        AND NEW.independence_evidence NOT IN (SELECT code FROM claim_evidence)
+        BEGIN SELECT RAISE(ABORT, 'independence evidence'); END;
+
+        CREATE TRIGGER IF NOT EXISTS claims_direct_insert
+        BEFORE INSERT ON claims
+        FOR EACH ROW
+        WHEN NEW.direct_knowledge = 1 AND NEW.source_party_id != 'principal'
+        BEGIN SELECT RAISE(ABORT, 'direct knowledge'); END;
+
+        CREATE TRIGGER IF NOT EXISTS claims_direct_update
+        BEFORE UPDATE OF direct_knowledge, source_party_id ON claims
+        FOR EACH ROW
+        WHEN NEW.direct_knowledge = 1 AND NEW.source_party_id != 'principal'
+        BEGIN SELECT RAISE(ABORT, 'direct knowledge'); END;
+        """
+
+
+def apply_v5(conn: sqlite3.Connection) -> None:
+    """Add the claim tables. Does not read or copy facts."""
+    # P11-T2: one claim row per record. Record state is the only field later code updates.
+    store_mod = _store_module()
+    store_mod.execute_statements(conn, _V5_DDL)
+    _seed(conn)
+
+
+def _seed(conn: sqlite3.Connection) -> None:
+    if _seed_fails:
+        raise RuntimeError("v5 seed failed")
+    # P11-T2: relations and conditions stay separate tuples and share one lookup.
+    for predicate in vocabulary.STORED_PREDICATES:
+        conn.execute(
+            "INSERT OR IGNORE INTO claim_predicate (predicate, stored, class) "
+            "VALUES (?, 1, 'relation')",
+            (predicate,),
+        )
+    for predicate in vocabulary.CONDITIONS:
+        conn.execute(
+            "INSERT OR IGNORE INTO claim_predicate (predicate, stored, class) "
+            "VALUES (?, 1, 'condition')",
+            (predicate,),
+        )
+    for kind in vocabulary.CLAIM_KINDS:
+        conn.execute(
+            "INSERT OR IGNORE INTO claim_kind (kind) VALUES (?)",
+            (kind,),
+        )
+    for channel in vocabulary.CLAIM_CHANNELS:
+        conn.execute(
+            "INSERT OR IGNORE INTO claim_channel (channel) VALUES (?)",
+            (channel,),
+        )
+    for code in vocabulary.INDEPENDENCE_EVIDENCE:
+        conn.execute(
+            "INSERT OR IGNORE INTO claim_evidence (code) VALUES (?)",
+            (code,),
+        )

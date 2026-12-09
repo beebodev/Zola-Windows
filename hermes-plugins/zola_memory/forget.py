@@ -908,6 +908,8 @@ def forget_cascade(
                     (ent["id"],),
                 ).fetchone()[0]
                 if n == 0:
+                    # P11-T2: claim rows leave with the orphan. Anchors are skipped above.
+                    _delete_claims_for_entity(conn, ent["id"])
                     _drop_identity_for(conn, ent["id"])
                     try:
                         fts_n = conn.execute(
@@ -1320,7 +1322,55 @@ def _is_anchor(entity_id: str) -> bool:
     return entity_id in _identity_module().ANCHOR_IDS
 
 
+def _delete_claims_for_entity(conn: sqlite3.Connection, entity_id: str) -> None:
+    """Drop claims that name this entity, then a batch whose claims are all gone."""
+    # P11-T2: forget deletes claim rows. The view is not asked what they mean.
+    ready = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'claims'"
+    ).fetchone()
+    if ready is None:
+        return
+    claim_ids = [
+        row[0]
+        for row in conn.execute(
+            "SELECT id FROM claims WHERE (subject_kind = 'entity' AND subject_id = ?) "
+            "OR object_entity_id = ?",
+            (entity_id, entity_id),
+        )
+    ]
+    mention_ids = [
+        row[0]
+        for row in conn.execute(
+            "SELECT id FROM identity_mentions WHERE subject_entity_id = ?",
+            (entity_id,),
+        )
+    ]
+    for mention_id in mention_ids:
+        for row in conn.execute(
+            "SELECT id FROM claims WHERE (subject_kind = 'mention' AND subject_id = ?) "
+            "OR object_mention_id = ?",
+            (mention_id, mention_id),
+        ):
+            claim_ids.append(row[0])
+    seen = set()
+    for claim_id in claim_ids:
+        if claim_id in seen:
+            continue
+        seen.add(claim_id)
+        conn.execute(
+            "DELETE FROM claim_links WHERE from_claim_id = ? OR to_claim_id = ?",
+            (claim_id, claim_id),
+        )
+        conn.execute("DELETE FROM claims WHERE id = ?", (claim_id,))
+    conn.execute(
+        "DELETE FROM claim_batches WHERE NOT EXISTS ("
+        "  SELECT 1 FROM claims WHERE claims.batch_id = claim_batches.id"
+        ")"
+    )
+
+
 def _drop_identity_for(conn: sqlite3.Connection, entity_id: str) -> None:
+    _delete_claims_for_entity(conn, entity_id)
     _identity_module().delete_for_entity(conn, entity_id)
 
 

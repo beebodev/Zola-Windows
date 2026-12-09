@@ -22,7 +22,7 @@
       ]
     },
     "zola_memory": {
-      "min_passed": 251,
+      "min_passed": 304,
       "allowed_skips": [
       ]
     },
