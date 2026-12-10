@@ -303,6 +303,12 @@ Brian, 2026-12-10 (B2 hook order), word for word:
 
 - "Pin it with tests and a check (Recommended)"
 
+Brian, 2026-12-10 (G-SCOPE gate timeout), word for word:
+
+- "Allow raising it to 120 s (Recommended)"
+
+**G-SCOPE exception (Brian 2026-12-10):** `tools/test-gate/Suites.psd1` only — suite `zola_memory`, `TimeoutSec` **60 → 120**. No other edits in that file for this exception.
+
 ---
 
 ## Claude's reviews
@@ -324,6 +330,10 @@ Claude (2026-12-10): **B2 not accepted.** Revert `_arm_origin_for_recall` in `wo
 Claude (2026-12-10): **B2 accepted** on this basis: directory plugins load in `discover_plugins()` before the memory provider's hooks register in `_init_memory`, so with `zola_memory` as `memory.provider` only, the order is workspace → time → adapter. The adapter reads the ticket only through the non-consuming `resolve_turn_from_permit` / `origin_allows_recall`. Implement: (1) a test that fails if `zola_memory` appears in `plugins.enabled` in the dev profile config or the profile template (read-only); (2) a test that registers hooks in the real order and asserts the adapter runs after the workspace hook, with a real ticket and no `_origin_override`; (3) a test that registers them in the wrong order: the adapter returns nothing, and logs a distinct content-free reason (`reason=no_origin_ticket`), never an exception and never a consumed ticket; (4) in Phase 5, prove the order and the ticket from the real dev serve log (S5). **B3 accepted**, with two changes: raise `SESSION_CONTEXT_GENS_MAX` from 48 to **500** (state the cap here); note in the progress doc that a session with no recorded baseline gets no note (fails quiet), as a known limitation. **`believed.py`:** accepted (attribution fields only; `no_news_days` back to its T2 form).
 
 **P11-T3 Phase 4 STOP review (2026-12-10)** · recorded below as Claude's.
+
+**P11-T3 Phase 4 STOP review @ `78b521c` (2026-12-10)** · recorded below as Claude's.
+
+Claude (2026-12-10): **Accepted:** B1 snapshot harness and per-section rules (fixture on `6b98519`), A2 base run, C6, A3, gate revert. **Not accepted until two fixes:** (1) **G-ONE-VIEW** — remove assembler `claim_engine` reads; attribution only in `believed` (`_from_rows`, `disputed_sides` fields, `no_news_days` unchanged in shape); extend census so assembler/interface may not call `claim_engine` read helpers. (2) **Tool list** — Desktop session platform (`desktop`) with evidence; model tool names include plugin tools (`workspace_status`, `calculate`, `forget_memory`); no `zola_memory_cmds` tools; base ≡ tip.
 
 Claude (2026-12-10): **Phase 4 not accepted** at first STOP. **B1:** snapshot pin was not a pin — rebuild harness on `6b98519` with per-section fingerprints (recall, no_recall, first_name, replay turn 2) and dev-config Hermes tool names; tip must match per scenario rules. **`believed.py`:** restore `no_news_days` branch exactly as T2; attribution only via extra `_result` fields. **A2:** `test_failed_mid_batch_rolls_back` must pass on unchanged T2 engine (`6b98519`, test file only). **C8:** complete 4Runner render (day 11 expired, dispute both sources, ended owns; source and date in text). **C6:** census must fail on planted assembler state read and planted write on a read-path module, not claim read alone. **Gate:** `1070ec6` changed `tools/test-gate/Suites.psd1` `zola_memory` `TimeoutSec` 60→90 — revert per G-SCOPE (only `floors.json` in scope); report if suite needs longer. **A3:** regenerate porcelain diff UTF-8 `bde5b58..tip`.
 
