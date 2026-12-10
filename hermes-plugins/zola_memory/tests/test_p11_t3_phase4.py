@@ -552,40 +552,30 @@ class CensusReadPathTests(unittest.TestCase):
         self.assertTrue(any("world.assembler.plant_read" in p for p in problems))
 
 
-class SnapshotCompareTests(_Case):
-    def test_tip_compose_differs_from_base_fixture_by_approved_items(self) -> None:
-        base = json.loads(
-            (_FIXTURES / "p11_t3_snapshot_base.json").read_text(encoding="utf-8")
-        )
-        pin_person = "Person Alpha"
-        pin_summary = "Person Alpha visited Vehicle 1."
-        entity = consolidate._upsert_entity(self.conn, None, pin_person, "person", None)
-        self._episode(pin_summary, entity)
-        query = f"What is {pin_person} up to?"
-        episodes = retrieve.retrieve_episodes(
-            self.conn, query, platform="tui", parent_session_id=""
-        )
-        time_line = "[Time: Mon Jun  9 12:00:00 2026]"
-        base_turn = compose_user_api_content(query, episodes, time_line)
-        import hashlib
+class SnapshotCompareTests(unittest.TestCase):
+    def test_snapshot_sections_match_base_fixture(self) -> None:
+        from tests import p11_t3_context_snapshot_harness as harness
 
-        base_sha = hashlib.sha256((base_turn or "").encode()).hexdigest()
-        self.assertEqual(base_sha, base["turn1_user_sha256"])
-        self.assertIn("<memory-context>", base_turn or "")
-        adapter_out = interface.read_context(
-            self.conn,
-            "hermes_turn",
-            "conversation",
-            query,
-            platform="tui",
-        )
-        tip_turn = compose_user_api_content(query, "", f"{time_line}\n\n{adapter_out['text']}")
-        self.assertNotIn("<memory-context>", tip_turn or "")
-        self.assertIn(pin_summary, tip_turn or "")
-        self.assertNotEqual(
-            hashlib.sha256((tip_turn or "").encode()).hexdigest(),
-            base_sha,
-        )
+        fixture_path = _FIXTURES / "p11_t3_snapshot_base.json"
+        base_doc = json.loads(fixture_path.read_text(encoding="utf-8"))
+        self.assertEqual(base_doc.get("base_commit"), harness._BASE_COMMIT)
+        tip_sections = harness.capture_tip_sections()
+        for scenario, tip in tip_sections.items():
+            with self.subTest(scenario=scenario):
+                harness.assert_tip_matches_base_rules(
+                    base_doc["scenarios"][scenario],
+                    tip,
+                    scenario,
+                )
+
+    def test_dev_tool_names_unchanged_base_vs_tip(self) -> None:
+        from tests import p11_t3_context_snapshot_harness as harness
+
+        fixture_path = _FIXTURES / "p11_t3_snapshot_base.json"
+        base_doc = json.loads(fixture_path.read_text(encoding="utf-8"))
+        base_names = base_doc.get("tool_names") or []
+        tip_names = harness.resolve_dev_tool_names()
+        self.assertEqual(sorted(tip_names), sorted(base_names))
 
 
 class LargeStoreTimingTests(_Case):
