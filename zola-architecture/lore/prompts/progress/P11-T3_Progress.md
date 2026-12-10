@@ -21,7 +21,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 3 Implement | not accepted | `aa8585c` · Claude Phase 3 review |
 | 4 Review fixes | accepted | STOP @ `b937835` · believed pin below |
 | 5 Dev check | done | guided G1–G6 + Delia re-verify G6e; closeout below |
-| 6 Commit, merge, tag and closeout | pending | |
+| 6 Commit, merge, tag and closeout | done | merge `0e3c2ed` · tag `p11-t3` · gate exit **0** @ merge |
 
 ---
 
@@ -655,3 +655,20 @@ After changed-since fix + gate: **G6a–G6d** one step at a time; old Ingrid G6 
 | Replay of stale memory in stored `api_content` (hook context + legacy prefetch bytes); historical replay / `session_search` class | T5 — must resolve or bring options to Brian before any T7 stage switch (Brian 2026-12-09 R1) |
 | Production `correct` bumps read generation | T4 (S4) |
 | `claude/PHASE11_DECISIONS.md` missing from repo — use build plan table | lore sync (out of T3 scope) |
+
+---
+
+## Phase 6 — Commit, merge, tag and closeout
+
+Brian **proceed to commit and merge** (2026-12-10).
+
+| Item | Value |
+|------|--------|
+| Track tip (pre-merge) | `d811337` `docs(P11-T3): Phase 5 dev check closeout and gate floor 355` |
+| Merge commit on `main` | `0e3c2ed20baea1efd678b4f5534cc755d8df5667` · `Merge branch 'p11-t3'` |
+| Tag | **`p11-t3`** → merge commit (annotated) |
+| Gate `-Promote` post-merge | **PASS** `exit=0` @ `0e3c2ed` (2026-12-10 ~11:21) |
+| Live checkout | `C:\Users\test\Dev\zola-windows` · `main` @ merge |
+| Push | `origin/main` + tag `p11-t3` |
+
+**G-PUSH:** satisfied on Brian's proceed wording.
