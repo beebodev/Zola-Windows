@@ -432,7 +432,9 @@ Order: **B2** (origin ticket → adapter) first; **B3** (changed-since baseline)
 | believed | `71f7730` | `no_news_days` + optional `_result` attribution fields only |
 | C8 | `9e871c0` | 4Runner / dispute / ended render + `load_claims_by_ids` hydrate |
 | C6 | `c5cfeaa` | Planted assembler state read + `interface` write census demos |
-| Gate G-SCOPE | `046a619` | Revert `Suites.psd1` `zola_memory` `TimeoutSec` to **60** |
+| Gate G-SCOPE | `046a619` → `bfc6b9a` | Revert to 60 then Brian exception **120** (`zola_memory` only) |
+| G-ONE-VIEW | `82a6b7f` | Attribution in `believed` only; census blocks read-path `claim_engine` calls |
+| Desktop tools | `2aee39c` | Fixture/tool test: Desktop platform + `forget_memory` / plugin tools |
 
 ### A2 / A3 (2026-12-10)
 
