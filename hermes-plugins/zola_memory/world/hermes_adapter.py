@@ -30,36 +30,6 @@ def set_adapter_stall_for_tests(seconds: float) -> None:
     _stall_for_tests = float(seconds)
 
 
-def _arm_origin_for_recall(kwargs: Dict[str, Any]) -> None:
-    """Match workspace pre_llm origin arm so recall works regardless of hook order."""
-    tc = forget_mod._turn_context_module()
-    if tc is None:
-        return
-    tid = str(kwargs.get("turn_id") or "")
-    if not tid:
-        return
-    msg = kwargs.get("user_message") if isinstance(kwargs.get("user_message"), str) else ""
-    try:
-        tc.record_pre_llm_call(
-            turn_id=tid,
-            task_id=str(kwargs.get("task_id") or ""),
-            session_id=str(kwargs.get("session_id") or ""),
-            platform=str(kwargs.get("platform") or ""),
-            parent_session_id=str(kwargs.get("parent_session_id") or ""),
-            user_message=msg,
-        )
-    except Exception:
-        pass
-    try:
-        import importlib
-
-        origin = importlib.import_module("origin")
-        if callable(getattr(origin, "consume_for_hook", None)):
-            origin.consume_for_hook(tid, msg)
-    except Exception:
-        pass
-
-
 def _work(provider: Any, kwargs: Dict[str, Any]) -> str:
     if _stall_for_tests > 0:
         time.sleep(_stall_for_tests)
@@ -72,7 +42,6 @@ def _work(provider: Any, kwargs: Dict[str, Any]) -> str:
     user_message = kwargs.get("user_message") if isinstance(kwargs.get("user_message"), str) else ""
     if not forget_mod.is_brian_conversation(platform, parent):
         return ""
-    _arm_origin_for_recall(kwargs)
     start_gen = read_gen.current_read_generation(conn)
     turn_id = str(kwargs.get("turn_id") or "")
     payload = interface.read_context(
