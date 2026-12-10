@@ -323,6 +323,10 @@ Claude (2026-12-10): **B2 not accepted.** Revert `_arm_origin_for_recall` in `wo
 
 Claude (2026-12-10): **B2 accepted** on this basis: directory plugins load in `discover_plugins()` before the memory provider's hooks register in `_init_memory`, so with `zola_memory` as `memory.provider` only, the order is workspace → time → adapter. The adapter reads the ticket only through the non-consuming `resolve_turn_from_permit` / `origin_allows_recall`. Implement: (1) a test that fails if `zola_memory` appears in `plugins.enabled` in the dev profile config or the profile template (read-only); (2) a test that registers hooks in the real order and asserts the adapter runs after the workspace hook, with a real ticket and no `_origin_override`; (3) a test that registers them in the wrong order: the adapter returns nothing, and logs a distinct content-free reason (`reason=no_origin_ticket`), never an exception and never a consumed ticket; (4) in Phase 5, prove the order and the ticket from the real dev serve log (S5). **B3 accepted**, with two changes: raise `SESSION_CONTEXT_GENS_MAX` from 48 to **500** (state the cap here); note in the progress doc that a session with no recorded baseline gets no note (fails quiet), as a known limitation. **`believed.py`:** accepted (attribution fields only; `no_news_days` back to its T2 form).
 
+**P11-T3 Phase 4 STOP review (2026-12-10)** · recorded below as Claude's.
+
+Claude (2026-12-10): **Phase 4 not accepted** at first STOP. **B1:** snapshot pin was not a pin — rebuild harness on `6b98519` with per-section fingerprints (recall, no_recall, first_name, replay turn 2) and dev-config Hermes tool names; tip must match per scenario rules. **`believed.py`:** restore `no_news_days` branch exactly as T2; attribution only via extra `_result` fields. **A2:** `test_failed_mid_batch_rolls_back` must pass on unchanged T2 engine (`6b98519`, test file only). **C8:** complete 4Runner render (day 11 expired, dispute both sources, ended owns; source and date in text). **C6:** census must fail on planted assembler state read and planted write on a read-path module, not claim read alone. **Gate:** `1070ec6` changed `tools/test-gate/Suites.psd1` `zola_memory` `TimeoutSec` 60→90 — revert per G-SCOPE (only `floors.json` in scope); report if suite needs longer. **A3:** regenerate porcelain diff UTF-8 `bde5b58..tip`.
+
 ---
 
 ## Phase 3 — Implement (STOP — not accepted)
@@ -414,13 +418,18 @@ Order: **B2** (origin ticket → adapter) first; **B3** (changed-since baseline)
 | B2 pin | `a626f05` | `test_p11_t3_b2_hooks.py`, adapter `no_origin_ticket`, cap **500** in same commit |
 | C / B1 / B7 | `2638ee1` | `test_p11_t3_phase4.py`, snapshot fixture, assembler/believed fixes |
 | Records | `d9ad7c4` | Brian B2 + Claude B2/B3 acceptance |
+| B1 pin | `6226421` | Snapshot harness + fixture `base_commit` `6b98519`, per-section asserts |
+| believed | `71f7730` | `no_news_days` + optional `_result` attribution fields only |
+| C8 | `9e871c0` | 4Runner / dispute / ended render + `load_claims_by_ids` hydrate |
+| C6 | `c5cfeaa` | Planted assembler state read + `interface` write census demos |
+| Gate G-SCOPE | `046a619` | Revert `Suites.psd1` `zola_memory` `TimeoutSec` to **60** |
 
 ### A2 / A3 (2026-12-10)
 
-- **A2:** `test_failed_mid_batch_rolls_back` in `test_p11_t3_pins.py` **PASS** at tip `2638ee1` (`python -m unittest tests.test_p11_t3_pins`); snapshot compare in `test_p11_t3_phase4.SnapshotCompareTests` uses checked-in `fixtures/p11_t3_snapshot_base.json` (base prefetch-path SHA).
-- **A3:** Phase 4 porcelain diff UTF-8 at `C:\Users\test\Dev\zola-spikes\prompts\P11-T3_Phase4.diff` (`bde5b58..2638ee1`).
+- **A2:** `RollbackPinTests.test_failed_mid_batch_rolls_back` **PASS** on engine at **`6b98519`** (scratch worktree; `test_p11_t3_pins.py` copied in only — no engine edits). Recorded in commit `TBD_A2`.
+- **A3:** Phase 4 porcelain diff UTF-8 at `C:\Users\test\Dev\zola-spikes\prompts\P11-T3_Phase4.diff` (`bde5b58..tip` at STOP).
 
-**Phase 4 STOP (2026-12-10):** B2 pinned; B3 cap 500 + no-baseline limitation; B4–B6 prior commits; B1/B7/C suite at `2638ee1`. **C12:** large-store `read_context` p95 ≈ **0.010 s** (50 samples, harness on). **C13 gates at `1070ec6`:** `zola_memory` **345/0/0** (90 s timeout), `zola_workspace` **612/0/0**, `zola_phone` **72/0/0**. **Pending Phase 5:** S5 dev serve log (hook order + ticket).
+**Phase 4 STOP (2026-12-10, Claude fixes):** See commits `6226421` … `046a619` + STOP doc commit. **B1** fixture base `6b98519c913a3ebec241e000c8ac00f39ae77065`; scenarios **recall / no_recall / first_name / replay_turn2** — all **PASS** per-section rules; **first_name** tip-only probable recall (empty base inner). **Tool names** (dev `zola-dev` `platform_toolsets.cli`, Hermes `.venv`): **39** names, base fixture ≡ tip (`browser_back` … `write_file`). **Gate at STOP tip:** `Run-TestGate.ps1 -Only zola_memory` **348/0/0** in **57.9 s** at `TimeoutSec` **60** (`floors.json` min_passed **348**). **Note:** `1070ec6` had raised `Suites.psd1` to 90 s — reverted; at 60 s gate still passes; if CI margin tightens, need longer timeout **outside G-SCOPE** (report only). **Pending:** Claude acceptance of this STOP; Phase 5 S5 dev serve log.
 
 ### B2 evidence (2026-12-10, read-only)
 
