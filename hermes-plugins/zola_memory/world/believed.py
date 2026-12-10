@@ -177,9 +177,7 @@ def _judge_one(conn, rows, predicate, moment, subject_id, *, apply_end=True) -> 
     expired, _days, about = _expiry(rows, predicate, moment)
     lineages = _lineages(rows)
     if expired:
-        named = [row["id"] for row in rows]
-        value = _value(rows[0]) if len(groups) == 1 else None
-        return _result("expired", "window_elapsed", value, named, about, lineages)
+        return _from_rows("expired", "window_elapsed", rows, [])
     for row in rows:
         pr5_weight(row)
     direct = [
@@ -207,8 +205,7 @@ def _judge_one(conn, rows, predicate, moment, subject_id, *, apply_end=True) -> 
         others = [row["id"] for row in rows if row["id"] != winner["id"]]
         return _from_rows("uncertain", "pr7_never", [winner], others)
     if len(groups) > 1:
-        named = [row["id"] for row in rows]
-        return _result("disputed", "disputed", None, named, _about(rows), lineages)
+        return _from_rows("disputed", "disputed", rows, [])
     return _finish(conn, rows, predicate, moment, None, None, lineages)
 
 
@@ -222,6 +219,9 @@ def _ended(conn, rows, predicate, moment, subject_id) -> dict:
     judged["named"] = [closing["id"]]
     judged["value"] = _value(closing)
     judged["valid_to"] = closing["valid_to"]
+    judged["channel"] = str(closing.get("channel") or "")
+    judged["observed_at"] = str(closing.get("observed_at") or "")
+    judged["sensitivity"] = str(closing.get("sensitivity") or "")
     return judged
 
 
@@ -617,12 +617,46 @@ def _latest(rows):
     return max(rows, key=lambda row: (row["observed_at"], row["id"]))
 
 
+def _disputed_sides(rows):
+    sides = []
+    seen = set()
+    for row in rows:
+        key = _key(row)
+        if key in seen:
+            continue
+        seen.add(key)
+        sides.append(
+            {
+                "channel": str(row.get("channel") or ""),
+                "observed_at": str(row.get("observed_at") or ""),
+            }
+        )
+    return sides
+
+
 def _from_rows(state, reason, rows, extra_ids):
     value = _value(rows[0]) if rows and len({_key(row) for row in rows}) == 1 else None
+    disputed_sides = None
     if state == "disputed":
         value = None
+        disputed_sides = _disputed_sides(rows)
+    primary = _latest(rows) if rows else None
+    channel = str(primary.get("channel") or "") if primary else ""
+    observed = str(primary.get("observed_at") or "") if primary else ""
+    sensitivity = str(primary.get("sensitivity") or "") if primary else ""
     named = [row["id"] for row in rows] + list(extra_ids)
-    return _result(state, reason, value, named, _about(rows), _lineages(rows))
+    return _result(
+        state,
+        reason,
+        value,
+        named,
+        _about(rows),
+        _lineages(rows),
+        channel=channel,
+        observed_at=observed,
+        sensitivity=sensitivity,
+        disputed_sides=disputed_sides,
+    )
 
 
 def _result(
@@ -635,6 +669,7 @@ def _result(
     channel="",
     observed_at="",
     sensitivity="",
+    disputed_sides=None,
 ):
     out = {
         "state": state,
@@ -650,4 +685,6 @@ def _result(
         out["observed_at"] = observed_at
     if sensitivity:
         out["sensitivity"] = sensitivity
+    if disputed_sides:
+        out["disputed_sides"] = disputed_sides
     return out

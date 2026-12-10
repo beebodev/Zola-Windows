@@ -452,6 +452,40 @@ def claim_reads():
     return found
 
 
+_CLAIM_ENGINE_READ_FUNCS = frozenset({"load_claims_by_ids", "links_aimed_at"})
+_READ_PATH_MODULES = frozenset({"world.assembler", "world.interface"})
+
+
+def claim_engine_read_calls():
+    """Calls from assembler/interface into claim_engine read helpers."""
+    found = []
+    for path in _production_files():
+        module = _module_id(path)
+        if module not in _READ_PATH_MODULES:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        lookup = _function_lookup(tree)
+        modules, aliases, functions = _world_bindings(tree)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            callee = _world_callee(node.func, modules, aliases, functions)
+            if callee is None:
+                continue
+            callee_module, callee_name = callee
+            if callee_module == "world.claim_engine" and callee_name in _CLAIM_ENGINE_READ_FUNCS:
+                found.append((module, lookup(node.lineno), callee_name))
+    return found
+
+
+def claim_engine_read_call_problems(calls):
+    problems = []
+    for module, function, callee_name in calls:
+        if module in _READ_PATH_MODULES:
+            problems.append(f"{module}.{function} calls claim_engine.{callee_name}")
+    return problems
+
+
 def claim_read_problems(reads):
     # P11-T2: meaning is read in the view. The engine may only use its two helpers.
     problems = []
@@ -734,6 +768,22 @@ class CensusTests(unittest.TestCase):
         problems = claim_read_problems(planted)
         self.assertIn("world.claim_engine.plant_read reads claims", problems)
         print("DEMO claim-reader:", "world.claim_engine.plant_read reads claims")
+
+    def test_claim_engine_reads_not_from_assembler_or_interface(self) -> None:
+        problems = claim_engine_read_call_problems(claim_engine_read_calls())
+        self.assertEqual(problems, [], "\n".join(problems))
+        planted = claim_engine_read_calls() + [
+            ("world.assembler", "plant_read", "load_claims_by_ids")
+        ]
+        problems = claim_engine_read_call_problems(planted)
+        self.assertIn(
+            "world.assembler.plant_read calls claim_engine.load_claims_by_ids",
+            problems,
+        )
+        print(
+            "DEMO claim-engine-read:",
+            "world.assembler.plant_read calls claim_engine.load_claims_by_ids",
+        )
 
     def test_stage_harness_has_no_production_caller(self) -> None:
         self.assertEqual(derived_insert_problems(), [])

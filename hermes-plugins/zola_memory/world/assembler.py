@@ -16,7 +16,6 @@ try:
     from .. import time_context
     from .. import vocabulary
     from . import believed
-    from . import claim_engine
     from . import generation as read_gen
     from . import sensitivity
     from . import stages
@@ -28,7 +27,6 @@ except ImportError:
     import time_context
     import vocabulary
     from world import believed
-    from world import claim_engine
     from world import generation as read_gen
     from world import sensitivity
     from world import stages
@@ -233,7 +231,6 @@ def _claim_items(
                     continue
                 if str(row.get("reason") or "") == "no_evidence":
                     continue
-                row = _hydrate_claim_row(conn, row)
                 cls = sensitivity.item_sensitivity_class("claim", row.get("sensitivity"))
                 if not sensitivity.policy_allows(
                     caller=caller,
@@ -262,32 +259,6 @@ def _claim_items(
     return items, withheld
 
 
-def _hydrate_claim_row(conn: sqlite3.Connection, row: dict) -> dict:
-    out = dict(row)
-    if str(out.get("channel") or "").strip() and str(out.get("observed_at") or "").strip():
-        return out
-    named = list(out.get("named") or [])
-    if not named:
-        return out
-    channels: List[str] = []
-    observed: List[str] = []
-    for claim in claim_engine.load_claims_by_ids(conn, named):
-        if claim.get("channel"):
-            channels.append(str(claim["channel"]))
-        if claim.get("observed_at"):
-            observed.append(str(claim["observed_at"]))
-        if not out.get("sensitivity") and claim.get("sensitivity"):
-            out["sensitivity"] = str(claim["sensitivity"])
-    if channels:
-        unique = sorted(set(channels))
-        out["channel"] = unique[0] if len(unique) == 1 else "/".join(unique)
-    if observed:
-        out["observed_at"] = max(observed)
-    if str(out.get("state") or "") == "disputed" and len(set(channels)) >= 2:
-        out["reason"] = f"disputed:{'/'.join(sorted(set(channels)))}"
-    return out
-
-
 def _render_claim(row: dict, predicate: str) -> str:
     state = row.get("state") or "unknown"
     reason = row.get("reason") or ""
@@ -297,12 +268,20 @@ def _render_claim(row: dict, predicate: str) -> str:
     core = f"{predicate}: {value!s}" if value is not None else predicate
     channel = str(row.get("channel") or "").strip()
     observed = str(row.get("observed_at") or "").strip()
+    if state == "disputed":
+        sides = row.get("disputed_sides") or []
+        side_bits = [
+            f"{str(side.get('channel') or '').strip()}, {str(side.get('observed_at') or '').strip()}"
+            for side in sides
+            if str(side.get("channel") or "").strip()
+        ]
+        if side_bits:
+            core = f"{core} — {'; '.join(side_bits)}" if core else "; ".join(side_bits)
+        return f"{core} (disputed — {reason})"
     if channel and observed:
         core = f"{core} — {channel}, {observed}"
     if state == "uncertain":
         return f"{core} (uncertain — {reason})"
-    if state == "disputed":
-        return f"{core} (disputed — {reason})"
     if state == "expired":
         return f"{core} (as of last evidence — {reason})"
     if state == "established":

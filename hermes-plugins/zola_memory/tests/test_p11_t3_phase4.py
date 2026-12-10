@@ -665,6 +665,26 @@ class CensusReadPathTests(unittest.TestCase):
         problems = census.claim_read_problems(planted)
         self.assertTrue(any("world.assembler.plant_state_read" in p for p in problems))
 
+    def test_planted_assembler_claim_engine_read_fails_census(self) -> None:
+        import importlib.util
+
+        census_path = _MEMORY / "tests" / "test_p11_t0_census.py"
+        spec = importlib.util.spec_from_file_location("p11_census", census_path)
+        census = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(census)
+        planted = census.claim_engine_read_calls() + [
+            ("world.assembler", "plant_engine_read", "load_claims_by_ids")
+        ]
+        problems = census.claim_engine_read_call_problems(planted)
+        self.assertTrue(
+            any(
+                "world.assembler.plant_engine_read calls claim_engine.load_claims_by_ids" in p
+                for p in problems
+            ),
+            problems,
+        )
+
     def test_planted_interface_write_fails_census(self) -> None:
         import importlib.util
 
@@ -706,6 +726,14 @@ class SnapshotCompareTests(unittest.TestCase):
         base_names = base_doc.get("tool_names") or []
         tip_names = harness.resolve_dev_tool_names()
         self.assertEqual(sorted(tip_names), sorted(base_names))
+        for names in (base_names, tip_names):
+            self.assertIn("forget_memory", names)
+            self.assertIn("workspace_status", names)
+            self.assertIn("calculate", names)
+            self.assertFalse(
+                any(name in names for name in harness._ZOLA_MEMORY_CMDS_TOOLS),
+                names,
+            )
 
 
 class LargeStoreTimingTests(_Case):
