@@ -109,12 +109,27 @@ def assemble(
             )
 
     claim_items, claim_withheld = _claim_items(
-        conn, caller=caller, purpose=purpose, policy_ok=policy_ok
+        conn,
+        caller=caller,
+        purpose=purpose,
+        query=query or "",
+        policy_ok=policy_ok,
+        episode_text=episode_text or "",
     )
     withheld += claim_withheld
     items.extend(claim_items)
 
-    entity_lines = _entity_anchored_lines(conn)
+    read_gen.invoke_assemble_mid_hook(conn)
+    if read_gen.is_stale(conn, gen):
+        return AssembleResult(
+            generation=read_gen.current_read_generation(conn),
+            items=[],
+            text="",
+            item_count=0,
+            withheld_sensitive=withheld,
+        )
+
+    entity_lines = _entity_anchored_lines(conn, query)
     for line in entity_lines:
         items.append(
             AssembledItem(
@@ -168,39 +183,74 @@ def _render_items(items: Sequence[AssembledItem], budget: int) -> str:
     return "\n\n".join(out)
 
 
+def _subjects_for_query(conn: sqlite3.Connection, query: str) -> List[str]:
+    subjects = [vocabulary.ANCHOR_PRINCIPAL_ID]
+    text = (query or "").strip().lower()
+    if not text:
+        return subjects
+    for row in conn.execute("SELECT id, name FROM entities"):
+        name = str(row[1] or "").lower()
+        if name and name in text:
+            subjects.append(str(row[0]))
+    return list(dict.fromkeys(subjects))
+
+
+def _kinship_query(query: str) -> bool:
+    q = (query or "").lower()
+    return any(token in q for token in ("son", "daughter", "child", "kid"))
+
+
 def _claim_items(
-    conn: sqlite3.Connection, *, caller: str, purpose: str, policy_ok: bool
+    conn: sqlite3.Connection,
+    *,
+    caller: str,
+    purpose: str,
+    query: str,
+    policy_ok: bool,
+    episode_text: str = "",
 ) -> tuple[List[AssembledItem], int]:
     items: List[AssembledItem] = []
     withheld = 0
-    for predicate in vocabulary.STORED_PREDICATES:
-        if not stages.allows(predicate):
-            continue
-        result = believed.believed(conn, vocabulary.ANCHOR_PRINCIPAL_ID, predicate)
-        rows = result if isinstance(result, list) else [result]
-        for row in rows:
-            cls = sensitivity.item_sensitivity_class("claim", row.get("sensitivity"))
-            if not sensitivity.policy_allows(
-                caller=caller,
-                purpose=purpose,
-                sensitivity_class=cls,
-                policy_ok=policy_ok,
-            ):
-                withheld += 1
+    predicates = list(vocabulary.STORED_PREDICATES) + list(vocabulary.CONDITIONS)
+    kinship = _kinship_query(query)
+    for subject_id in _subjects_for_query(conn, query):
+        for predicate in predicates:
+            if not stages.allows(predicate):
                 continue
-            text = _render_claim(row, predicate)
-            if not text:
+            if kinship and predicate == "parent_of" and subject_id == vocabulary.ANCHOR_PRINCIPAL_ID:
                 continue
-            items.append(
-                AssembledItem(
-                    kind="claim",
-                    text=text,
-                    state=str(row.get("state") or ""),
-                    reason=str(row.get("reason") or ""),
-                    sensitivity_class=cls or "",
-                    provenance_id=",".join(row.get("named") or [])[:80],
+            result = believed.believed(conn, subject_id, predicate)
+            rows = result if isinstance(result, list) else [result]
+            if not isinstance(rows, list):
+                rows = [rows] if rows else []
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                cls = sensitivity.item_sensitivity_class("claim", row.get("sensitivity"))
+                if not sensitivity.policy_allows(
+                    caller=caller,
+                    purpose=purpose,
+                    sensitivity_class=cls,
+                    policy_ok=policy_ok,
+                ):
+                    withheld += 1
+                    continue
+                value = row.get("value")
+                if episode_text and value is not None and str(value) in episode_text:
+                    continue
+                text = _render_claim(row, predicate)
+                if not text:
+                    continue
+                items.append(
+                    AssembledItem(
+                        kind="claim",
+                        text=text,
+                        state=str(row.get("state") or ""),
+                        reason=str(row.get("reason") or ""),
+                        sensitivity_class=cls or "",
+                        provenance_id=",".join(row.get("named") or [])[:80],
+                    )
                 )
-            )
     return items, withheld
 
 
@@ -211,6 +261,10 @@ def _render_claim(row: dict, predicate: str) -> str:
     if value is None and not row.get("named"):
         return ""
     core = f"{predicate}: {value!s}" if value is not None else predicate
+    channel = str(row.get("channel") or "").strip()
+    observed = str(row.get("observed_at") or "").strip()
+    if channel and observed:
+        core = f"{core} — {channel}, {observed}"
     if state == "uncertain":
         return f"{core} (uncertain — {reason})"
     if state == "disputed":
@@ -231,14 +285,30 @@ def _candidate_mention_count(conn: sqlite3.Connection) -> int:
     return int(row[0]) if row else 0
 
 
-def _entity_anchored_lines(conn: sqlite3.Connection) -> List[str]:
-    if not stages.allows("parent_of"):
+def _entity_name(conn: sqlite3.Connection, entity_id: Optional[str]) -> str:
+    eid = str(entity_id or "")
+    if not eid:
+        return ""
+    row = conn.execute("SELECT name FROM entities WHERE id = ?", (eid,)).fetchone()
+    return str(row[0]) if row and row[0] else ""
+
+
+def _entity_anchored_lines(conn: sqlite3.Connection, query: str) -> List[str]:
+    if not stages.allows("parent_of") or not _kinship_query(query):
         return []
-    edges = believed.derived(conn, vocabulary.ANCHOR_PRINCIPAL_ID)
-    if not edges:
-        return []
-    lines = []
-    for edge in edges:
-        token = edge.get("token") or edge.get("predicate") or "related"
-        lines.append(f"Related: {token} ({edge.get('state', 'unknown')})")
+    q = (query or "").lower()
+    result = believed.believed(conn, vocabulary.ANCHOR_PRINCIPAL_ID, "parent_of")
+    rows = result if isinstance(result, list) else [result]
+    if not isinstance(rows, list):
+        rows = [rows] if rows else []
+    lines: List[str] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        child_id = row.get("value")
+        name = _entity_name(conn, str(child_id) if child_id is not None else "")
+        if "son" in q and name and "son" not in name.lower():
+            continue
+        if name:
+            lines.append(f"Related: {name} ({row.get('state', 'unknown')})")
     return lines

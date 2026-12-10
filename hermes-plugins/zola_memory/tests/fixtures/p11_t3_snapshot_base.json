@@ -1,0 +1,6 @@
+{
+  "note": "Fingerprints for prefetch-path compose at P11-T2 tip 6b98519 (simulated fenced prefetch + time hook).",
+  "turn1_user_sha256": "18f56df205462d14c3bd15ca3243a7a23d4fee6eea1a1d84f08286b9338feeb8",
+  "turn1_has_authoritative_fence": true,
+  "tool_names_excluded": ["zola_save", "zola_forget_scope"]
+}

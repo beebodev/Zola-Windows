@@ -233,13 +233,11 @@ def _finish(conn, rows, predicate, moment, promoted, promoted_reason, lineages):
     if promoted:
         return _from_rows(promoted, promoted_reason, rows, [])
     if days is not None and days > contracts.NO_NEWS_DAYS:
-        return _result(
+        return _from_rows(
             "uncertain",
             f"no_news_days={days}",
-            _value(rows[0]) if len({_key(row) for row in rows}) == 1 else None,
-            [row["id"] for row in rows],
-            about,
-            lineages,
+            rows,
+            [],
         )
     if len(rows) > 1 and not pr3_promotes(rows):
         reason = "agreed_not_independent" if lineages < 2 else "pr3_gate_closed"
