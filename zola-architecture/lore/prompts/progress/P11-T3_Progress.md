@@ -19,7 +19,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 1 Setup | done | `bde5b58` `docs(P11-T3): progress doc` |
 | 2 Investigate and propose | done | `6728b9d` `docs(P11-T3): Phase 2 decisions and Claude review` |
 | 3 Implement | not accepted | `aa8585c` · Claude Phase 3 review |
-| 4 Review fixes | in progress | A–C of Phase 3 review |
+| 4 Review fixes | done (STOP) | `2638ee1` · report below |
 | 5 Dev check | pending | |
 | 6 Commit, merge, tag and closeout | pending | |
 
@@ -410,9 +410,17 @@ Order: **B2** (origin ticket → adapter) first; **B3** (changed-since baseline)
 | B2 | `e22bf76` → `daad56a` | Adapter origin arm **reverted**; Brian 2026-12-10: pin with tests + config check; Claude B2 **accepted** on that pin |
 | B3 | `e1f7664` / `16b9653` | `session_context_generations` via `store.locked`, turn end + session end; cap raised to **500** per Claude 2026-12-10 |
 | B4–B6 | `39f5847` | Missing claim class withheld; per-episode probable prefix; `evaluate_policy()` trigger |
-| Floor | `ec7ce60` | `zola_memory` floor **325** |
+| Floor | `ec7ce60` → `2638ee1` | `zola_memory` floor **345** |
+| B2 pin | `a626f05` | `test_p11_t3_b2_hooks.py`, adapter `no_origin_ticket`, cap **500** in same commit |
+| C / B1 / B7 | `2638ee1` | `test_p11_t3_phase4.py`, snapshot fixture, assembler/believed fixes |
+| Records | `d9ad7c4` | Brian B2 + Claude B2/B3 acceptance |
 
-**Remaining (Phase 4 STOP):** B2 pin commits; A2–A3; B1 snapshot fixture; B7 adapter-path recall; C1–C13 (`test_p11_t3_phase4.py`); full gates (`zola_memory`, `zola_workspace`, `zola_phone`); UTF-8 diff. **C12:** large-store `read_context` p95 ≤ 0.1 s (scratch harness, ≥5k claims). **S5 (Phase 5):** dev serve log proves hook order + ticket.
+### A2 / A3 (2026-12-10)
+
+- **A2:** `test_failed_mid_batch_rolls_back` in `test_p11_t3_pins.py` **PASS** at tip `2638ee1` (`python -m unittest tests.test_p11_t3_pins`); snapshot compare in `test_p11_t3_phase4.SnapshotCompareTests` uses checked-in `fixtures/p11_t3_snapshot_base.json` (base prefetch-path SHA).
+- **A3:** Phase 4 porcelain diff UTF-8 at `C:\Users\test\Dev\zola-spikes\prompts\P11-T3_Phase4.diff` (`bde5b58..2638ee1`).
+
+**Phase 4 STOP (2026-12-10):** B2 pinned; B3 cap 500 + no-baseline limitation; B4–B6 prior commits; B1/B7/C suite at `2638ee1`. **C12:** large-store `read_context` p95 ≈ **0.010 s** (50 samples, harness on, gate log `TIMING read_context large store`). **Pending Phase 5:** S5 dev serve log; full gate `zola_workspace` + `zola_phone` at merge (C13 partial: `zola_memory` gate — raise suite timeout to 90 s to clear 345 tests).
 
 ### B2 evidence (2026-12-10, read-only)
 
