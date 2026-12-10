@@ -39,11 +39,23 @@ def _work(provider: Any, kwargs: Dict[str, Any]) -> str:
     platform = kwargs.get("platform") or getattr(provider, "_platform", "")
     parent = kwargs.get("parent_session_id") or getattr(provider, "_parent_session_id", "")
     session_id = str(kwargs.get("session_id") or "")
+    turn_id = str(kwargs.get("turn_id") or "")
     user_message = kwargs.get("user_message") if isinstance(kwargs.get("user_message"), str) else ""
     if not forget_mod.is_brian_conversation(platform, parent):
         return ""
+    if not forget_mod.origin_allows_recall(
+        query=user_message,
+        platform=platform,
+        parent_session_id=parent,
+        turn_id=turn_id,
+    ):
+        memlog.write_event(
+            LOG_ADAPTER,
+            ok=False,
+            reason="no_origin_ticket",
+        )
+        return ""
     start_gen = read_gen.current_read_generation(conn)
-    turn_id = str(kwargs.get("turn_id") or "")
     payload = interface.read_context(
         conn,
         "hermes_turn",

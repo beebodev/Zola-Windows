@@ -23,6 +23,12 @@ def set_assemble_mid_hook_for_tests(
     _assemble_mid_hook = hook
 
 
+def invoke_assemble_mid_hook(conn: sqlite3.Connection) -> None:
+    """Test hook: run between assembly reads and the stale re-check (C2)."""
+    if _assemble_mid_hook is not None:
+        _assemble_mid_hook(conn)
+
+
 def current_read_generation(conn: sqlite3.Connection) -> int:
     return forget.get_consolidation_generation(conn)
 
@@ -33,7 +39,7 @@ def is_stale(conn: sqlite3.Connection, generation: Optional[int]) -> bool:
 
 SESSION_CONTEXT_GENS_KEY = "session_context_generations"
 # Bound persisted session keys so meta does not grow without limit (B3).
-SESSION_CONTEXT_GENS_MAX = 48
+SESSION_CONTEXT_GENS_MAX = 500
 
 
 def _load_session_gens(conn: sqlite3.Connection) -> dict:
