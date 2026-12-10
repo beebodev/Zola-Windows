@@ -1,0 +1,121 @@
+{
+  "base_commit": "6b98519c913a3ebec241e000c8ac00f39ae77065",
+  "views": {
+    "single_source": {
+      "state": "uncertain",
+      "reason": "single_source",
+      "value": "guess-only",
+      "named": [
+        "ref-guess"
+      ],
+      "about_time": "2026-06-04T00:00:00Z",
+      "independent_lineages": 0
+    },
+    "no_news_days": {
+      "state": "uncertain",
+      "reason": "no_news_days=8",
+      "value": "not_running",
+      "named": [
+        "ref-run"
+      ],
+      "about_time": "2026-06-03T00:00:00Z",
+      "independent_lineages": 0
+    },
+    "expired": {
+      "state": "expired",
+      "reason": "window_elapsed",
+      "value": "not_running",
+      "named": [
+        "ref-run"
+      ],
+      "about_time": "2026-06-03T00:00:00Z",
+      "independent_lineages": 0
+    },
+    "disputed": {
+      "state": "disputed",
+      "reason": "disputed",
+      "value": null,
+      "named": [
+        "ref-d1",
+        "ref-d2"
+      ],
+      "about_time": "2026-06-06T00:00:00Z",
+      "independent_lineages": 0
+    },
+    "established": {
+      "state": "uncertain",
+      "reason": "agreed_not_independent",
+      "value": "not_running",
+      "named": [
+        "ref-echo",
+        "ref-echo-base"
+      ],
+      "about_time": "2026-06-04T00:00:00Z",
+      "independent_lineages": 0
+    },
+    "ended": [
+      {
+        "state": "uncertain",
+        "reason": "no_news_days=40",
+        "value": "pin-vehicle-0005",
+        "named": [
+          "ref-own-open"
+        ],
+        "about_time": "2026-06-03T00:00:00Z",
+        "independent_lineages": 0
+      },
+      {
+        "state": "uncertain",
+        "reason": "no_news_days=40",
+        "value": "pin-vehicle-0003",
+        "named": [
+          "ref-o1"
+        ],
+        "about_time": "2026-06-03T00:00:00Z",
+        "independent_lineages": 0
+      },
+      {
+        "state": "uncertain",
+        "reason": "no_news_days=40",
+        "value": "pin-vehicle-0004",
+        "named": [
+          "ref-o2"
+        ],
+        "about_time": "2026-06-03T00:00:00Z",
+        "independent_lineages": 0
+      }
+    ],
+    "many": [
+      {
+        "state": "uncertain",
+        "reason": "single_source",
+        "value": "pin-vehicle-0005",
+        "named": [
+          "ref-own-open"
+        ],
+        "about_time": "2026-06-03T00:00:00Z",
+        "independent_lineages": 0
+      },
+      {
+        "state": "uncertain",
+        "reason": "single_source",
+        "value": "pin-vehicle-0003",
+        "named": [
+          "ref-o1"
+        ],
+        "about_time": "2026-06-03T00:00:00Z",
+        "independent_lineages": 0
+      },
+      {
+        "state": "uncertain",
+        "reason": "single_source",
+        "value": "pin-vehicle-0004",
+        "named": [
+          "ref-o2"
+        ],
+        "about_time": "2026-06-03T00:00:00Z",
+        "independent_lineages": 0
+      }
+    ]
+  }
+}

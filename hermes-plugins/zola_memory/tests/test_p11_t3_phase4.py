@@ -736,6 +736,18 @@ class SnapshotCompareTests(unittest.TestCase):
             )
 
 
+class BelievedViewPinTests(_Case):
+    def test_believed_views_match_base_fixture(self) -> None:
+        from tests import p11_t3_believed_view_pin as pin
+
+        fixture_path = _FIXTURES / "p11_t3_believed_view_base.json"
+        base_doc = json.loads(fixture_path.read_text(encoding="utf-8"))
+        self.assertEqual(base_doc.get("base_commit"), pin._BASE_COMMIT)
+        pin.seed_pin_store(self.conn)
+        tip_views = pin.capture_pin_views(self.conn)
+        pin.assert_views_match_base(base_doc["views"], tip_views)
+
+
 class LargeStoreTimingTests(_Case):
     def test_read_context_p95_on_large_scratch_store(self) -> None:
         now = _stamp(DAY0)
