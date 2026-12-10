@@ -299,6 +299,10 @@ Brian, 2026-12-09, word for word:
 - Speech-spelled names (D7): "Defer, owned by T7 (Recommended)"
 - R1 replay / hook context in stored `api_content` (2026-12-09): "Carry to T5, must fix before T7 (Recommended)"
 
+Brian, 2026-12-10 (B2 hook order), word for word:
+
+- "Pin it with tests and a check (Recommended)"
+
 ---
 
 ## Claude's reviews
@@ -314,6 +318,10 @@ Claude (2026-12-09): **Verdict not accepted.** Phase 4 required before Phase 5. 
 **P11-T3 Phase 4 interim review (2026-12-10)** · recorded below as Claude's (no separate file hash).
 
 Claude (2026-12-10): **B2 not accepted.** Revert `_arm_origin_for_recall` in `world/hermes_adapter.py`; memory adapter must never arm, record, or consume the workspace origin ticket (`zola_workspace` owns it). Deliver read-only evidence on `pre_llm_call` registration order, ticket create/arm/resolve and one-shot behaviour, and downstream turn dependencies; propose supported non-invasive path or **STOP BLOCKED**. **B3:** keep approach; writes through `store.locked`; record baseline at **turn end** and session end; cap stored session map; census/registry; Windows resume identification evidence. **`believed.py`:** keep `channel` / `observed_at` / `sensitivity` on view rows; restore T2 `no_news_days` branch; all T2 tests unchanged. Rename `test_p11_t4_*` → `test_p11_t3_*`. **STOP** after items 1–3 — no A2/A3, B1, B7, C until Brian replies.
+
+**P11-T3 Phase 4 B2/B3 (2026-12-10)** · recorded below as Claude's.
+
+Claude (2026-12-10): **B2 accepted** on this basis: directory plugins load in `discover_plugins()` before the memory provider's hooks register in `_init_memory`, so with `zola_memory` as `memory.provider` only, the order is workspace → time → adapter. The adapter reads the ticket only through the non-consuming `resolve_turn_from_permit` / `origin_allows_recall`. Implement: (1) a test that fails if `zola_memory` appears in `plugins.enabled` in the dev profile config or the profile template (read-only); (2) a test that registers hooks in the real order and asserts the adapter runs after the workspace hook, with a real ticket and no `_origin_override`; (3) a test that registers them in the wrong order: the adapter returns nothing, and logs a distinct content-free reason (`reason=no_origin_ticket`), never an exception and never a consumed ticket; (4) in Phase 5, prove the order and the ticket from the real dev serve log (S5). **B3 accepted**, with two changes: raise `SESSION_CONTEXT_GENS_MAX` from 48 to **500** (state the cap here); note in the progress doc that a session with no recorded baseline gets no note (fails quiet), as a known limitation. **`believed.py`:** accepted (attribution fields only; `no_news_days` back to its T2 form).
 
 ---
 
@@ -399,12 +407,12 @@ Order: **B2** (origin ticket → adapter) first; **B3** (changed-since baseline)
 | Fix | Commit | Result |
 |-----|--------|--------|
 | Records | `b5d3aa3` | Brian R1, Claude P3 review hash, Phase 3 not accepted, A1 discrepancy, D recorded |
-| B2 | `e22bf76` | (superseded) adapter `_arm_origin_for_recall` — **reverted** per Claude interim 2026-12-10 · **STOP BLOCKED** pending Brian |
-| B3 | `e1f7664` | (revised) `session_context_generations` via `store.locked`, turn end + session end, cap **48** sessions — see interim commits |
+| B2 | `e22bf76` → `daad56a` | Adapter origin arm **reverted**; Brian 2026-12-10: pin with tests + config check; Claude B2 **accepted** on that pin |
+| B3 | `e1f7664` / `16b9653` | `session_context_generations` via `store.locked`, turn end + session end; cap raised to **500** per Claude 2026-12-10 |
 | B4–B6 | `39f5847` | Missing claim class withheld; per-episode probable prefix; `evaluate_policy()` trigger |
 | Floor | `ec7ce60` | `zola_memory` floor **325** |
 
-**Remaining (Phase 4 STOP — awaiting Brian on B2):** B2 recall without adapter origin touch; then A2–A3, B1, B7, C1–C13, full gates, UTF-8 diff.
+**Remaining (Phase 4 STOP):** B2 pin commits; A2–A3; B1 snapshot fixture; B7 adapter-path recall; C1–C13 (`test_p11_t3_phase4.py`); full gates (`zola_memory`, `zola_workspace`, `zola_phone`); UTF-8 diff. **C12:** large-store `read_context` p95 ≤ 0.1 s (scratch harness, ≥5k claims). **S5 (Phase 5):** dev serve log proves hook order + ticket.
 
 ### B2 evidence (2026-12-10, read-only)
 
@@ -414,7 +422,12 @@ Order: **B2** (origin ticket → adapter) first; **B3** (changed-since baseline)
 
 **(c) Later turn dependencies.** Same workspace `pre_llm_call`: `send_gate.on_pre_llm_call` (`turn_context.py:250–254`), ranker note, taint re-mark (`turn_context.py:257+`). `brian_turn_block_reason` / `is_brian_turn` (`turn_context.py:164–204`) require an unexpired `TurnRecord` **and** `origin.refusal_reason(tid)` empty after hook consume. `forget.sync_turn_allowed` and `on_turn_start` use `resolve_turn_from_permit` (non-consuming). **Second arm/consume from memory adapter would** duplicate `record_pre_llm_call` / `consume_for_hook`, risking double-bind or conflicting thread origin state — **unacceptable**; reverted.
 
-**Proposal / STOP BLOCKED:** Supported path is **workspace hook before adapter** so `consume_for_hook` already ran; recall in adapter/retrieve should use **`resolve_turn_from_permit`** (already non-consuming) plus `forget.origin_allows_recall` gate — **no** memory-side `consume_for_hook`. If serve order cannot be guaranteed (plugin set / load order), need Brian choice: register memory adapter after workspace by config contract, move adapter to post-workspace phase, or accept no production episode recall until order is pinned. **STOP BLOCKED on B2** until Brian picks.
+**Accepted path (Brian 2026-12-10 + Claude B2):** **workspace hook before adapter** so `consume_for_hook` already ran; recall uses **`resolve_turn_from_permit`** (non-consuming) plus `forget.origin_allows_recall` — **no** memory-side `consume_for_hook`. Pinned by `test_p11_t3_b2_hooks.py` (config check, correct order with minted ticket, wrong order → `reason=no_origin_ticket`) and dev-profile contract (`plugins.enabled` must not list `zola_memory` when it is only `memory.provider`).
+
+### B3 note (2026-12-10)
+
+- Persisted session baseline map capped at **`SESSION_CONTEXT_GENS_MAX = 500`** session keys (meta `session_context_generations`).
+- **Known limitation:** a session id with **no** recorded baseline (never had `record_session_context_generation` at turn/session end) produces **no** changed-since note — fails quiet, not an error.
 
 ### Section D (recorded, not blocking)
 
