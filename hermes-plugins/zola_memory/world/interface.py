@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from typing import Any, Dict, Optional, Set
+from typing import Any, Dict, Optional
 
 try:
     from .. import log as memlog
@@ -24,8 +24,6 @@ LOG_READ = "zola_memory.read_context"
 LOG_REFUSE = "zola_memory.read_refused"
 DEFAULT_BUDGET = 12_000
 
-_first_turn_seen: Set[str] = set()
-
 CHANGED_SINCE_NOTE = (
     "[Memory note: Since this conversation began, some remembered details "
     "were corrected or removed. Treat older mentions in the chat history "
@@ -34,8 +32,7 @@ CHANGED_SINCE_NOTE = (
 
 
 def note_session_open(session_id: str, conn: sqlite3.Connection) -> None:
-    if session_id:
-        _first_turn_seen.discard(session_id)
+    """Reserved for session-switch hooks; baseline comes from the store."""
 
 
 def changed_since_note_text(
@@ -79,7 +76,6 @@ def read_context(
     note = changed_since_note_text(
         conn, session_id=session_id, parent_session_id=parent_session_id
     )
-    show_note = bool(parent_session_id and note and _is_first_resumed_turn(session_id))
     result = assembler.assemble(
         conn,
         caller=caller,
@@ -90,7 +86,7 @@ def read_context(
         parent_session_id=parent_session_id,
         turn_id=turn_id,
         policy_ok=policy_ok,
-        resumed_note=note if show_note else "",
+        resumed_note=note or "",
     )
     memlog.write_event(
         LOG_READ,
@@ -111,14 +107,6 @@ def read_context(
     }
 
 
-def _is_first_resumed_turn(session_id: str) -> bool:
-    if not session_id:
-        return False
-    if session_id in _first_turn_seen:
-        return False
-    _first_turn_seen.add(session_id)
-    return True
-
-
 def reset_session_tracking_for_tests() -> None:
-    _first_turn_seen.clear()
+    """No-op; generation baselines live in the store (tests may still call this)."""
+    return None

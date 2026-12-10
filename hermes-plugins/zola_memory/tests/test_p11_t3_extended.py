@@ -139,6 +139,14 @@ class GenerationTests(_Case):
 
 
 class ChangedSinceTests(_Case):
+    def _bump_generation_after_baseline(self, session_key: str) -> None:
+        from world import generation as read_gen
+
+        read_gen.record_session_context_generation(self.conn, session_key)
+        with store.locked(self.conn):
+            forget._bump_consolidation_generation(self.conn)
+            self.conn.commit()
+
     def test_note_on_first_turn_after_generation_bump(self) -> None:
         entity = consolidate._upsert_entity(self.conn, None, PERSON, "person", None)
         episode_id = str(uuid.uuid4())
@@ -152,14 +160,8 @@ class ChangedSinceTests(_Case):
             (episode_id, entity),
         )
         self.conn.commit()
-        from world import generation as read_gen
-
         before = forget.get_consolidation_generation(self.conn)
-        read_gen.record_session_context_generation(self.conn, "parent-sess")
-        interface.note_session_open("sess-resume", self.conn)
-        with store.locked(self.conn):
-            forget._bump_consolidation_generation(self.conn)
-            self.conn.commit()
+        self._bump_generation_after_baseline("parent-sess")
         self.assertGreater(forget.get_consolidation_generation(self.conn), before)
         self.assertIn(
             "possibly out of date",
@@ -179,6 +181,119 @@ class ChangedSinceTests(_Case):
             parent_session_id="parent-sess",
         )
         self.assertIn("possibly out of date", out["text"])
+
+    def test_same_session_id_note_once_per_generation_gap(self) -> None:
+        from world import generation as read_gen
+
+        sid = "same-sess-01"
+        self._bump_generation_after_baseline(sid)
+        first = interface.read_context(
+            self.conn,
+            "hermes_turn",
+            "conversation",
+            "Ingrid",
+            platform="tui",
+            session_id=sid,
+        )
+        self.assertIn("possibly out of date", first["text"])
+        read_gen.record_session_context_generation(self.conn, sid)
+        second = interface.read_context(
+            self.conn,
+            "hermes_turn",
+            "conversation",
+            "Ingrid again",
+            platform="tui",
+            session_id=sid,
+        )
+        self.assertNotIn("possibly out of date", second["text"])
+
+    def test_forget_mid_conversation_note_on_next_turn_only(self) -> None:
+        from world import generation as read_gen
+
+        sid = "mid-conv-sess"
+        read_gen.record_session_context_generation(self.conn, sid)
+        before = interface.read_context(
+            self.conn,
+            "hermes_turn",
+            "conversation",
+            "turn one",
+            platform="tui",
+            session_id=sid,
+        )
+        self.assertNotIn("possibly out of date", before["text"])
+        read_gen.record_session_context_generation(self.conn, sid)
+        with store.locked(self.conn):
+            forget._bump_consolidation_generation(self.conn)
+            self.conn.commit()
+        after_forget = interface.read_context(
+            self.conn,
+            "hermes_turn",
+            "conversation",
+            "turn two",
+            platform="tui",
+            session_id=sid,
+        )
+        self.assertIn("possibly out of date", after_forget["text"])
+        read_gen.record_session_context_generation(self.conn, sid)
+        third = interface.read_context(
+            self.conn,
+            "hermes_turn",
+            "conversation",
+            "turn three",
+            platform="tui",
+            session_id=sid,
+        )
+        self.assertNotIn("possibly out of date", third["text"])
+
+    def test_no_generation_change_no_note(self) -> None:
+        from world import generation as read_gen
+
+        sid = "stable-sess"
+        read_gen.record_session_context_generation(self.conn, sid)
+        out = interface.read_context(
+            self.conn,
+            "hermes_turn",
+            "conversation",
+            "hello",
+            platform="tui",
+            session_id=sid,
+        )
+        self.assertNotIn("possibly out of date", out["text"])
+
+    def test_note_after_simulated_process_restart(self) -> None:
+        from world import generation as read_gen
+
+        sid = "restart-sess"
+        self._bump_generation_after_baseline(sid)
+        first = interface.read_context(
+            self.conn,
+            "hermes_turn",
+            "conversation",
+            "after restart",
+            platform="tui",
+            session_id=sid,
+        )
+        self.assertIn("possibly out of date", first["text"])
+        interface.reset_session_tracking_for_tests()
+        second = interface.read_context(
+            self.conn,
+            "hermes_turn",
+            "conversation",
+            "still before turn end",
+            platform="tui",
+            session_id=sid,
+        )
+        self.assertIn("possibly out of date", second["text"])
+        read_gen.record_session_context_generation(self.conn, sid)
+        third = interface.read_context(
+            self.conn,
+            "hermes_turn",
+            "conversation",
+            "after baseline catch-up",
+            platform="tui",
+            session_id=sid,
+        )
+        self.assertNotIn("possibly out of date", third["text"])
 
 
 class WhichXTests(_Case):
