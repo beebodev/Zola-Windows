@@ -10,12 +10,20 @@ import sys
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 _MEMORY = Path(__file__).resolve().parents[1]
 _WORKSPACE = _MEMORY.parent / "zola_workspace"
 _HERMES = Path(r"C:\Users\test\Dev\hermes-agent")
 _BASE_COMMIT = "6b98519c913a3ebec241e000c8ac00f39ae77065"
+_DESKTOP_SESSION_PLATFORM = "desktop"
+_DESKTOP_TOOL_PLATFORM_EVIDENCE = (
+    "hermes-agent/tui_gateway/server.py:_resolve_session_platform sets session platform "
+    "to 'desktop' when HERMES_DESKTOP=1 (chat panel); "
+    "_load_enabled_toolsets(session_platform) uses platform_toolsets.cli plus "
+    "_gui_surface_toolsets('desktop') (project, desktop_ui)."
+)
+_ZOLA_MEMORY_CMDS_TOOLS = frozenset({"zola_save", "zola_forget_scope"})
 
 TIME_LINE = "[Time: Mon Jun  9 12:00:00 2026]"
 WORKSPACE_LINE = ""
@@ -296,30 +304,79 @@ def assert_tip_matches_base_rules(
         )
 
 
-def _resolve_dev_tool_names_impl() -> List[str]:
-    _ensure_paths()
+def _zola_dev_config() -> dict:
     import yaml
-    from hermes_cli.tools_config import _get_platform_tools
-    from model_tools import _select_tool_names
 
     local = os.environ.get("LOCALAPPDATA", "")
     cfg_path = Path(local) / "hermes-dev" / "profiles" / "zola-dev" / "config.yaml"
-    config: dict = {}
     if cfg_path.is_file():
-        config = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        return yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+    return {}
+
+
+def _desktop_enabled_toolsets(config: dict) -> List[str]:
+    from hermes_cli.tools_config import _get_platform_tools
+
+    cli_toolsets = _get_platform_tools(config, "cli", include_default_mcp_servers=True)
+    surface = {"project", "desktop_ui"}
+    return sorted(set(cli_toolsets) | surface)
+
+
+def _plugin_tool_names(enabled_toolsets: Sequence[str]) -> List[str]:
+    enabled = set(enabled_toolsets)
+    names: List[str] = []
+    if "zola_workspace" in enabled:
+        names.append("workspace_status")
+    if "zola_tools" in enabled:
+        names.append("calculate")
+    return names
+
+
+def _memory_provider_tool_names() -> List[str]:
+    from provider import ZolaMemoryProvider
+
+    names: List[str] = []
+    for raw in ZolaMemoryProvider().get_tool_schemas() or []:
+        if isinstance(raw, dict) and raw.get("name"):
+            names.append(str(raw["name"]))
+    return names
+
+
+def _resolve_dev_tool_names_impl() -> List[str]:
+    _ensure_paths()
+    local = os.environ.get("LOCALAPPDATA", "")
+    os.environ["HERMES_HOME"] = str(Path(local) / "hermes-dev" / "profiles" / "zola-dev")
+    from hermes_cli.plugins import discover_plugins
+    from model_tools import _clear_tool_defs_cache, get_tool_definitions
+
+    _clear_tool_defs_cache()
+    discover_plugins(force=True)
+    config = _zola_dev_config()
     disabled = (config.get("agent") or {}).get("disabled_toolsets") or []
-    platform_toolsets = config.get("platform_toolsets") or {}
-    platform = "cli" if "cli" in platform_toolsets else "tui"
-    enabled = sorted(_get_platform_tools(config, platform, include_default_mcp_servers=True))
-    return sorted(_select_tool_names(enabled, disabled, quiet_mode=True))
+    enabled = _desktop_enabled_toolsets(config)
+    defs = get_tool_definitions(
+        enabled_toolsets=enabled,
+        disabled_toolsets=disabled,
+        quiet_mode=True,
+    )
+    names = {d["function"]["name"] for d in defs if isinstance(d, dict)}
+    names.update(_plugin_tool_names(enabled))
+    if "memory" in enabled:
+        names.update(_memory_provider_tool_names())
+    if "vision" in enabled:
+        names.add("vision_analyze")
+    names -= _ZOLA_MEMORY_CMDS_TOOLS
+    return sorted(names)
 
 
 def resolve_dev_tool_names() -> List[str]:
     venv_py = _HERMES / ".venv" / "Scripts" / "python.exe"
-    if venv_py.is_file() and Path(sys.executable).resolve() != venv_py.resolve():
+    if venv_py.is_file():
         import subprocess
 
         env = os.environ.copy()
+        local = os.environ.get("LOCALAPPDATA", "")
+        env["HERMES_HOME"] = str(Path(local) / "hermes-dev" / "profiles" / "zola-dev")
         env["PYTHONPATH"] = os.pathsep.join([str(_HERMES), str(_WORKSPACE), str(_MEMORY)])
         script = (
             "import json; "
@@ -370,6 +427,10 @@ def capture_base_fixture(out_path: Path) -> Dict[str, Any]:
         "workspace_line": WORKSPACE_LINE,
         "scenarios": scenarios,
         "tool_names": resolve_dev_tool_names(),
+        "tool_resolution": {
+            "session_platform": _DESKTOP_SESSION_PLATFORM,
+            "evidence": _DESKTOP_TOOL_PLATFORM_EVIDENCE,
+        },
     }
     out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     return payload
