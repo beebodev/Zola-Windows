@@ -33,3 +33,8 @@ def allows(predicate: str) -> bool:
     if predicate in _HARNESS.get():
         return True
     return PREDICATE_STAGE.get(predicate) is not None
+
+
+def allows_feature(feature: str) -> bool:
+    """Non-predicate features (e.g. identity ask) are harness-only in T3."""
+    return feature in _HARNESS.get()

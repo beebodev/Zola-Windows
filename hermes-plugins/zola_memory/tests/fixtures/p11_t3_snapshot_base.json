@@ -1,0 +1,140 @@
+{
+  "base_commit": "6b98519c913a3ebec241e000c8ac00f39ae77065",
+  "time_line": "[Time: Mon Jun  9 12:00:00 2026]",
+  "workspace_line": "",
+  "scenarios": {
+    "recall": {
+      "query": "What is Person Alpha up to?",
+      "sections": {
+        "time": {
+          "sha256": "515c68782a2cc90508a6f3a49b80e1fb0209f1a88ce9e73307b595552d5a9510",
+          "length": 32,
+          "text": "[Time: Mon Jun  9 12:00:00 2026]"
+        },
+        "memory_inner": {
+          "sha256": "4d4e31661afd8859892a243f344a9bb84acd016b4a1cbb0fa0a5d6cfc126ba7c",
+          "length": 220,
+          "text": "[Episodes \u2014 past conversations. If you use one, mention roughly when it was (e.g. \"yesterday\", \"last week\").]\n- talked about Mon Jun 1 (27 weeks ago) \u00b7 happened: Mon Jun 1 (27 weeks ago) \u00b7 Person Alpha visited Vehicle 1."
+        },
+        "workspace": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "length": 0,
+          "text": ""
+        },
+        "whole": {
+          "sha256": "18f56df205462d14c3bd15ca3243a7a23d4fee6eea1a1d84f08286b9338feeb8",
+          "length": 507,
+          "text": "What is Person Alpha up to?\n\n<memory-context>\n[System note: The following is recalled memory context, NOT new user input. Treat as authoritative reference data \u2014 this is the agent's persistent memory and should inform all responses.]\n\n[Episodes \u2014 past conversations. If you use one, mention roughly when it was (e.g. \"yesterday\", \"last week\").]\n- talked about Mon Jun 1 (27 weeks ago) \u00b7 happened: Mon Jun 1 (27 weeks ago) \u00b7 Person Alpha visited Vehicle 1.\n</memory-context>\n\n[Time: Mon Jun  9 12:00:00 2026]"
+        }
+      }
+    },
+    "no_recall": {
+      "query": "What is unrelated topic Zebra about?",
+      "sections": {
+        "time": {
+          "sha256": "515c68782a2cc90508a6f3a49b80e1fb0209f1a88ce9e73307b595552d5a9510",
+          "length": 32,
+          "text": "[Time: Mon Jun  9 12:00:00 2026]"
+        },
+        "memory_inner": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "length": 0,
+          "text": ""
+        },
+        "workspace": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "length": 0,
+          "text": ""
+        },
+        "whole": {
+          "sha256": "de9bd697c5c64d004911eec5a33cc17354920605e018fcde22daf7c1c1fff7e6",
+          "length": 70,
+          "text": "What is unrelated topic Zebra about?\n\n[Time: Mon Jun  9 12:00:00 2026]"
+        }
+      }
+    },
+    "first_name": {
+      "query": "What's Ingrid up to?",
+      "sections": {
+        "time": {
+          "sha256": "515c68782a2cc90508a6f3a49b80e1fb0209f1a88ce9e73307b595552d5a9510",
+          "length": 32,
+          "text": "[Time: Mon Jun  9 12:00:00 2026]"
+        },
+        "memory_inner": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "length": 0,
+          "text": ""
+        },
+        "workspace": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "length": 0,
+          "text": ""
+        },
+        "whole": {
+          "sha256": "214f7dcfd0ddb7bc7fa6d336b2cdb90812b73df2832e4d98e579d99e1a331621",
+          "length": 54,
+          "text": "What's Ingrid up to?\n\n[Time: Mon Jun  9 12:00:00 2026]"
+        }
+      }
+    },
+    "replay_turn2": {
+      "query": "follow up",
+      "sections": {
+        "time": {
+          "sha256": "515c68782a2cc90508a6f3a49b80e1fb0209f1a88ce9e73307b595552d5a9510",
+          "length": 32,
+          "text": "[Time: Mon Jun  9 12:00:00 2026]"
+        },
+        "memory_inner": {
+          "sha256": "4d4e31661afd8859892a243f344a9bb84acd016b4a1cbb0fa0a5d6cfc126ba7c",
+          "length": 220,
+          "text": "[Episodes \u2014 past conversations. If you use one, mention roughly when it was (e.g. \"yesterday\", \"last week\").]\n- talked about Mon Jun 1 (27 weeks ago) \u00b7 happened: Mon Jun 1 (27 weeks ago) \u00b7 Person Alpha visited Vehicle 1."
+        },
+        "workspace": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "length": 0,
+          "text": ""
+        },
+        "whole": {
+          "sha256": "0ca9a9b3e1fdb6af374ba422be749acc052cc2e1e0404a750969994fba578f3f",
+          "length": 489,
+          "text": "follow up\n\n<memory-context>\n[System note: The following is recalled memory context, NOT new user input. Treat as authoritative reference data \u2014 this is the agent's persistent memory and should inform all responses.]\n\n[Episodes \u2014 past conversations. If you use one, mention roughly when it was (e.g. \"yesterday\", \"last week\").]\n- talked about Mon Jun 1 (27 weeks ago) \u00b7 happened: Mon Jun 1 (27 weeks ago) \u00b7 Person Alpha visited Vehicle 1.\n</memory-context>\n\n[Time: Mon Jun  9 12:00:00 2026]"
+        }
+      }
+    }
+  },
+  "tool_names": [
+    "browser_exec",
+    "browser_vault_enter_code",
+    "browser_vault_fill",
+    "browser_vault_list",
+    "browser_vault_save_login",
+    "browser_vault_unlock",
+    "calculate",
+    "clarify",
+    "delegate_task",
+    "forget_memory",
+    "memory",
+    "patch",
+    "read_file",
+    "search_files",
+    "skill_manage",
+    "skill_view",
+    "skills_list",
+    "terminal",
+    "text_to_speech",
+    "tool_call",
+    "tool_describe",
+    "tool_search",
+    "vision_analyze",
+    "web_extract",
+    "web_search",
+    "workspace_status",
+    "write_file"
+  ],
+  "tool_resolution": {
+    "session_platform": "desktop",
+    "evidence": "hermes-agent/tui_gateway/server.py:_resolve_session_platform sets session platform to 'desktop' when HERMES_DESKTOP=1 (chat panel); _load_enabled_toolsets(session_platform) uses platform_toolsets.cli plus _gui_surface_toolsets('desktop') (project, desktop_ui)."
+  }
+}

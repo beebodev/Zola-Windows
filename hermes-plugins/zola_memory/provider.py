@@ -179,29 +179,13 @@ class ZolaMemoryProvider(MemoryProvider):
         )
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
+        # P11-T3: recall is assembled on pre_llm_call, outside the authoritative fence.
         text = ""
-        if self._conn is not None:
-            with self._lock:
-                text = retrieve.retrieve_episodes(
-                    self._conn,
-                    query or "",
-                    platform=self._platform,
-                    parent_session_id=self._parent_session_id,
-                )
-        generation = store.noted_read_generation()
         memlog.write_event(
             memlog.LOG_EVENT_PREFETCH,
             session_id=session_id or self._session_id or "-",
             returned_len=len(text),
         )
-        # The log line sits after the snapshot. A forget that commits there
-        # must not be returned.
-        if (
-            text
-            and self._conn is not None
-            and store.memory_read_stale(self._conn, generation)
-        ):
-            text = ""
         return text
 
     def on_memory_write(
@@ -321,11 +305,26 @@ class ZolaMemoryProvider(MemoryProvider):
                     )
                 if written:
                     consolidate.note_pending_write()
+            if self._conn is not None and not self._shutting_down:
+                sid = session_id or self._session_id or ""
+                if sid:
+                    try:
+                        from .world import generation as read_gen
+                    except ImportError:
+                        from world import generation as read_gen  # type: ignore
+                    read_gen.record_session_context_generation(self._conn, sid)
 
     def on_session_end(self, messages: List[Dict[str, Any]]) -> None:
         # P6-EPISODES: signal only — never inline consolidate (E5) — P6-D04
         # S51M-FIX: safe if Hermes fires twice or after shutdown
         if self._conn is not None and not self._shutting_down:
+            try:
+                from .world import generation as read_gen
+            except ImportError:
+                from world import generation as read_gen  # type: ignore
+            read_gen.record_session_context_generation(
+                self._conn, self._session_id or ""
+            )
             consolidate.request_consolidate(self, "session_end")
         memlog.write_event(
             memlog.LOG_EVENT_ON_SESSION_END,
@@ -348,6 +347,12 @@ class ZolaMemoryProvider(MemoryProvider):
         registry.rekey(old, new, self)
         self._session_id = new
         self._parent_session_id = parent_session_id or ""
+        try:
+            from .world import interface as mem_interface
+        except ImportError:
+            from world import interface as mem_interface  # type: ignore
+        if self._conn is not None and parent_session_id:
+            mem_interface.note_session_open(new, self._conn)
         with self._lock:
             # P6-FORGET: E1 — disposition drops survive switch; E3 — hold ends — P6-D06
             forget.on_session_switch_forget_hooks(self)
