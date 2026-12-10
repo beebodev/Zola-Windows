@@ -420,7 +420,7 @@ Order: **B2** (origin ticket → adapter) first; **B3** (changed-since baseline)
 - **A2:** `test_failed_mid_batch_rolls_back` in `test_p11_t3_pins.py` **PASS** at tip `2638ee1` (`python -m unittest tests.test_p11_t3_pins`); snapshot compare in `test_p11_t3_phase4.SnapshotCompareTests` uses checked-in `fixtures/p11_t3_snapshot_base.json` (base prefetch-path SHA).
 - **A3:** Phase 4 porcelain diff UTF-8 at `C:\Users\test\Dev\zola-spikes\prompts\P11-T3_Phase4.diff` (`bde5b58..2638ee1`).
 
-**Phase 4 STOP (2026-12-10):** B2 pinned; B3 cap 500 + no-baseline limitation; B4–B6 prior commits; B1/B7/C suite at `2638ee1`. **C12:** large-store `read_context` p95 ≈ **0.010 s** (50 samples, harness on, gate log `TIMING read_context large store`). **Pending Phase 5:** S5 dev serve log; full gate `zola_workspace` + `zola_phone` at merge (C13 partial: `zola_memory` gate — raise suite timeout to 90 s to clear 345 tests).
+**Phase 4 STOP (2026-12-10):** B2 pinned; B3 cap 500 + no-baseline limitation; B4–B6 prior commits; B1/B7/C suite at `2638ee1`. **C12:** large-store `read_context` p95 ≈ **0.010 s** (50 samples, harness on). **C13 gates at `1070ec6`:** `zola_memory` **345/0/0** (90 s timeout), `zola_workspace` **612/0/0**, `zola_phone` **72/0/0**. **Pending Phase 5:** S5 dev serve log (hook order + ticket).
 
 ### B2 evidence (2026-12-10, read-only)
 
