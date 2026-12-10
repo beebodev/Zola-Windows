@@ -70,7 +70,7 @@
             Name             = 'zola_memory'
             WorkingDirectory = 'hermes-plugins\zola_memory'
             Kind             = 'unittest'
-            TimeoutSec       = 90
+            TimeoutSec       = 60
             NeedsZolaClosed  = $false
             PromoteOnly      = $false
             NeedsPythonPath  = $true
