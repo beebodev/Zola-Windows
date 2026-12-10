@@ -405,9 +405,12 @@ class FailureTableTests(_Case):
 
 class RenderAndDedupeTests(_Case):
     def test_runner_harness_render_has_source_and_date(self) -> None:
-        vehicle = consolidate._upsert_entity(self.conn, None, "Vehicle 4", "vehicle", None)
+        vehicle = consolidate._upsert_entity(self.conn, None, "Vehicle 4Runner", "vehicle", None)
+        owned = consolidate._upsert_entity(self.conn, None, "Vehicle Ended", "vehicle", None)
+        event = consolidate._upsert_entity(self.conn, None, "Event Dispute", "event", None)
+        other = consolidate._upsert_entity(self.conn, None, "Person Other", "person", None)
         self.conn.commit()
-        time_context.set_clock_for_tests(lambda: _day(8))
+        observed = _stamp(DAY0)
         with stages.use_harness(("running_state",)):
             claim_engine.write_batch(
                 self.conn,
@@ -424,22 +427,119 @@ class RenderAndDedupeTests(_Case):
                         "source_ref": "ref-run",
                         "lineage_root": "l-run",
                         "sensitivity": "ordinary",
-                        "observed_at": _stamp(DAY0),
-                        "valid_from": _stamp(DAY0),
+                        "observed_at": observed,
+                        "valid_from": observed,
                         "valid_from_basis": "stated",
                     }
                 ],
             )
-            out = interface.read_context(
+            time_context.set_clock_for_tests(lambda: _day(8))
+            day8 = interface.read_context(
                 self.conn,
                 "hermes_turn",
                 "conversation",
-                "Vehicle 4",
+                "Vehicle 4Runner",
                 platform="tui",
             )
-        self.assertIn("conversation", out["text"])
-        self.assertIn("not_running", out["text"])
-        self.assertIn("uncertain", out["text"])
+            self.assertIn("conversation", day8["text"])
+            self.assertIn(observed, day8["text"])
+            self.assertIn("not_running", day8["text"])
+            self.assertIn("uncertain", day8["text"])
+            time_context.set_clock_for_tests(lambda: _day(11))
+            day11 = interface.read_context(
+                self.conn,
+                "hermes_turn",
+                "conversation",
+                "Vehicle 4Runner running_state",
+                platform="tui",
+            )
+            self.assertIn("as of last evidence", day11["text"])
+            self.assertIn(observed, day11["text"])
+        with stages.use_harness(("occurs_at",)):
+            first = claim_engine.write_batch(
+                self.conn,
+                "t4-writer",
+                [
+                    {
+                        "subject_id": event,
+                        "predicate": "occurs_at",
+                        "claim_kind": "attribute",
+                        "object_kind": "date",
+                        "value_date": "2026-06-03T18:00:00Z",
+                        "source_party_id": vocabulary.ANCHOR_PRINCIPAL_ID,
+                        "channel": "conversation",
+                        "source_ref": "ref-d1",
+                        "lineage_root": "l-d1",
+                        "sensitivity": "ordinary",
+                        "observed_at": _stamp(_day(3)),
+                    }
+                ],
+            )
+            claim_engine.write_batch(
+                self.conn,
+                "t4-writer",
+                [
+                    {
+                        "subject_id": event,
+                        "predicate": "occurs_at",
+                        "claim_kind": "attribute",
+                        "object_kind": "date",
+                        "value_date": "2026-06-04T18:00:00Z",
+                        "source_party_id": other,
+                        "channel": "email",
+                        "source_ref": "ref-d2",
+                        "lineage_root": "l-d2",
+                        "sensitivity": "ordinary",
+                        "observed_at": _stamp(_day(4)),
+                    }
+                ],
+            )
+            dispute = interface.read_context(
+                self.conn,
+                "hermes_turn",
+                "conversation",
+                "Event Dispute",
+                platform="tui",
+            )
+            self.assertIn("disputed", dispute["text"])
+            self.assertIn("conversation", dispute["text"])
+            self.assertIn("email", dispute["text"])
+            self.assertTrue(first.get("ok"), first)
+        with stages.use_harness(("owns",)):
+            claim_engine.write_batch(
+                self.conn,
+                "t4-writer",
+                [
+                    {
+                        "subject_id": vocabulary.ANCHOR_PRINCIPAL_ID,
+                        "predicate": "owns",
+                        "claim_kind": "relationship",
+                        "object_kind": "entity",
+                        "object_entity_id": owned,
+                        "source_party_id": vocabulary.ANCHOR_PRINCIPAL_ID,
+                        "channel": "conversation",
+                        "source_ref": "ref-own",
+                        "lineage_root": "l-own",
+                        "sensitivity": "ordinary",
+                        "observed_at": observed,
+                        "valid_from": observed,
+                        "valid_from_basis": "stated",
+                        "valid_to": _stamp(_day(5)),
+                        "valid_to_basis": "stated",
+                    }
+                ],
+            )
+            time_context.set_clock_for_tests(lambda: _day(8))
+            ended = interface.read_context(
+                self.conn,
+                "hermes_turn",
+                "conversation",
+                "Vehicle Ended",
+                platform="tui",
+            )
+            self.assertIn("ended", ended["text"])
+            self.assertIn("conversation", ended["text"])
+            self.assertIn(observed, ended["text"])
 
     def test_episode_text_dedupes_matching_claim_value(self) -> None:
         marker = "shared-marker-phrase"

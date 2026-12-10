@@ -13,8 +13,10 @@ try:
     from .. import log as memlog
     from .. import retrieve
     from .. import store
+    from .. import time_context
     from .. import vocabulary
     from . import believed
+    from . import claim_engine
     from . import generation as read_gen
     from . import sensitivity
     from . import stages
@@ -23,8 +25,10 @@ except ImportError:
     import log as memlog
     import retrieve
     import store
+    import time_context
     import vocabulary
     from world import believed
+    from world import claim_engine
     from world import generation as read_gen
     from world import sensitivity
     from world import stages
@@ -213,19 +217,23 @@ def _claim_items(
     withheld = 0
     predicates = list(vocabulary.STORED_PREDICATES) + list(vocabulary.CONDITIONS)
     kinship = _kinship_query(query)
+    moment = time_context.capture_now()
     for subject_id in _subjects_for_query(conn, query):
         for predicate in predicates:
             if not stages.allows(predicate):
                 continue
             if kinship and predicate == "parent_of" and subject_id == vocabulary.ANCHOR_PRINCIPAL_ID:
                 continue
-            result = believed.believed(conn, subject_id, predicate)
+            result = believed.believed(conn, subject_id, predicate, at=moment)
             rows = result if isinstance(result, list) else [result]
             if not isinstance(rows, list):
                 rows = [rows] if rows else []
             for row in rows:
                 if not isinstance(row, dict):
                     continue
+                if str(row.get("reason") or "") == "no_evidence":
+                    continue
+                row = _hydrate_claim_row(conn, row)
                 cls = sensitivity.item_sensitivity_class("claim", row.get("sensitivity"))
                 if not sensitivity.policy_allows(
                     caller=caller,
@@ -252,6 +260,32 @@ def _claim_items(
                     )
                 )
     return items, withheld
+
+
+def _hydrate_claim_row(conn: sqlite3.Connection, row: dict) -> dict:
+    out = dict(row)
+    if str(out.get("channel") or "").strip() and str(out.get("observed_at") or "").strip():
+        return out
+    named = list(out.get("named") or [])
+    if not named:
+        return out
+    channels: List[str] = []
+    observed: List[str] = []
+    for claim in claim_engine.load_claims_by_ids(conn, named):
+        if claim.get("channel"):
+            channels.append(str(claim["channel"]))
+        if claim.get("observed_at"):
+            observed.append(str(claim["observed_at"]))
+        if not out.get("sensitivity") and claim.get("sensitivity"):
+            out["sensitivity"] = str(claim["sensitivity"])
+    if channels:
+        unique = sorted(set(channels))
+        out["channel"] = unique[0] if len(unique) == 1 else "/".join(unique)
+    if observed:
+        out["observed_at"] = max(observed)
+    if str(out.get("state") or "") == "disputed" and len(set(channels)) >= 2:
+        out["reason"] = f"disputed:{'/'.join(sorted(set(channels)))}"
+    return out
 
 
 def _render_claim(row: dict, predicate: str) -> str:
@@ -297,7 +331,9 @@ def _entity_anchored_lines(conn: sqlite3.Connection, query: str) -> List[str]:
     if not stages.allows("parent_of") or not _kinship_query(query):
         return []
     q = (query or "").lower()
-    result = believed.believed(conn, vocabulary.ANCHOR_PRINCIPAL_ID, "parent_of")
+    result = believed.believed(
+        conn, vocabulary.ANCHOR_PRINCIPAL_ID, "parent_of", at=time_context.capture_now()
+    )
     rows = result if isinstance(result, list) else [result]
     if not isinstance(rows, list):
         rows = [rows] if rows else []
