@@ -325,6 +325,8 @@ Claude (2026-12-10, G6d Tobias re-run): G6d result is **void**, not FAIL. Dev ra
 
 Claude (2026-12-10, Delia G6 re-run post-sync): **G6a–G6d PASS.** G6d T3: adapter withheld (`retrieve 0/0`, `item_count=0`), changed-since note only (`returned_len=162`), `generation=3`. Observed: she hedged rather than replaying the kayak.
 
+Claude (2026-12-10, P11-T3 closeout): Merge **`0e3c2ed`** and tag **`p11-t3`** **accepted**. Exit-criteria table, known-issue candidates, and worktree cleanup were omitted from the first Phase 6 commit; record them retroactively (this docs commit).
+
 **P11-T3 Phase 2 review v1.0** · path `C:\Users\test\Dev\zola-spikes\prompts\P11-T3_Phase2_Review_v1.0.md` · SHA-256 `dba7358f5b9d65d012488c689929e54d872e024caee88522beb0d87a3634fd78` (verified 2026-12-09). Recorded below as Claude's.
 
 Claude (2026-12-09): Overall — investigation thorough; shape right (adapter on `pre_llm_call` outside fence, prefetch empty, closed pairs, writes deferred, replay scored apart). Five must-change points (R1–R5) and corrections S1–S9 before/during Phase 3. Accept D1–D3, D8, D11 with changes; D4/D7 under R2/R4. R1: Phase 3 step 0 on replay; R2: episode/fact sensitivity from kind; no withhold unknown class for episodes; R3: no notebook dedupe, assembler sources = prefetch today; R4: which-X behind stage off; R5: adapter worker + join 8s; S1 changed-since on forget/correction vs session time without read writes; S2 drop test caller wildcard; S3 assembler never calls writes; S4 carry correction bump to T4; S5 hook order dev log Phase 5; S6 recall indicator visibility; S7 `zola_memory_cmds` toolset; S8 snapshot incl system + replay turn; S9 decision docs OK. D7: partial-name A with two-Ingrid tests; speech defer **T7 not T11**.
@@ -640,6 +642,13 @@ After changed-since fix + gate: **G6a–G6d** one step at a time; old Ingrid G6 
 
 ## Known-issue candidates
 
+| Issue | Owner | Evidence |
+|-------|-------|----------|
+| Forget does not withhold **inside** the same conversation: replayed **chat history** still repeats forgotten facts (Ingrid **sailboat** G6; Tobias **canoe** G6d void run). Adapter path withheld; T5 replay residual. | **T5** (before T7) | G6 FAIL/observed; Tobias G6d void; Delia G6d hedge only after fix |
+| **`background_judgment`** reads skip the client-origin ticket check — by design today; needs a Phase 12 background-ticket policy (progress §D1). | **Phase 12** | `forget.py` / interface `(background, judgment)`; census + scripted check 3 |
+| Session with **no** stored baseline → **no** changed-since note (fails quiet). | **T3** limitation (documented) | B3 note; G6 pre-fix; tests + approved Brian 2026-12-10 difference |
+| **Which X?** harness line uses **store-wide** open-candidate count, not query-scoped. | **T7** | Phase 2 R4/D2; stage off in production |
+
 ---
 
 ## Carried items (owning track)
@@ -662,13 +671,38 @@ After changed-since fix + gate: **G6a–G6d** one step at a time; old Ingrid G6 
 
 Brian **proceed to commit and merge** (2026-12-10).
 
+### Exit criteria (build plan Track T3)
+
+*SOP: run before any Phase 6 commit. Recorded **retroactively** in the second Phase 6 docs commit (2026-12-10) after merge/tag; evidence was already collected in Phases 4–5.*
+
+| Criterion | | Evidence |
+|-----------|---|----------|
+| Background caller reads context without a Hermes turn | ✅ | Scripted **#3** PASS (scratch copy, `read_context` ok, **0** writes); `test_background_judgment_returns_episodes` / census read-path |
+| Assembled context never inside Hermes "authoritative" fence | ✅ | Scripted **#2** PASS — `request_dump_20261210_093803_…`: no `<memory-context>` on turn user input; `prefetch returned_len=0` |
+| Generation change after forget or correction withholds stale context | ✅ | Tests + scripted **#5** (`mid_withhold`, `resumed_note`); `ChangedSinceTests`; Delia G6d adapter withhold + note. **Production `correct` bump → T4** (S4) |
+| Every failure-table row tested; policy failure withholds sensitive, serves ordinary | ✅ | `test_p11_t3_phase4.py` failure-matrix rows; B4–B6 commits; `evaluate_policy()` + sensitive withhold tests |
+| Context path inventory complete, owner per path | ✅ | Phase 2 §1 inventory + target dispositions; no unowned paths claimed |
+| Prefetch and hook timing within budget on dev (p95) | ✅ | Scripted **#6**: prefetch p95 **0.000081** s, adapter p95 **0.003580** s, read_context p95 **0.001452** s, lock max **0.000088** s (deadline **8** s) |
+| Gate `-Promote` PASS; dev smoke recall unchanged | ✅ | **`-Promote` `exit=0`** @ `d811337` and @ **`0e3c2ed`**; **G2** episode recall PASS (`retrieve 1/1`, adapter `returned_len=258`); **G3** partial-name PASS (`returned_len=300`) |
+| Experience check | ✅ | Brian (2026-12-10), verbatim: *"She remembered things as quickly as before if not quicker."* |
+
+### Merge, tag, push
+
 | Item | Value |
 |------|--------|
 | Track tip (pre-merge) | `d811337` `docs(P11-T3): Phase 5 dev check closeout and gate floor 355` |
 | Merge commit on `main` | `0e3c2ed20baea1efd678b4f5534cc755d8df5667` · `Merge branch 'p11-t3'` |
 | Tag | **`p11-t3`** → merge commit (annotated) |
 | Gate `-Promote` post-merge | **PASS** `exit=0` @ `0e3c2ed` (2026-12-10 ~11:21) |
-| Live checkout | `C:\Users\test\Dev\zola-windows` · `main` @ merge |
+| Live checkout | `C:\Users\test\Dev\zola-windows` · `main` |
 | Push | `origin/main` + tag `p11-t3` |
 
 **G-PUSH:** satisfied on Brian's proceed wording.
+
+### Worktree and branch cleanup (2026-12-10)
+
+| Step | Result |
+|------|--------|
+| `git worktree remove --force` `C:\Users\test\Dev\zola-windows-p11-t3` | **Removed** (directory gone) |
+| `git branch -d p11-t3` | **Deleted** local (was `d811337`) |
+| `git push origin --delete p11-t3` | **Deleted** on `origin` (branch had not been pushed; remote ref removed) |
