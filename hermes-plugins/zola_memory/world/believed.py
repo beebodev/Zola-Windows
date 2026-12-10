@@ -177,7 +177,23 @@ def _judge_one(conn, rows, predicate, moment, subject_id, *, apply_end=True) -> 
     expired, _days, about = _expiry(rows, predicate, moment)
     lineages = _lineages(rows)
     if expired:
-        return _from_rows("expired", "window_elapsed", rows, [])
+        named = [row["id"] for row in rows]
+        value = _value(rows[0]) if len(groups) == 1 else None
+        primary = _latest(rows) if rows else None
+        channel = str(primary.get("channel") or "") if primary else ""
+        observed = str(primary.get("observed_at") or "") if primary else ""
+        sensitivity = str(primary.get("sensitivity") or "") if primary else ""
+        return _result(
+            "expired",
+            "window_elapsed",
+            value,
+            named,
+            about,
+            lineages,
+            channel=channel,
+            observed_at=observed,
+            sensitivity=sensitivity,
+        )
     for row in rows:
         pr5_weight(row)
     direct = [
@@ -205,7 +221,23 @@ def _judge_one(conn, rows, predicate, moment, subject_id, *, apply_end=True) -> 
         others = [row["id"] for row in rows if row["id"] != winner["id"]]
         return _from_rows("uncertain", "pr7_never", [winner], others)
     if len(groups) > 1:
-        return _from_rows("disputed", "disputed", rows, [])
+        named = [row["id"] for row in rows]
+        primary = _latest(rows) if rows else None
+        channel = str(primary.get("channel") or "") if primary else ""
+        observed = str(primary.get("observed_at") or "") if primary else ""
+        sensitivity = str(primary.get("sensitivity") or "") if primary else ""
+        return _result(
+            "disputed",
+            "disputed",
+            None,
+            named,
+            _about(rows),
+            lineages,
+            channel=channel,
+            observed_at=observed,
+            sensitivity=sensitivity,
+            disputed_sides=_disputed_sides(rows),
+        )
     return _finish(conn, rows, predicate, moment, None, None, lineages)
 
 
