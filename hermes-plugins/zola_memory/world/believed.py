@@ -233,11 +233,22 @@ def _finish(conn, rows, predicate, moment, promoted, promoted_reason, lineages):
     if promoted:
         return _from_rows(promoted, promoted_reason, rows, [])
     if days is not None and days > contracts.NO_NEWS_DAYS:
-        return _from_rows(
+        primary = _latest(rows) if rows else None
+        channel = str(primary["channel"]) if primary and primary.get("channel") else ""
+        observed = str(primary["observed_at"]) if primary and primary.get("observed_at") else ""
+        sensitivity = (
+            str(primary["sensitivity"]) if primary and primary.get("sensitivity") else ""
+        )
+        return _result(
             "uncertain",
             f"no_news_days={days}",
-            rows,
-            [],
+            _value(rows[0]) if len({_key(row) for row in rows}) == 1 else None,
+            [row["id"] for row in rows],
+            about,
+            lineages,
+            channel=channel,
+            observed_at=observed,
+            sensitivity=sensitivity,
         )
     if len(rows) > 1 and not pr3_promotes(rows):
         reason = "agreed_not_independent" if lineages < 2 else "pr3_gate_closed"
@@ -611,21 +622,7 @@ def _from_rows(state, reason, rows, extra_ids):
     if state == "disputed":
         value = None
     named = [row["id"] for row in rows] + list(extra_ids)
-    primary = _latest(rows) if rows else None
-    channel = str(primary["channel"]) if primary and primary["channel"] else ""
-    observed = str(primary["observed_at"]) if primary and primary["observed_at"] else ""
-    sensitivity = str(primary["sensitivity"]) if primary and primary["sensitivity"] else ""
-    return _result(
-        state,
-        reason,
-        value,
-        named,
-        _about(rows),
-        _lineages(rows),
-        channel=channel,
-        observed_at=observed,
-        sensitivity=sensitivity,
-    )
+    return _result(state, reason, value, named, _about(rows), _lineages(rows))
 
 
 def _result(
