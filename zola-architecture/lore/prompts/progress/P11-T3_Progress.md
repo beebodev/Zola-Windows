@@ -19,8 +19,8 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 1 Setup | done | `bde5b58` `docs(P11-T3): progress doc` |
 | 2 Investigate and propose | done | `6728b9d` `docs(P11-T3): Phase 2 decisions and Claude review` |
 | 3 Implement | not accepted | `aa8585c` · Claude Phase 3 review |
-| 4 Review fixes | done (STOP) | `2638ee1` · report below |
-| 5 Dev check | pending | |
+| 4 Review fixes | accepted | STOP @ `b937835` · believed pin below |
+| 5 Dev check | in progress | S5 dev serve log first |
 | 6 Commit, merge, tag and closeout | pending | |
 
 ---
@@ -337,6 +337,10 @@ Claude (2026-12-10): **Accepted:** B1 snapshot harness and per-section rules (fi
 
 Claude (2026-12-10): **Phase 4 not accepted** at first STOP. **B1:** snapshot pin was not a pin — rebuild harness on `6b98519` with per-section fingerprints (recall, no_recall, first_name, replay turn 2) and dev-config Hermes tool names; tip must match per scenario rules. **`believed.py`:** restore `no_news_days` branch exactly as T2; attribution only via extra `_result` fields. **A2:** `test_failed_mid_batch_rolls_back` must pass on unchanged T2 engine (`6b98519`, test file only). **C8:** complete 4Runner render (day 11 expired, dispute both sources, ended owns; source and date in text). **C6:** census must fail on planted assembler state read and planted write on a read-path module, not claim read alone. **Gate:** `1070ec6` changed `tools/test-gate/Suites.psd1` `zola_memory` `TimeoutSec` 60→90 — revert per G-SCOPE (only `floors.json` in scope); report if suite needs longer. **A3:** regenerate porcelain diff UTF-8 `bde5b58..tip`.
 
+**P11-T3 Phase 4 STOP review @ `b937835` (2026-12-10)** · recorded below as Claude's.
+
+Claude (2026-12-10) @ **`b937835`:** **Accepted:** **G-ONE-VIEW** (no `claim_engine` reads in assembler; attribution in `believed`; census `claim_engine_read_calls()` and planted failure); **`disputed_sides`** on view rows; **`_ended`** attribution (`channel` / `observed_at` / `sensitivity` on judged dict); **Desktop tool list** pin — **27** tool names, base ≡ tip (`forget_memory` present, **`zola_memory_cmds` tools absent**); gate at **`b937835`**. **One fix before Phase 4 accepted:** `_judge_one` **expired** and **disputed** must not use `_from_rows` (which recomputes `about` / `independent_lineages` differently from T2); restore exact **6b98519** `_result` calls for those branches, adding only `channel`, `observed_at`, `sensitivity`, and `disputed_sides` (disputed) — same pattern as **`no_news_days`**. **Add** view-equivalence pin: fixture claims for every state (`single_source`, `no_news_days`, `expired`, `disputed`, `established`, `ended`, **many**); capture `believed()` on **`6b98519`** scratch worktree; tip asserts `state`, `reason`, `value`, `named`, `about_time`, `independent_lineages` identical (extras only: attribution keys + `disputed_sides`). If any T2 core field differs → **STOP**.
+
 ---
 
 ## Phase 3 — Implement (STOP — not accepted)
@@ -414,7 +418,7 @@ Existing demos still print: `planted.plant_write`, `guards.evaluate_planted`, de
 
 ---
 
-## Phase 4 — Review fixes (in progress)
+## Phase 4 — Review fixes (accepted)
 
 Order: **B2** (origin ticket → adapter) first; **B3** (changed-since baseline); then A and remaining B/C per `P11-T3_Phase3_Review_v1.0.md`. Section **D** recorded below, not coded. Each fix committed separately; SHAs appended as commits land.
 
@@ -435,13 +439,20 @@ Order: **B2** (origin ticket → adapter) first; **B3** (changed-since baseline)
 | Gate G-SCOPE | `046a619` → `bfc6b9a` | Revert to 60 then Brian exception **120** (`zola_memory` only) |
 | G-ONE-VIEW | `82a6b7f` | Attribution in `believed` only; census blocks read-path `claim_engine` calls |
 | Desktop tools | `2aee39c` | Fixture/tool test: Desktop platform + `forget_memory` / plugin tools |
+| STOP doc | `b937835` | Phase 4 STOP notes @ G-ONE-VIEW + Desktop tools |
+| believed T2 | `fbfe3bc` | `_judge_one` expired/disputed → 6b98519 `_result` + attribution kwargs |
+| believed pin | `41c43ad` | `p11_t3_believed_view_pin` + fixture `p11_t3_believed_view_base.json` |
 
 ### A2 / A3 (2026-12-10)
 
 - **A2:** `RollbackPinTests.test_failed_mid_batch_rolls_back` **PASS** on engine at **`6b98519`** (scratch worktree; `test_p11_t3_pins.py` copied in only — no engine edits). Recorded in commit `d116ad9`.
 - **A3:** Phase 4 porcelain diff UTF-8 at `C:\Users\test\Dev\zola-spikes\prompts\P11-T3_Phase4.diff` (`bde5b58..tip` at STOP).
 
-**Phase 4 STOP (2026-12-10, Claude fixes):** Tip `d8a9b81`; fix commits `6226421` … `046a619`, `d116ad9`, `d8a9b81`. **B1** fixture base `6b98519c913a3ebec241e000c8ac00f39ae77065`; scenarios **recall / no_recall / first_name / replay_turn2** — all **PASS** per-section rules; **first_name** tip-only probable recall (empty base inner). **Tool names** (dev `zola-dev` `platform_toolsets.cli`, Hermes `.venv`): **39** names, base fixture ≡ tip (`browser_back` … `write_file`). **Gate at STOP tip:** `Run-TestGate.ps1 -Only zola_memory` **348/0/0** in **57.9 s** at `TimeoutSec` **60** (`floors.json` min_passed **348**). **Note:** `1070ec6` had raised `Suites.psd1` to 90 s — reverted; at 60 s gate still passes; if CI margin tightens, need longer timeout **outside G-SCOPE** (report only). **Pending:** Claude acceptance of this STOP; Phase 5 S5 dev serve log.
+**Phase 4 STOP (2026-12-10, Claude fixes):** Tip `d8a9b81`; fix commits `6226421` … `046a619`, `d116ad9`, `d8a9b81`. **B1** fixture base `6b98519c913a3ebec241e000c8ac00f39ae77065`; scenarios **recall / no_recall / first_name / replay_turn2** — all **PASS** per-section rules; **first_name** tip-only probable recall (empty base inner). **Tool names** (dev `zola-dev` `platform_toolsets.cli`, Hermes `.venv`): **39** names, base fixture ≡ tip (`browser_back` … `write_file`). **Gate at STOP tip:** `Run-TestGate.ps1 -Only zola_memory` **348/0/0** in **57.9 s** at `TimeoutSec` **60** (`floors.json` min_passed **348**). **Note:** `1070ec6` had raised `Suites.psd1` to 90 s — reverted; at 60 s gate still passes; if CI margin tightens, need longer timeout **outside G-SCOPE** (report only).
+
+**Phase 4 STOP @ `b937835` (2026-12-10):** G-ONE-VIEW `82a6b7f`, Desktop tools `2aee39c`, gate timeout **120** `bfc6b9a`. Claude review recorded above @ `b937835`.
+
+**Phase 4 accepted (2026-12-10):** After believed `_result` fix and **believed view pin** (`BelievedViewPinTests`, fixture captured on **`6b98519`** scratch worktree; `named` compared via stable `source_ref`). **T2:** `test_p11_t2_claims` **36/0** + pin **PASS**. **Gate:** `Run-TestGate.ps1` **351/612/72** memory/workspace/phone; full gate **all suites PASS** (dirty tree before commit). No T2 core field mismatch on pin. **Proceed Phase 5.**
 
 ### B2 evidence (2026-12-10, read-only)
 
@@ -464,6 +475,14 @@ Order: **B2** (origin ticket → adapter) first; **B3** (changed-since baseline)
 - **D2:** Harness-only which-X line uses store-wide open-candidate count, not query-scoped — T7.
 - **D3:** Changed-since wording kept (helps replay framing).
 - **D4:** S6 recall indicator log-only — accepted.
+
+---
+
+## Phase 5 — Dev check (in progress)
+
+Per §15 and Claude B2 item (4): **S5** — prove `pre_llm_call` hook order (workspace → time → adapter) and origin ticket behaviour from a **real dev serve log**; then scripted checks (migrate dev 3→5, no `<memory-context>` around assembler output, background read on scratch, 4Runner harness, stale forget + resume, timing). Guided G1–G6 when Brian is available.
+
+**Next:** capture/analyse dev serve log for S5 (no STOP until S5 evidence recorded or blocked).
 
 ---
 
