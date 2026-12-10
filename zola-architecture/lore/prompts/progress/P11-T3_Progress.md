@@ -426,10 +426,10 @@ Order: **B2** (origin ticket → adapter) first; **B3** (changed-since baseline)
 
 ### A2 / A3 (2026-12-10)
 
-- **A2:** `RollbackPinTests.test_failed_mid_batch_rolls_back` **PASS** on engine at **`6b98519`** (scratch worktree; `test_p11_t3_pins.py` copied in only — no engine edits). Recorded in commit `TBD_A2`.
+- **A2:** `RollbackPinTests.test_failed_mid_batch_rolls_back` **PASS** on engine at **`6b98519`** (scratch worktree; `test_p11_t3_pins.py` copied in only — no engine edits). Recorded in commit `d116ad9`.
 - **A3:** Phase 4 porcelain diff UTF-8 at `C:\Users\test\Dev\zola-spikes\prompts\P11-T3_Phase4.diff` (`bde5b58..tip` at STOP).
 
-**Phase 4 STOP (2026-12-10, Claude fixes):** See commits `6226421` … `046a619` + STOP doc commit. **B1** fixture base `6b98519c913a3ebec241e000c8ac00f39ae77065`; scenarios **recall / no_recall / first_name / replay_turn2** — all **PASS** per-section rules; **first_name** tip-only probable recall (empty base inner). **Tool names** (dev `zola-dev` `platform_toolsets.cli`, Hermes `.venv`): **39** names, base fixture ≡ tip (`browser_back` … `write_file`). **Gate at STOP tip:** `Run-TestGate.ps1 -Only zola_memory` **348/0/0** in **57.9 s** at `TimeoutSec` **60** (`floors.json` min_passed **348**). **Note:** `1070ec6` had raised `Suites.psd1` to 90 s — reverted; at 60 s gate still passes; if CI margin tightens, need longer timeout **outside G-SCOPE** (report only). **Pending:** Claude acceptance of this STOP; Phase 5 S5 dev serve log.
+**Phase 4 STOP (2026-12-10, Claude fixes):** Tip `d8a9b81`; fix commits `6226421` … `046a619`, `d116ad9`, `d8a9b81`. **B1** fixture base `6b98519c913a3ebec241e000c8ac00f39ae77065`; scenarios **recall / no_recall / first_name / replay_turn2** — all **PASS** per-section rules; **first_name** tip-only probable recall (empty base inner). **Tool names** (dev `zola-dev` `platform_toolsets.cli`, Hermes `.venv`): **39** names, base fixture ≡ tip (`browser_back` … `write_file`). **Gate at STOP tip:** `Run-TestGate.ps1 -Only zola_memory` **348/0/0** in **57.9 s** at `TimeoutSec` **60** (`floors.json` min_passed **348**). **Note:** `1070ec6` had raised `Suites.psd1` to 90 s — reverted; at 60 s gate still passes; if CI margin tightens, need longer timeout **outside G-SCOPE** (report only). **Pending:** Claude acceptance of this STOP; Phase 5 S5 dev serve log.
 
 ### B2 evidence (2026-12-10, read-only)
 
