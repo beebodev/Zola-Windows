@@ -311,6 +311,10 @@ Claude (2026-12-09): Overall — investigation thorough; shape right (adapter on
 
 Claude (2026-12-09): **Verdict not accepted.** Phase 4 required before Phase 5. Adapter deadline shape, empty prefetch, closed pairs, deferred writes, rollback pin accepted. STOP overridden on R1 (A1); snapshot pin not a real compare (B1); changed-since cannot serve G6 (B3); many item-13 tests missing (C); claims default to ordinary (B4); probable prefix on whole block (B5); `policy_ok` not a real trigger (B6); recall tests no longer on adapter path (B7). Section **D** recorded only (background ticket bypass, which-X count, changed-since wording, S6 indicator).
 
+**P11-T3 Phase 4 interim review (2026-12-10)** · recorded below as Claude's (no separate file hash).
+
+Claude (2026-12-10): **B2 not accepted.** Revert `_arm_origin_for_recall` in `world/hermes_adapter.py`; memory adapter must never arm, record, or consume the workspace origin ticket (`zola_workspace` owns it). Deliver read-only evidence on `pre_llm_call` registration order, ticket create/arm/resolve and one-shot behaviour, and downstream turn dependencies; propose supported non-invasive path or **STOP BLOCKED**. **B3:** keep approach; writes through `store.locked`; record baseline at **turn end** and session end; cap stored session map; census/registry; Windows resume identification evidence. **`believed.py`:** keep `channel` / `observed_at` / `sensitivity` on view rows; restore T2 `no_news_days` branch; all T2 tests unchanged. Rename `test_p11_t4_*` → `test_p11_t3_*`. **STOP** after items 1–3 — no A2/A3, B1, B7, C until Brian replies.
+
 ---
 
 ## Phase 3 — Implement (STOP — not accepted)
@@ -395,12 +399,22 @@ Order: **B2** (origin ticket → adapter) first; **B3** (changed-since baseline)
 | Fix | Commit | Result |
 |-----|--------|--------|
 | Records | `b5d3aa3` | Brian R1, Claude P3 review hash, Phase 3 not accepted, A1 discrepancy, D recorded |
-| B2 | `e22bf76` | `origin_allows_recall`, adapter `_arm_origin_for_recall`, `test_p11_t4_origin` — **not STOP BLOCKED** |
-| B3 | `e1f7664` | `session_context_generations` meta on **session end** only; baseline from parent session id — **not STOP BLOCKED** |
+| B2 | `e22bf76` | (superseded) adapter `_arm_origin_for_recall` — **reverted** per Claude interim 2026-12-10 · **STOP BLOCKED** pending Brian |
+| B3 | `e1f7664` | (revised) `session_context_generations` via `store.locked`, turn end + session end, cap **48** sessions — see interim commits |
 | B4–B6 | `39f5847` | Missing claim class withheld; per-episode probable prefix; `evaluate_policy()` trigger |
 | Floor | `ec7ce60` | `zola_memory` floor **325** |
 
-**Remaining (Phase 4 STOP not reached):** A2–A3, B1 snapshot compare, B7 adapter recall tests, C1–C13, full gates, large-store timing (C12), UTF-8 diff.
+**Remaining (Phase 4 STOP — awaiting Brian on B2):** B2 recall without adapter origin touch; then A2–A3, B1, B7, C1–C13, full gates, UTF-8 diff.
+
+### B2 evidence (2026-12-10, read-only)
+
+**(a) `pre_llm_call` registration order.** Hermes loads directory plugins in `discover_plugins()` during `_load_tools` (`hermes-agent/agent/agent_init.py:1049–1050`), then loads `memory.provider` in `_init_memory` (`agent_init.py:2279–2294`). `zola_workspace` registers `pre_llm_call` in `register()` (`zola_workspace/__init__.py:141`). `zola_memory` registers `time_context.pre_llm_call_hook` then `hermes_adapter.pre_llm_call_hook` (`zola_memory/__init__.py:208–214`). Directory-plugin order follows `resolve_plugin_load_order` on `plugins.enabled` (`hermes_cli/plugins.py:1318–1324`) — **load-order dependent** for enabled plugins. When `zola_memory` is **only** the memory provider (not in `plugins.enabled`), its hooks register via `plugins/memory/__init__.py` `_register_fallback_hook` **after** discovery (`agent_init.py:1274–1286`, `plugins_ledger.py:191–201`). **INFERENCE (dev PROC1):** with `plugins.enabled` listing `zola_workspace` before other enabled plugins and `memory.provider: zola_memory`, callback order is: **workspace origin hook → zola_memory time hook → zola_memory adapter** (`agent/turn_context.py:674–686` iterates registration order). Not fixed in code; no shipped test pins serve order without workspace running.
+
+**(b) Ticket create / arm / resolve.** Client ticket: `zola_workspace/origin.py` `consume_for_hook` (`origin.py:404–425`) matches pending `text_hash(message)` and **`_bind(tid)`** — binds that `turn_id` for the thread. **Non-consuming read:** `turn_context.resolve_turn_from_permit` (`zola_workspace/turn_context.py:133–153`) lists `unexpired_sync_turn_ids` and does not consume. `record_pre_llm_call` (`turn_context.py:63–93`) stores `TurnRecord` by `turn_id` only. Workspace `pre_llm_call_hook` calls `record_pre_llm_call` then `consume_for_hook` (`turn_context.py:212–227`). **One-shot:** `consume_for_hook` clears thread state first (`origin.py:407`); failed match returns `REASON_UNKNOWN` without binding. Permit lookup for recall uses **non-consuming** `resolve_turn_from_permit` in `forget.py` (P8-D02).
+
+**(c) Later turn dependencies.** Same workspace `pre_llm_call`: `send_gate.on_pre_llm_call` (`turn_context.py:250–254`), ranker note, taint re-mark (`turn_context.py:257+`). `brian_turn_block_reason` / `is_brian_turn` (`turn_context.py:164–204`) require an unexpired `TurnRecord` **and** `origin.refusal_reason(tid)` empty after hook consume. `forget.sync_turn_allowed` and `on_turn_start` use `resolve_turn_from_permit` (non-consuming). **Second arm/consume from memory adapter would** duplicate `record_pre_llm_call` / `consume_for_hook`, risking double-bind or conflicting thread origin state — **unacceptable**; reverted.
+
+**Proposal / STOP BLOCKED:** Supported path is **workspace hook before adapter** so `consume_for_hook` already ran; recall in adapter/retrieve should use **`resolve_turn_from_permit`** (already non-consuming) plus `forget.origin_allows_recall` gate — **no** memory-side `consume_for_hook`. If serve order cannot be guaranteed (plugin set / load order), need Brian choice: register memory adapter after workspace by config contract, move adapter to post-workspace phase, or accept no production episode recall until order is pinned. **STOP BLOCKED on B2** until Brian picks.
 
 ### Section D (recorded, not blocking)
 

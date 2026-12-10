@@ -1,4 +1,4 @@
-"""P11-T4 B2: origin ticket reaches the adapter without _origin_override."""
+"""P11-T3 B2: adapter recall vs workspace origin ticket (no _origin_override)."""
 
 from __future__ import annotations
 

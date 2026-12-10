@@ -613,11 +613,35 @@ def _from_rows(state, reason, rows, extra_ids):
     if state == "disputed":
         value = None
     named = [row["id"] for row in rows] + list(extra_ids)
-    return _result(state, reason, value, named, _about(rows), _lineages(rows))
+    primary = _latest(rows) if rows else None
+    channel = str(primary["channel"]) if primary and primary["channel"] else ""
+    observed = str(primary["observed_at"]) if primary and primary["observed_at"] else ""
+    sensitivity = str(primary["sensitivity"]) if primary and primary["sensitivity"] else ""
+    return _result(
+        state,
+        reason,
+        value,
+        named,
+        _about(rows),
+        _lineages(rows),
+        channel=channel,
+        observed_at=observed,
+        sensitivity=sensitivity,
+    )
 
 
-def _result(state, reason, value, named, about, lineages):
-    return {
+def _result(
+    state,
+    reason,
+    value,
+    named,
+    about,
+    lineages,
+    channel="",
+    observed_at="",
+    sensitivity="",
+):
+    out = {
         "state": state,
         "reason": reason,
         "value": value,
@@ -625,3 +649,10 @@ def _result(state, reason, value, named, about, lineages):
         "about_time": about.isoformat().replace("+00:00", "Z") if isinstance(about, datetime) else about,
         "independent_lineages": lineages,
     }
+    if channel:
+        out["channel"] = channel
+    if observed_at:
+        out["observed_at"] = observed_at
+    if sensitivity:
+        out["sensitivity"] = sensitivity
+    return out
