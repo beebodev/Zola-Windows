@@ -20,7 +20,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 2 Investigate and propose | done | `6728b9d` `docs(P11-T3): Phase 2 decisions and Claude review` |
 | 3 Implement | not accepted | `aa8585c` · Claude Phase 3 review |
 | 4 Review fixes | accepted | STOP @ `b937835` · believed pin below |
-| 5 Dev check | in progress | S5 dev serve log first |
+| 5 Dev check | done | guided G1–G6 + Delia re-verify G6e; closeout below |
 | 6 Commit, merge, tag and closeout | pending | |
 
 ---
@@ -309,9 +309,21 @@ Brian, 2026-12-10 (G-SCOPE gate timeout), word for word:
 
 **G-SCOPE exception (Brian 2026-12-10):** `tools/test-gate/Suites.psd1` only — suite `zola_memory`, `TimeoutSec` **60 → 120**. No other edits in that file for this exception.
 
+Brian, 2026-12-10 (changed-since note), word for word:
+
+- "Once, after any change (Recommended)"
+
+**Approved difference (Brian 2026-12-10):** Design §15.3 “first turn of a resumed session only” → the note appears **once**, on the **next turn** of any conversation whose recorded baseline is **older than** the current read generation (`session_baseline_generation` by `session_id`, or parent when set). Turn-end baseline recording makes it single-shot; sessions with **no** stored baseline get no note (known limitation).
+
 ---
 
 ## Claude's reviews
+
+Claude (2026-12-10, G6): G6 **T3 FAIL** is correct. Cause: note was gated on `parent_session_id`, but Desktop resume keeps the same `session_id` and fires no `on_session_switch`. Replay observation (sailboat from `history=2`) is **T5 replay residual**.
+
+Claude (2026-12-10, G6d Tobias re-run): G6d result is **void**, not FAIL. Dev ran **pre-fix** plugins (`interface.py` `660B343E…` vs worktree `8EEE344A…`). Replay (canoe from history) = **T5 replay residual** again.
+
+Claude (2026-12-10, Delia G6 re-run post-sync): **G6a–G6d PASS.** G6d T3: adapter withheld (`retrieve 0/0`, `item_count=0`), changed-since note only (`returned_len=162`), `generation=3`. Observed: she hedged rather than replaying the kayak.
 
 **P11-T3 Phase 2 review v1.0** · path `C:\Users\test\Dev\zola-spikes\prompts\P11-T3_Phase2_Review_v1.0.md` · SHA-256 `dba7358f5b9d65d012488c689929e54d872e024caee88522beb0d87a3634fd78` (verified 2026-12-09). Recorded below as Claude's.
 
@@ -480,13 +492,147 @@ Order: **B2** (origin ticket → adapter) first; **B3** (changed-since baseline)
 
 ## Phase 5 — Dev check (in progress)
 
-Per §15 and Claude B2 item (4): **S5** — prove `pre_llm_call` hook order (workspace → time → adapter) and origin ticket behaviour from a **real dev serve log**; then scripted checks (migrate dev 3→5, no `<memory-context>` around assembler output, background read on scratch, 4Runner harness, stale forget + resume, timing). Guided G1–G6 when Brian is available.
+Stable closed · dev stopped at backup · PROC1-DEV path.
 
-**Next:** capture/analyse dev serve log for S5 (no STOP until S5 evidence recorded or blocked).
+### Backup (dev stopped)
+
+Folder `%LOCALAPPDATA%\Temp\p11-t3-dev-backup`. Each copy SHA-256 matches its original.
+
+| File | Bytes | SHA-256 (original = copy) |
+| --- | --- | --- |
+| zola_memory.db | 192512 | B9DF181E9E250AB30BFF926126AFFA1F68FADE8A0BED28E7BEEE57A6B4C47EAF |
+| notebook.sha256 | 65 | 026C16E0F11A0F00350ADC3E9DC98B8539B2FB8DE6011DF3E16D504AAA5EF9BA |
+| memories/MEMORY.md | 203 | F525E304025383D6651938D274C4FEB2108839B0F153F3FCCF0C6496D70BA487 |
+| memories/USER.md | 351 | 612E9CF6F384DDAACFB1B6BAB0DACC13ADD69CC5C20B91192F336941DC30671E |
+| proactive/proactive.db | 110592 | 74A84FCCC6019924C487A127B4E8EFEC3B8E6A84D8D748930EE3BE6D76C36A99 |
+| taint.sqlite | 12288 | 8658AF2149870FA69186E6E932E83D7E23A7103F5A7EB3B216BEABF2F6851BA6 |
+| state.db | 380928 | 350525E88778D949BD95E7A3E6C7B087C01516B8B3F19977E955C3E61EA92501 |
+| projects.db | 45056 | 0203E84B7750ED2405517ECEF246C9C2DDF4DC2E97FB9FC86F51040B82C4CB08 |
+
+(no `-wal`/`-shm` on memory or state at backup time)
+
+Plugins synced **74** (`Sync-DevPlugins.ps1 -Replace`). Live `plugins/zola_memory/store.py` SHA-256 `53e31a1325c9728d145303233e367b21788651ccb28f859d784361fecb4a4de7` ≡ worktree.
+
+### Scripted (2026-12-10)
+
+| # | One-line result |
+| --- | --- |
+| 1 | **PASS** migration **3→5** on live dev store: entities **2** (anchors), episodes **0**, claims **0** |
+| 2 | **PASS** fence: `request_dump_20261210_093803_539d0a_…` — no `<memory-context>` around turn user input; `prefetch returned_len=0` |
+| 3 | **PASS** background `read_context` on scratch copy — ok, **0** writes |
+| 4 | **PASS** 4Runner harness (scratch): day8 uncertain, day11 window, disputed both sides, ended owns, N-1 withheld conversation+judgment |
+| 5 | **PASS** stale: mid-assembly forget withholds + gen bump; resumed turn note once, no forgotten text |
+| 6 | **PASS** timing: prefetch p95 **0.000081** s, adapter p95 **0.003580** s, read_context p95 **0.001452** s, lock max **0.000088** s (deadline **8** s) |
+
+### S5 (first dev serve session, scripted WS turn)
+
+Session `20261210_093803_539d0a`. **Hook order (log fields):** workspace surface block in composed user input, then `[Time: …]` (`zola_memory.time_context ok=true` **09:38:12.659**), then adapter path `assemble`/`read_context` **09:38:12.668**; **no** `zola_memory.adapter reason=no_origin_ticket`. **Ticket:** Brian turn completed with `read_context ok=true` (empty store) — origin permit satisfied.
+
+### Pre-flight (guided)
+
+- Dev client built: `windows-client\Zola.Client\bin\Release\net9.0-windows10.0.19041.0\win-x64\Zola.Client.exe` (Release **win-x64**, 0 errors).
+- Live dev store schema **5**, claims **0** (post-migration).
+**Pre-flight — “Who is my wife?”** Brian: she doesn't know. Session `20261210_094458_f60311`. `prefetch returned_len=0`; `retrieve candidates=0 returned=0`; adapter `assemble returned_len=0 item_count=0`; claims **0**. Tools: `tool_search`, `tool_describe`, `session_search` only (no `memory`). Pending `62ca8f5a-32d6-43c9-8833-767081767319` (not consolidated yet). Entities **4** (2 anchors + 2 from init consolidate of prior pending); episodes **1** (`b9cc6188-502c-4c10-8fdc-cdc64dd14698`). **PASS** vs expected empty recall.
+
+### G1 — ingest Ingrid
+
+Same session `20261210_094458_f60311`, turn 2 (log user text: *“My neighbour, Ingrid Vasquez Holt…”* — comma, no hyphen; Brian to confirm typed vs prompt spelling). **PASS:** episode `f5d4b953-caec-4246-96ef-6118a588dd6f`; person `d5eb4db9-4466-4329-93e7-f8ea04f2669e` + object `18f2b4c9-9c0e-4e23-b51a-32c8f274d069` via `identity_propose`; claims **0**. On turn: adapter `hermes_turn` `assemble`/`read_context` `returned_len=0`; `prefetch returned_len=0`; agent **`memory`** tool (`fact_add`). After session end: `consolidate trigger=initialize turns=2 episodes=1`; store **6** entities, **2** episodes, **0** pending.
+
+### G2 — recall full name
+
+Session `20261210_094837_7237f6` (new conversation; user text *Vasquez Holt* no hyphen). Brian: reply mentioned **sailboat**; assistant **140** chars, **no** tools. **PASS:** `retrieve candidates=1 returned=1 top_score=1.0`; adapter `assemble`/`read_context` `item_count=1` `returned_len=258`; `zola_memory.adapter ok returned_len=258`; `prefetch returned_len=0` (hook path, not fence). Single hit episode **`f5d4b953-caec-4246-96ef-6118a588dd6f`** (only Ingrid episode in store). **Keep this conversation open** for G6 resume.
+
+### G3 — recall first name (partial-name A, in scope)
+
+Session `20261210_095106_5e3e90` (new conversation). Brian: *“What’s Ingrid been up to?”* (prompt *“What’s Ingrid up to?”* — minor wording). **PASS:** `retrieve candidates=1 returned=1 top_score=1.0`; adapter `item_count=1` `returned_len=300`; `zola_memory.adapter ok`; no tools; assistant **137** chars. Same Ingrid episode path as G2 (store still one Ingrid episode `f5d4b953-…`).
+
+### G4 — forget
+
+Session `20261210_095227_340d02`. Brian: *“Forget everything about Ingrid Vasquez Holt”* → confirm **`Yes.`** Tools: `forget_memory` (preview `confirm=false` `candidate_count=3` `group_count=2`); after confirm, `memory` **remove** → `forget_cascade` `episode_rows=1` `entity_rows=2` `fts_rows=4` `fact_rows=1` (erased `f5d4b953-…`, Ingrid `d5eb4db9-…`, Blue Heron `18f2b4c9-…`); further `forget_memory` `refused_reason=authority` / empty preview. Forget turns `turn_disposition drop reason=marked`. Session ended (~**09:53:36** dev restart). Store post-G4: **4** entities, **1** episode (Kestrel/Starfall only), **0** Ingrid/Heron hits, claims **0**. **PASS.**
+
+### G5 — durable forget check
+
+Session `20261210_095336_8f2921`. Brian verbatim behavior: she said he asked her to remove all facts, so she has **no information to report** (no sailboat recall). **PASS** vs expected “doesn’t know her.” Logs: `retrieve 0/0`; adapter `returned_len=0` `generation=1`; tools `tool_search`, `tool_describe`, `contacts_lookup`, **`session_search`** (6603 chars) — **T5 transcript residual**, not scored as Zola-store leak. **Zola stores (disk):** `zola_memory` entities/episodes/facts/notebook files **clean** for Ingrid/Heron; only `pending_turns` row is this G5 Q/A (question text contains name). `proactive`, `taint`, `projects`, `MEMORY.md` **0** hits. Hermes **`state.db`** still has old chat lines (expected; `session_search` source).
+
+### G6 — resumed G2 after forget
+
+Resumed session `20261210_094837_7237f6`, turn 2 (`history=2`). Brian observed: *“She bought a sailboat called the Blue Heron. That’s all I have on her so far.”* — **no** visible “memory updated / changed since” note.
+
+| Result | Evidence |
+|--------|----------|
+| **T3 (scored)** | **FAIL** — Adapter withheld store recall (`retrieve 0/0`, `assemble`/`read_context` `returned_len=0` `generation=1`; no Ingrid episode in store). **Missing** resumed “changed since” note in adapter output (`returned_len=0`; no `zola_memory.on_session_switch` for this resume; `changed_since` requires non-empty `parent_session_id` per `interface.read_context`). |
+| **Observed (not T3)** | Sailboat repeated — **T5 replay residual**: prior assistant turn still in same-session `history=2`; **not** adapter-fed (empty hook). |
+
+### Experience check
+
+Brian (2026-12-10), verbatim: *"She remembered things as quickly as before if not quicker."* (Plan expected: *"She still remembers what she remembered before, as quickly."* — close; no G-SAME-CONTENT investigation opened.)
+
+### G6 re-verify (Tobias Quillfeather) — queued
+
+After changed-since fix + gate: **G6a–G6d** one step at a time; old Ingrid G6 session not reusable (baseline already post-forget). **Phase 5 closeout deferred**; dev backup kept at `%LOCALAPPDATA%\Temp\p11-t3-dev-backup`.
+
+**Changed-since fix:** `fde6f5f` — `interface.read_context` uses store baseline vs generation only (no `parent_session_id` / in-process resume gate). **Scripted check 5 (scratch):** **PASS** (`mid_withhold`, `resumed_note`, `note_once`). **Gate @ `fde6f5f`:** `zola_memory` **355**/355, `zola_workspace` **612**, full gate except `zola_phone` **INFRA** (stable Zola running — close stable for clean phone suite); `floors.json` `zola_memory` **355** (uncommitted with progress doc). **Sync dev plugins** before guided G6a.
+
+**G6a (Tobias ingest)** Session `20261210_101953_b242c4`. User text *Quilfeather* (one **l**). Turn: adapter empty; `memory` + `fact_add` `b508d622-…`. After session end: episode `e99b3934-2af7-4996-b40e-dc2703853acd`; person `4645cc4f-6964-4a73-aa0b-612fa6d1f794`; object `9612e735-7794-422d-a360-8781f2f19c9e`; claims **0**; pending **0**. **PASS** (ingest).
+
+**G6b (Tobias recall)** Session `20261210_102106_741e7c` (new). `retrieve 1/1 top_score=1.0`; adapter `item_count=1` `returned_len=249`; `zola_memory.adapter ok`; no tools; assistant **71** chars. Episode **`e99b3934-2af7-4996-b40e-dc2703853acd`**. **Keep open** for G6d. **PASS** (pending Brian canoe mention).
+
+**G6c (Tobias forget)** Session `20261210_102237_6e0a75`. *Quilfeather* + confirm `Yes.` → `forget_cascade` (`episode_rows=2`, `entity_rows=4`, fact `b508d622-…`); store: **no** Tobias/Marsh hits; claims **0**. Session ended **10:23:36**. **PASS**.
+
+**G6d (Tobias resume G6b)** Session `20261210_102106_741e7c` turn 2. **VOID** (pre-fix plugins). Observed: canoe from **T5 replay** (`history=2`).
+
+### G6 re-verify (Delia Thornbury) — `fde6f5f`
+
+**Prep (agent, 2026-12-10 ~10:32):** Dev stopped · `Sync-DevPlugins -Replace` (**74** files) · dev client restarted.
+
+**Plugin pre-flight @ tip `fde6f5f` (worktree + loaded dev `plugins/zola_memory` after sync, 2026-12-10 ~10:32) — all MATCH:**
+
+| File | SHA-256 |
+|------|---------|
+| `world/interface.py` | `8EEE344A31D68D6C3F41D32D37760C0BD052449300ECFBCEAC7BC5C5A2340B37` |
+| `world/hermes_adapter.py` | `E20F553CF32F170AA367B66D3BF471EEE5D63AB793B362FF2129A7DD5D25C5D1` |
+| `world/generation.py` | `31ED395E740F7C674FB2E5F705A13A25D064FC616309306D9C00B494D028EF05` |
+| `world/assembler.py` | `C5B3688570F2DFA00643928A89DF9331589414F7C5062F5EBF289DA49FBF22B9` |
+| `retrieve.py` | `B2963421B652E3991FB95C7C1C8C1D3DB7F4814BBE12A6C2A30FA3F76CF55D91` |
+| `store.py` | `53E31A1325C9728D145303233E367B21788651CCB28F859D784361FECB4A4DE7` |
+
+| Item | Value |
+|------|--------|
+| Exe | `C:\Users\test\Dev\zola-windows-p11-t3\windows-client\Zola.Client\bin\Release\net9.0-windows10.0.19041.0\win-x64\Zola.Client.exe` |
+| Data | `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev` · `%LOCALAPPDATA%\ZolaClient-dev` |
+| Serve | `"…\hermes-agent\.venv\Scripts\python.exe" -m hermes_cli.main -p zola-dev serve --isolated --host 127.0.0.1 --port 0` |
+| Stable | **closed** (Phase 5) |
+
+**G6a (Delia ingest)** Session `20261210_103334_53126f`. Log user text: *Dahlia Thornberry* (not prompt *Delia Thornbury*). `memory` tool; adapter empty on ingest. Consolidated: episode `30e2ea33-c674-4d3c-8190-43ba075710da`; person `eaa60089-eac8-4af3-90dd-45d961a7d99d`; object `7b88e7bc-089c-4c4d-936c-a745c6a95282` (Silver Finch); claims **0**. **PASS**.
+
+**G6b (Dahlia recall)** Session **`20261210_103419_357cd4`** (new). *What's Dahlia Thornberry been up to?* `retrieve 1/1`; adapter `returned_len=250`; episode **`30e2ea33-…`**; no tools; assistant **149** chars. **Resume this session for G6d.** **PASS**. Session ended **10:35:37**.
+
+**G6c (Dahlia forget)** Session `20261210_103517_240495`. Confirm `Yes.` → `forget_cascade` (`episode_rows=1`, `entity_rows=2`, fact `9be34d19-…`); no Dahlia/Finch in store. **`consolidation_generation` → 3**. **PASS**.
+
+**Pre-G6d store check:** G6b session `20261210_103419_357cd4` baseline **2** &lt; current **3** → note eligible.
+
+**G6d (Dahlia resume G6b)** Session **`20261210_103419_357cd4`** turn **2** (`history=2`, **10:37:13**). Same prompt again.
+
+| Layer | Result |
+|-------|--------|
+| **T3 (scored)** | **PASS** — `retrieve 0/0`; `assemble`/`read_context`/`adapter` `item_count=0` `returned_len=**162**` `generation=**3**` (162 = changed-since note only; no episode text). |
+| **Brian-visible** | No separate “Memory note” UI line (expected: note is adapter/LLM context, S6 log-only indicator with empty prefetch). |
+| **Assistant** | Withhold + hedge: no kayak replay; *“I don’t have a reliable current update on Dahlia. The earlier kayak detail may no longer be accurate.”* (**101** chars). |
+| **T5 (observed)** | History-aware hedge only — **not** full episode replay (contrast Ingrid sailboat / Tobias canoe void runs). |
+
+**Delia G6 chain (post-fix): G6a–G6d PASS** (Claude review recorded).
+
+**G6e** Session **`20261210_103419_357cd4`** turn **3** (`history=4`, **10:45:45**). *Anything else about her?* — **PASS:** `assemble`/`read_context` `returned_len=0` `item_count=0` (no changed-since note); assistant **51** chars withhold.
+
+**Phase 5 closeout (2026-12-10 ~10:47):** Dev stopped · restored **8** files from `%LOCALAPPDATA%\Temp\p11-t3-dev-backup` · **`restore_mismatches=0`** (all SHA-256 match Phase 5 backup table) · scratch backup **deleted**.
+
+**Gate `-Promote` @ `fde6f5f` (Zola closed, 2026-12-10 10:47–10:55):** **all suites PASS** — `zola_memory` **355**/355 (floor **355**), `zola_workspace` **612**, `zola_phone` **72** (floor **72**), plus client_checks/stable_scripts/dev_tools/zola_tools/speech_owner/kotlin_unit/assemble_debug/gate_self. Pre-commit run: **OVERALL DIRTY** `exit=3` (uncommitted progress+floors); re-run after closeout commit for clean `exit=0`.
 
 ---
 
 ## Discrepancies and flags
+
+- **Plugin hash pre-flight (Brian 2026-12-10):** Guided steps must not start until loaded dev plugin SHA-256 matches worktree tip for `interface.py`, `hermes_adapter.py`, `generation.py`, `assembler.py`, `retrieve.py`, `store.py`. Tobias G6d scored before sync → **void**.
 
 - **A1 (R1 STOP):** Phase 3 step 0 met replay+no bypass → should have been STOP BLOCKED pending Brian; implementation continued. Brian R1 2026-12-09 resolves direction (T5, before T7).
 
