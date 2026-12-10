@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from typing import Optional
+from typing import Callable, Optional
+
+_assemble_mid_hook: Optional[Callable[[sqlite3.Connection], None]] = None
 
 try:
     from .. import forget
@@ -12,6 +14,13 @@ try:
 except ImportError:
     import forget
     import store
+
+
+def set_assemble_mid_hook_for_tests(
+    hook: Optional[Callable[[sqlite3.Connection], None]],
+) -> None:
+    global _assemble_mid_hook
+    _assemble_mid_hook = hook
 
 
 def current_read_generation(conn: sqlite3.Connection) -> int:
@@ -23,6 +32,8 @@ def is_stale(conn: sqlite3.Connection, generation: Optional[int]) -> bool:
 
 
 SESSION_CONTEXT_GENS_KEY = "session_context_generations"
+# Bound persisted session keys so meta does not grow without limit (B3).
+SESSION_CONTEXT_GENS_MAX = 48
 
 
 def _load_session_gens(conn: sqlite3.Connection) -> dict:
@@ -36,14 +47,27 @@ def _load_session_gens(conn: sqlite3.Connection) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _trim_session_gens(data: dict) -> dict:
+    """Keep the most recently updated sessions (insertion order)."""
+    while len(data) > SESSION_CONTEXT_GENS_MAX:
+        first = next(iter(data))
+        del data[first]
+    return data
+
+
 def record_session_context_generation(conn: sqlite3.Connection, session_id: str) -> None:
-    """Persist consolidation generation at session/turn boundary (not on read_context)."""
+    """Persist consolidation generation at session/turn boundary (never on read paths)."""
     sid = str(session_id or "")
     if not sid:
         return
-    data = _load_session_gens(conn)
-    data[sid] = current_read_generation(conn)
-    store.meta_set(conn, SESSION_CONTEXT_GENS_KEY, json.dumps(data, sort_keys=True))
+    with store.locked(conn):
+        data = _load_session_gens(conn)
+        gen = current_read_generation(conn)
+        data.pop(sid, None)
+        data[sid] = gen
+        data = _trim_session_gens(data)
+        store.meta_set(conn, SESSION_CONTEXT_GENS_KEY, json.dumps(data))
+        conn.commit()
 
 
 def session_baseline_generation(
@@ -63,6 +87,13 @@ def session_baseline_generation(
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def harness_bump_read_generation_for_tests(conn: sqlite3.Connection) -> None:
+    """Test-only stand-in until T4 wires claim_engine.correct to bump generation (S4)."""
+    with store.locked(conn):
+        forget._bump_consolidation_generation(conn)
+        conn.commit()
 
 
 def generation_changed_since_session(

@@ -305,6 +305,14 @@ class ZolaMemoryProvider(MemoryProvider):
                     )
                 if written:
                     consolidate.note_pending_write()
+            if self._conn is not None and not self._shutting_down:
+                sid = session_id or self._session_id or ""
+                if sid:
+                    try:
+                        from .world import generation as read_gen
+                    except ImportError:
+                        from world import generation as read_gen  # type: ignore
+                    read_gen.record_session_context_generation(self._conn, sid)
 
     def on_session_end(self, messages: List[Dict[str, Any]]) -> None:
         # P6-EPISODES: signal only — never inline consolidate (E5) — P6-D04
