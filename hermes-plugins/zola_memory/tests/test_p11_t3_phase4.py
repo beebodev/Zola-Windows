@@ -651,6 +651,36 @@ class CensusReadPathTests(unittest.TestCase):
         problems = census.claim_read_problems(planted)
         self.assertTrue(any("world.assembler.plant_read" in p for p in problems))
 
+    def test_planted_assembler_state_read_fails_census(self) -> None:
+        import importlib.util
+
+        census_path = _MEMORY / "tests" / "test_p11_t0_census.py"
+        spec = importlib.util.spec_from_file_location("p11_census", census_path)
+        census = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(census)
+        planted = census.claim_reads() + [
+            ("world.assembler", "plant_state_read", "claims")
+        ]
+        problems = census.claim_read_problems(planted)
+        self.assertTrue(any("world.assembler.plant_state_read" in p for p in problems))
+
+    def test_planted_interface_write_fails_census(self) -> None:
+        import importlib.util
+
+        census_path = _MEMORY / "tests" / "test_p11_t0_census.py"
+        spec = importlib.util.spec_from_file_location("p11_census", census_path)
+        census = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(census)
+        writes, meta_writes, dynamic, _phone = census.parse_writes()
+        planted = list(writes) + [("world.interface", "plant_write", "claims", "INSERT")]
+        problems = census.census_problems(planted, meta_writes, dynamic)
+        self.assertTrue(
+            any("world.interface.plant_write" in p for p in problems),
+            problems,
+        )
+
 
 class SnapshotCompareTests(unittest.TestCase):
     def test_snapshot_sections_match_base_fixture(self) -> None:
