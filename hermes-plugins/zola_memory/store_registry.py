@@ -334,6 +334,24 @@ OBJECTS = (
     _index("proactive", "idx_items_idempotency", ("proactive_store",)),
     _index("proactive", "idx_items_phone_sender", ("proactive_store",)),
     _obj("taint", "session_taint", "table", writers=("taint",), note="session id and a timestamp; forget does not clear it"),
+    _obj(
+        "memory",
+        "fingerprint_seen",
+        "table",
+        forget_key="session id or item id",
+        writers=("world.fingerprints",),
+        note="channel, sender hash, and times; no message text",
+    ),
+    _obj(
+        "memory",
+        "fingerprint_shingles",
+        "table",
+        forget_key="session id or item id",
+        writers=("world.fingerprints",),
+        note="shingle hashes only",
+    ),
+    _index("memory", "idx_fingerprint_seen_expires", ("world.fingerprints",)),
+    _index("memory", "idx_fingerprint_shingles_hash", ("world.fingerprints",)),
 )
 
 

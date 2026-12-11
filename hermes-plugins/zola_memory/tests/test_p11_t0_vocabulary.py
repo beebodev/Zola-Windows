@@ -120,7 +120,7 @@ class SchemaV3Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             conn = store.open_store(Path(folder))
             try:
-                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "5")
+                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "6")
                 kinds = {
                     row[0]
                     for row in conn.execute("SELECT kind FROM entity_kind").fetchall()
@@ -185,7 +185,7 @@ class SchemaV3Tests(unittest.TestCase):
                 self.assertEqual(kinds["ent-org"], "organisation")
                 self.assertEqual(kinds["ent-other"], "other")
                 self.assertEqual(kinds["ent-person"], "person")
-                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "5")
+                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "6")
                 self.assertIn("other", {row[2] for row in after})
                 self._assert_kind_rules(conn)
             finally:
