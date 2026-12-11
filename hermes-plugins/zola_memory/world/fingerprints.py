@@ -220,7 +220,7 @@ def set_capture_hold_for_tests(hold: bool) -> None:
     _HOLD_DRAIN = hold
 
 
-def _capture_once(session_id: str, channel: str, item_id: str, text: str, sender_hash: str) -> None:
+def _capture_once(session_id: str, channel: str, item_id: str, text: str, sender_hash: str, turn_id: str = "") -> None:
     conn = _CAPTURE_CONN
     opened = False
     try:
@@ -241,7 +241,7 @@ def _capture_once(session_id: str, channel: str, item_id: str, text: str, sender
             sender_hash or "-",
             text,
             time_context.capture_now(),
-            _current_turn_id(),
+            turn_id,
         )
     finally:
         if opened and conn is not None:
@@ -280,7 +280,7 @@ def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "
         capture_shown(session_id, channel, stable_item_id(body), text, sender_hash)
 
 
-def _mark_seen_only(session_id: str, channel: str, item_id: str, sender_hash: str) -> None:
+def _mark_seen_only(session_id: str, channel: str, item_id: str, sender_hash: str, turn_id: str = "") -> None:
     conn = _CAPTURE_CONN
     opened = False
     try:
@@ -303,7 +303,7 @@ def _mark_seen_only(session_id: str, channel: str, item_id: str, sender_hash: st
                 "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at"
                 ") VALUES (?, ?, ?, ?, ?, 'seen', ?, ?) "
                 "ON CONFLICT(session_id, channel, item_id) DO UPDATE SET state = 'seen'",
-                (session_id, item_id, channel, sender_hash or "-", _current_turn_id(), seen_at, expires),
+                (session_id, item_id, channel, sender_hash or "-", turn_id or "", seen_at, expires),
             )
             conn.execute("COMMIT")
         try:
@@ -333,9 +333,11 @@ def _drain(session_id: str) -> None:
 def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender_hash: str = "-") -> None:
     """Workspace entry. A failure or a slow store does not change the tool result."""
     # P11-T4: one worker per session. Over the cap, the item is seen and not shingled.
+    # P11-T4: read the turn id here. The worker thread does not see the tool context.
+    turn_id = _current_turn_id()
     if _CAPTURE_CONN is not None:
         try:
-            _capture_once(session_id, channel, item_id, text, sender_hash)
+            _capture_once(session_id, channel, item_id, text, sender_hash, turn_id)
         except Exception:
             return
         return
@@ -347,7 +349,7 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
         if len(queue) >= _CAPTURE_CAP:
             over = True
         else:
-            queue.append((session_id, channel, item_id, text, sender_hash))
+            queue.append((session_id, channel, item_id, text, sender_hash, turn_id))
             over = False
             worker = _WORKERS.get(session_id)
             if not _HOLD_DRAIN and (worker is None or not worker.is_alive()):
@@ -361,7 +363,7 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
             return
     if over:
         try:
-            _mark_seen_only(session_id, channel, item_id, sender_hash)
+            _mark_seen_only(session_id, channel, item_id, sender_hash, turn_id)
         except Exception:
             return
 

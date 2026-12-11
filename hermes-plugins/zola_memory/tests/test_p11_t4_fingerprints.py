@@ -134,5 +134,91 @@ class FingerprintTests(unittest.TestCase):
         enumerate_store(self.conn, "memory")
 
 
+class DispatchTurnTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._dir = tempfile.TemporaryDirectory(prefix="p11t4turn_")
+        self.home = Path(self._dir.name)
+        self._old = os.environ.get("HERMES_HOME")
+        os.environ["HERMES_HOME"] = str(self.home)
+        memlog.reset_log_handler_for_tests()
+        conn = store.open_store(self.home)
+        conn.close()
+        self._conn = fingerprints._CAPTURE_CONN
+        fingerprints.set_capture_connection_for_tests(None)
+        fingerprints.set_capture_hold_for_tests(False)
+        fingerprints.set_capture_home(self.home)
+
+    def tearDown(self) -> None:
+        for worker in list(fingerprints._WORKERS.values()):
+            if worker is not None:
+                worker.join(2)
+        fingerprints._QUEUES.clear()
+        fingerprints._WORKERS.clear()
+        fingerprints.set_capture_home(None)
+        fingerprints.set_capture_connection_for_tests(self._conn)
+        memlog.reset_log_handler_for_tests()
+        if self._old is None:
+            os.environ.pop("HERMES_HOME", None)
+        else:
+            os.environ["HERMES_HOME"] = self._old
+        self._dir.cleanup()
+
+    def test_worker_stores_the_dispatch_turn_id(self) -> None:
+        from tools.approval_context import _approval_turn_id
+
+        token = _approval_turn_id.set("turn-dispatch")
+        try:
+            fingerprints.capture_shown(
+                "sess-turn",
+                "email",
+                "item-1",
+                "The crate has a green ribbon today.",
+            )
+        finally:
+            _approval_turn_id.reset(token)
+        worker = fingerprints._WORKERS.get("sess-turn")
+        if worker is not None:
+            worker.join(2)
+        conn = store.open_store(self.home)
+        try:
+            row = conn.execute(
+                "SELECT turn_id FROM fingerprint_seen WHERE item_id = 'item-1'"
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["turn_id"], "turn-dispatch")
+
+    def test_sources_keep_this_turn_and_the_one_before(self) -> None:
+        from datetime import timedelta
+
+        from world import claim_writer
+
+        base = datetime(2026, 6, 1, tzinfo=timezone.utc)
+        text = "The crate has a green ribbon today."
+        conn = store.open_store(self.home)
+        try:
+            for index, turn in enumerate(("turn-a", "turn-b", "turn-c")):
+                fingerprints.capture(
+                    conn,
+                    "sess-src",
+                    "email",
+                    f"item-{turn}",
+                    "-",
+                    text,
+                    base + timedelta(minutes=index),
+                    turn_id=turn,
+                )
+            sources = claim_writer._sources_from_store(
+                conn, "sess-src", "turn-c", base + timedelta(hours=1)
+            )
+        finally:
+            conn.close()
+        self.assertEqual(
+            [row["item_id"] for row in sources],
+            ["item-turn-b", "item-turn-c"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
