@@ -495,7 +495,12 @@ def claim_read_problems(reads):
         if module == "forget":
             continue
         # P11-T4: the writer counts a turn and finds the batch it undoes.
-        if module == "world.claim_writer" and function in ("_count_turn", "undo_latest"):
+        if module == "world.claim_writer" and function in (
+            "_count_turn",
+            "_count_item",
+            "latest_turn_value",
+            "undo_latest",
+        ):
             continue
         if (
             module == "world.claim_engine"

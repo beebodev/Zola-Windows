@@ -228,6 +228,22 @@ def _l2(value: str, sources) -> bool:
     return False
 
 
+def _count_item(conn, source_ref: str) -> int:
+    row = conn.execute(
+        "SELECT COUNT(*) FROM claims WHERE source_ref = ?",
+        (source_ref,),
+    ).fetchone()
+    return int(row[0]) if row else 0
+
+
+def latest_turn_value(conn, session_id: str, turn_id: str) -> str:
+    row = conn.execute(
+        "SELECT value_text FROM claims WHERE source_ref LIKE ? ORDER BY rowid DESC LIMIT 1",
+        (f"sess/{session_id}/turn/{turn_id}/%",),
+    ).fetchone()
+    return row["value_text"] if row else ""
+
+
 def _count_turn(conn, session_id: str, turn_id: str) -> int:
     prefix = f"sess/{session_id}/turn/{turn_id}/%"
     turn_ref = f"sess/{session_id}/turn/{turn_id}"
@@ -443,11 +459,7 @@ def propose(
             source_ref = str(source.get("item_id") or "")
             outside_count += 1
             outside_chars += len(value)
-            existing = conn.execute(
-                "SELECT COUNT(*) FROM claims WHERE source_ref = ?",
-                (source_ref,),
-            ).fetchone()
-            already = int(existing[0]) if existing else 0
+            already = _count_item(conn, source_ref)
             if already + outside_count > L3_CLAIMS or outside_chars > L3_CHARS:
                 return _status(False, "not_saved", "l3")
         if len(source_ref) > vocabulary.SOURCE_REF_LIMIT or any(ch.isspace() for ch in source_ref):

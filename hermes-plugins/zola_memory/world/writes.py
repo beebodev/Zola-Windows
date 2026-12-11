@@ -164,11 +164,9 @@ def write_undo(**_forged: Any) -> str:
     ctx = claim_writer.live_context()
     if ctx["conn"] is None:
         return _dump({"ok": False, "status": "not_undone", "reason": "missing_store"})
-    row = ctx["conn"].execute(
-        "SELECT value_text FROM claims WHERE source_ref LIKE ? ORDER BY rowid DESC LIMIT 1",
-        (f"sess/{ctx['session_id']}/turn/{ctx['turn_id']}/%",),
-    ).fetchone()
-    bound = _bound_spec({"value_text": row["value_text"] if row else ""})
+    bound = _bound_spec({
+        "value_text": claim_writer.latest_turn_value(ctx["conn"], ctx["session_id"], ctx["turn_id"])
+    })
     if isinstance(bound, str):
         return _dump({"ok": False, "status": "not_undone", "reason": bound})
     result = claim_writer.undo_latest(
