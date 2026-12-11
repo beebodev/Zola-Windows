@@ -19,8 +19,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 1 Setup | done | `25d413f` `docs(P11-T4): progress doc` |
 | 2 Investigate and propose | done | Claude review v1.0 SHA `ba489148…3412c` (verified). Brian's decisions 2026-12-10 recorded below. A1–A10 bind Phase 3. A9 passed. A3 capture points identified. |
 | 3 Implement | done, stopped | Steps 1–12 done. Tip at the Phase 3 stop was `d0247ec`. Memory 389, workspace 618, phone 72. Paraphrase candidates still Brian: C23–C26. |
-| 4 Review fixes | in progress | Claude's Phase 3 review v1.0 is binding. A1–A10 are the only fixes. |
-| 4 Review fixes | not started | |
+| 4 Review fixes | done, stopped | A1–A10 on `da837d6`. Memory 407, workspace 618, phone 72. Full gate exit 0. Stored-hash corpus matches the text labels. |
 | 5 Dev check | not started | |
 | 6 Commit, merge, tag and closeout | not started | |
 
@@ -117,6 +116,8 @@ Claude, Phase 3 review v1.0, 2026-12-11. SHA-256 `305b4d0d6d3c74c6ea36e6768800ac
 - **A10.** One capture worker per session, with a cap. Over the cap, a seen row only.
 
 Recorded from the review, not a code change: `episode_attribution` can include items seen after the episode's turns (known-issue candidate for T5 or T6). The consolidator treats a failed taint import as tainted.
+
+Phase 4 commits, oldest first: `cb20abd` `4a64624` `c72ad2e` `65b997e` `8dc9dc9` `fbabbad` `3bb2610` `da837d6`. Gate on `da837d6` exit 0 (client 424, stable 60, dev 16, workspace 618, memory 407, tools 44, phone 72, speech 69, kotlin 98, gate 34). Capture write p50 0.019s, p95 0.023s, max 0.025s. Caller return p95 0.015s. Both under the T0 0.5s line. Hermes web tools do not call `mark_tainted`. Paraphrase candidates remain C23–C26.
 
 ## Claude's reviews (Phase 2)
 
