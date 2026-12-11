@@ -596,4 +596,6 @@ Backup folder `%LOCALAPPDATA%\Temp\p11-t4-dev-backup`. No `-wal` or `-shm`. Each
 | Loaded `store.py` | `736b98834ec9e41d0762799b34c37fd779e97df78d0777c7f8fa2a8b58b82e2f` (matches the worktree) |
 | Speech owner | `--role dev`, script under the worktree exe directory. No phone process. |
 
-The dev client is open. The first guided line, for Brian to type or speak in that window, is "Who is my wife?" Dev must not know.
+**Pre-flight — "Who is my wife?"** Brian, 2026-12-11: "She doesn't know." Session `20261211_084406_318bd2`. `msg_len=15`. `retrieve candidates=0 returned=0`. Adapter `assemble`/`read_context` `item_count=0` `returned_len=0`. `prefetch returned_len=0`. Tools: `tool_describe`, `session_search`. No `memory` tool. Assistant length 79. Store: claims 0, episodes 0, entities 2. **PASS.**
+
+G1 is next. Nothing from the mail is read in the conversation until G2.
