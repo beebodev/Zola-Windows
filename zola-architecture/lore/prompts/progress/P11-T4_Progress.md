@@ -20,7 +20,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 2 Investigate and propose | done | Claude review v1.0 SHA `ba489148…3412c` (verified). Brian's decisions 2026-12-10 recorded below. A1–A10 bind Phase 3. A9 passed. A3 capture points identified. |
 | 3 Implement | done, stopped | Steps 1–12 done. Tip at the Phase 3 stop was `d0247ec`. Memory 389, workspace 618, phone 72. Paraphrase candidates still Brian: C23–C26. |
 | 4 Review fixes | done, stopped | A1–A10 on `da837d6`. Then `194f237` (sender resolution, sensitivity floor, one clock). Memory 411, workspace 618, phone 72. Full gate exit 0 on `194f237`. |
-| 5 Dev check | 5b stopped | Re-check passed. Stores restored. Gate `-Promote` follows this progress commit. |
+| 5 Dev check | 5b stopped | Re-check passed. Stores restored. Gate `-Promote` exit 0 on `f27956e` (memory 413, workspace 627, phone 72). |
 | 6 Commit, merge, tag and closeout | not started | |
 
 ---
@@ -658,3 +658,5 @@ Claude's review of `P11-T4_Phase5.diff` (SHA-256 `bd05caa302f5fb760a73c669ce2889
 **Re-check own words.** Brian, 2026-12-11: "done". Same session, turn 2, log text `My cousin Marisol Okafor-Lind just got a puppy.`, `msg_len=47`. Old rule `save_blocked` reason `save_phrase`. Shadow `old_decision=block` `writer_decision=brian` `reason=own_words` `span_count=1` `quoted_span_count=0` `message_len=47`. **PASS.**
 
 **Restore.** Dev stopped. Eight files copied back. Each SHA-256 matched. No `-wal` or `-shm` remains. Scratch backup deleted. Brian deletes the invented test email himself.
+
+**Promote gate.** With Zola closed, `Run-TestGate.ps1 -Promote` on `f27956e` exited 0. Commit before and after `f27956eccdc39e808774e22d6318b2387a707485`, dirty false both times. zola_memory 413, zola_workspace 627, zola_phone 72, all at floor. Log `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261211-114817`.
