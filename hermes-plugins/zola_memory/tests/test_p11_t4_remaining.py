@@ -245,11 +245,33 @@ class LimitTests(_Store):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 0)
 
     def test_reproduction_stays_under_thirty_percent(self) -> None:
-        source = " ".join(f"word{i}" for i in range(20))
-        claim = "word0 word1"
-        source_words = set(source.split())
-        overlap = len(set(claim.split()) & source_words) / len(source_words)
+        source = "garage door up " + " ".join(f"word{i}" for i in range(40))
+        saved = self._save(
+            "garage door up",
+            user_message="I left the garage door up",
+            sources=[{"text": source, "channel": "email", "item_id": "m", "party_id": self.person}],
+        )
+        self.assertEqual(saved["status"], "saved")
+        stored = self.conn.execute("SELECT value_text FROM claims").fetchone()[0]
+        source_words = source.split()
+        overlap = len(set(stored.split()) & set(source_words)) / len(source_words)
         self.assertLessEqual(overlap, 0.30)
+        calls = []
+
+        class _Client:
+            def complete_structured(self, **_kwargs):
+                calls.append("complete")
+
+        import types
+        llm = types.ModuleType("llm")
+        llm.complete_structured = _Client().complete_structured
+        sys.modules["llm"] = llm
+        try:
+            again = self._save("garage door up")
+        finally:
+            sys.modules.pop("llm", None)
+        self.assertEqual(again["status"], "saved")
+        self.assertEqual(calls, [])
         self.assertEqual(
             self._save(
                 "garage",
@@ -398,31 +420,39 @@ class CensusPlantTests(unittest.TestCase):
         planted = list(writes) + [("consolidate", "plant_write", "claims", "INSERT")]
         problems = census_problems(planted, meta, dynamic)
         self.assertTrue(any("consolidate.plant_write" in item and "claims" in item for item in problems))
-        print("DEMO second-writer:", next(item for item in problems if "consolidate.plant_write" in item))
 
-        source = (_MEMORY / "consolidate.py").read_text(encoding="utf-8")
-        self.assertNotIn("claim_writer", source)
-        planted_source = source + "\nclaim_writer.propose()\n"
-        self.assertIn("claim_writer.propose", planted_source)
-        print("DEMO background-caller: consolidate calls claim_writer.propose")
+        def _calls(tree, name):
+            found = []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                    if node.func.attr == name or node.func.attr.startswith("complete"):
+                        found.append(node.func.attr)
+                    base = node.func.value
+                    if isinstance(base, ast.Name) and base.id == "llm":
+                        found.append("llm")
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        text = ast.unparse(target)
+                        if any(token in text for token in ("direct_knowledge", "pr2_promotes", "record_state")):
+                            found.append(text)
+            return found
 
-        save_path = "\n".join(
-            path.read_text(encoding="utf-8")
-            for path in (
-                _MEMORY / "world" / "claim_writer.py",
-                _MEMORY / "world" / "writes.py",
-                _MEMORY / "world" / "memory_tools.py",
-            )
-        )
-        self.assertNotIn("complete_structured", save_path)
-        planted_model = save_path + "\ncomplete_structured()\n"
-        self.assertIn("complete_structured", planted_model)
-        print("DEMO model-call: complete_structured was added to the save path")
-
-        self.assertNotIn("direct_knowledge", (_MEMORY / "world" / "claim_writer.py").read_text(encoding="utf-8"))
-        planted_state = "row['direct_knowledge'] = 1"
-        self.assertIn("direct_knowledge", planted_state)
-        print("DEMO writer-state: the writer set direct_knowledge")
+        save_files = [
+            _MEMORY / "world" / "claim_writer.py",
+            _MEMORY / "world" / "writes.py",
+            _MEMORY / "world" / "memory_tools.py",
+        ]
+        for path in save_files:
+            hits = _calls(ast.parse(path.read_text(encoding="utf-8")), "propose")
+            self.assertFalse(any(item != "propose" for item in hits), path.name)
+        consolidate_hits = _calls(ast.parse((_MEMORY / "consolidate.py").read_text(encoding="utf-8")), "propose")
+        self.assertNotIn("propose", consolidate_hits)
+        planted_tree = ast.parse("def plant():\n    claim_writer.propose()\n    llm.complete_structured()\n    row.direct_knowledge = 1\n")
+        planted_hits = _calls(planted_tree, "propose")
+        self.assertIn("propose", planted_hits)
+        self.assertIn("complete_structured", planted_hits)
+        self.assertIn("llm", planted_hits)
+        self.assertTrue(any("direct_knowledge" in item for item in planted_hits))
 
 
 if __name__ == "__main__":
