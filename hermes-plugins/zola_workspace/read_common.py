@@ -230,34 +230,42 @@ def mark_then_frame(
 
 def memory_fingerprints():
     """The fingerprints module whose capture home is already set."""
-    # P11-T4: the provider, the plugin loader, and a flat import are three modules.
+    # P11-T4: a loaded module with no home is not a store.
     import sys
 
-    named = []
     for name, mod in list(sys.modules.items()):
-        if name == "world.fingerprints" or name.endswith(".world.fingerprints"):
-            named.append(mod)
-            home = getattr(mod, "capture_home", None)
-            if not callable(home):
-                continue
-            try:
-                if home() is not None:
-                    return mod
-            except Exception:
-                continue
-    if named:
-        return named[0]
+        if name != "world.fingerprints" and not name.endswith(".world.fingerprints"):
+            continue
+        home = getattr(mod, "capture_home", None)
+        if not callable(home):
+            continue
+        try:
+            if home() is not None:
+                return mod
+        except Exception:
+            continue
+    return None
+
+
+def fingerprints_for_capture(channel: str):
+    """That module, or None after one content-free unavailable event."""
+    # P11-T4: a miss is logged. The tool result is unchanged.
     try:
-        from hermes_plugins.zola_memory.world import fingerprints
-    except ImportError:
-        from world import fingerprints
-    return fingerprints
+        found = memory_fingerprints()
+    except Exception:
+        found = None
+    if found is None:
+        try:
+            wslog.write_event("fingerprint_capture_unavailable", channel=str(channel or "-"))
+        except Exception:
+            pass
+        return None
+    return found
 
 
 def _capture_shown(session_id: str, channel: str, payload: Dict[str, Any]) -> None:
-    try:
-        fingerprints = memory_fingerprints()
-    except ImportError:
+    fingerprints = fingerprints_for_capture(channel)
+    if fingerprints is None:
         return
     fingerprints.capture_payload(session_id, channel, payload)
 

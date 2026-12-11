@@ -19,6 +19,7 @@ import guards
 import log as wslog
 import taint
 import turn_context
+from world import fingerprints
 from world import shadow
 
 SESSION = "sess-shadow"
@@ -33,10 +34,12 @@ class ShadowTests(unittest.TestCase):
         taint.mark_tainted(SESSION)
         turn_context.clear_all_for_tests()
         shadow.reset_for_tests()
+        fingerprints.set_capture_home(home)
         self.events = []
         shadow.set_emit(lambda event, **fields: self.events.append((event, fields)))
 
     def tearDown(self) -> None:
+        fingerprints.set_capture_home(None)
         shadow.reset_for_tests()
         taint.reset_store_path_for_tests()
         turn_context.clear_all_for_tests()
@@ -181,6 +184,67 @@ class CaptureModuleTests(unittest.TestCase):
                 sys.modules.pop("world.fingerprints", None)
             else:
                 sys.modules["world.fingerprints"] = saved_flat
+
+
+class UnavailableTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.events = []
+        self._write = wslog.write_event
+        wslog.write_event = lambda event, **fields: self.events.append((event, fields))
+        self._home = fingerprints.capture_home()
+        fingerprints.set_capture_home(None)
+
+    def tearDown(self) -> None:
+        wslog.write_event = self._write
+        fingerprints.set_capture_home(self._home)
+
+    def test_missing_home_logs_capture_unavailable(self) -> None:
+        import read_common
+
+        read_common._capture_shown("sess-miss", "gmail_read", {"id": "none"})
+        self.assertIn(("fingerprint_capture_unavailable", {"channel": "gmail_read"}), self.events)
+
+    def test_missing_home_logs_shadow_unavailable(self) -> None:
+        guards._shadow_observe("block", "sess-miss", "turn-miss")
+        self.assertIn(("shadow_unavailable", {"old_decision": "block"}), self.events)
+
+    def test_resolve_error_logs_shadow_failed(self) -> None:
+        original = guards.resolve_shadow
+
+        def _boom():
+            raise RuntimeError("resolve")
+
+        guards.resolve_shadow = _boom
+        try:
+            guards._shadow_observe("block", "sess-miss", "turn-miss")
+        finally:
+            guards.resolve_shadow = original
+        self.assertIn(
+            ("shadow_failed", {"turn_id": "turn-miss", "old_decision": "block"}),
+            self.events,
+        )
+        self.assertNotIn("resolve", str(self.events))
+
+    def test_observe_error_logs_shadow_failed(self) -> None:
+        original = guards.resolve_shadow
+
+        class _Shadow:
+            def ensure_emit(self, _emit) -> None:
+                return None
+
+            def observe(self, *_args, **_kwargs) -> None:
+                raise RuntimeError("observe")
+
+        guards.resolve_shadow = lambda: _Shadow()
+        try:
+            guards._shadow_observe("allow", "sess-miss", "")
+        finally:
+            guards.resolve_shadow = original
+        self.assertIn(
+            ("shadow_failed", {"turn_id": "-", "old_decision": "allow"}),
+            self.events,
+        )
+        self.assertNotIn("observe", str(self.events))
 
 
 if __name__ == "__main__":

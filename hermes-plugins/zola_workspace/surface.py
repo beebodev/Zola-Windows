@@ -917,9 +917,10 @@ def _capture_rows(session_id: str, rows: List[Dict[str, Any]]) -> None:
         from . import read_common
     except ImportError:
         import read_common
-    try:
-        fingerprints = read_common.memory_fingerprints()
-    except ImportError:
+    if not rows:
+        return
+    fingerprints = read_common.fingerprints_for_capture(str(rows[0].get("source") or "mail"))
+    if fingerprints is None:
         return
     for row in rows:
         fingerprints.capture_shown(

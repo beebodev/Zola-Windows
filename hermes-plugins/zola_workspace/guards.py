@@ -795,7 +795,7 @@ def evaluate_memory_taint(
 
 def resolve_shadow():
     """The shadow packaged with the fingerprints module that already has a home."""
-    # P11-T4: importing world.shadow builds a second module and never sees the store.
+    # P11-T4: a module with no home is not a store. There is no second import.
     import importlib
     import sys
 
@@ -815,17 +815,34 @@ def resolve_shadow():
         if loaded is not None:
             return loaded
         return importlib.import_module(shadow_name)
-    loaded = sys.modules.get("world.shadow")
-    if loaded is not None:
-        return loaded
-    from world import shadow
-    return shadow
+    return None
+
+
+def _log_shadow_failed(old_decision: str, turn_id) -> None:
+    try:
+        wslog.write_event(
+            "shadow_failed",
+            turn_id=str(turn_id or "") or "-",
+            old_decision=str(old_decision or "-"),
+        )
+    except Exception:
+        pass
 
 
 def _shadow_observe(old_decision: str, session_id: str, turn_id) -> None:
     # P11-T4: the shadow logs beside the old rule. Its return is discarded.
     try:
         shadow = resolve_shadow()
+    except Exception:
+        _log_shadow_failed(old_decision, turn_id)
+        return
+    if shadow is None:
+        try:
+            wslog.write_event("shadow_unavailable", old_decision=str(old_decision or "-"))
+        except Exception:
+            pass
+        return
+    try:
         shadow.ensure_emit(wslog.write_event)
         shadow.observe(
             old_decision,
@@ -833,7 +850,7 @@ def _shadow_observe(old_decision: str, session_id: str, turn_id) -> None:
             turn_id=str(turn_id or ""),
         )
     except Exception:
-        pass
+        _log_shadow_failed(old_decision, turn_id)
 
 
 def memory_taint_stub(tool_name: str = "", args: Any = None, **kwargs: Any) -> Optional[Dict[str, str]]:

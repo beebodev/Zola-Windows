@@ -758,12 +758,10 @@ def _calendar_query_impl(args: Dict[str, Any]) -> str:
         from . import read_common
     except ImportError:
         import read_common
-    try:
-        fingerprints = read_common.memory_fingerprints()
-    except ImportError:
-        fingerprints = None
-    if fingerprints is not None and session_id:
-        fingerprints.capture_payload(session_id, "calendar", result)
+    if session_id:
+        fingerprints = read_common.fingerprints_for_capture("calendar")
+        if fingerprints is not None:
+            fingerprints.capture_payload(session_id, "calendar", result)
 
     # Log state/counts/range only — NEVER titles/locations/attendees/descriptions
     try:
