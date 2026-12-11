@@ -914,12 +914,13 @@ def _mark(session_id: str, task_id: str) -> bool:
 def _capture_rows(session_id: str, rows: List[Dict[str, Any]]) -> None:
     # P11-T4: one memory function. The block text is not changed.
     try:
-        from world import fingerprints
+        from . import read_common
     except ImportError:
-        try:
-            from hermes_plugins.zola_memory.world import fingerprints
-        except ImportError:
-            return
+        import read_common
+    try:
+        fingerprints = read_common.memory_fingerprints()
+    except ImportError:
+        return
     for row in rows:
         fingerprints.capture_shown(
             session_id,

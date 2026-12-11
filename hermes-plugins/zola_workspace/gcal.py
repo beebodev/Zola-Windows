@@ -755,12 +755,13 @@ def _calendar_query_impl(args: Dict[str, Any]) -> str:
 
     # P11-T4: capture before the framed return. A failure leaves the bytes unchanged.
     try:
-        from world import fingerprints
+        from . import read_common
     except ImportError:
-        try:
-            from hermes_plugins.zola_memory.world import fingerprints
-        except ImportError:
-            fingerprints = None
+        import read_common
+    try:
+        fingerprints = read_common.memory_fingerprints()
+    except ImportError:
+        fingerprints = None
     if fingerprints is not None and session_id:
         fingerprints.capture_payload(session_id, "calendar", result)
 

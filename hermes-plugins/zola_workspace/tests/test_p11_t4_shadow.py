@@ -120,5 +120,31 @@ class ShadowTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
 
+class CaptureModuleTests(unittest.TestCase):
+    def test_prefers_the_provider_module(self) -> None:
+        import types
+
+        import read_common
+
+        pkg = types.ModuleType("hermes_plugins.zola_memory.world.fingerprints")
+        flat = types.ModuleType("world.fingerprints")
+        key = "hermes_plugins.zola_memory.world.fingerprints"
+        saved_pkg = sys.modules.get(key)
+        saved_flat = sys.modules.get("world.fingerprints")
+        sys.modules[key] = pkg
+        sys.modules["world.fingerprints"] = flat
+        try:
+            self.assertIs(read_common.memory_fingerprints(), pkg)
+        finally:
+            if saved_pkg is None:
+                sys.modules.pop(key, None)
+            else:
+                sys.modules[key] = saved_pkg
+            if saved_flat is None:
+                sys.modules.pop("world.fingerprints", None)
+            else:
+                sys.modules["world.fingerprints"] = saved_flat
+
+
 if __name__ == "__main__":
     unittest.main()

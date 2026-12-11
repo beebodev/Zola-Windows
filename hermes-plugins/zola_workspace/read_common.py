@@ -228,14 +228,29 @@ def mark_then_frame(
     return dump_result(tool_name, payload)
 
 
+def memory_fingerprints():
+    """The fingerprints module the memory provider initialized."""
+    # P11-T4: serve keeps that state on hermes_plugins.zola_memory. A flat import is a second module.
+    import sys
+
+    pkg = sys.modules.get("hermes_plugins.zola_memory.world.fingerprints")
+    if pkg is not None:
+        return pkg
+    flat = sys.modules.get("world.fingerprints")
+    if flat is not None:
+        return flat
+    try:
+        from hermes_plugins.zola_memory.world import fingerprints
+    except ImportError:
+        from world import fingerprints
+    return fingerprints
+
+
 def _capture_shown(session_id: str, channel: str, payload: Dict[str, Any]) -> None:
     try:
-        from world import fingerprints
+        fingerprints = memory_fingerprints()
     except ImportError:
-        try:
-            from hermes_plugins.zola_memory.world import fingerprints
-        except ImportError:
-            return
+        return
     fingerprints.capture_payload(session_id, channel, payload)
 
 
