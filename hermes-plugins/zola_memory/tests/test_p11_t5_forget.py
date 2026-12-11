@@ -237,29 +237,61 @@ class SaveTurnForgetTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIsNone(conn.execute("SELECT id FROM episodes").fetchone())
 
-    def test_missing_turn_link_does_not_word_match_the_episode(self) -> None:
+    def test_unlinked_episode_is_disclosed_and_the_fact_is_forgotten(self) -> None:
         conn = self.provider._conn
+        self.provider.on_turn_start(3, FACT)
         conn.execute(
             "INSERT INTO facts (id, target, text, tag, state, learned_at, indexed_at, "
             "updated_at, superseded_at, source, save_session_id, save_turn_index) "
-            "VALUES ('f-gap', 'memory', ?, '', 'active', ?, ?, ?, NULL, 'notify', 's-gap', 3)",
+            "VALUES ('f-gap', 'memory', ?, '', 'active', ?, ?, ?, NULL, 'notify', 's-forget', 3)",
             (FACT, STAMP, STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO facts_fts (fact_id, text) VALUES ('f-gap', ?)",
+            (FACT,),
+        )
+        conn.execute(
+            "INSERT INTO fact_history (id, fact_id, text, superseded_at) VALUES ('h-gap', 'f-gap', ?, ?)",
+            (FACT, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO episodes (id, summary, significance, event_time, event_time_basis, "
+            "event_time_evidence, open_items_json, source_session_id, source_turn_start, "
+            "source_turn_end, recorded_at) VALUES ('ep-linked', 'A linked note.', 'noted', ?, "
+            "'stated', '', '[]', 's-forget', 9, 9, ?)",
+            (STAMP, STAMP),
+        )
+        conn.execute(
+            "INSERT INTO episode_fact_refs (episode_id, fact_id) VALUES ('ep-linked', 'f-gap')"
         )
         conn.execute(
             "INSERT INTO episodes (id, summary, significance, event_time, event_time_basis, "
             "event_time_evidence, open_items_json, source_session_id, source_turn_start, "
             "source_turn_end, recorded_at) VALUES ('ep-gap', ?, 'noted', ?, 'stated', '', '[]', "
-            "'s-gap', NULL, NULL, ?)",
+            "'s-forget', NULL, NULL, ?)",
             (FACT, STAMP, STAMP),
         )
         conn.commit()
-        before = forget.get_consolidation_generation(conn)
-        ok = forget.erase_fact(conn, "f-gap", reason="remove")
-        self.assertFalse(ok)
-        self.assertEqual(forget.last_forget_block_reason(), "no_turn_link")
-        self.assertEqual(conn.execute("SELECT COUNT(*) FROM facts").fetchone()[0], 1)
-        self.assertEqual(conn.execute("SELECT COUNT(*) FROM episodes").fetchone()[0], 1)
-        self.assertEqual(forget.get_consolidation_generation(conn), before)
+        self.provider._current_user_message = "Forget that."
+        self.provider.on_memory_write("remove", "memory", "", metadata={"old_text": FACT})
+        self.assertIsNone(conn.execute("SELECT id FROM facts WHERE id = 'f-gap'").fetchone())
+        self.assertEqual(
+            conn.execute("SELECT COUNT(*) FROM fact_history WHERE fact_id = 'f-gap'").fetchone()[0],
+            0,
+        )
+        self.assertIsNone(conn.execute("SELECT id FROM episodes WHERE id = 'ep-linked'").fetchone())
+        self.assertEqual(
+            conn.execute("SELECT id FROM episodes WHERE id = 'ep-gap'").fetchone()["id"],
+            "ep-gap",
+        )
+        result = self.provider._last_forget_result
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["state"], "complete")
+        self.assertIn("older conversation summary may still mention it", result["disclosure"])
+        self.assertNotIn("cello", result["disclosure"].casefold())
+        log_path = memlog.log_path_for_tests()
+        text = log_path.read_text(encoding="utf-8") if log_path and log_path.exists() else ""
+        self.assertEqual(text.count("fact_episode_unlinked"), 1)
 
 
 if __name__ == "__main__":

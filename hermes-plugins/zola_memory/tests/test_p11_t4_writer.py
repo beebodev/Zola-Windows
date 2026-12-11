@@ -194,7 +194,8 @@ class ProposeTests(unittest.TestCase):
         for banned in ('"source"', '"speaker"', '"channel"'):
             self.assertNotIn(banned, blob)
         raw = memory_tools.handle("zola_forget_scope", {})
-        self.assertIn("deferred_t5", raw)
+        self.assertNotIn("deferred_t5", raw)
+        self.assertIn("missing_scope", raw)
 
 
 if __name__ == "__main__":
