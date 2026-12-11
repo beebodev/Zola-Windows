@@ -120,6 +120,32 @@ class ShadowTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
 
+class ShadowResolveTests(unittest.TestCase):
+    def test_uses_the_shadow_beside_the_initialized_fingerprints(self) -> None:
+        import types
+
+        fps_name = "_hermes_user_memory.sample.world.fingerprints"
+        shadow_name = "_hermes_user_memory.sample.world.shadow"
+        fps = types.ModuleType(fps_name)
+        fps.capture_home = lambda: "set"
+        sibling = types.ModuleType(shadow_name)
+        saved_fps = sys.modules.get(fps_name)
+        saved_shadow = sys.modules.get(shadow_name)
+        sys.modules[fps_name] = fps
+        sys.modules[shadow_name] = sibling
+        try:
+            self.assertIs(guards.resolve_shadow(), sibling)
+        finally:
+            if saved_fps is None:
+                sys.modules.pop(fps_name, None)
+            else:
+                sys.modules[fps_name] = saved_fps
+            if saved_shadow is None:
+                sys.modules.pop(shadow_name, None)
+            else:
+                sys.modules[shadow_name] = saved_shadow
+
+
 class CaptureModuleTests(unittest.TestCase):
     def test_prefers_the_provider_module(self) -> None:
         import types

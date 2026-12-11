@@ -793,34 +793,39 @@ def evaluate_memory_taint(
     return None
 
 
+def resolve_shadow():
+    """The shadow packaged with the fingerprints module that already has a home."""
+    # P11-T4: importing world.shadow builds a second module and never sees the store.
+    import importlib
+    import sys
+
+    for name, mod in list(sys.modules.items()):
+        if name != "world.fingerprints" and not name.endswith(".world.fingerprints"):
+            continue
+        home = getattr(mod, "capture_home", None)
+        if not callable(home):
+            continue
+        try:
+            if home() is None:
+                continue
+        except Exception:
+            continue
+        shadow_name = name[: -len("fingerprints")] + "shadow"
+        loaded = sys.modules.get(shadow_name)
+        if loaded is not None:
+            return loaded
+        return importlib.import_module(shadow_name)
+    loaded = sys.modules.get("world.shadow")
+    if loaded is not None:
+        return loaded
+    from world import shadow
+    return shadow
+
+
 def _shadow_observe(old_decision: str, session_id: str, turn_id) -> None:
     # P11-T4: the shadow logs beside the old rule. Its return is discarded.
     try:
-        import sys
-        # P11-T4: use the shadow whose fingerprints home the provider already set.
-        shadow = None
-        flat = None
-        for name, mod in list(sys.modules.items()):
-            if name != "world.shadow" and not name.endswith(".world.shadow"):
-                continue
-            if name == "world.shadow":
-                flat = mod
-            fps = getattr(mod, "fingerprints", None)
-            home = getattr(fps, "capture_home", None) if fps is not None else None
-            if callable(home):
-                try:
-                    if home() is not None:
-                        shadow = mod
-                        break
-                except Exception:
-                    continue
-        if shadow is None:
-            shadow = flat
-        if shadow is None:
-            try:
-                from hermes_plugins.zola_memory.world import shadow
-            except ImportError:
-                from world import shadow
+        shadow = resolve_shadow()
         shadow.ensure_emit(wslog.write_event)
         shadow.observe(
             old_decision,
