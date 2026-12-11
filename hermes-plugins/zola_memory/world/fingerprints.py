@@ -189,6 +189,11 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
 
 _CAPTURE_HOME: Optional[Path] = None
 _CAPTURE_CONN = None
+_CAPTURE_CAP = 8
+_HOLD_DRAIN = False
+_QUEUES: dict = {}
+_WORKERS: dict = {}
+_QUEUE_LOCK = threading.Lock()
 
 
 def capture_home() -> Optional[Path]:
@@ -203,6 +208,16 @@ def set_capture_home(home: Optional[Path]) -> None:
 def set_capture_connection_for_tests(conn) -> None:
     global _CAPTURE_CONN
     _CAPTURE_CONN = conn
+
+
+def set_capture_cap_for_tests(cap: int) -> None:
+    global _CAPTURE_CAP
+    _CAPTURE_CAP = cap
+
+
+def set_capture_hold_for_tests(hold: bool) -> None:
+    global _HOLD_DRAIN
+    _HOLD_DRAIN = hold
 
 
 def _capture_once(session_id: str, channel: str, item_id: str, text: str, sender_hash: str) -> None:
@@ -265,24 +280,90 @@ def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "
         capture_shown(session_id, channel, stable_item_id(body), text, sender_hash)
 
 
+def _mark_seen_only(session_id: str, channel: str, item_id: str, sender_hash: str) -> None:
+    conn = _CAPTURE_CONN
+    opened = False
+    try:
+        if conn is None and _CAPTURE_HOME is not None:
+            conn = store.open_store(_CAPTURE_HOME)
+            opened = True
+        if conn is None:
+            return
+        try:
+            from .. import time_context
+        except ImportError:
+            import time_context
+        now = time_context.capture_now()
+        seen_at = _stamp(now)
+        expires = _expires(now if now.tzinfo else now.replace(tzinfo=timezone.utc))
+        with store.locked(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "INSERT INTO fingerprint_seen ("
+                "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at"
+                ") VALUES (?, ?, ?, ?, ?, 'seen', ?, ?) "
+                "ON CONFLICT(session_id, channel, item_id) DO UPDATE SET state = 'seen'",
+                (session_id, item_id, channel, sender_hash or "-", _current_turn_id(), seen_at, expires),
+            )
+            conn.execute("COMMIT")
+        try:
+            from .. import log as memlog
+        except ImportError:
+            import log as memlog
+        memlog.write_event("capture_capped", count=_CAPTURE_CAP)
+    finally:
+        if opened and conn is not None:
+            conn.close()
+
+
+def _drain(session_id: str) -> None:
+    while True:
+        with _QUEUE_LOCK:
+            queue = _QUEUES.get(session_id) or []
+            if not queue:
+                _WORKERS.pop(session_id, None)
+                return
+            job = queue.pop(0)
+        try:
+            _capture_once(*job)
+        except Exception:
+            pass
+
+
 def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender_hash: str = "-") -> None:
     """Workspace entry. A failure or a slow store does not change the tool result."""
-    # P11-T4: one function. The caller does not write these tables.
+    # P11-T4: one worker per session. Over the cap, the item is seen and not shingled.
     if _CAPTURE_CONN is not None:
         try:
             _capture_once(session_id, channel, item_id, text, sender_hash)
         except Exception:
             return
         return
-    worker = threading.Thread(
-        target=lambda: _capture_once(session_id, channel, item_id, text, sender_hash),
-        daemon=True,
-    )
-    try:
-        worker.start()
-        worker.join(0.05)
-    except Exception:
+    if _CAPTURE_HOME is None:
         return
+    start = False
+    with _QUEUE_LOCK:
+        queue = _QUEUES.setdefault(session_id, [])
+        if len(queue) >= _CAPTURE_CAP:
+            over = True
+        else:
+            queue.append((session_id, channel, item_id, text, sender_hash))
+            over = False
+            worker = _WORKERS.get(session_id)
+            if not _HOLD_DRAIN and (worker is None or not worker.is_alive()):
+                worker = threading.Thread(target=_drain, args=(session_id,), daemon=True)
+                _WORKERS[session_id] = worker
+                start = True
+    if start:
+        try:
+            worker.start()
+        except Exception:
+            return
+    if over:
+        try:
+            _mark_seen_only(session_id, channel, item_id, sender_hash)
+        except Exception:
+            return
 
 
 def coverage(conn, session_id: str, *, tainted: bool, now: datetime) -> str:

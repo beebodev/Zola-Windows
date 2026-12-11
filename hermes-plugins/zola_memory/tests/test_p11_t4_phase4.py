@@ -329,5 +329,51 @@ class HandlerTests(unittest.TestCase):
         self.assertEqual(sorted(row["item_id"] for row in rows), ["mail-a", "mail-b"])
 
 
+class CaptureBoundTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._dir = tempfile.TemporaryDirectory(prefix="p11t4cap_")
+        self.home = Path(self._dir.name)
+        self._old = os.environ.get("HERMES_HOME")
+        os.environ["HERMES_HOME"] = str(self.home)
+        memlog.reset_log_handler_for_tests()
+        self.conn = store.open_store(self.home)
+        self.conn.close()
+        fingerprints.set_capture_home(self.home)
+        fingerprints.set_capture_cap_for_tests(1)
+        fingerprints.set_capture_hold_for_tests(True)
+
+    def tearDown(self) -> None:
+        fingerprints.set_capture_hold_for_tests(False)
+        fingerprints.set_capture_cap_for_tests(8)
+        fingerprints.set_capture_home(None)
+        fingerprints._QUEUES.clear()
+        memlog.reset_log_handler_for_tests()
+        if self._old is None:
+            os.environ.pop("HERMES_HOME", None)
+        else:
+            os.environ["HERMES_HOME"] = self._old
+        self._dir.cleanup()
+
+    def test_over_cap_is_seen_without_shingles(self) -> None:
+        fingerprints.capture_shown("sess-cap", "email", "one", "The puppy has a blue collar.")
+        fingerprints.capture_shown("sess-cap", "email", "two", "The starter on Vehicle 1 is gone.")
+        conn = store.open_store(self.home)
+        try:
+            row = conn.execute(
+                "SELECT state FROM fingerprint_seen WHERE item_id = 'two'"
+            ).fetchone()
+            self.assertEqual(row["state"], "seen")
+            shingles = conn.execute(
+                "SELECT COUNT(*) FROM fingerprint_shingles WHERE item_id = 'two'"
+            ).fetchone()[0]
+            self.assertEqual(shingles, 0)
+            queued = conn.execute(
+                "SELECT COUNT(*) FROM fingerprint_seen WHERE item_id = 'one'"
+            ).fetchone()[0]
+            self.assertEqual(queued, 0)
+        finally:
+            conn.close()
+
+
 if __name__ == "__main__":
     unittest.main()
