@@ -18,7 +18,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 |-------|--------|-------|
 | 1 Setup | done | `25d413f` `docs(P11-T4): progress doc` |
 | 2 Investigate and propose | done | Claude review v1.0 SHA `ba489148…3412c` (verified). Brian's decisions 2026-12-10 recorded below. A1–A10 bind Phase 3. A9 passed. A3 capture points identified. |
-| 3 Implement | in progress | Steps 1–2 done. Step 3: schema 6 fingerprint tables (hashes only), seen-before-shingles, quote windows, forget by item and session, registry. |
+| 3 Implement | in progress | Steps 1–3 done (schema 6). Step 4: writer attribution matches the hard corpus rows. C23–C26 and C28 measure as Brian (A7, not gating). C27 is not Brian via the reported-speech marker. |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
 | 6 Commit, merge, tag and closeout | not started | |
@@ -138,7 +138,7 @@ See Phase 2. The open ones are PD-09 versus stages-off, the paraphrase labels ve
 
 ## Known-issue candidates
 
-- **T7, synonym paraphrase (A7).** If C23–C28 come back as Brian, record: reworded outside content can't be told from Brian's own words without a model. Not relabelled. Not a T4 stop. One option to bring at T7: a "heard it from" hint on her save call that can only move attribution away from Brian.
+- **T7, synonym paraphrase (A7).** Measured on the writer: C23, C24, C25, C26 and C28 come back as Brian. C27 is not Brian because of the marker "from what I heard". Record: reworded outside content can't be told from Brian's own words without a model. Not relabelled. Not a T4 stop. One option to bring at T7: a "heard it from" hint on her save call that can only move attribution away from Brian.
 - **T7, coverage unknown.** T4's shadow correctly blocks every Brian attribution in a session whose coverage is unknown. T7 should say how often long-resumed sessions hit that in the dev shadow logs.
 - **T7, mention subjects.** `mention_subject_deferred` stays. Claims on a mention wait for T7, with "which X?".
 - **Plan discrepancy (not a lore edit).** PD-09's "dev writes outside-source claims" is not met on the live path. Brian chose option (a). The plan file is not edited.

@@ -19,7 +19,7 @@ _CLAUSE = re.compile(r"[.;]|\b(?:and|but|though)\b", re.IGNORECASE)
 
 
 def tokens(text: str) -> list:
-    folded = forget.normalize_apostrophes(text or "").casefold()
+    folded = forget.normalize_apostrophes(text or "").casefold().replace("'", "")
     cleaned = re.sub(r"[^a-z0-9\s]", " ", folded)
     return [part for part in cleaned.split() if part]
 
@@ -83,6 +83,33 @@ def _message_signatures(message: str) -> set:
     for window in message_windows(message):
         found.update(_signatures(window))
     return found
+
+
+def window_exact(words, sources) -> bool:
+    """True when this token list itself matches a stored source window."""
+    if len(words) < 6:
+        return False
+    digest = _digest([_token_hash(word) for word in words])
+    for source in sources:
+        if digest in shingle_hashes(source):
+            return True
+    return False
+
+
+def quotes_exact(message: str, *sources: str) -> bool:
+    """True when a window matches a source window with no token changed."""
+    wanted = set()
+    for window in message_windows(message):
+        parts = [_token_hash(word) for word in window]
+        if len(parts) >= 4:
+            wanted.add(_digest(parts))
+    if not wanted:
+        return False
+    for source in sources:
+        for digest in shingle_hashes(source):
+            if digest in wanted:
+                return True
+    return False
 
 
 def quotes_text(message: str, *sources: str) -> bool:
