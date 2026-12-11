@@ -18,7 +18,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 |-------|--------|-------|
 | 1 Setup | done | `25d413f` `docs(P11-T4): progress doc` |
 | 2 Investigate and propose | done | Claude review v1.0 SHA `ba489148…3412c` (verified). Brian's decisions 2026-12-10 recorded below. A1–A10 bind Phase 3. A9 passed. A3 capture points identified. |
-| 3 Implement | in progress | Step 1 pins captured on `04afb24` in scratch worktree `zola-windows-p11-t4-base` and passing on unchanged tip. T3 snapshot, tool-name, rollback, and believed-view pins also pass. |
+| 3 Implement | in progress | Step 1 pins on `04afb24` pass on the tip. Step 2: claim writes take the store lock; the generation bump and `before_commit` share that transaction; a changed generation refuses `forgotten_since_proposal`; confirm and resolve bump; race tests pass. |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
 | 6 Commit, merge, tag and closeout | not started | |

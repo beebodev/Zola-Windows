@@ -519,6 +519,8 @@ def confirm_link(conn: sqlite3.Connection, link_id: str, by_whom: str) -> str:
         by_whom,
         None,
     )
+    # P11-T4: a confirmation shares the caller's transaction with the read-generation bump.
+    _bump_read_generation(conn)
     memlog.write_event(
         "identity_confirm_link",
         link_id=link_id,
@@ -578,6 +580,8 @@ def resolve_mention(
         "UPDATE identity_mentions SET state = 'resolved' WHERE id = ?",
         (mention_id,),
     )
+    # P11-T4: a resolution row shares the caller's transaction with the read-generation bump.
+    _bump_read_generation(conn)
     memlog.write_event(
         "identity_resolve_mention",
         mention_id=mention_id,
@@ -644,6 +648,14 @@ def _resolve_unshared(hash_value: str, identifier_type: str):
     if identifier_type == "email":
         return contact_index.resolve_person_by_email_hash(hash_value)
     return None
+
+
+def _bump_read_generation(conn: sqlite3.Connection) -> None:
+    try:
+        from . import forget
+    except ImportError:
+        import forget
+    forget._bump_consolidation_generation(conn)
 
 
 def _insert_link(

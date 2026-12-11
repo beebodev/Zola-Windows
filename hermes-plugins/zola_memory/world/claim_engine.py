@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 try:
+    from .. import forget
     from .. import log as memlog
+    from .. import store
     from .. import time_context
     from .. import vocabulary
     from . import contracts
     from . import stages
 except ImportError:
+    import forget
     import log as memlog
+    import store
     import time_context
     import vocabulary
     from world import contracts
@@ -105,7 +109,14 @@ def links_aimed_at(conn, claim_ids: Sequence[str]) -> list:
     return found
 
 
-def write_batch(conn, writer: str, claims: Sequence[dict]) -> dict:
+def write_batch(
+    conn,
+    writer: str,
+    claims: Sequence[dict],
+    *,
+    prepared_generation: Optional[int] = None,
+    before_commit: Optional[Callable] = None,
+) -> dict:
     """Insert claims that are well shaped. Does not compare them to other claims."""
     reason = _batch_writer(writer)
     if reason:
@@ -118,10 +129,27 @@ def write_batch(conn, writer: str, claims: Sequence[dict]) -> dict:
         prepared.append(row)
     if not prepared:
         return _refused_write("empty_batch")
-    return _commit(conn, writer, "write", prepared, (), ())
+    return _commit(
+        conn,
+        writer,
+        "write",
+        prepared,
+        (),
+        (),
+        prepared_generation=prepared_generation,
+        before_commit=before_commit,
+    )
 
 
-def update_claim(conn, writer: str, target_id: str, spec: dict) -> dict:
+def update_claim(
+    conn,
+    writer: str,
+    target_id: str,
+    spec: dict,
+    *,
+    prepared_generation: Optional[int] = None,
+    before_commit: Optional[Callable] = None,
+) -> dict:
     """Same source only. A new row supersedes the target."""
     target, reason = _open_target(conn, target_id, spec, same_subject=True)
     if reason:
@@ -129,10 +157,27 @@ def update_claim(conn, writer: str, target_id: str, spec: dict) -> dict:
     source = spec.get("source_party_id")
     if source != target["source_party_id"]:
         return _refused_write("same_source_required")
-    return _revise(conn, writer, target, spec, "supersedes", "superseded")
+    return _revise(
+        conn,
+        writer,
+        target,
+        spec,
+        "supersedes",
+        "superseded",
+        prepared_generation=prepared_generation,
+        before_commit=before_commit,
+    )
 
 
-def correct(conn, writer: str, target_id: str, spec: dict) -> dict:
+def correct(
+    conn,
+    writer: str,
+    target_id: str,
+    spec: dict,
+    *,
+    prepared_generation: Optional[int] = None,
+    before_commit: Optional[Callable] = None,
+) -> dict:
     """Principal or the same source. The target's source party is not rewritten."""
     # P11-T2: a correction may name a different subject. The predicate stays.
     target, reason = _open_target(conn, target_id, spec, same_subject=False)
@@ -141,20 +186,55 @@ def correct(conn, writer: str, target_id: str, spec: dict) -> dict:
     source = spec.get("source_party_id")
     if source != target["source_party_id"] and source != vocabulary.ANCHOR_PRINCIPAL_ID:
         return _refused_write("correct_source_required")
-    return _revise(conn, writer, target, spec, "supersedes", "superseded")
+    return _revise(
+        conn,
+        writer,
+        target,
+        spec,
+        "supersedes",
+        "superseded",
+        prepared_generation=prepared_generation,
+        before_commit=before_commit,
+    )
 
 
-def retract(conn, writer: str, target_id: str, spec: dict) -> dict:
+def retract(
+    conn,
+    writer: str,
+    target_id: str,
+    spec: dict,
+    *,
+    prepared_generation: Optional[int] = None,
+    before_commit: Optional[Callable] = None,
+) -> dict:
     """Same source only. The target becomes retracted."""
     target, reason = _open_target(conn, target_id, spec, same_subject=True)
     if reason:
         return _refused_write(reason)
     if spec.get("source_party_id") != target["source_party_id"]:
         return _refused_write("same_source_required")
-    return _revise(conn, writer, target, spec, "retracts", "retracted")
+    return _revise(
+        conn,
+        writer,
+        target,
+        spec,
+        "retracts",
+        "retracted",
+        prepared_generation=prepared_generation,
+        before_commit=before_commit,
+    )
 
 
-def end_relationship(conn, writer: str, target_id: str, events, revision: dict) -> dict:
+def end_relationship(
+    conn,
+    writer: str,
+    target_id: str,
+    events,
+    revision: dict,
+    *,
+    prepared_generation: Optional[int] = None,
+    before_commit: Optional[Callable] = None,
+) -> dict:
     """One batch: event claims, plus a revision that supersedes the open claim."""
     target, reason = _open_target(conn, target_id, revision, same_subject=True)
     if reason:
@@ -177,11 +257,26 @@ def end_relationship(conn, writer: str, target_id: str, events, revision: dict) 
         "support_role": None,
     }
     return _commit(
-        conn, writer, "write", prepared, (link,), ((target_id, "superseded"),)
+        conn,
+        writer,
+        "write",
+        prepared,
+        (link,),
+        ((target_id, "superseded"),),
+        prepared_generation=prepared_generation,
+        before_commit=before_commit,
     )
 
 
-def record_dispute(conn, writer: str, target_id: str, spec: dict) -> dict:
+def record_dispute(
+    conn,
+    writer: str,
+    target_id: str,
+    spec: dict,
+    *,
+    prepared_generation: Optional[int] = None,
+    before_commit: Optional[Callable] = None,
+) -> dict:
     """A different source. Nothing is superseded."""
     target, reason = _open_target(conn, target_id, spec, same_subject=True)
     if reason:
@@ -198,7 +293,16 @@ def record_dispute(conn, writer: str, target_id: str, spec: dict) -> dict:
         "link_kind": "disputes",
         "support_role": None,
     }
-    return _commit(conn, writer, "write", (row,), (link,), ())
+    return _commit(
+        conn,
+        writer,
+        "write",
+        (row,),
+        (link,),
+        (),
+        prepared_generation=prepared_generation,
+        before_commit=before_commit,
+    )
 
 
 def undo_batch(
@@ -210,6 +314,8 @@ def undo_batch(
     channel: str,
     source_ref: str,
     reason: str = "undone_by_brian",
+    prepared_generation: Optional[int] = None,
+    before_commit: Optional[Callable] = None,
 ) -> dict:
     """Reverse a whole write batch, or write nothing."""
     # P11-T2: the undoer is an input. A retraction does not inherit the old source.
@@ -311,6 +417,8 @@ def undo_batch(
         new_links,
         updates,
         mark_undone=(batch_id, reason),
+        prepared_generation=prepared_generation,
+        before_commit=before_commit,
     )
     if not result["ok"]:
         return result
@@ -326,7 +434,17 @@ def undo_batch(
     return result
 
 
-def _revise(conn, writer, target, spec, link_kind, new_state) -> dict:
+def _revise(
+    conn,
+    writer,
+    target,
+    spec,
+    link_kind,
+    new_state,
+    *,
+    prepared_generation: Optional[int] = None,
+    before_commit: Optional[Callable] = None,
+) -> dict:
     reason, row = _prepare(conn, spec, writer, check_stage=True)
     if reason:
         return _refused_write(reason)
@@ -337,7 +455,16 @@ def _revise(conn, writer, target, spec, link_kind, new_state) -> dict:
         "link_kind": link_kind,
         "support_role": spec.get("support_role"),
     }
-    return _commit(conn, writer, "write", (row,), (link,), ((target["id"], new_state),))
+    return _commit(
+        conn,
+        writer,
+        "write",
+        (row,),
+        (link,),
+        ((target["id"], new_state),),
+        prepared_generation=prepared_generation,
+        before_commit=before_commit,
+    )
 
 
 def _target(conn, target_id: str):
@@ -487,12 +614,62 @@ def _prepare(conn, spec: dict, writer: str, *, check_stage: bool):
     return None, row
 
 
-def _commit(conn, writer, batch_kind, claims, links, updates, mark_undone=None) -> dict:
+def _commit(
+    conn,
+    writer,
+    batch_kind,
+    claims,
+    links,
+    updates,
+    mark_undone=None,
+    *,
+    prepared_generation: Optional[int] = None,
+    before_commit: Optional[Callable] = None,
+) -> dict:
     batch_id = str(uuid.uuid4())
     claim_ids = [row["id"] for row in claims]
     stamp = time_context.utc_stamp()
+    # P11-T4: process lock then this connection, then the claim change and the
+    # generation bump commit together. A hook that raises rolls both back.
+    with store.locked(conn):
+        return _commit_locked(
+            conn,
+            writer,
+            batch_kind,
+            claims,
+            links,
+            updates,
+            mark_undone,
+            batch_id,
+            claim_ids,
+            stamp,
+            prepared_generation=prepared_generation,
+            before_commit=before_commit,
+        )
+
+
+def _commit_locked(
+    conn,
+    writer,
+    batch_kind,
+    claims,
+    links,
+    updates,
+    mark_undone,
+    batch_id,
+    claim_ids,
+    stamp,
+    *,
+    prepared_generation: Optional[int] = None,
+    before_commit: Optional[Callable] = None,
+) -> dict:
     conn.execute("BEGIN IMMEDIATE")
     try:
+        if prepared_generation is not None:
+            current = forget.get_consolidation_generation(conn)
+            if current != int(prepared_generation):
+                conn.execute("ROLLBACK")
+                return _refused_write("forgotten_since_proposal")
         conn.execute(
             "INSERT INTO claim_batches (id, writer, created_at, undone_at, undo_reason, "
             "batch_kind, claim_ids) VALUES (?, ?, ?, NULL, NULL, ?, ?)",
@@ -567,6 +744,9 @@ def _commit(conn, writer, batch_kind, claims, links, updates, mark_undone=None) 
                 "WHERE id = ? AND undone_at IS NULL",
                 (stamp, undo_reason, undone_id),
             )
+        forget._bump_consolidation_generation(conn)
+        if before_commit is not None:
+            before_commit(conn)
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
