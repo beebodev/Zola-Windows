@@ -96,7 +96,7 @@ class MigrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             conn = store.open_store(Path(folder))
             try:
-                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "5")
+                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "6")
                 classes = {
                     row["predicate"]: row["class"]
                     for row in conn.execute(
@@ -128,7 +128,7 @@ class MigrationTests(unittest.TestCase):
                         self.assertNotIn("claims", names)
                         store.migrate(conn)
                         self.assertEqual(
-                            store.meta_get(conn, store.META_SCHEMA_VERSION), "5"
+                            store.meta_get(conn, store.META_SCHEMA_VERSION), "6"
                         )
                         kept = conn.execute(
                             "SELECT name FROM entities WHERE id = ?",

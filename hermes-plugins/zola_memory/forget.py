@@ -904,6 +904,7 @@ def forget_cascade(
                     pass
                 conn.execute("DELETE FROM episode_entities WHERE episode_id = ?", (eid,))
                 conn.execute("DELETE FROM episode_fact_refs WHERE episode_id = ?", (eid,))
+                conn.execute("DELETE FROM episode_attribution WHERE episode_id = ?", (eid,))
                 conn.execute("DELETE FROM episodes WHERE id = ?", (eid,))
                 counts["episode_rows"] += 1
                 counts["link_rows"] += int(links) + int(refs_n)

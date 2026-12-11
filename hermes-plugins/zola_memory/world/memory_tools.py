@@ -1,7 +1,8 @@
-"""Zola memory command tools — registered, not offered (P11-T3)."""
+"""Zola memory command tools — registered, not offered."""
 
 from __future__ import annotations
 
+import json
 from typing import Any, Dict
 
 try:
@@ -11,15 +12,51 @@ except ImportError:
 
 TOOLSET = "zola_memory_cmds"
 
+_CLAIM = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "subject_id": {"type": "string"},
+        "predicate": {"type": "string"},
+        "claim_kind": {"type": "string"},
+        "value_text": {"type": "string"},
+    },
+}
+
 _SCHEMAS = (
     {
         "name": "zola_save",
-        "description": "Internal save hook (not offered in T3).",
+        "description": "Internal save hook (not offered).",
+        "parameters": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "op": {
+                    "type": "string",
+                    "enum": ["propose", "confirm", "correct", "retract", "link", "resolve", "end", "dispute"],
+                },
+                "claims": {"type": "array", "items": _CLAIM},
+                "link_id": {"type": "string"},
+                "mention_id": {"type": "string"},
+                "entity_id": {"type": "string"},
+                "target_id": {"type": "string"},
+                "by_whom": {"type": "string"},
+                "reason_text": {"type": "string"},
+                "predicate": {"type": "string"},
+                "claim_kind": {"type": "string"},
+                "value_text": {"type": "string"},
+                "subject_id": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "zola_undo",
+        "description": "Internal undo hook (not offered).",
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "zola_forget_scope",
-        "description": "Internal forget hook (not offered in T3).",
+        "description": "Internal forget hook (not offered).",
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
     },
 )
@@ -29,9 +66,53 @@ def schemas() -> tuple[Dict[str, Any], ...]:
     return _SCHEMAS
 
 
-def handle(name: str, _args: dict, **_kwargs: Any) -> str:
+def handle(name: str, args: dict | None = None, **kwargs: Any) -> str:
+    # P11-T4: forged session, party, coverage and message keys are dropped.
+    for banned in (
+        "conn",
+        "party_id",
+        "user_message",
+        "sources",
+        "coverage",
+        "prepared_generation",
+        "zola_context",
+        "session_id",
+        "turn_id",
+    ):
+        kwargs.pop(banned, None)
+    payload = args or {}
     if name == "zola_save":
-        return writes.write_propose()
+        op = str(payload.get("op") or "propose")
+        spec = {
+            "subject_id": payload.get("subject_id"),
+            "predicate": payload.get("predicate"),
+            "claim_kind": payload.get("claim_kind") or "statement",
+            "value_text": payload.get("value_text") or "",
+        }
+        if op == "propose":
+            return writes.write_propose(payload.get("claims") or [])
+        if op == "confirm":
+            return writes.write_confirm(payload.get("link_id") or "", payload.get("by_whom") or "")
+        if op == "correct":
+            return writes.write_correct(payload.get("target_id") or "", spec)
+        if op == "retract":
+            return writes.write_retract(payload.get("target_id") or "", spec)
+        if op == "link":
+            return writes.write_link(payload.get("target_id") or "", spec)
+        if op == "resolve":
+            return writes.write_resolve(
+                payload.get("mention_id") or "",
+                payload.get("entity_id") or "",
+                payload.get("reason_text") or "",
+                payload.get("by_whom") or "",
+            )
+        if op == "end":
+            return writes.write_end(payload.get("target_id") or "", (), spec)
+        if op == "dispute":
+            return writes.write_dispute(payload.get("target_id") or "", spec)
+        return json.dumps({"ok": False, "status": "not_saved", "reason": "unknown_op"})
+    if name == "zola_undo":
+        return writes.write_undo()
     if name == "zola_forget_scope":
         return writes.write_forget()
     return '{"ok":false,"reason":"unknown_tool"}'

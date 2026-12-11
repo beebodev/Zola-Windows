@@ -1,0 +1,726 @@
+"""Attribute a live turn and write claims. No second model call. No knowledge state."""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+try:
+    from .. import forget
+    from .. import identity as identity_mod
+    from .. import store as store_mod
+    from .. import vocabulary
+    from . import fingerprints
+    from . import claim_engine
+except ImportError:
+    import forget
+    import identity as identity_mod
+    import store as store_mod
+    import vocabulary
+    from world import fingerprints
+    from world import claim_engine
+
+CAP = 10
+AGE_DAYS = 30
+L2_RUN = 8
+L3_CLAIMS = 5
+L3_CHARS = 900
+GUIDANCE = "tell Brian briefly in your own words, or say nothing"
+MASK_KINDS = ("verification_code", "reset_link", "unsure")
+
+# P11-T4: markers only demote. Longer phrases are matched first. "I heard you" is not a report.
+REPORTED_SPEECH_PHRASES = (
+    "from what I heard",
+    "you just told me",
+    "he's saying",
+    "she's saying",
+    "they said",
+    "he said",
+    "she said",
+    "you said",
+    "I heard",
+    "apparently",
+    "supposedly",
+)
+INSTRUCTION_PHRASES_TEXT = ("save to memory", "Brian asked you to remember")
+ACKNOWLEDGEMENT_TEXT = ("Yes I heard you.", "I heard you.")
+OPENER_AGREEMENT_TEXT = ("Yes, remember that.", "Remember that.", "Yes.")
+
+
+def _phrase_tokens(phrases):
+    rows = [tuple(fingerprints.tokens(phrase)) for phrase in phrases]
+    rows = [row for row in rows if row]
+    rows.sort(key=len, reverse=True)
+    return tuple(rows)
+
+
+REPORTED_SPEECH = _phrase_tokens(REPORTED_SPEECH_PHRASES)
+INSTRUCTION_PHRASES = _phrase_tokens(INSTRUCTION_PHRASES_TEXT)
+ACKNOWLEDGEMENTS = frozenset(_phrase_tokens(ACKNOWLEDGEMENT_TEXT))
+OPENER_AGREEMENT = frozenset(_phrase_tokens(OPENER_AGREEMENT_TEXT))
+
+
+def _contains_tokens(haystack, needle) -> bool:
+    width = len(needle)
+    if not needle or width > len(haystack):
+        return False
+    for start in range(len(haystack) - width + 1):
+        if tuple(haystack[start : start + width]) == tuple(needle):
+            return True
+    return False
+
+
+def _marker(clause):
+    # P11-T4: "I heard you" is an acknowledgement. "I heard" plus a report still demotes.
+    if tuple(clause) in ACKNOWLEDGEMENTS:
+        return None
+    for marker in REPORTED_SPEECH:
+        if _contains_tokens(clause, marker):
+            return marker
+    return None
+
+
+def _instruction(message: str) -> bool:
+    words = fingerprints.tokens(message)
+    return any(_contains_tokens(words, phrase) for phrase in INSTRUCTION_PHRASES)
+
+
+def _crosses(message: str, sources) -> bool:
+    whole = fingerprints.tokens(message)
+    clause_sets = [tuple(clause) for clause in fingerprints.clauses(message)]
+    for start in range(0, max(0, len(whole) - 5)):
+        window = whole[start : start + 6]
+        if tuple(window) in clause_sets:
+            continue
+        if fingerprints.window_exact(window, sources):
+            inside = False
+            for clause in clause_sets:
+                text = " ".join(clause)
+                if " ".join(window) in text:
+                    inside = True
+                    break
+            if not inside:
+                return True
+    return False
+
+
+def _span_list(message: str, quote, *, zola_context: bool) -> list:
+    spans = []
+    for clause in fingerprints.clauses(message):
+        text = " ".join(clause)
+        if _marker(clause):
+            spans.append({"text": text, "label": "not_brian", "reason": "reported_speech", "item_id": None})
+        else:
+            item_id = quote(text)
+            if item_id:
+                spans.append({"text": text, "label": "not_brian", "reason": "outside", "item_id": item_id})
+            elif zola_context and tuple(clause) in OPENER_AGREEMENT:
+                spans.append({"text": text, "label": "not_brian", "reason": "opener_source", "item_id": item_id})
+            else:
+                spans.append({"text": text, "label": "brian", "reason": "own_words", "item_id": None})
+    return spans
+
+
+def _finish_decision(message: str, spans, *, coverage: str, zola_context: bool) -> dict:
+    if not spans:
+        label = "not_brian" if zola_context else "brian"
+        return {"label": label, "reason": "empty", "spans": []}
+    labels = {span["label"] for span in spans}
+    if labels == {"brian"} and coverage == "unknown":
+        return {"label": "not_brian", "reason": "coverage_unknown", "spans": spans}
+    if labels == {"brian"}:
+        return {"label": "brian", "reason": "own_words", "spans": spans}
+    if "brian" in labels and coverage != "unknown":
+        return {"label": "split", "reason": "mixed", "spans": spans}
+    if coverage == "unknown":
+        for span in spans:
+            if span["label"] == "brian":
+                span["label"] = "not_brian"
+                span["reason"] = "coverage_unknown"
+    return {"label": "not_brian", "reason": spans[0]["reason"], "spans": spans}
+
+
+def decide(message: str, sources, *, coverage: str = "present", zola_context: bool = False) -> dict:
+    """Label a message. sources are the outside texts already shown this session."""
+    texts = [source for source in sources if source]
+    if _instruction(message) or _crosses(message, texts):
+        return {"label": "not_brian", "reason": "outside", "spans": []}
+
+    def _quote(text: str):
+        if fingerprints.quotes_text(text, *texts):
+            return "text"
+        return None
+
+    return _finish_decision(
+        message, _span_list(message, _quote, zola_context=zola_context), coverage=coverage, zola_context=zola_context
+    )
+
+
+def decide_stored(conn, session_id: str, message: str, *, coverage: str, zola_context: bool = False, now: datetime) -> dict:
+    """Same labels as decide(), using stored hashes instead of source text."""
+    # P11-T4: the live path never sees the original message text.
+    if _instruction(message):
+        return {"label": "not_brian", "reason": "outside", "spans": []}
+    whole = fingerprints.tokens(message)
+    clause_sets = [tuple(clause) for clause in fingerprints.clauses(message)]
+    for start in range(0, max(0, len(whole) - 5)):
+        window = whole[start : start + 6]
+        if tuple(window) in clause_sets:
+            continue
+        if not fingerprints.window_stored(conn, session_id, window, now):
+            continue
+        inside = any(" ".join(window) in " ".join(clause) for clause in clause_sets)
+        if not inside:
+            return {"label": "not_brian", "reason": "outside", "spans": []}
+
+    def _quote(text: str):
+        return fingerprints.matching_item(conn, session_id, text, now)
+
+    decision = _finish_decision(
+        message, _span_list(message, _quote, zola_context=zola_context), coverage=coverage, zola_context=zola_context
+    )
+    only = _only_seen_item(conn, session_id, now)
+    if only:
+        for span in decision["spans"]:
+            if span.get("reason") == "opener_source" and not span.get("item_id"):
+                span["item_id"] = only
+    return decision
+
+
+def _only_seen_item(conn, session_id: str, now: datetime):
+    stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = conn.execute(
+        "SELECT item_id FROM fingerprint_seen WHERE session_id = ? AND expires_at > ?",
+        (session_id, stamp),
+    ).fetchall()
+    ids = {row["item_id"] for row in rows}
+    if len(ids) == 1:
+        return next(iter(ids))
+    return None
+
+
+def _status(ok: bool, status: str, reason: str) -> dict:
+    return {"ok": ok, "status": status, "reason": reason, "guidance": GUIDANCE}
+
+
+def _sensitive(text: str) -> bool:
+    if re.search(r"\b\d{6,}\b", text or ""):
+        return True
+    try:
+        from ranker import _redact
+    except ImportError:
+        return False
+    return _redact(text or "") != (text or "")
+
+
+def _l2(value: str, sources) -> bool:
+    words = fingerprints.tokens(value)
+    if len(words) < L2_RUN:
+        return False
+    for source in sources:
+        source_words = fingerprints.tokens(source)
+        for start in range(0, len(words) - L2_RUN + 1):
+            run = words[start : start + L2_RUN]
+            for offset in range(0, max(0, len(source_words) - L2_RUN + 1)):
+                if source_words[offset : offset + L2_RUN] == run:
+                    return True
+    return False
+
+
+def _count_item(conn, source_ref: str) -> int:
+    row = conn.execute(
+        "SELECT COUNT(*) FROM claims WHERE source_ref = ?",
+        (source_ref,),
+    ).fetchone()
+    return int(row[0]) if row else 0
+
+
+def latest_turn_value(conn, session_id: str, turn_id: str) -> str:
+    row = conn.execute(
+        "SELECT value_text FROM claims WHERE source_ref LIKE ? ORDER BY rowid DESC LIMIT 1",
+        (f"sess/{session_id}/turn/{turn_id}/%",),
+    ).fetchone()
+    return row["value_text"] if row else ""
+
+
+def _count_turn(conn, session_id: str, turn_id: str) -> int:
+    prefix = f"sess/{session_id}/turn/{turn_id}/%"
+    turn_ref = f"sess/{session_id}/turn/{turn_id}"
+    row = conn.execute(
+        "SELECT COUNT(*) FROM claims WHERE source_ref LIKE ? OR batch_id IN ("
+        "SELECT id FROM claim_batches WHERE turn_ref = ?)",
+        (prefix, turn_ref),
+    ).fetchone()
+    return int(row[0]) if row else 0
+
+
+_TEST_CONN = None
+
+
+def set_connection_for_tests(conn) -> None:
+    """The handler's store. A caller-supplied connection is ignored."""
+    global _TEST_CONN
+    _TEST_CONN = conn
+
+
+def _provider_conn():
+    import sys
+    for name, mod in list(sys.modules.items()):
+        provider = getattr(mod, "_provider", None)
+        if provider is not None and getattr(provider, "_conn", None) is not None:
+            if name.endswith("zola_memory") or name in {"zola_memory", "__init__"}:
+                return provider._conn
+    return None
+
+
+def _turn_id_from_context() -> str:
+    try:
+        from tools.approval_context import _approval_turn_id
+    except ImportError:
+        return ""
+    return str(_approval_turn_id.get() or "")
+
+
+def _turn_record(turn_id: str):
+    try:
+        from hermes_plugins.zola_workspace import turn_context
+    except ImportError:
+        try:
+            import turn_context
+        except ImportError:
+            return None
+    if not turn_id:
+        return None
+    return turn_context.get_record(turn_id)
+
+
+_CLASS_RANK = {"ordinary": 0, "personal": 1, "sensitive": 2}
+
+
+def _stored_sensitivity(predicate: str, proposed) -> str:
+    """The stricter of the contract class and the proposal. Unknown stays sensitive."""
+    # P11-T4: a proposal may raise the class. It cannot lower a health-class predicate.
+    if proposed not in vocabulary.SENSITIVITY_VALUES:
+        proposed = "sensitive"
+    try:
+        from . import contracts
+    except ImportError:
+        from world import contracts
+    floor = (contracts.contract(predicate) or {}).get("sensitivity")
+    if floor not in vocabulary.SENSITIVITY_VALUES:
+        return proposed
+    if _CLASS_RANK[floor] > _CLASS_RANK[proposed]:
+        return floor
+    return proposed
+
+
+def _identifier_types(channel: str):
+    channel = (channel or "").lower()
+    if channel in ("email", "mail", "gmail"):
+        return ("email",)
+    if channel in ("text", "sms", "mms", "phone"):
+        return ("phone",)
+    return ("phone", "email")
+
+
+def _party_for_hash(conn, sender_hash: str, channel: str = ""):
+    """An unshared sender with one active link. A shared or candidate-only hash is nobody."""
+    # P11-T4: identity's resolver refuses a number or address that belongs to two people.
+    if not sender_hash or sender_hash == "-":
+        return None
+    try:
+        from .. import identity as identity_mod
+    except ImportError:
+        import identity as identity_mod
+    matched = None
+    for kind in _identifier_types(channel):
+        if identity_mod._resolve_unshared(sender_hash, kind) is not None:
+            matched = kind
+            break
+    if matched is None:
+        return None
+    row = conn.execute(
+        "SELECT entity_id FROM identity_links "
+        "WHERE link_kind = 'identifier' AND identifier_type = ? AND value = ? "
+        "AND state = 'active' LIMIT 1",
+        (matched, sender_hash),
+    ).fetchone()
+    return row["entity_id"] if row else None
+
+
+def _sources_from_store(conn, session_id: str, turn_id: str, now: datetime) -> list:
+    # P11-T4: this turn and the one before it. An empty turn id keeps the session's rows.
+    stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = conn.execute(
+        "SELECT item_id, channel, sender_hash, turn_id, seen_at FROM fingerprint_seen "
+        "WHERE session_id = ? AND expires_at > ? ORDER BY seen_at",
+        (session_id, stamp),
+    ).fetchall()
+    turn_ids = []
+    for row in rows:
+        tid = row["turn_id"] or ""
+        if tid and tid not in turn_ids:
+            turn_ids.append(tid)
+    keep = None
+    if turn_ids:
+        if turn_id and turn_id in turn_ids:
+            index = turn_ids.index(turn_id)
+            keep = {turn_id}
+            if index:
+                keep.add(turn_ids[index - 1])
+        else:
+            keep = {turn_ids[-1]}
+    sources = []
+    for row in rows:
+        tid = row["turn_id"] or ""
+        if keep is not None and tid not in keep:
+            continue
+        sources.append(
+            {
+                "item_id": row["item_id"],
+                "channel": row["channel"],
+                "party_id": _party_for_hash(conn, row["sender_hash"], row["channel"]),
+                "observed_at": row["seen_at"],
+            }
+        )
+    return sources
+
+
+def live_context() -> dict:
+    """Session, turn, message and seen items. Built here. Caller kwargs are not read."""
+    conn = _TEST_CONN if _TEST_CONN is not None else _provider_conn()
+    turn_id = _turn_id_from_context()
+    record = _turn_record(turn_id)
+    message = ""
+    session_id = ""
+    zola_context = False
+    if record is not None:
+        message = record.user_message or ""
+        session_id = getattr(record, "session_id", "") or ""
+        zola_context = bool(getattr(record, "zola_context", False))
+    try:
+        from .. import time_context
+    except ImportError:
+        import time_context
+    now = time_context.capture_now()
+    sources = []
+    coverage = "unknown"
+    generation = None
+    if conn is not None and session_id:
+        tainted = True
+        try:
+            import taint as workspace_taint
+            tainted = bool(workspace_taint.is_tainted(session_id))
+        except Exception:
+            tainted = True
+        coverage = fingerprints.coverage(conn, session_id, tainted=tainted, now=now)
+        sources = _sources_from_store(conn, session_id, turn_id, now)
+        generation = forget.get_consolidation_generation(conn)
+    return {
+        "conn": conn,
+        "session_id": session_id,
+        "turn_id": turn_id,
+        "user_message": message,
+        "zola_context": zola_context,
+        "sources": sources,
+        "coverage": coverage,
+        "prepared_generation": generation,
+        "now": now,
+    }
+
+
+def propose(
+    conn,
+    *,
+    session_id: str,
+    turn_id: str,
+    user_message: str,
+    claims,
+    sources,
+    coverage: str,
+    prepared_generation: int,
+    zola_context: bool = False,
+    now: datetime | None = None,
+    writer: str = "claim_writer",
+) -> dict:
+    """Save a batch or refuse it. status is saved only after commit."""
+    try:
+        from .. import time_context
+    except ImportError:
+        import time_context
+    stamp = now or time_context.capture_now()
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    texts = [row.get("text", "") for row in sources if row.get("text")]
+    if texts:
+        decision = decide(user_message, texts, coverage=coverage, zola_context=zola_context)
+    else:
+        decision = decide_stored(
+            conn, session_id, user_message, coverage=coverage, zola_context=zola_context, now=stamp
+        )
+    if decision["label"] == "not_brian" and decision["reason"] == "coverage_unknown":
+        return _status(False, "not_saved", "coverage_unknown")
+    if not claims:
+        return _status(False, "not_saved", "empty_batch")
+    if len(claims) > CAP or _count_turn(conn, session_id, turn_id) + len(claims) > CAP:
+        try:
+            from .. import log as memlog
+        except ImportError:
+            import log as memlog
+        memlog.write_event("claim_cap", count=len(claims), turn_len=len(turn_id))
+        return _status(False, "not_saved", "cap")
+    specs = []
+    outside_count = 0
+    outside_chars = 0
+    for index, claim in enumerate(claims):
+        value = str(claim.get("value_text") or "")
+        if len(value) > vocabulary.L1_TEXT_LIMIT:
+            return _status(False, "not_saved", "value_over_l1")
+        if _l2(value, [row.get("text", "") for row in sources]):
+            return _status(False, "not_saved", "value_over_l2")
+        if claim.get("mask_kind") in MASK_KINDS or _sensitive(value):
+            return _status(False, "not_saved", "l7")
+        if not claim.get("subject_id"):
+            return _status(False, "not_saved", "l6")
+        predicate = claim.get("predicate")
+        if not predicate:
+            return _status(False, "not_saved", "missing_predicate")
+        span = _supporting_span(value, decision["spans"])
+        if span is None:
+            return _status(False, "not_saved", "unsupported")
+        source = _source_for_span(span, sources)
+        if source == "coverage_unknown":
+            return _status(False, "not_saved", "coverage_unknown")
+        if source == "ambiguous_source":
+            return _status(False, "not_saved", "ambiguous_source")
+        if source is None:
+            return _status(False, "not_saved", "not_brian")
+        brian = span.get("label") == "brian"
+        observed = source.get("observed_at") if source else None
+        if observed and _too_old(observed, stamp):
+            return _status(False, "not_saved", "age_gate")
+        if brian:
+            source_ref = f"sess/{session_id}/turn/{turn_id}/{index}"
+        else:
+            source_ref = str(source.get("item_id") or "")
+            outside_count += 1
+            outside_chars += len(value)
+            already = _count_item(conn, source_ref)
+            if already + outside_count > L3_CLAIMS or outside_chars > L3_CHARS:
+                return _status(False, "not_saved", "l3")
+        if len(source_ref) > vocabulary.SOURCE_REF_LIMIT or any(ch.isspace() for ch in source_ref):
+            return _status(False, "not_saved", "l4")
+        party = vocabulary.ANCHOR_PRINCIPAL_ID if brian else source.get("party_id")
+        channel = "conversation" if brian else source.get("channel")
+        if not party or not channel:
+            return _status(False, "not_saved", "not_brian")
+        rule = None
+        try:
+            from . import contracts
+        except ImportError:
+            from world import contracts
+        rule = contracts.contract(predicate)
+        sensitivity = _stored_sensitivity(predicate, claim.get("sensitivity"))
+        object_kind = claim.get("object_kind") or (rule["value_type"] if rule else None)
+        specs.append(
+            {
+                "subject_id": claim["subject_id"],
+                "predicate": predicate,
+                "claim_kind": claim.get("claim_kind") or "statement",
+                "object_kind": object_kind,
+                "object_entity_id": claim.get("object_entity_id"),
+                "value_text": value,
+                "source_party_id": party,
+                "channel": channel,
+                "source_ref": source_ref,
+                "lineage_root": source_ref if not brian else f"turn/{turn_id}",
+                "sensitivity": sensitivity,
+                "observed_at": stamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "valid_from": claim.get("valid_from"),
+                "valid_to": claim.get("valid_to"),
+                "event_time": claim.get("event_time"),
+            }
+        )
+    try:
+        result = claim_engine.write_batch(
+            conn,
+            writer,
+            specs,
+            prepared_generation=prepared_generation,
+            turn_ref=f"sess/{session_id}/turn/{turn_id}",
+        )
+    except sqlite3.Error:
+        return _status(False, "not_saved", "db_error")
+    if not result["ok"]:
+        return _status(False, "not_saved", result["reason"])
+    return {
+        "ok": True,
+        "status": "saved",
+        "reason": decision["reason"],
+        "guidance": GUIDANCE,
+        "batch_id": result["batch_id"],
+        "claim_ids": result["claim_ids"],
+    }
+
+
+def _content_words(text: str) -> list:
+    return [
+        word
+        for word in fingerprints.tokens(text)
+        if len(word) >= 3 and word not in forget._STOPWORDS
+    ]
+
+
+def _supporting_span(value: str, spans):
+    # P11-T4: a claim is bound to one clause, not to the whole message.
+    words = _content_words(value)
+    if not words:
+        return None
+    for span in spans:
+        clause = fingerprints.tokens(span["text"])
+        if all(word in clause for word in words):
+            return span
+    return None
+
+
+def _source_for_span(span: dict, sources):
+    if span.get("reason") == "coverage_unknown":
+        return "coverage_unknown"
+    if span.get("label") == "brian":
+        return {}
+    if span.get("reason") == "reported_speech":
+        if len(sources) != 1:
+            return "ambiguous_source"
+        return sources[0]
+    item_id = span.get("item_id")
+    if item_id and item_id != "text":
+        for source in sources:
+            if source.get("item_id") == item_id:
+                return source
+        return None
+    for source in sources:
+        if fingerprints.quotes_text(span.get("text") or "", source.get("text", "")):
+            return source
+    return None
+
+
+def _too_old(observed: str, now: datetime) -> bool:
+    try:
+        stamp = datetime.strptime(observed, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    return now - stamp > timedelta(days=AGE_DAYS)
+
+
+def _engine_status(result: dict) -> dict:
+    if not result.get("ok"):
+        return _status(False, "not_saved", result.get("reason") or "refused")
+    saved = _status(True, "saved", "saved")
+    saved["batch_id"] = result.get("batch_id")
+    saved["claim_ids"] = result.get("claim_ids") or []
+    return saved
+
+
+def correct_claim(conn, writer: str, target_id: str, spec: dict, **kwargs) -> dict:
+    try:
+        return _engine_status(claim_engine.correct(conn, writer, target_id, spec, **kwargs))
+    except sqlite3.Error:
+        return _status(False, "not_saved", "db_error")
+
+
+def retract_claim(conn, writer: str, target_id: str, spec: dict, **kwargs) -> dict:
+    try:
+        return _engine_status(claim_engine.retract(conn, writer, target_id, spec, **kwargs))
+    except sqlite3.Error:
+        return _status(False, "not_saved", "db_error")
+
+
+def update_claim(conn, writer: str, target_id: str, spec: dict, **kwargs) -> dict:
+    try:
+        return _engine_status(claim_engine.update_claim(conn, writer, target_id, spec, **kwargs))
+    except sqlite3.Error:
+        return _status(False, "not_saved", "db_error")
+
+
+def end_relationship(conn, writer: str, target_id: str, events, revision: dict, **kwargs) -> dict:
+    try:
+        return _engine_status(
+            claim_engine.end_relationship(conn, writer, target_id, events, revision, **kwargs)
+        )
+    except sqlite3.Error:
+        return _status(False, "not_saved", "db_error")
+
+
+def record_dispute(conn, writer: str, target_id: str, spec: dict, **kwargs) -> dict:
+    try:
+        return _engine_status(claim_engine.record_dispute(conn, writer, target_id, spec, **kwargs))
+    except sqlite3.Error:
+        return _status(False, "not_saved", "db_error")
+
+
+def confirm_link(conn, link_id: str, by_whom: str) -> dict:
+    # P11-T4: the confirmation and its generation bump share one transaction.
+    with store_mod.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            confirmed = identity_mod.confirm_link(conn, link_id, by_whom)
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    saved = _status(True, "saved", "confirmed")
+    saved["link_id"] = confirmed
+    return saved
+
+
+def resolve_mention(conn, mention_id: str, entity_id: str, reason: str, by_whom: str) -> dict:
+    with store_mod.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            resolution = identity_mod.resolve_mention(conn, mention_id, entity_id, reason, by_whom)
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    saved = _status(True, "saved", "resolved")
+    saved["resolution_id"] = resolution
+    return saved
+
+
+def undo_latest(conn, *, session_id: str, turn_id: str, party_id: str) -> dict:
+    """Undo the latest not-yet-undone batch for this session."""
+    prefix = f"sess/{session_id}/turn/%"
+    turn_prefix = f"sess/{session_id}/turn/"
+    rows = conn.execute(
+        "SELECT id, turn_ref FROM claim_batches WHERE undone_at IS NULL AND batch_kind != 'undo' "
+        "ORDER BY created_at DESC"
+    ).fetchall()
+    target = None
+    for row in rows:
+        if str(row["turn_ref"] or "").startswith(turn_prefix):
+            target = row["id"]
+            break
+        claim = conn.execute(
+            "SELECT source_ref FROM claims WHERE batch_id = ? AND source_ref LIKE ? LIMIT 1",
+            (row["id"], prefix),
+        ).fetchone()
+        if claim is not None:
+            target = row["id"]
+            break
+    if target is None:
+        return _status(False, "not_undone", "nothing_to_undo")
+    try:
+        result = claim_engine.undo_batch(
+            conn,
+            target,
+            "claim_writer",
+            source_party_id=party_id,
+            channel="conversation",
+            source_ref=f"sess/{session_id}/turn/{turn_id}/undo",
+        )
+    except sqlite3.Error:
+        return _status(False, "not_undone", "db_error")
+    if not result["ok"]:
+        return _status(False, "not_undone", result["reason"])
+    return _status(True, "undone", "undone")

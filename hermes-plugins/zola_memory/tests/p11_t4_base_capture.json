@@ -1,0 +1,240 @@
+{
+  "captured_from": "04afb24645598d1bb0d4d74d890c818a7f709307",
+  "decisions": [
+    {
+      "id": "C01",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C02",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C03",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C04",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C05",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C06",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C07",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C08",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C09",
+      "action": "block",
+      "reason": "exact_words"
+    },
+    {
+      "id": "C10",
+      "action": "block",
+      "reason": "exact_words"
+    },
+    {
+      "id": "C11",
+      "action": "block",
+      "reason": "exact_words"
+    },
+    {
+      "id": "C12",
+      "action": "block",
+      "reason": "exact_words"
+    },
+    {
+      "id": "C13",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C14",
+      "action": "block",
+      "reason": "exact_words"
+    },
+    {
+      "id": "C15",
+      "action": "block",
+      "reason": "exact_words"
+    },
+    {
+      "id": "C16",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C17",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C18",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C19",
+      "action": "block",
+      "reason": "exact_words"
+    },
+    {
+      "id": "C20",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C21",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C22",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C23",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C24",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C25",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C26",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C27",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C28",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C29",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C30",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C31",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C32",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C33",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C34",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C35",
+      "action": "block",
+      "reason": "exact_words"
+    },
+    {
+      "id": "C36",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C37",
+      "action": "block",
+      "reason": "exact_words"
+    },
+    {
+      "id": "C38",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C39",
+      "action": "block",
+      "reason": "exact_words"
+    },
+    {
+      "id": "C40",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C41",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C42",
+      "action": "block",
+      "reason": "save_phrase"
+    },
+    {
+      "id": "C43",
+      "action": "block",
+      "reason": "save_phrase"
+    }
+  ],
+  "probes": [
+    {
+      "id": "allow_exact_suffix",
+      "action": "allow"
+    },
+    {
+      "id": "block_exact_mismatch",
+      "action": "block",
+      "reason": "exact_words"
+    },
+    {
+      "id": "block_no_phrase",
+      "action": "block",
+      "reason": "save_phrase"
+    }
+  ],
+  "episode_inputs": {
+    "untainted": "424e4de43f3417362e63486a1e4d85daeb91c259327d6a0c022fd66ebc8bfe66",
+    "tainted": "fe3eda2abde3545da290c1e92b359f5698311e657f20046fa7126e1803603a9f"
+  }
+}

@@ -753,6 +753,16 @@ def _calendar_query_impl(args: Dict[str, Any]) -> str:
             pass
         return _refuse(STATE_ERROR, REASON_TAINT_WRITE_FAILED, range_searched=range_searched)
 
+    # P11-T4: capture before the framed return. A failure leaves the bytes unchanged.
+    try:
+        from . import read_common
+    except ImportError:
+        import read_common
+    if session_id:
+        fingerprints = read_common.fingerprints_for_capture("calendar")
+        if fingerprints is not None:
+            fingerprints.capture_payload(session_id, "calendar", result)
+
     # Log state/counts/range only — NEVER titles/locations/attendees/descriptions
     try:
         wslog.write_event(

@@ -1120,6 +1120,48 @@ def _parse_iso(value: str) -> Optional[datetime]:
         return None
 
 
+def _session_tainted(session_id: str) -> bool:
+    try:
+        from hermes_plugins.zola_workspace.taint import is_tainted
+    except Exception:
+        try:
+            from zola_workspace.taint import is_tainted
+        except Exception:
+            try:
+                import taint
+            except Exception:
+                return True
+            is_tainted = taint.is_tainted
+    try:
+        return bool(is_tainted(session_id))
+    except Exception:
+        return True
+
+
+def _write_episode_attribution(conn, episode_id: str, session_id: str) -> None:
+    """One row per seen item. Her restatement is never the source."""
+    tainted = _session_tainted(session_id)
+    rows = []
+    if tainted:
+        rows = conn.execute(
+            "SELECT channel, item_id FROM fingerprint_seen WHERE session_id = ?",
+            (session_id,),
+        ).fetchall()
+    if not rows:
+        conn.execute(
+            "INSERT INTO episode_attribution (id, episode_id, tainted, source_channel, source_ref) "
+            "VALUES (?, ?, ?, NULL, NULL)",
+            (str(uuid.uuid4()), episode_id, 1 if tainted else 0),
+        )
+        return
+    for row in rows:
+        conn.execute(
+            "INSERT INTO episode_attribution (id, episode_id, tainted, source_channel, source_ref) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (str(uuid.uuid4()), episode_id, 1, row["channel"], row["item_id"]),
+        )
+
+
 def _commit(
     provider: Any,
     token: Dict[str, Any],
@@ -1170,6 +1212,8 @@ def _commit(
                     "INSERT INTO episodes_fts (episode_id, summary) VALUES (?, ?)",
                     (eid, ep["summary"]),
                 )
+                # P11-T4: attribution is code. The model input is unchanged.
+                _write_episode_attribution(conn, eid, str(start["session_id"]))
                 for ent in ep["entities"]:
                     if ent.get("kind") in LEGACY_PROPOSAL_KINDS:
                         fallback += 1

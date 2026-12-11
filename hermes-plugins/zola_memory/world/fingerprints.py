@@ -1,0 +1,476 @@
+"""Session fingerprints. Hashes only. Message text is not stored."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Optional
+
+try:
+    from .. import forget
+    from .. import store
+except ImportError:
+    import forget
+    import store
+
+RETENTION_DAYS = 7
+_CLAUSE = re.compile(r"[.;]|\b(?:and|but|though)\b", re.IGNORECASE)
+
+
+def tokens(text: str) -> list:
+    folded = forget.normalize_apostrophes(text or "").casefold().replace("'", "")
+    cleaned = re.sub(r"[^a-z0-9\s]", " ", folded)
+    return [part for part in cleaned.split() if part]
+
+
+def clauses(text: str) -> list:
+    parts = []
+    for piece in _CLAUSE.split(text or ""):
+        row = tokens(piece)
+        if row:
+            parts.append(row)
+    return parts
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+
+
+def _digest(parts) -> str:
+    return hashlib.sha256(" ".join(parts).encode("utf-8")).hexdigest()
+
+
+def _signatures(words) -> list:
+    """Exact window hash, plus one hash per omitted token."""
+    # P11-T4: a quote is a 6-token run or a clause of at least 4, and one token may differ.
+    if len(words) < 4:
+        return []
+    parts = [_token_hash(word) for word in words]
+    found = [_digest(parts)]
+    for index in range(len(parts)):
+        omitted = parts[:index] + ["*"] + parts[index + 1 :]
+        found.append(_digest(omitted))
+    return found
+
+
+def shingle_hashes(text: str) -> list:
+    found = []
+    seen = set()
+    whole = tokens(text)
+    windows = [whole[start : start + 6] for start in range(0, max(0, len(whole) - 5))]
+    windows.extend(clause for clause in clauses(text) if len(clause) >= 4)
+    for window in windows:
+        for digest in _signatures(window):
+            if digest not in seen:
+                seen.add(digest)
+                found.append(digest)
+    return found
+
+
+def message_windows(text: str) -> list:
+    whole = tokens(text)
+    windows = [whole[start : start + 6] for start in range(0, max(0, len(whole) - 5))]
+    for clause in clauses(text):
+        for length in range(4, len(clause) + 1):
+            for start in range(0, len(clause) - length + 1):
+                windows.append(clause[start : start + length])
+    return windows
+
+
+def _message_signatures(message: str) -> set:
+    found = set()
+    for window in message_windows(message):
+        found.update(_signatures(window))
+    return found
+
+
+def window_exact(words, sources) -> bool:
+    """True when this token list itself matches a stored source window."""
+    if len(words) < 6:
+        return False
+    digest = _digest([_token_hash(word) for word in words])
+    for source in sources:
+        if digest in shingle_hashes(source):
+            return True
+    return False
+
+
+def quotes_exact(message: str, *sources: str) -> bool:
+    """True when a window matches a source window with no token changed."""
+    wanted = set()
+    for window in message_windows(message):
+        parts = [_token_hash(word) for word in window]
+        if len(parts) >= 4:
+            wanted.add(_digest(parts))
+    if not wanted:
+        return False
+    for source in sources:
+        for digest in shingle_hashes(source):
+            if digest in wanted:
+                return True
+    return False
+
+
+def quotes_text(message: str, *sources: str) -> bool:
+    """True when the message contains a source window under the quote rule."""
+    wanted = _message_signatures(message)
+    if not wanted:
+        return False
+    for source in sources:
+        if wanted.intersection(shingle_hashes(source)):
+            return True
+    return False
+
+
+def _expires(seen_at: datetime) -> str:
+    return (seen_at + timedelta(days=RETENTION_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _stamp(now: datetime) -> str:
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime, turn_id: str = ""):
+    """Write the seen row, then shingles. A shingle failure leaves state seen."""
+    seen_at = _stamp(now)
+    expires = _expires(now if now.tzinfo else now.replace(tzinfo=timezone.utc))
+    with store.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute(
+                "INSERT INTO fingerprint_seen ("
+                "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at"
+                ") VALUES (?, ?, ?, ?, ?, 'seen', ?, ?) "
+                "ON CONFLICT(session_id, channel, item_id) DO UPDATE SET "
+                "sender_hash = excluded.sender_hash, turn_id = excluded.turn_id, state = 'seen', "
+                "seen_at = excluded.seen_at, expires_at = excluded.expires_at",
+                (session_id, item_id, channel, sender_hash, turn_id or "", seen_at, expires),
+            )
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    try:
+        hashes = shingle_hashes(text)
+    except Exception:
+        return "seen"
+    with store.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute(
+                "DELETE FROM fingerprint_shingles WHERE session_id = ? AND item_id = ?",
+                (session_id, item_id),
+            )
+            for digest in hashes:
+                conn.execute(
+                    "INSERT INTO fingerprint_shingles ("
+                    "session_id, item_id, shingle_hash, expires_at"
+                    ") VALUES (?, ?, ?, ?)",
+                    (session_id, item_id, digest, expires),
+                )
+            conn.execute(
+                "UPDATE fingerprint_seen SET state = 'present' "
+                "WHERE session_id = ? AND channel = ? AND item_id = ?",
+                (session_id, channel, item_id),
+            )
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    return "present"
+
+
+_CAPTURE_HOME: Optional[Path] = None
+_CAPTURE_CONN = None
+_CAPTURE_CAP = 8
+_HOLD_DRAIN = False
+_QUEUES: dict = {}
+_WORKERS: dict = {}
+_QUEUE_LOCK = threading.Lock()
+
+
+def capture_home() -> Optional[Path]:
+    return _CAPTURE_HOME
+
+
+def set_capture_home(home: Optional[Path]) -> None:
+    global _CAPTURE_HOME
+    _CAPTURE_HOME = None if home is None else Path(home)
+
+
+def set_capture_connection_for_tests(conn) -> None:
+    global _CAPTURE_CONN
+    _CAPTURE_CONN = conn
+
+
+def set_capture_cap_for_tests(cap: int) -> None:
+    global _CAPTURE_CAP
+    _CAPTURE_CAP = cap
+
+
+def set_capture_hold_for_tests(hold: bool) -> None:
+    global _HOLD_DRAIN
+    _HOLD_DRAIN = hold
+
+
+def _capture_once(session_id: str, channel: str, item_id: str, text: str, sender_hash: str, turn_id: str = "") -> None:
+    conn = _CAPTURE_CONN
+    opened = False
+    try:
+        if conn is None and _CAPTURE_HOME is not None:
+            conn = store.open_store(_CAPTURE_HOME)
+            opened = True
+        if conn is None:
+            return
+        try:
+            from .. import time_context
+        except ImportError:
+            import time_context
+        capture(
+            conn,
+            session_id,
+            channel,
+            item_id,
+            sender_hash or "-",
+            text,
+            time_context.capture_now(),
+            turn_id,
+        )
+    finally:
+        if opened and conn is not None:
+            conn.close()
+
+
+def _current_turn_id() -> str:
+    try:
+        from tools.approval_context import _approval_turn_id
+    except ImportError:
+        return ""
+    return str(_approval_turn_id.get() or "")
+
+
+def stable_item_id(body) -> str:
+    """A real id, or a content hash. Never the tool name."""
+    # P11-T4: two messages in one session must not share a fingerprint row.
+    if isinstance(body, dict):
+        for key in ("id", "message_id", "item_id"):
+            if body.get(key):
+                return str(body[key])
+    raw = json.dumps(body, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+
+def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "-") -> None:
+    bodies = [payload]
+    if isinstance(payload, dict):
+        for key in ("messages", "items", "emails"):
+            rows = payload.get(key)
+            if isinstance(rows, list) and rows:
+                bodies = list(rows)
+                break
+    for body in bodies:
+        text = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False, default=str)
+        capture_shown(session_id, channel, stable_item_id(body), text, sender_hash)
+
+
+def _mark_seen_only(session_id: str, channel: str, item_id: str, sender_hash: str, turn_id: str = "") -> None:
+    conn = _CAPTURE_CONN
+    opened = False
+    try:
+        if conn is None and _CAPTURE_HOME is not None:
+            conn = store.open_store(_CAPTURE_HOME)
+            opened = True
+        if conn is None:
+            return
+        try:
+            from .. import time_context
+        except ImportError:
+            import time_context
+        now = time_context.capture_now()
+        seen_at = _stamp(now)
+        expires = _expires(now if now.tzinfo else now.replace(tzinfo=timezone.utc))
+        with store.locked(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "INSERT INTO fingerprint_seen ("
+                "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at"
+                ") VALUES (?, ?, ?, ?, ?, 'seen', ?, ?) "
+                "ON CONFLICT(session_id, channel, item_id) DO UPDATE SET state = 'seen'",
+                (session_id, item_id, channel, sender_hash or "-", turn_id or "", seen_at, expires),
+            )
+            conn.execute("COMMIT")
+        try:
+            from .. import log as memlog
+        except ImportError:
+            import log as memlog
+        memlog.write_event("capture_capped", count=_CAPTURE_CAP)
+    finally:
+        if opened and conn is not None:
+            conn.close()
+
+
+def _drain(session_id: str) -> None:
+    while True:
+        with _QUEUE_LOCK:
+            queue = _QUEUES.get(session_id) or []
+            if not queue:
+                _WORKERS.pop(session_id, None)
+                return
+            job = queue.pop(0)
+        try:
+            _capture_once(*job)
+        except Exception:
+            pass
+
+
+def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender_hash: str = "-") -> None:
+    """Workspace entry. A failure or a slow store does not change the tool result."""
+    # P11-T4: one worker per session. Over the cap, the item is seen and not shingled.
+    # P11-T4: read the turn id here. The worker thread does not see the tool context.
+    turn_id = _current_turn_id()
+    if _CAPTURE_CONN is not None:
+        try:
+            _capture_once(session_id, channel, item_id, text, sender_hash, turn_id)
+        except Exception:
+            return
+        return
+    if _CAPTURE_HOME is None:
+        return
+    start = False
+    with _QUEUE_LOCK:
+        queue = _QUEUES.setdefault(session_id, [])
+        if len(queue) >= _CAPTURE_CAP:
+            over = True
+        else:
+            queue.append((session_id, channel, item_id, text, sender_hash, turn_id))
+            over = False
+            worker = _WORKERS.get(session_id)
+            if not _HOLD_DRAIN and (worker is None or not worker.is_alive()):
+                worker = threading.Thread(target=_drain, args=(session_id,), daemon=True)
+                _WORKERS[session_id] = worker
+                start = True
+    if start:
+        try:
+            worker.start()
+        except Exception:
+            return
+    if over:
+        try:
+            _mark_seen_only(session_id, channel, item_id, sender_hash, turn_id)
+        except Exception:
+            return
+
+
+def coverage(conn, session_id: str, *, tainted: bool, now: datetime) -> str:
+    """none, present, or unknown. A store error is unknown."""
+    stamp = _stamp(now)
+    try:
+        rows = conn.execute(
+            "SELECT item_id, state FROM fingerprint_seen "
+            "WHERE session_id = ? AND expires_at > ?",
+            (session_id, stamp),
+        ).fetchall()
+    except sqlite3.Error:
+        return "unknown"
+    if not rows:
+        return "unknown" if tainted else "none"
+    for row in rows:
+        if row["state"] != "present":
+            return "unknown"
+        live = conn.execute(
+            "SELECT 1 FROM fingerprint_shingles "
+            "WHERE session_id = ? AND item_id = ? AND expires_at > ? LIMIT 1",
+            (session_id, row["item_id"], stamp),
+        ).fetchone()
+        if live is None:
+            return "unknown"
+    return "present"
+
+
+def matching_item(conn, session_id: str, message: str, now: datetime):
+    """Item id whose stored hashes match this text, or None. No source text."""
+    # P11-T4: production quotes are hashes scoped to this session.
+    stamp = _stamp(now)
+    wanted = _message_signatures(message)
+    if not wanted:
+        return None
+    for digest in wanted:
+        hit = conn.execute(
+            "SELECT item_id FROM fingerprint_shingles "
+            "WHERE session_id = ? AND shingle_hash = ? AND expires_at > ? LIMIT 1",
+            (session_id, digest, stamp),
+        ).fetchone()
+        if hit is not None:
+            return hit["item_id"]
+    return None
+
+
+def window_stored(conn, session_id: str, words, now: datetime) -> bool:
+    if len(words) < 6:
+        return False
+    stamp = _stamp(now)
+    digest = _digest([_token_hash(word) for word in words])
+    hit = conn.execute(
+        "SELECT 1 FROM fingerprint_shingles "
+        "WHERE session_id = ? AND shingle_hash = ? AND expires_at > ? LIMIT 1",
+        (session_id, digest, stamp),
+    ).fetchone()
+    return hit is not None
+
+
+def quotes_stored(conn, session_id: str, message: str, now: datetime) -> bool:
+    stamp = _stamp(now)
+    wanted = _message_signatures(message)
+    if not wanted:
+        return False
+    for digest in wanted:
+        hit = conn.execute(
+            "SELECT 1 FROM fingerprint_shingles "
+            "WHERE session_id = ? AND shingle_hash = ? AND expires_at > ? LIMIT 1",
+            (session_id, digest, stamp),
+        ).fetchone()
+        if hit is not None:
+            return True
+    return False
+
+
+def forget_item(conn, item_id: str) -> None:
+    # P11-T4: forgetting a source item removes its hashes. No text is logged.
+    with store.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("DELETE FROM fingerprint_shingles WHERE item_id = ?", (item_id,))
+            conn.execute("DELETE FROM fingerprint_seen WHERE item_id = ?", (item_id,))
+            conn.execute(
+                "UPDATE episode_attribution SET source_ref = NULL WHERE source_ref = ?",
+                (item_id,),
+            )
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+
+
+def forget_session(conn, session_id: str) -> None:
+    with store.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute(
+                "DELETE FROM fingerprint_shingles WHERE session_id = ?",
+                (session_id,),
+            )
+            conn.execute(
+                "DELETE FROM fingerprint_seen WHERE session_id = ?",
+                (session_id,),
+            )
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise

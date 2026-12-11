@@ -770,7 +770,9 @@ def evaluate_memory_taint(
         _count_memory_decision(
             wslog.LOG_EVENT_SAVE_BLOCKED, session_id, name, "block", "save_phrase"
         )
-        return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_MEMORY_SAVE_REQUEST}
+        decision = {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_MEMORY_SAVE_REQUEST}
+        _shadow_observe("block", session_id, kwargs.get("turn_id"))
+        return decision
 
     # P8-CONNECT: operations[] — block WHOLE batch if any op fails — P8-D09
     # MEMFILE-GUARD: a tainted add or replace must equal his words.
@@ -781,11 +783,79 @@ def evaluate_memory_taint(
             _count_memory_decision(
                 wslog.LOG_EVENT_EXACT_WORDS_BLOCKED, session_id, name, "block", "exact_words"
             )
-            return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_MEMORY_TAINT}
+            decision = {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_MEMORY_TAINT}
+            _shadow_observe("block", session_id, kwargs.get("turn_id"))
+            return decision
     _count_memory_decision(
         wslog.LOG_EVENT_SAVE_ALLOWED_TAINTED, session_id, name, "allow", "exact_words"
     )
+    _shadow_observe("allow", session_id, kwargs.get("turn_id"))
     return None
+
+
+def resolve_shadow():
+    """The shadow packaged with the fingerprints module that already has a home."""
+    # P11-T4: a module with no home is not a store. There is no second import.
+    import importlib
+    import sys
+
+    try:
+        from . import read_common
+    except ImportError:
+        import read_common
+
+    for name, mod in list(sys.modules.items()):
+        if not read_common.zola_fingerprints_name(name):
+            continue
+        home = getattr(mod, "capture_home", None)
+        if not callable(home):
+            continue
+        try:
+            if home() is None:
+                continue
+        except Exception:
+            continue
+        shadow_name = name[: -len("fingerprints")] + "shadow"
+        loaded = sys.modules.get(shadow_name)
+        if loaded is not None:
+            return loaded
+        return importlib.import_module(shadow_name)
+    return None
+
+
+def _log_shadow_failed(old_decision: str, turn_id) -> None:
+    try:
+        wslog.write_event(
+            "shadow_failed",
+            turn_id=str(turn_id or "") or "-",
+            old_decision=str(old_decision or "-"),
+        )
+    except Exception:
+        pass
+
+
+def _shadow_observe(old_decision: str, session_id: str, turn_id) -> None:
+    # P11-T4: the shadow logs beside the old rule. Its return is discarded.
+    try:
+        shadow = resolve_shadow()
+    except Exception:
+        _log_shadow_failed(old_decision, turn_id)
+        return
+    if shadow is None:
+        try:
+            wslog.write_event("shadow_unavailable", old_decision=str(old_decision or "-"))
+        except Exception:
+            pass
+        return
+    try:
+        shadow.ensure_emit(wslog.write_event)
+        shadow.observe(
+            old_decision,
+            session_id=str(session_id or ""),
+            turn_id=str(turn_id or ""),
+        )
+    except Exception:
+        _log_shadow_failed(old_decision, turn_id)
 
 
 def memory_taint_stub(tool_name: str = "", args: Any = None, **kwargs: Any) -> Optional[Dict[str, str]]:

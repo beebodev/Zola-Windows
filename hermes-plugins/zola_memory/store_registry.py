@@ -107,23 +107,8 @@ GUARD_RULES = (
 STAGE_SWITCHES = ()
 
 # Present, and not called from production. The list may only shrink.
+# P11-T4: the writer is the production caller. Forget stays deferred until T5.
 DEFERRED_CALLS = (
-    {"module": "identity", "function": "confirm_link", "track": "T4"},
-    {"module": "identity", "function": "resolve_mention", "track": "T4"},
-    # P11-T2: the engine and the view have no production caller.
-    {"module": "world.claim_engine", "function": "write_batch", "track": "T4"},
-    {"module": "world.claim_engine", "function": "update_claim", "track": "T4"},
-    {"module": "world.claim_engine", "function": "end_relationship", "track": "T4"},
-    {"module": "world.claim_engine", "function": "correct", "track": "T4"},
-    {"module": "world.claim_engine", "function": "retract", "track": "T4"},
-    {"module": "world.claim_engine", "function": "record_dispute", "track": "T4"},
-    {"module": "world.claim_engine", "function": "undo_batch", "track": "T4"},
-    {"module": "world.writes", "function": "write_propose", "track": "T4"},
-    {"module": "world.writes", "function": "write_confirm", "track": "T4"},
-    {"module": "world.writes", "function": "write_correct", "track": "T4"},
-    {"module": "world.writes", "function": "write_retract", "track": "T4"},
-    {"module": "world.writes", "function": "write_link", "track": "T4"},
-    {"module": "world.writes", "function": "write_resolve", "track": "T4"},
     {"module": "world.writes", "function": "write_forget", "track": "T5"},
 )
 
@@ -334,6 +319,34 @@ OBJECTS = (
     _index("proactive", "idx_items_idempotency", ("proactive_store",)),
     _index("proactive", "idx_items_phone_sender", ("proactive_store",)),
     _obj("taint", "session_taint", "table", writers=("taint",), note="session id and a timestamp; forget does not clear it"),
+    _obj(
+        "memory",
+        "fingerprint_seen",
+        "table",
+        forget_key="session id or item id",
+        writers=("world.fingerprints",),
+        note="channel, sender hash, and times; no message text",
+    ),
+    _obj(
+        "memory",
+        "fingerprint_shingles",
+        "table",
+        forget_key="session id or item id",
+        writers=("world.fingerprints",),
+        note="shingle hashes only",
+    ),
+    _index("memory", "idx_fingerprint_seen_expires", ("world.fingerprints",)),
+    _index("memory", "idx_fingerprint_shingles_hash", ("world.fingerprints",)),
+    _obj(
+        "memory",
+        "episode_attribution",
+        "table",
+        forget_key="episode id; a forgotten source clears source_ref",
+        writers=("consolidate", "world.fingerprints"),
+        note="taint bit, channel, and item id; no summary text",
+    ),
+    _index("memory", "idx_episode_attribution_episode", ("consolidate",)),
+    _index("memory", "idx_episode_attribution_source", ("world.fingerprints",)),
 )
 
 

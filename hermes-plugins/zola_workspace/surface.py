@@ -911,6 +911,26 @@ def _mark(session_id: str, task_id: str) -> bool:
         return False
 
 
+def _capture_rows(session_id: str, rows: List[Dict[str, Any]]) -> None:
+    # P11-T4: one memory function. The block text is not changed.
+    try:
+        from . import read_common
+    except ImportError:
+        import read_common
+    if not rows:
+        return
+    fingerprints = read_common.fingerprints_for_capture(str(rows[0].get("source") or "mail"))
+    if fingerprints is None:
+        return
+    for row in rows:
+        fingerprints.capture_shown(
+            session_id,
+            str(row.get("source") or "mail"),
+            fingerprints.stable_item_id(row),
+            str(row.get("gist") or row.get("subject") or ""),
+        )
+
+
 def _has_loop(rows: List[Dict[str, Any]]) -> bool:
     return any(int(row.get("loop_matched") or 0) for row in rows)
 
@@ -1087,6 +1107,8 @@ def _post_speech_note(conn, session_id, task_id, turn_id, now, item, speech_atte
     if _line_is_mail(row) and not _mark(session_id, task_id):
         _log("taint_failed", gap=0, returned=0, items=0, chars=0, ms=_ms(started))
         return None
+    if _line_is_mail(row):
+        _capture_rows(session_id, [row])
     _attempts[session_id] = {
         "attempt_id": "",
         "turn_id": turn_id,
@@ -1199,6 +1221,8 @@ def _pre_llm(**kwargs: Any) -> Optional[str]:
             proactive_store.release_surface_attempt(conn, attempt_id)
             _log("taint_failed", gap=1, returned=0, items=0, chars=0, ms=_ms(started))
             return None
+        if any(_line_is_mail(row) for row in kept):
+            _capture_rows(session_id, [row for row in kept if _line_is_mail(row)])
         for loop_id in lapse_ids:
             noted = proactive_store.note_lapse_attempt(conn, loop_id, attempt_id, turn_id)
             if not noted.get("ok"):
@@ -1585,6 +1609,8 @@ def _pending_list(conn, session_id: str, task_id: str, now: datetime) -> str:
     lines.append(sentence)
     if mail_rows and not _mark(session_id, task_id):
         return framing.frame_untrusted(TOOL_NAME, "I could not mark this conversation.")
+    if mail_rows:
+        _capture_rows(session_id, list(mail_rows))
     _listings[session_id] = {
         "issued": now,
         "items": handles,

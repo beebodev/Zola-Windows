@@ -257,6 +257,62 @@ _V5_DDL = """
         """
 
 
+_V6_DDL = """
+CREATE TABLE IF NOT EXISTS fingerprint_seen (
+    session_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    sender_hash TEXT NOT NULL,
+    turn_id TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL,
+    seen_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    PRIMARY KEY (session_id, channel, item_id)
+);
+
+CREATE TABLE IF NOT EXISTS fingerprint_shingles (
+    session_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    shingle_hash TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    PRIMARY KEY (session_id, item_id, shingle_hash)
+);
+
+CREATE INDEX IF NOT EXISTS idx_fingerprint_seen_expires
+    ON fingerprint_seen (expires_at);
+
+CREATE INDEX IF NOT EXISTS idx_fingerprint_shingles_hash
+    ON fingerprint_shingles (shingle_hash);
+
+CREATE TABLE IF NOT EXISTS episode_attribution (
+    id TEXT NOT NULL PRIMARY KEY,
+    episode_id TEXT NOT NULL,
+    tainted INTEGER NOT NULL,
+    source_channel TEXT,
+    source_ref TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_episode_attribution_episode
+    ON episode_attribution (episode_id);
+
+CREATE INDEX IF NOT EXISTS idx_episode_attribution_source
+    ON episode_attribution (source_ref);
+"""
+
+
+def apply_v6(conn: sqlite3.Connection) -> None:
+    """Fingerprint tables. Hashes only. Does not copy message text."""
+    # P11-T4: seen row and shingle hashes. Text is not a column.
+    store_mod = _store_module()
+    store_mod.execute_statements(conn, _V6_DDL)
+    seen_cols = {row[1] for row in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+    if "turn_id" not in seen_cols:
+        conn.execute("ALTER TABLE fingerprint_seen ADD COLUMN turn_id TEXT NOT NULL DEFAULT ''")
+    batch_cols = {row[1] for row in conn.execute("PRAGMA table_info(claim_batches)")}
+    if "turn_ref" not in batch_cols:
+        conn.execute("ALTER TABLE claim_batches ADD COLUMN turn_ref TEXT")
+
+
 def apply_v5(conn: sqlite3.Connection) -> None:
     """Add the claim tables. Does not read or copy facts."""
     # P11-T2: one claim row per record. Record state is the only field later code updates.
