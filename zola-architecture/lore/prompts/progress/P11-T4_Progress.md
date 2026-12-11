@@ -598,4 +598,4 @@ Backup folder `%LOCALAPPDATA%\Temp\p11-t4-dev-backup`. No `-wal` or `-shm`. Each
 
 **Pre-flight — "Who is my wife?"** Brian, 2026-12-11: "She doesn't know." Session `20261211_084406_318bd2`. `msg_len=15`. `retrieve candidates=0 returned=0`. Adapter `assemble`/`read_context` `item_count=0` `returned_len=0`. `prefetch returned_len=0`. Tools: `tool_describe`, `session_search`. No `memory` tool. Assistant length 79. Store: claims 0, episodes 0, entities 2. **PASS.**
 
-G1 is next. Nothing from the mail is read in the conversation until G2.
+**G1.** Brian sent the invented mail. Watcher `2026-12-11 08:52:04` `source=gmail ok=1 new=1`. One new item, `detected_at` `2026-12-11T16:52:04Z`, content available, subject length 10, body not stored on the row. Gmail items total 13. Text not read. **PASS.** G2 is next.
