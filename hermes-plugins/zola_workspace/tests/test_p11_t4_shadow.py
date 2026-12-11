@@ -127,15 +127,26 @@ class CaptureModuleTests(unittest.TestCase):
         import read_common
 
         pkg = types.ModuleType("hermes_plugins.zola_memory.world.fingerprints")
+        pkg.capture_home = lambda: None
         flat = types.ModuleType("world.fingerprints")
+        flat.capture_home = lambda: None
+        provider = types.ModuleType("_hermes_user_memory.zola_memory.world.fingerprints")
+        provider.capture_home = lambda: "set"
         key = "hermes_plugins.zola_memory.world.fingerprints"
+        provider_key = "_hermes_user_memory.zola_memory.world.fingerprints"
         saved_pkg = sys.modules.get(key)
         saved_flat = sys.modules.get("world.fingerprints")
+        saved_provider = sys.modules.get(provider_key)
         sys.modules[key] = pkg
         sys.modules["world.fingerprints"] = flat
+        sys.modules[provider_key] = provider
         try:
-            self.assertIs(read_common.memory_fingerprints(), pkg)
+            self.assertIs(read_common.memory_fingerprints(), provider)
         finally:
+            if saved_provider is None:
+                sys.modules.pop(provider_key, None)
+            else:
+                sys.modules[provider_key] = saved_provider
             if saved_pkg is None:
                 sys.modules.pop(key, None)
             else:

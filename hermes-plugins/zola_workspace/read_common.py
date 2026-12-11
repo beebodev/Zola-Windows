@@ -229,16 +229,24 @@ def mark_then_frame(
 
 
 def memory_fingerprints():
-    """The fingerprints module the memory provider initialized."""
-    # P11-T4: serve keeps that state on hermes_plugins.zola_memory. A flat import is a second module.
+    """The fingerprints module whose capture home is already set."""
+    # P11-T4: the provider, the plugin loader, and a flat import are three modules.
     import sys
 
-    pkg = sys.modules.get("hermes_plugins.zola_memory.world.fingerprints")
-    if pkg is not None:
-        return pkg
-    flat = sys.modules.get("world.fingerprints")
-    if flat is not None:
-        return flat
+    named = []
+    for name, mod in list(sys.modules.items()):
+        if name == "world.fingerprints" or name.endswith(".world.fingerprints"):
+            named.append(mod)
+            home = getattr(mod, "capture_home", None)
+            if not callable(home):
+                continue
+            try:
+                if home() is not None:
+                    return mod
+            except Exception:
+                continue
+    if named:
+        return named[0]
     try:
         from hermes_plugins.zola_memory.world import fingerprints
     except ImportError:

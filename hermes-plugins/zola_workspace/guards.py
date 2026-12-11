@@ -797,10 +797,25 @@ def _shadow_observe(old_decision: str, session_id: str, turn_id) -> None:
     # P11-T4: the shadow logs beside the old rule. Its return is discarded.
     try:
         import sys
-        # P11-T4: the provider sets the store home on the package module, not the flat import.
-        shadow = sys.modules.get("hermes_plugins.zola_memory.world.shadow")
+        # P11-T4: use the shadow whose fingerprints home the provider already set.
+        shadow = None
+        flat = None
+        for name, mod in list(sys.modules.items()):
+            if name != "world.shadow" and not name.endswith(".world.shadow"):
+                continue
+            if name == "world.shadow":
+                flat = mod
+            fps = getattr(mod, "fingerprints", None)
+            home = getattr(fps, "capture_home", None) if fps is not None else None
+            if callable(home):
+                try:
+                    if home() is not None:
+                        shadow = mod
+                        break
+                except Exception:
+                    continue
         if shadow is None:
-            shadow = sys.modules.get("world.shadow")
+            shadow = flat
         if shadow is None:
             try:
                 from hermes_plugins.zola_memory.world import shadow
