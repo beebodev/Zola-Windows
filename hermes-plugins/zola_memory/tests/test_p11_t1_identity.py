@@ -202,28 +202,15 @@ class ForgetPinTests(_StoreCase):
             ).fetchone()[0],
             0,
         )
-        self.assertEqual(
-            self.conn.execute(
-                "SELECT COUNT(*) FROM entity_aliases WHERE entity_id = ?",
-                (entity_id,),
-            ).fetchone()[0],
-            0,
-        )
+        # P11-T5: a name link remains, so the entity stays with the episode link gone.
         self.assertEqual(
             self.conn.execute(
                 "SELECT COUNT(*) FROM identity_links WHERE entity_id = ?",
                 (entity_id,),
             ).fetchone()[0],
-            0,
+            1,
         )
-        self.assertEqual(
-            self.conn.execute(
-                "SELECT COUNT(*) FROM entities_fts WHERE entity_id = ?",
-                (entity_id,),
-            ).fetchone()[0],
-            0,
-        )
-        self.assertIsNone(
+        self.assertIsNotNone(
             self.conn.execute("SELECT id FROM entities WHERE id = ?", (entity_id,)).fetchone()
         )
 
@@ -415,7 +402,8 @@ class SameNameForgetTests(_StoreCase):
             sorted((item["id"], item["kind"]) for item in confirmed["erased"]),
             [(first_episode, "episode")],
         )
-        self.assertIsNone(
+        # P11-T5: the episode is gone. The person still has a name, so the entity stays.
+        self.assertIsNotNone(
             self.conn.execute("SELECT id FROM entities WHERE id = ?", (first,)).fetchone()
         )
         self.assertIsNone(
@@ -525,7 +513,7 @@ class SchemaTests(unittest.TestCase):
             self.assertIsNotNone(anchor)
             self.assertEqual(anchor["kind"], kind)
             self.assertEqual(anchor["provenance"], identity.PROVENANCE_ANCHOR)
-        self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "6")
+        self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "7")
 
     def test_migrate_v2_to_v4_keeps_every_entity(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
@@ -799,21 +787,25 @@ class WriterTests(_StoreCase):
             terms_source=PERSON,
         )
         self.assertTrue(ok)
-        self.assertEqual(
+        self.assertIsNone(
+            self.conn.execute("SELECT id FROM episodes WHERE id = ?", (subject_episode,)).fetchone()
+        )
+        # P11-T5: mentions and the name stay. Forgetting the episode does not erase the person.
+        self.assertGreater(
             self.conn.execute(
                 "SELECT COUNT(*) FROM identity_mentions WHERE subject_entity_id = ?",
                 (subject,),
             ).fetchone()[0],
             0,
         )
-        self.assertEqual(
+        self.assertGreater(
             self.conn.execute(
                 "SELECT COUNT(*) FROM identity_mention_candidates WHERE entity_id = ?",
                 (subject,),
             ).fetchone()[0],
             0,
         )
-        self.assertEqual(
+        self.assertGreater(
             self.conn.execute(
                 "SELECT COUNT(*) FROM identity_mentions WHERE subject_entity_id = ?",
                 (other,),
@@ -841,21 +833,25 @@ class WriterTests(_StoreCase):
             terms_source=PERSON,
         )
         self.assertTrue(ok)
+        self.assertIsNone(
+            self.conn.execute("SELECT id FROM episodes WHERE id = ?", (episode_id,)).fetchone()
+        )
+        # P11-T5: the name, mention, and candidate stay with the person.
         self.assertEqual(
             self.conn.execute(
                 "SELECT COUNT(*) FROM identity_links WHERE entity_id = ?",
                 (entity_id,),
             ).fetchone()[0],
-            0,
+            1,
         )
-        self.assertEqual(
+        self.assertGreater(
             self.conn.execute(
                 "SELECT COUNT(*) FROM identity_mentions WHERE subject_entity_id = ?",
                 (entity_id,),
             ).fetchone()[0],
             0,
         )
-        self.assertEqual(
+        self.assertGreater(
             self.conn.execute(
                 "SELECT COUNT(*) FROM identity_mention_candidates WHERE entity_id = ?",
                 (entity_id,),

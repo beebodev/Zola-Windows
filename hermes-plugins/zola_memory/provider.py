@@ -54,6 +54,7 @@ class ZolaMemoryProvider(MemoryProvider):
         self._forget_state = forget.ForgetSessionState()
         # P6-EPISODES: per-session turn index (ordering metadata only; not dedupe) — P6-D04
         self._turn_index = 0
+        self._save_turn_index: Optional[int] = None
 
     @staticmethod
     def _get_plugin_llm():
@@ -219,13 +220,18 @@ class ZolaMemoryProvider(MemoryProvider):
         content: str,
         metadata: Optional[Dict[str, Any]],
     ) -> None:
+        meta = dict(metadata or {})
+        # P11-T5: record this turn on a memory-tool add or replace. Callers do not pass it.
+        if self._session_id and self._save_turn_index is not None:
+            meta.setdefault("save_session_id", self._session_id)
+            meta.setdefault("save_turn_index", self._save_turn_index)
         fact_index.handle_memory_write(
             self._conn,
             self._hermes_home,
             action=action,
             target=target,
             content=content,
-            metadata=metadata,
+            metadata=meta,
             user_message=self._current_user_message,
             provider=self,
         )
@@ -234,6 +240,11 @@ class ZolaMemoryProvider(MemoryProvider):
         # P6-STORE: keep current user message in memory only for forget-intent — P6-D06
         with self._lock:
             self._current_user_message = message if isinstance(message, str) else ""
+            # P11-T5: sync_turn increments _turn_index later. The save link uses this number.
+            try:
+                self._save_turn_index = int(turn_number)
+            except (TypeError, ValueError):
+                self._save_turn_index = None
             session_id = self._session_id or ""
             memlog.write_event(
                 memlog.LOG_EVENT_ON_TURN_START,
@@ -363,6 +374,7 @@ class ZolaMemoryProvider(MemoryProvider):
             # P6-FORGET: E1 — disposition drops survive switch; E3 — hold ends — P6-D06
             forget.on_session_switch_forget_hooks(self)
             self._turn_index = 0
+            self._save_turn_index = None
         # P6-EPISODES: signal only — never inline consolidate (E5) — P6-D04
         consolidate.request_consolidate(self, "session_switch")
         memlog.write_event(

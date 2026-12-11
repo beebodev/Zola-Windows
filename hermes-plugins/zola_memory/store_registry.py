@@ -204,7 +204,7 @@ def _index(store, name, writers):
 # what a later track might clear.
 OBJECTS = (
     _obj("memory", "meta", "table", writers=("store", "forget", "consolidate", "fact_index", "time_context"), note="per key; no subject's words"),
-    _obj("memory", "facts", "table", personal=True, forget_key="fact id when the fact is a target", writers=("fact_index",), content=("text",)),
+    _obj("memory", "facts", "table", personal=True, forget_key="fact id when the fact is a target; save_session_id and save_turn_index name the saving turn", writers=("fact_index",), content=("text",)),
     _obj("memory", "facts_fts", "virtual", personal=True, forget_key="fact id when the fact is a target", writers=("fact_index",), content=("text",)),
     _obj("memory", "fact_history", "table", personal=True, forget_key="fact id when the fact is a target", writers=("fact_index",), content=("text",)),
     _obj("memory", "entities", "table", personal=True, forget_key="entity id", writers=("identity",), content=("name",), note="the identity writer is the only inserter"),
@@ -212,11 +212,11 @@ OBJECTS = (
     _obj("memory", "entity_aliases", "table", personal=True, forget_key="entity id", writers=(), content=("alias",), note="migrated rows only; no production inserter"),
     _obj("memory", "entity_kind", "table", writers=("store",), note="kind vocabulary; no subject's words"),
     _obj("memory", "tombstones", "table", writers=("forget",), note="id, kind, time, and counts"),
-    _obj("memory", "episodes", "table", personal=True, forget_key="episode id, or term match of the episode text", writers=("consolidate",), content=("summary", "significance", "event_time_evidence", "open_items_json")),
-    _obj("memory", "episodes_fts", "virtual", personal=True, forget_key="episode id, or term match of the episode text", writers=("consolidate",), content=("summary",)),
+    _obj("memory", "episodes", "table", personal=True, forget_key="episode id, episode_fact_refs, or the saving turn's recorded session and turn range", writers=("consolidate",), content=("summary", "significance", "event_time_evidence", "open_items_json")),
+    _obj("memory", "episodes_fts", "virtual", personal=True, forget_key="episode id, episode_fact_refs, or the saving turn's recorded session and turn range", writers=("consolidate",), content=("summary",)),
     _obj("memory", "episode_entities", "table", forget_key="deleted with the episode or the entity", writers=("consolidate",), note="ids only"),
     _obj("memory", "episode_fact_refs", "table", forget_key="deleted with the episode or the fact", writers=("consolidate",), note="ids only"),
-    _obj("memory", "pending_turns", "table", personal=True, forget_key="pending id, or term match of the turn text", writers=("pending",), content=("user_text", "assistant_text")),
+    _obj("memory", "pending_turns", "table", personal=True, forget_key="pending id, the saving turn, or term match of a not-yet-consolidated turn", writers=("pending",), content=("user_text", "assistant_text")),
     _obj("memory", "identity_links", "table", personal=True, forget_key="entity id", writers=("identity",), content=("value",), note="name or identifier; reversal is a new row"),
     _obj("memory", "identity_mentions", "table", personal=True, forget_key="subject entity id", writers=("identity",), content=("text_form",), note="subject_entity_id is the entity the mention was recorded for"),
     _obj("memory", "identity_mention_candidates", "table", personal=True, forget_key="entity id or mention id", writers=("identity",), content=("reason",), note="a candidate is not a link"),

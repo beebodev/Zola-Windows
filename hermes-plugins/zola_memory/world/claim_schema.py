@@ -300,6 +300,16 @@ CREATE INDEX IF NOT EXISTS idx_episode_attribution_source
 """
 
 
+def apply_v7(conn: sqlite3.Connection) -> None:
+    """Record the session and turn a memory-tool fact was saved in. Both nullable."""
+    # P11-T5: pre-T5 facts have no link. Forget uses the link only when it is present.
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(facts)")}
+    if "save_session_id" not in cols:
+        conn.execute("ALTER TABLE facts ADD COLUMN save_session_id TEXT")
+    if "save_turn_index" not in cols:
+        conn.execute("ALTER TABLE facts ADD COLUMN save_turn_index INTEGER")
+
+
 def apply_v6(conn: sqlite3.Connection) -> None:
     """Fingerprint tables. Hashes only. Does not copy message text."""
     # P11-T4: seen row and shingle hashes. Text is not a column.

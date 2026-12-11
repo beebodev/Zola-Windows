@@ -44,7 +44,7 @@ _MARKER_WAIT_HOOK = None
 _META_CONSOLIDATION_GENERATION = "consolidation_generation"
 
 # P6-STORE: schema and path constants — P6-D03
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 DB_DIRNAME = "zola_memory"
 DB_FILENAME = "zola_memory.db"
 META_SCHEMA_VERSION = "schema_version"
@@ -448,6 +448,15 @@ def migrate(conn: sqlite3.Connection) -> None:
                 "INSERT INTO meta (key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (META_SCHEMA_VERSION, "6"),
+            )
+            current = 6
+        if current < 7:
+            # P11-T5: the turn a fact was saved in. Nullable for facts already stored.
+            claim_schema.apply_v7(conn)
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (META_SCHEMA_VERSION, "7"),
             )
         conn.execute("COMMIT")
     except Exception:

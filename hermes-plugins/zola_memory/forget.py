@@ -794,6 +794,8 @@ def forget_cascade(
     terms_source: Optional[str] = None,
 ) -> Tuple[bool, Dict[str, int]]:
     """Erase targets + linked/matched copies in one IMMEDIATE txn. Returns (ok, counts)."""
+    global _forget_block_reason
+    _forget_block_reason = ""
     try:
         from . import store as _store
     except ImportError:
@@ -822,14 +824,18 @@ def forget_cascade(
 
             counts = dict(zero)
             fts_tables_touched: List[str] = []
+            save_links: List[Tuple[str, int]] = []
             for fact_id in list(fact_ids):
                 row = conn.execute(
-                    "SELECT id, text FROM facts WHERE id = ?",
+                    "SELECT id, text, save_session_id, save_turn_index FROM facts WHERE id = ?",
                     (fact_id,),
                 ).fetchone()
                 if row is None:
                     continue
                 source_texts.append(row["text"] or "")
+                # P11-T5: facts saved before the link existed have both columns null.
+                if row["save_session_id"] and row["save_turn_index"] is not None:
+                    save_links.append((str(row["save_session_id"]), int(row["save_turn_index"])))
                 hist = conn.execute(
                     "SELECT COUNT(*) FROM fact_history WHERE fact_id = ?",
                     (fact_id,),
@@ -862,23 +868,41 @@ def forget_cascade(
                 ):
                     episode_ids.add(r["episode_id"])
 
-            # Episodes via term match
-            for r in conn.execute("SELECT * FROM episodes"):
-                refs = {
-                    x["fact_id"]
-                    for x in conn.execute(
-                        "SELECT fact_id FROM episode_fact_refs WHERE episode_id = ?",
-                        (r["id"],),
-                    )
-                }
-                if row_matches_terms(
-                    _episode_blob(r),
-                    strong=strong,
-                    ordinary=ordinary,
-                    fact_ids=fact_id_set,
-                    row_fact_refs=refs,
-                ):
+            # P11-T5: a consolidated episode is removed by the saving turn's recorded range.
+            # Word match does not select episodes. A session episode with no turn range,
+            # after that turn has left pending, is a missing link: this forget writes nothing.
+            for session_id, turn_index in save_links:
+                covered = conn.execute(
+                    "SELECT id FROM episodes WHERE source_session_id = ? "
+                    "AND source_turn_start IS NOT NULL AND source_turn_end IS NOT NULL "
+                    "AND source_turn_start <= ? AND source_turn_end >= ?",
+                    (session_id, turn_index, turn_index),
+                ).fetchall()
+                for r in covered:
                     episode_ids.add(r["id"])
+                pending_here = conn.execute(
+                    "SELECT id FROM pending_turns WHERE session_id = ? AND turn_index = ?",
+                    (session_id, turn_index),
+                ).fetchone()
+                if pending_here is None and not covered:
+                    unlinked = conn.execute(
+                        "SELECT id FROM episodes WHERE source_session_id = ? "
+                        "AND (source_turn_start IS NULL OR source_turn_end IS NULL)",
+                        (session_id,),
+                    ).fetchone()
+                    if unlinked is not None:
+                        # P11-T5: do not fall back to word match on episodes.
+                        conn.execute("ROLLBACK")
+                        _forget_block_reason = "no_turn_link"
+                        return False, dict(zero)
+
+            touched_entities: Set[str] = set()
+            for eid in list(episode_ids):
+                for link in conn.execute(
+                    "SELECT entity_id FROM episode_entities WHERE episode_id = ?",
+                    (eid,),
+                ):
+                    touched_entities.add(link["entity_id"])
 
             for eid in list(episode_ids):
                 links = conn.execute(
@@ -910,6 +934,14 @@ def forget_cascade(
                 counts["link_rows"] += int(links) + int(refs_n)
                 counts["fts_rows"] += int(fts_n)
 
+            # P11-T5: the saving turn, then word match on pending turns only.
+            # Bounded exception to G-NARROW: this is the only delete that uses words.
+            for session_id, turn_index in save_links:
+                for r in conn.execute(
+                    "SELECT id FROM pending_turns WHERE session_id = ? AND turn_index = ?",
+                    (session_id, turn_index),
+                ):
+                    pending_ids.add(r["id"])
             for r in conn.execute("SELECT * FROM pending_turns"):
                 if r["id"] in pending_ids or row_matches_terms(
                     _pending_blob(r),
@@ -924,38 +956,35 @@ def forget_cascade(
                 cur = conn.execute("DELETE FROM pending_turns WHERE id = ?", (pid,))
                 counts["pending_rows"] += cur.rowcount
 
-            # Orphan entities. Anchors have no episodes and must stay.
-            for ent in conn.execute("SELECT id FROM entities").fetchall():
-                if _is_anchor(ent["id"]):
+            # P11-T5: only an entity whose last episode link this forget removed, and only
+            # when no claim, name, identifier, link, mention, or episode reference remains.
+            for entity_id in touched_entities:
+                if _is_anchor(entity_id):
                     continue
-                n = conn.execute(
-                    "SELECT COUNT(*) FROM episode_entities WHERE entity_id = ?",
-                    (ent["id"],),
-                ).fetchone()[0]
-                if n == 0:
-                    # P11-T2: claim rows leave with the orphan. Anchors are skipped above.
-                    _delete_claims_for_entity(conn, ent["id"])
-                    _drop_identity_for(conn, ent["id"])
-                    try:
-                        fts_n = conn.execute(
-                            "SELECT COUNT(*) FROM entities_fts WHERE entity_id = ?",
-                            (ent["id"],),
-                        ).fetchone()[0]
-                        conn.execute(
-                            "DELETE FROM entities_fts WHERE entity_id = ?",
-                            (ent["id"],),
-                        )
-                        counts["fts_rows"] += int(fts_n)
-                        if int(fts_n) > 0 and "entities_fts" not in fts_tables_touched:
-                            fts_tables_touched.append("entities_fts")
-                    except Exception:
-                        pass
+                if _entity_still_referenced(conn, entity_id):
+                    continue
+                _delete_claims_for_entity(conn, entity_id)
+                _drop_identity_for(conn, entity_id)
+                try:
+                    fts_n = conn.execute(
+                        "SELECT COUNT(*) FROM entities_fts WHERE entity_id = ?",
+                        (entity_id,),
+                    ).fetchone()[0]
                     conn.execute(
-                        "DELETE FROM entity_aliases WHERE entity_id = ?",
-                        (ent["id"],),
+                        "DELETE FROM entities_fts WHERE entity_id = ?",
+                        (entity_id,),
                     )
-                    conn.execute("DELETE FROM entities WHERE id = ?", (ent["id"],))
-                    counts["entity_rows"] += 1
+                    counts["fts_rows"] += int(fts_n)
+                    if int(fts_n) > 0 and "entities_fts" not in fts_tables_touched:
+                        fts_tables_touched.append("entities_fts")
+                except Exception:
+                    pass
+                conn.execute(
+                    "DELETE FROM entity_aliases WHERE entity_id = ?",
+                    (entity_id,),
+                )
+                conn.execute("DELETE FROM entities WHERE id = ?", (entity_id,))
+                counts["entity_rows"] += 1
 
             tomb_id = fact_ids[0] if fact_ids else (next(iter(episode_ids), None) or new_id())
             conn.execute(
@@ -1345,6 +1374,54 @@ def _identity_module():
 
 def _is_anchor(entity_id: str) -> bool:
     return entity_id in _identity_module().ANCHOR_IDS
+
+
+def _entity_still_referenced(conn: sqlite3.Connection, entity_id: str) -> bool:
+    """True when anything but the entity row itself still points at this id."""
+    # P11-T5: a name, identifier, link, mention, or episode reference keeps the entity.
+    if conn.execute(
+        "SELECT 1 FROM episode_entities WHERE entity_id = ?", (entity_id,)
+    ).fetchone() is not None:
+        return True
+    if conn.execute(
+        "SELECT 1 FROM identity_links WHERE entity_id = ?", (entity_id,)
+    ).fetchone() is not None:
+        return True
+    if conn.execute(
+        "SELECT 1 FROM identity_mentions WHERE subject_entity_id = ?", (entity_id,)
+    ).fetchone() is not None:
+        return True
+    if conn.execute(
+        "SELECT 1 FROM identity_mention_candidates WHERE entity_id = ?", (entity_id,)
+    ).fetchone() is not None:
+        return True
+    if conn.execute(
+        "SELECT 1 FROM identity_resolutions WHERE entity_id = ?", (entity_id,)
+    ).fetchone() is not None:
+        return True
+    if conn.execute(
+        "SELECT 1 FROM entity_aliases WHERE entity_id = ?", (entity_id,)
+    ).fetchone() is not None:
+        return True
+    ready = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'claims'"
+    ).fetchone()
+    if ready is None:
+        return False
+    row = conn.execute(
+        "SELECT 1 FROM claims WHERE (subject_kind = 'entity' AND subject_id = ?) "
+        "OR object_entity_id = ?",
+        (entity_id, entity_id),
+    ).fetchone()
+    return row is not None
+
+
+_forget_block_reason = ""
+
+
+def last_forget_block_reason() -> str:
+    """Set when a forget stops because the saving turn has no episode link."""
+    return _forget_block_reason
 
 
 def _delete_claims_for_entity(conn: sqlite3.Connection, entity_id: str) -> None:

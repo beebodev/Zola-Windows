@@ -652,5 +652,11 @@ Under C1 the pending turn that repeats the fact's words is removed. That pending
 
 Approved tip: facts 0, episodes 3, episode links 2, pending 0, entities 4, claims 1, batches 1, tombstones 1.
 
+### Phase 3 steps so far
+
+Step 1 pins: `a5584a9` `test(P11-T5): pin forget, old rule and context before forget changes`. Old-rule decisions, probes, and episode input hashes on `116050d` match `p11_t4_base_capture.json` (43 decisions). The forget reproduction captured on that commit is `p11_t5_base_capture.json`.
+
+Step 2 is the commit that follows this note. Schema 7 adds `facts.save_session_id` and `facts.save_turn_index`. A memory-tool add or replace stores the session and the turn number from `on_turn_start`. Forgetting a fact removes that pending turn, any not-yet-consolidated pending turn that matches the fact's words (the only word-match delete; a bounded exception to G-NARROW), and episodes only by `episode_fact_refs` or by `source_session_id` plus the turn range. A saving turn already consolidated with no turn range stops that forget and writes nothing. Pre-T5 facts have no link and get the pending word match and the link deletes only. An entity is removed only when this forget dropped its last episode link and no claim, name, identifier, link, mention, or episode reference remains. Memory suite: 421 passed in 71s.
+
 ---
 

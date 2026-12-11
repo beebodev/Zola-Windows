@@ -31,10 +31,29 @@ class ForgetReproductionPinTests(unittest.TestCase):
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         live = json.loads(completed.stdout)
-        self.assertEqual(live["after_remove"], stored["after_remove"])
-        self.assertEqual(stored["after_remove"]["episodes"], 1)
-        self.assertEqual(stored["after_remove"]["entities"], 2)
-        self.assertEqual(stored["after_remove"]["claims"], 0)
+        base = stored["after_remove"]
+        # Base on 116050d deleted by shared words. Approved tip keeps the
+        # unrelated episodes, both entities, and the claim. The pending turn
+        # matches the fact's words, so it is removed (decision 1 said pending 1).
+        approved = {
+            "facts": 0,
+            "episodes": 3,
+            "episode_entities": 2,
+            "pending_turns": 0,
+            "entities": 4,
+            "claims": 1,
+            "claim_batches": 1,
+            "tombstones": 1,
+            "generation": 1,
+            "episode_ids": ["ep-fence", "ep-job", "ep-kettle"],
+            "entity_ids": ["ent-claim", "ent-only", "principal", "self"],
+        }
+        self.assertEqual(base["episodes"], 1)
+        self.assertEqual(base["entities"], 2)
+        self.assertEqual(base["claims"], 0)
+        self.assertEqual(base["pending_turns"], 0)
+        self.assertEqual(live["after_remove"], approved)
+        self.assertNotEqual(live["after_remove"]["episodes"], base["episodes"])
 
 
 if __name__ == "__main__":
