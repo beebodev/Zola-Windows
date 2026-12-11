@@ -19,8 +19,8 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 1 Setup | done | `25d413f` `docs(P11-T4): progress doc` |
 | 2 Investigate and propose | done | Claude review v1.0 SHA `ba489148…3412c` (verified). Brian's decisions 2026-12-10 recorded below. A1–A10 bind Phase 3. A9 passed. A3 capture points identified. |
 | 3 Implement | done, stopped | Steps 1–12 done. Tip at the Phase 3 stop was `d0247ec`. Memory 389, workspace 618, phone 72. Paraphrase candidates still Brian: C23–C26. |
-| 4 Review fixes | done, stopped | A1–A10 on `da837d6`. Memory 407, workspace 618, phone 72. Full gate exit 0. Stored-hash corpus matches the text labels. |
-| 5 Dev check | not started | |
+| 4 Review fixes | done, stopped | A1–A10 on `da837d6`. Then `194f237` (sender resolution, sensitivity floor, one clock). Memory 411, workspace 618, phone 72. Full gate exit 0 on `194f237`. |
+| 5 Dev check | scripted done, guided waiting | Scripted checks below. Backup kept. Guided steps not started. |
 | 6 Commit, merge, tag and closeout | not started | |
 
 ---
@@ -549,3 +549,38 @@ None new. The paraphrase gap is a Phase 2 decision, not a known issue, unless Br
 ### Carried items (unchanged owners)
 
 Replay, forget scopes, over-deletion → T5. Offering tools and the `memory` toolset off → T6. Stages on, old rule removed, experience check, PR-2 gate → T7. P-4 → later, with its own privacy decision.
+
+---
+
+## Phase 5 — scripted checks
+
+Tip `194f237`. Dev was stopped. Stable was not started. The worktree has no `Zola.Client.exe`, so no client was launched. Google account was not opened; beebodev stays an unverified preflight gap.
+
+Production plugin compare after sync: 68 files under `zola_memory/` and `zola_workspace/`, excluding `tests/` and `l6_hold_guard.py`, 0 mismatches. The sync copies 77 files and does not load tests.
+
+Backup folder `%LOCALAPPDATA%\Temp\p11-t4-dev-backup`. No `-wal` or `-shm`. Each copy matched its original. Kept until closeout.
+
+| File | Bytes | SHA-256 |
+|------|------:|---------|
+| `projects.db` | 45056 | `0203E84B7750ED2405517ECEF246C9C2DDF4DC2E97FB9FC86F51040B82C4CB08` |
+| `state.db` | 380928 | `350525E88778D949BD95E7A3E6C7B087C01516B8B3F19977E955C3E61EA92501` |
+| `memories/MEMORY.md` | 203 | `F525E304025383D6651938D274C4FEB2108839B0F153F3FCCF0C6496D70BA487` |
+| `memories/USER.md` | 351 | `612E9CF6F384DDAACFB1B6BAB0DACC13ADD69CC5C20B91192F336941DC30671E` |
+| `proactive/proactive.db` | 110592 | `74A84FCCC6019924C487A127B4E8EFEC3B8E6A84D8D748930EE3BE6D76C36A99` |
+| `zola_memory/notebook.sha256` | 65 | `026C16E0F11A0F00350ADC3E9DC98B8539B2FB8DE6011DF3E16D504AAA5EF9BA` |
+| `zola_memory/zola_memory.db` | 192512 | `B9DF181E9E250AB30BFF926126AFFA1F68FADE8A0BED28E7BEEE57A6B4C47EAF` |
+| `zola_workspace/taint.sqlite` | 12288 | `8658AF2149870FA69186E6E932E83D7E23A7103F5A7EB3B216BEABF2F6851BA6` |
+
+**Migration.** Before: schema 3, entities 0, claims absent, episodes 0, fingerprint tables absent. After `open_store`: schema 6, entities 2, claims 0, episodes 0, fingerprint rows 0. The two entities are the seeded anchors.
+
+**Scratch handler proof.** Deleted after. Check 9 through `memory_tools.handle`: status saved, reason outside, source party the unshared sender, kind condition, predicate `running_state`, state active, id `a70df812-fc04-448e-8d45-206aeab5d0a4`. N1: status not_saved, reason unsupported, claim count unchanged. N2 through `claim_writer.propose` on one stored item: both saved, two claims, one lineage root. Cap: 10 saved, the 11th reason `cap`, then undo status undone. Forced mid-batch failure: status not_saved, reason `db_error`, claim count unchanged.
+
+**Correction.** Production `correct` through the handler: status saved. The resumed note is present. The previous value is absent from the assembled context.
+
+**Fingerprints.** One dev-store item: 1 seen row, 30 shingles, first hash `067e0d673b59cc65689d5edfa74bf6a0c94ea6d3bcb475a4bcfe910145ce34a1`. Dev serve started with `HERMES_HOME` set to the dev profile, `-p zola-dev`, isolated, port 0. It reached `HERMES_BACKEND_READY` and was then stopped. Same count and hash after the restart. Scratch delete-and-resume: label not_brian, reason `coverage_unknown`.
+
+**G6 is scripted.** A Zola-started turn is her proactive line. That path is `ChatSpeechGateway` `proactive.*`, and the client never submits it as `prompt.submit` (Phase 3 A9). Producing one needs the speech owner, which is stable, or the phone. Neither was touched. Scripted shadow: the opener is not_brian, reason `opener_source`, span item `item-t1`. The reply in the same marked turn is brian, reason `own_words`.
+
+**Timing**, 20 samples unless noted. Adapter p50 0.001102 s, p95 0.002063 s, max 0.002319 s, 20 of 20 returned. Prefetch p95 0.0001 s. First cascade hold 0.0058 s. Later hold max 0.0038 s. Lines are 0.5 s and 2.0 s. Read-context p50 0.000365 s, p95 0.000597 s. Line is 0.1 s. Writer commit p50 0.0011 s, p95 0.0015 s, max 0.0035 s.
+
+Guided steps are not started. The first one, after a dev client is open, is "Who is my wife?" Dev must not know.
