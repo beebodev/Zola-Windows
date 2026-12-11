@@ -5,7 +5,10 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
+import threading
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Optional
 
 try:
     from .. import forget
@@ -183,6 +186,63 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
     return "present"
 
 
+_CAPTURE_HOME: Optional[Path] = None
+_CAPTURE_CONN = None
+
+
+def set_capture_home(home: Optional[Path]) -> None:
+    global _CAPTURE_HOME
+    _CAPTURE_HOME = None if home is None else Path(home)
+
+
+def set_capture_connection_for_tests(conn) -> None:
+    global _CAPTURE_CONN
+    _CAPTURE_CONN = conn
+
+
+def _capture_once(session_id: str, channel: str, item_id: str, text: str, sender_hash: str) -> None:
+    conn = _CAPTURE_CONN
+    opened = False
+    try:
+        if conn is None and _CAPTURE_HOME is not None:
+            conn = store.open_store(_CAPTURE_HOME)
+            opened = True
+        if conn is None:
+            return
+        capture(
+            conn,
+            session_id,
+            channel,
+            item_id,
+            sender_hash or "-",
+            text,
+            datetime.now(timezone.utc),
+        )
+    finally:
+        if opened and conn is not None:
+            conn.close()
+
+
+def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender_hash: str = "-") -> None:
+    """Workspace entry. A failure or a slow store does not change the tool result."""
+    # P11-T4: one function. The caller does not write these tables.
+    if _CAPTURE_CONN is not None:
+        try:
+            _capture_once(session_id, channel, item_id, text, sender_hash)
+        except Exception:
+            return
+        return
+    worker = threading.Thread(
+        target=lambda: _capture_once(session_id, channel, item_id, text, sender_hash),
+        daemon=True,
+    )
+    try:
+        worker.start()
+        worker.join(0.05)
+    except Exception:
+        return
+
+
 def coverage(conn, session_id: str, *, tainted: bool, now: datetime) -> str:
     """none, present, or unknown. A store error is unknown."""
     stamp = _stamp(now)
@@ -232,6 +292,10 @@ def forget_item(conn, item_id: str) -> None:
         try:
             conn.execute("DELETE FROM fingerprint_shingles WHERE item_id = ?", (item_id,))
             conn.execute("DELETE FROM fingerprint_seen WHERE item_id = ?", (item_id,))
+            conn.execute(
+                "UPDATE episode_attribution SET source_ref = NULL WHERE source_ref = ?",
+                (item_id,),
+            )
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")

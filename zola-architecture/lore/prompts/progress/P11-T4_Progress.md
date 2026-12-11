@@ -18,7 +18,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 |-------|--------|-------|
 | 1 Setup | done | `25d413f` `docs(P11-T4): progress doc` |
 | 2 Investigate and propose | done | Claude review v1.0 SHA `ba489148…3412c` (verified). Brian's decisions 2026-12-10 recorded below. A1–A10 bind Phase 3. A9 passed. A3 capture points identified. |
-| 3 Implement | in progress | Steps 1–7 done. The shadow logs beside the old rule, joins for 50 ms, and a late worker writes nothing. Old-rule pins still match. Paraphrase candidates still Brian: C23–C26. |
+| 3 Implement | in progress | Steps 1–10 done. Episodes record attribution in code. Capture sits on the taint sites. Planted census failures are inside the test run only. Floors and the gate are next. Paraphrase candidates still Brian: C23–C26. |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
 | 6 Commit, merge, tag and closeout | not started | |

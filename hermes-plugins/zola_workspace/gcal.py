@@ -753,6 +753,22 @@ def _calendar_query_impl(args: Dict[str, Any]) -> str:
             pass
         return _refuse(STATE_ERROR, REASON_TAINT_WRITE_FAILED, range_searched=range_searched)
 
+    # P11-T4: capture before the framed return. A failure leaves the bytes unchanged.
+    try:
+        from world import fingerprints
+    except ImportError:
+        try:
+            from hermes_plugins.zola_memory.world import fingerprints
+        except ImportError:
+            fingerprints = None
+    if fingerprints is not None and session_id:
+        fingerprints.capture_shown(
+            session_id,
+            "calendar",
+            "calendar-query",
+            json.dumps(result, ensure_ascii=False),
+        )
+
     # Log state/counts/range only — NEVER titles/locations/attendees/descriptions
     try:
         wslog.write_event(

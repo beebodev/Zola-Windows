@@ -337,6 +337,16 @@ OBJECTS = (
     ),
     _index("memory", "idx_fingerprint_seen_expires", ("world.fingerprints",)),
     _index("memory", "idx_fingerprint_shingles_hash", ("world.fingerprints",)),
+    _obj(
+        "memory",
+        "episode_attribution",
+        "table",
+        forget_key="episode id; a forgotten source clears source_ref",
+        writers=("consolidate", "world.fingerprints"),
+        note="taint bit, channel, and item id; no summary text",
+    ),
+    _index("memory", "idx_episode_attribution_episode", ("consolidate",)),
+    _index("memory", "idx_episode_attribution_source", ("world.fingerprints",)),
 )
 
 

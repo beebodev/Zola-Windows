@@ -219,11 +219,26 @@ def mark_then_frame(
             reason=REASON_TAINT_WRITE_FAILED,
             empty_key=empty_key,
         )
+    # P11-T4: capture after taint. A failure leaves this return unchanged.
+    _capture_shown(session_id, tool_name, payload)
     try:
         wslog.write_event(log_event, **log_fields)
     except Exception:
         pass
     return dump_result(tool_name, payload)
+
+
+def _capture_shown(session_id: str, channel: str, payload: Dict[str, Any]) -> None:
+    try:
+        from world import fingerprints
+    except ImportError:
+        try:
+            from hermes_plugins.zola_memory.world import fingerprints
+        except ImportError:
+            return
+    item_id = str(payload.get("id") or payload.get("message_id") or channel)
+    text = json.dumps(payload, ensure_ascii=False, default=str)
+    fingerprints.capture_shown(session_id, channel, item_id, text)
 
 
 def google_get(

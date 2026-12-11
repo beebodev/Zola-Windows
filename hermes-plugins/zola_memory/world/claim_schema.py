@@ -282,6 +282,20 @@ CREATE INDEX IF NOT EXISTS idx_fingerprint_seen_expires
 
 CREATE INDEX IF NOT EXISTS idx_fingerprint_shingles_hash
     ON fingerprint_shingles (shingle_hash);
+
+CREATE TABLE IF NOT EXISTS episode_attribution (
+    id TEXT NOT NULL PRIMARY KEY,
+    episode_id TEXT NOT NULL,
+    tainted INTEGER NOT NULL,
+    source_channel TEXT,
+    source_ref TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_episode_attribution_episode
+    ON episode_attribution (episode_id);
+
+CREATE INDEX IF NOT EXISTS idx_episode_attribution_source
+    ON episode_attribution (source_ref);
 """
 
 

@@ -99,6 +99,12 @@ class ZolaMemoryProvider(MemoryProvider):
 
             hermes_home = Path(get_hermes_home())
         self._hermes_home = hermes_home
+        # P11-T4: read tools capture into this store. They do not open it themselves.
+        try:
+            from .world import fingerprints as _fingerprints
+        except ImportError:
+            from world import fingerprints as _fingerprints
+        _fingerprints.set_capture_home(hermes_home)
         # P6-FORGET: platform/parent for schema omit + tool refuse — P6-D06
         self._platform = str(kwargs.get("platform") or "")
         self._parent_session_id = str(kwargs.get("parent_session_id") or "")
