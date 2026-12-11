@@ -136,7 +136,7 @@ def _stamp(now: datetime) -> str:
     return now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime):
+def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime, turn_id: str = ""):
     """Write the seen row, then shingles. A shingle failure leaves state seen."""
     seen_at = _stamp(now)
     expires = _expires(now if now.tzinfo else now.replace(tzinfo=timezone.utc))
@@ -145,12 +145,12 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
         try:
             conn.execute(
                 "INSERT INTO fingerprint_seen ("
-                "session_id, item_id, channel, sender_hash, state, seen_at, expires_at"
-                ") VALUES (?, ?, ?, ?, 'seen', ?, ?) "
+                "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at"
+                ") VALUES (?, ?, ?, ?, ?, 'seen', ?, ?) "
                 "ON CONFLICT(session_id, channel, item_id) DO UPDATE SET "
-                "sender_hash = excluded.sender_hash, state = 'seen', "
+                "sender_hash = excluded.sender_hash, turn_id = excluded.turn_id, state = 'seen', "
                 "seen_at = excluded.seen_at, expires_at = excluded.expires_at",
-                (session_id, item_id, channel, sender_hash, seen_at, expires),
+                (session_id, item_id, channel, sender_hash, turn_id or "", seen_at, expires),
             )
             conn.execute("COMMIT")
         except Exception:

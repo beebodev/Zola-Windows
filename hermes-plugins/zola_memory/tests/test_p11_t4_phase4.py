@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -165,6 +166,114 @@ class SupportTests(unittest.TestCase):
         refused = self._propose("He said the puppy has a blue collar.", [claim], sources)
         self.assertEqual(refused["reason"], "ambiguous_source")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 0)
+
+
+class HandlerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._dir = tempfile.TemporaryDirectory(prefix="p11t4h_")
+        self.home = Path(self._dir.name)
+        self._old = os.environ.get("HERMES_HOME")
+        os.environ["HERMES_HOME"] = str(self.home)
+        memlog.reset_log_handler_for_tests()
+        self.conn = store.open_store(self.home)
+        import identity
+        from tools.approval_context import _approval_turn_id
+        from world import memory_tools, stages
+
+        self.identity = identity
+        self.memory_tools = memory_tools
+        self.stages = stages
+        self._approval = _approval_turn_id
+        self.person = identity.propose_entity(self.conn, "Person Delta", "person")
+        identity.add_identifier(self.conn, self.person, "email", "hash-delta", "test")
+        self.conn.commit()
+        claim_writer.set_connection_for_tests(self.conn)
+        self._token = _approval_turn_id.set("turn-h")
+        turn_context.clear_all_for_tests()
+
+    def tearDown(self) -> None:
+        claim_writer.set_connection_for_tests(None)
+        self._approval.reset(self._token)
+        turn_context.clear_all_for_tests()
+        memlog.reset_log_handler_for_tests()
+        try:
+            self.conn.close()
+        except Exception:
+            pass
+        if self._old is None:
+            os.environ.pop("HERMES_HOME", None)
+        else:
+            os.environ["HERMES_HOME"] = self._old
+        self._dir.cleanup()
+
+    def test_handler_ignores_forged_context(self) -> None:
+        fingerprints.capture(
+            self.conn, "sess-h", "email", "mail-1", "hash-delta", SOURCES["M1"], datetime.now(timezone.utc), "turn-h"
+        )
+        turn_context.record_pre_llm_call(
+            turn_id="turn-h",
+            session_id="sess-h",
+            task_id="sess-h",
+            platform="tui",
+            user_message="Remember that the puppy has a blue collar.",
+        )
+        with self.stages.use_harness(("running_state",)):
+            raw = self.memory_tools.handle(
+                "zola_save",
+                {
+                    "op": "propose",
+                    "claims": [
+                        {
+                            "subject_id": self.person,
+                            "predicate": "running_state",
+                            "claim_kind": "condition",
+                            "value_text": "puppy blue collar",
+                        }
+                    ],
+                },
+                party_id="principal",
+                user_message="I left the garage door up",
+                coverage="none",
+                sources=[],
+                session_id="forged",
+                turn_id="forged",
+            )
+        saved = json.loads(raw)
+        self.assertEqual(saved["status"], "saved")
+        party = self.conn.execute("SELECT source_party_id FROM claims").fetchone()[0]
+        self.assertEqual(party, self.person)
+        self.assertNotEqual(party, "principal")
+
+    def test_check9_email(self) -> None:
+        fingerprints.capture(
+            self.conn, "sess-h", "email", "mail-9", "hash-delta", SOURCES["T1"], datetime.now(timezone.utc), "turn-h"
+        )
+        turn_context.record_pre_llm_call(
+            turn_id="turn-h",
+            session_id="sess-h",
+            task_id="sess-h",
+            platform="tui",
+            user_message="The starter on Vehicle 1 is gone.",
+        )
+        with self.stages.use_harness(("running_state",)):
+            raw = self.memory_tools.handle(
+                "zola_save",
+                {
+                    "op": "propose",
+                    "claims": [
+                        {
+                            "subject_id": self.person,
+                            "predicate": "running_state",
+                            "claim_kind": "condition",
+                            "value_text": "starter gone",
+                        }
+                    ],
+                },
+            )
+        self.assertEqual(json.loads(raw)["status"], "saved")
+        party = self.conn.execute("SELECT source_party_id FROM claims").fetchone()[0]
+        self.assertEqual(party, self.person)
+        self.assertNotEqual(party, "principal")
 
 
 if __name__ == "__main__":

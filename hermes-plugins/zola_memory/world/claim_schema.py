@@ -263,6 +263,7 @@ CREATE TABLE IF NOT EXISTS fingerprint_seen (
     item_id TEXT NOT NULL,
     channel TEXT NOT NULL,
     sender_hash TEXT NOT NULL,
+    turn_id TEXT NOT NULL DEFAULT '',
     state TEXT NOT NULL,
     seen_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
@@ -304,6 +305,12 @@ def apply_v6(conn: sqlite3.Connection) -> None:
     # P11-T4: seen row and shingle hashes. Text is not a column.
     store_mod = _store_module()
     store_mod.execute_statements(conn, _V6_DDL)
+    seen_cols = {row[1] for row in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+    if "turn_id" not in seen_cols:
+        conn.execute("ALTER TABLE fingerprint_seen ADD COLUMN turn_id TEXT NOT NULL DEFAULT ''")
+    batch_cols = {row[1] for row in conn.execute("PRAGMA table_info(claim_batches)")}
+    if "turn_ref" not in batch_cols:
+        conn.execute("ALTER TABLE claim_batches ADD COLUMN turn_ref TEXT")
 
 
 def apply_v5(conn: sqlite3.Connection) -> None:

@@ -219,6 +219,134 @@ def _count_turn(conn, session_id: str, turn_id: str) -> int:
     return int(row[0]) if row else 0
 
 
+_TEST_CONN = None
+
+
+def set_connection_for_tests(conn) -> None:
+    """The handler's store. A caller-supplied connection is ignored."""
+    global _TEST_CONN
+    _TEST_CONN = conn
+
+
+def _provider_conn():
+    import sys
+    for name, mod in list(sys.modules.items()):
+        provider = getattr(mod, "_provider", None)
+        if provider is not None and getattr(provider, "_conn", None) is not None:
+            if name.endswith("zola_memory") or name in {"zola_memory", "__init__"}:
+                return provider._conn
+    return None
+
+
+def _turn_id_from_context() -> str:
+    try:
+        from tools.approval_context import _approval_turn_id
+    except ImportError:
+        return ""
+    return str(_approval_turn_id.get() or "")
+
+
+def _turn_record(turn_id: str):
+    try:
+        from hermes_plugins.zola_workspace import turn_context
+    except ImportError:
+        try:
+            import turn_context
+        except ImportError:
+            return None
+    if not turn_id:
+        return None
+    return turn_context.get_record(turn_id)
+
+
+def _party_for_hash(conn, sender_hash: str):
+    if not sender_hash:
+        return None
+    row = conn.execute(
+        "SELECT entity_id FROM identity_links "
+        "WHERE link_kind = 'identifier' AND value = ? AND state = 'active' LIMIT 1",
+        (sender_hash,),
+    ).fetchone()
+    return row["entity_id"] if row else None
+
+
+def _sources_from_store(conn, session_id: str, turn_id: str, now: datetime) -> list:
+    # P11-T4: this turn and the one before it. An empty turn id keeps the session's rows.
+    stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = conn.execute(
+        "SELECT item_id, channel, sender_hash, turn_id, seen_at FROM fingerprint_seen "
+        "WHERE session_id = ? AND expires_at > ? ORDER BY seen_at",
+        (session_id, stamp),
+    ).fetchall()
+    turn_ids = []
+    for row in rows:
+        tid = row["turn_id"] or ""
+        if tid and tid not in turn_ids:
+            turn_ids.append(tid)
+    keep = None
+    if turn_ids:
+        if turn_id and turn_id in turn_ids:
+            index = turn_ids.index(turn_id)
+            keep = {turn_id}
+            if index:
+                keep.add(turn_ids[index - 1])
+        else:
+            keep = {turn_ids[-1]}
+    sources = []
+    for row in rows:
+        tid = row["turn_id"] or ""
+        if keep is not None and tid not in keep:
+            continue
+        sources.append(
+            {
+                "item_id": row["item_id"],
+                "channel": row["channel"],
+                "party_id": _party_for_hash(conn, row["sender_hash"]),
+                "observed_at": row["seen_at"],
+            }
+        )
+    return sources
+
+
+def live_context() -> dict:
+    """Session, turn, message and seen items. Built here. Caller kwargs are not read."""
+    conn = _TEST_CONN if _TEST_CONN is not None else _provider_conn()
+    turn_id = _turn_id_from_context()
+    record = _turn_record(turn_id)
+    message = ""
+    session_id = ""
+    zola_context = False
+    if record is not None:
+        message = record.user_message or ""
+        session_id = getattr(record, "session_id", "") or ""
+        zola_context = bool(getattr(record, "zola_context", False))
+    now = datetime.now(timezone.utc)
+    sources = []
+    coverage = "unknown"
+    generation = None
+    if conn is not None and session_id:
+        tainted = True
+        try:
+            import taint as workspace_taint
+            tainted = bool(workspace_taint.is_tainted(session_id))
+        except Exception:
+            tainted = True
+        coverage = fingerprints.coverage(conn, session_id, tainted=tainted, now=now)
+        sources = _sources_from_store(conn, session_id, turn_id, now)
+        generation = forget.get_consolidation_generation(conn)
+    return {
+        "conn": conn,
+        "session_id": session_id,
+        "turn_id": turn_id,
+        "user_message": message,
+        "zola_context": zola_context,
+        "sources": sources,
+        "coverage": coverage,
+        "prepared_generation": generation,
+        "now": now,
+    }
+
+
 def propose(
     conn,
     *,
@@ -234,18 +362,22 @@ def propose(
     writer: str = "claim_writer",
 ) -> dict:
     """Save a batch or refuse it. status is saved only after commit."""
-    decision = decide(
-        user_message, [row.get("text", "") for row in sources], coverage=coverage, zola_context=zola_context
-    )
+    stamp = now or datetime.now(timezone.utc)
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    texts = [row.get("text", "") for row in sources if row.get("text")]
+    if texts:
+        decision = decide(user_message, texts, coverage=coverage, zola_context=zola_context)
+    else:
+        decision = decide_stored(
+            conn, session_id, user_message, coverage=coverage, zola_context=zola_context, now=stamp
+        )
     if decision["label"] == "not_brian" and decision["reason"] == "coverage_unknown":
         return _status(False, "not_saved", "coverage_unknown")
     if not claims:
         return _status(False, "not_saved", "empty_batch")
     if len(claims) > CAP or _count_turn(conn, session_id, turn_id) + len(claims) > CAP:
         return _status(False, "not_saved", "cap")
-    stamp = now or datetime.now(timezone.utc)
-    if stamp.tzinfo is None:
-        stamp = stamp.replace(tzinfo=timezone.utc)
     specs = []
     total_chars = 0
     for index, claim in enumerate(claims):
