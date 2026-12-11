@@ -96,6 +96,12 @@ class FingerprintTests(unittest.TestCase):
             fingerprints.quotes_text("My cousin Marisol got a puppy.", MAIL_M1)
         )
         self.assertTrue(
+            fingerprints.quotes_text("Remember that the puppy has a blew collar.", MAIL_M1)
+        )
+        self.assertTrue(
+            fingerprints.quotes_text("Marisol's naybor dropped off a crate.", MAIL_M1)
+        )
+        self.assertTrue(
             fingerprints.quotes_text("The puppy has a blue collar.", MAIL_M1)
         )
         stored = self.conn.execute(
