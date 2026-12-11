@@ -161,6 +161,9 @@ See Phase 2. The open ones are PD-09 versus stages-off, the paraphrase labels ve
 - **T7, coverage unknown.** T4's shadow correctly blocks every Brian attribution in a session whose coverage is unknown. T7 should say how often long-resumed sessions hit that in the dev shadow logs.
 - **T7, mention subjects.** `mention_subject_deferred` stays. Claims on a mention wait for T7, with "which X?".
 - **Plan discrepancy (not a lore edit).** PD-09's "dev writes outside-source claims" is not met on the live path. Brian chose option (a). The plan file is not edited.
+- **T7, blocking.** Hermes web tools set no taint and capture no fingerprints. This is a P8-era gap found in the Phase 4 taint table. It must be fixed before the save-phrase rule is removed.
+- **T7.** The support rule needs every content word of a proposed value in one clause of Brian's message. A reworded value ("garage door left open") is refused as unsupported. Measure the false refusals before T7.
+- **Next gate change.** The zola_memory suite came close to its 120 s gate limit on one Phase 4 run. Watch it.
 
 ## Carried items
 

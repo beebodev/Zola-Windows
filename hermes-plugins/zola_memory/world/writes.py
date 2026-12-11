@@ -74,8 +74,9 @@ def _bound_spec(spec: dict) -> dict | str:
         bound["lineage_root"] = source.get("item_id") or ""
     if not bound.get("source_party_id") or not bound.get("channel"):
         return "not_brian"
-    if bound.get("sensitivity") not in ("ordinary", "personal", "sensitive"):
-        bound["sensitivity"] = "sensitive"
+    bound["sensitivity"] = claim_writer._stored_sensitivity(
+        bound.get("predicate") or "", bound.get("sensitivity")
+    )
     if not bound.get("object_kind") and bound.get("predicate"):
         try:
             from . import contracts

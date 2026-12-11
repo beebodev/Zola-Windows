@@ -184,6 +184,35 @@ class SupportTests(unittest.TestCase):
         self.assertEqual(saved["status"], "saved")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 6)
 
+    def test_health_class_cannot_be_lowered(self) -> None:
+        import identity
+        other = identity.propose_entity(self.conn, "Person Zeta", "person")
+        self.conn.commit()
+        from world import stages
+        import forget
+        claim = {
+            "subject_id": self.person,
+            "predicate": "provides_service_to",
+            "claim_kind": "relationship",
+            "object_entity_id": other,
+            "value_text": "garage door up",
+            "sensitivity": "ordinary",
+        }
+        with stages.use_harness(("provides_service_to",)):
+            saved = claim_writer.propose(
+                self.conn,
+                session_id="sess",
+                turn_id="t1",
+                user_message="I left the garage door up",
+                claims=[claim],
+                sources=[],
+                coverage="present",
+                prepared_generation=forget.get_consolidation_generation(self.conn),
+            )
+        self.assertEqual(saved["status"], "saved")
+        stored = self.conn.execute("SELECT sensitivity FROM claims").fetchone()[0]
+        self.assertEqual(stored, "sensitive")
+
     def test_two_seen_items_make_reported_speech_ambiguous(self) -> None:
         claim = {
             "subject_id": self.person,
@@ -217,7 +246,18 @@ class HandlerTests(unittest.TestCase):
         self.stages = stages
         self._approval = _approval_turn_id
         self.person = identity.propose_entity(self.conn, "Person Delta", "person")
-        identity.add_identifier(self.conn, self.person, "email", "hash-delta", "test")
+        self._install_contacts(
+            [
+                {
+                    "resourceName": "people/c1",
+                    "names": [{"displayName": "Ada"}],
+                    "emailAddresses": [{"value": "ada@example.com"}],
+                }
+            ]
+        )
+        import address_hash
+        self.sender_hash = address_hash.address_hash("ada@example.com")
+        identity.add_identifier(self.conn, self.person, "email", self.sender_hash, "test")
         self.conn.commit()
         claim_writer.set_connection_for_tests(self.conn)
         self._token = _approval_turn_id.set("turn-h")
@@ -226,6 +266,7 @@ class HandlerTests(unittest.TestCase):
     def tearDown(self) -> None:
         claim_writer.set_connection_for_tests(None)
         fingerprints.set_capture_connection_for_tests(None)
+        self._clear_contacts()
         self._approval.reset(self._token)
         turn_context.clear_all_for_tests()
         memlog.reset_log_handler_for_tests()
@@ -239,9 +280,49 @@ class HandlerTests(unittest.TestCase):
             os.environ["HERMES_HOME"] = self._old
         self._dir.cleanup()
 
+    def _install_contacts(self, people) -> None:
+        import contact_index
+        import google_http
+        from unittest import mock
+
+        contact_index.reset_for_tests()
+        google_http.reset_transport_for_tests()
+
+        class _Fake:
+            def __call__(self, method, url, **kwargs):
+                return google_http.GoogleHttpResponse(200, json.dumps({"connections": people}))
+
+        google_http.set_transport_for_tests(_Fake())
+        self._headers = mock.patch.object(
+            contact_index, "_headers", return_value={"Authorization": "Bearer t"}
+        )
+        self._headers.start()
+        contact_index.resolve_person_by_name("ada")
+        contact_index.wait_refresh_for_tests()
+
+    def _clear_contacts(self) -> None:
+        import contact_index
+        import google_http
+
+        headers = getattr(self, "_headers", None)
+        if headers is not None:
+            headers.stop()
+            self._headers = None
+        contact_index.reset_for_tests()
+        google_http.reset_transport_for_tests()
+
+    def test_live_context_uses_the_memory_clock(self) -> None:
+        import time_context
+        fixed = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+        time_context.set_clock_for_tests(lambda: fixed)
+        try:
+            self.assertEqual(claim_writer.live_context()["now"], fixed)
+        finally:
+            time_context.set_clock_for_tests(None)
+
     def test_handler_ignores_forged_context(self) -> None:
         fingerprints.capture(
-            self.conn, "sess-h", "email", "mail-1", "hash-delta", SOURCES["M1"], datetime.now(timezone.utc), "turn-h"
+            self.conn, "sess-h", "email", "mail-1", self.sender_hash, SOURCES["M1"], datetime.now(timezone.utc), "turn-h"
         )
         turn_context.record_pre_llm_call(
             turn_id="turn-h",
@@ -279,7 +360,7 @@ class HandlerTests(unittest.TestCase):
 
     def test_check9_email(self) -> None:
         fingerprints.capture(
-            self.conn, "sess-h", "email", "mail-9", "hash-delta", SOURCES["T1"], datetime.now(timezone.utc), "turn-h"
+            self.conn, "sess-h", "email", "mail-9", self.sender_hash, SOURCES["T1"], datetime.now(timezone.utc), "turn-h"
         )
         turn_context.record_pre_llm_call(
             turn_id="turn-h",
@@ -327,6 +408,103 @@ class HandlerTests(unittest.TestCase):
             "SELECT item_id FROM fingerprint_seen WHERE session_id = 'sess-h'"
         ).fetchall()
         self.assertEqual(sorted(row["item_id"] for row in rows), ["mail-a", "mail-b"])
+
+    def test_shared_number_is_not_a_party(self) -> None:
+        import phone_ids
+
+        self._install_contacts(
+            [
+                {
+                    "resourceName": "people/c1",
+                    "names": [{"displayName": "Ada"}],
+                    "phoneNumbers": [{"value": "+15551230001"}, {"value": "+15551239999"}],
+                },
+                {
+                    "resourceName": "people/c2",
+                    "names": [{"displayName": "Bob"}],
+                    "phoneNumbers": [{"value": "+15551230002"}, {"value": "+15551239999"}],
+                },
+            ]
+        )
+        shared = phone_ids.hash("+15551239999")
+        self.identity.add_identifier(self.conn, self.person, "phone", shared, "test")
+        self.conn.commit()
+        fingerprints.capture(
+            self.conn, "sess-h", "text", "sms-shared", shared, SOURCES["T1"], self.now if hasattr(self, "now") else datetime.now(timezone.utc), "turn-h"
+        )
+        turn_context.record_pre_llm_call(
+            turn_id="turn-h",
+            session_id="sess-h",
+            task_id="sess-h",
+            platform="tui",
+            user_message="The starter on Vehicle 1 is gone.",
+        )
+        with self.stages.use_harness(("running_state",)):
+            raw = self.memory_tools.handle(
+                "zola_save",
+                {
+                    "op": "propose",
+                    "claims": [
+                        {
+                            "subject_id": self.person,
+                            "predicate": "running_state",
+                            "claim_kind": "condition",
+                            "value_text": "starter gone",
+                        }
+                    ],
+                },
+            )
+        self.assertEqual(json.loads(raw)["reason"], "not_brian")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 0)
+
+    def test_candidate_only_identifier_is_not_a_party(self) -> None:
+        import phone_ids
+        import uuid
+
+        self._install_contacts(
+            [
+                {
+                    "resourceName": "people/c1",
+                    "names": [{"displayName": "Ada"}],
+                    "phoneNumbers": [{"value": "+15551230001"}],
+                }
+            ]
+        )
+        own = phone_ids.hash("+15551230001")
+        self.conn.execute(
+            "INSERT INTO identity_links ("
+            "id, entity_id, link_kind, identifier_type, value, source, state, created_at, provenance"
+            ") VALUES (?, ?, 'identifier', 'phone', ?, 'test', 'candidate', '2026-01-01T00:00:00Z', 'test')",
+            (str(uuid.uuid4()), self.person, own),
+        )
+        self.conn.commit()
+        fingerprints.capture(
+            self.conn, "sess-h", "text", "sms-own", own, SOURCES["T1"], datetime.now(timezone.utc), "turn-h"
+        )
+        turn_context.record_pre_llm_call(
+            turn_id="turn-h",
+            session_id="sess-h",
+            task_id="sess-h",
+            platform="tui",
+            user_message="The starter on Vehicle 1 is gone.",
+        )
+        with self.stages.use_harness(("running_state",)):
+            raw = self.memory_tools.handle(
+                "zola_save",
+                {
+                    "op": "propose",
+                    "claims": [
+                        {
+                            "subject_id": self.person,
+                            "predicate": "running_state",
+                            "claim_kind": "condition",
+                            "value_text": "starter gone",
+                        }
+                    ],
+                },
+            )
+        self.assertEqual(json.loads(raw)["reason"], "not_brian")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 0)
 
 
 class CaptureBoundTests(unittest.TestCase):

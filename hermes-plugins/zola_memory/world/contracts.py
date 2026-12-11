@@ -34,6 +34,7 @@ def _row(
     contradiction,
     channel=None,
     freshness=None,
+    sensitivity=None,
 ):
     return {
         "predicate": predicate,
@@ -44,6 +45,7 @@ def _row(
         "contradiction": contradiction,
         "authoritative_channel": channel,
         "freshness": freshness,
+        "sensitivity": sensitivity,
     }
 
 
@@ -85,7 +87,16 @@ def _contracts():
         _row("about", ("event", "topic"), _ALL, "entity", "many", "none"),
         _row("cares_for", _PARTY, ("person", "pet"), "entity", "many", "none"),
         _row("pet_of", _PARTY, ("pet",), "entity", "many", "none"),
-        _row("provides_service_to", _PARTY, ("person", "pet"), "entity", "many", "none"),
+        # P11-T4: doctor and health service. A proposal cannot store this below sensitive.
+        _row(
+            "provides_service_to",
+            _PARTY,
+            ("person", "pet"),
+            "entity",
+            "many",
+            "none",
+            sensitivity="sensitive",
+        ),
         _row("device_of", ("device",), ("person", "principal"), "entity", "one", "one_current"),
         _row("paired_with", ("device",), ("device",), "entity", "many", "none"),
         _row("endpoint_of", ("device",), ("person", "principal", "device"), "entity", "many", "none"),

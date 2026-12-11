@@ -295,13 +295,56 @@ def _turn_record(turn_id: str):
     return turn_context.get_record(turn_id)
 
 
-def _party_for_hash(conn, sender_hash: str):
-    if not sender_hash:
+_CLASS_RANK = {"ordinary": 0, "personal": 1, "sensitive": 2}
+
+
+def _stored_sensitivity(predicate: str, proposed) -> str:
+    """The stricter of the contract class and the proposal. Unknown stays sensitive."""
+    # P11-T4: a proposal may raise the class. It cannot lower a health-class predicate.
+    if proposed not in vocabulary.SENSITIVITY_VALUES:
+        proposed = "sensitive"
+    try:
+        from . import contracts
+    except ImportError:
+        from world import contracts
+    floor = (contracts.contract(predicate) or {}).get("sensitivity")
+    if floor not in vocabulary.SENSITIVITY_VALUES:
+        return proposed
+    if _CLASS_RANK[floor] > _CLASS_RANK[proposed]:
+        return floor
+    return proposed
+
+
+def _identifier_types(channel: str):
+    channel = (channel or "").lower()
+    if channel in ("email", "mail", "gmail"):
+        return ("email",)
+    if channel in ("text", "sms", "mms", "phone"):
+        return ("phone",)
+    return ("phone", "email")
+
+
+def _party_for_hash(conn, sender_hash: str, channel: str = ""):
+    """An unshared sender with one active link. A shared or candidate-only hash is nobody."""
+    # P11-T4: identity's resolver refuses a number or address that belongs to two people.
+    if not sender_hash or sender_hash == "-":
+        return None
+    try:
+        from .. import identity as identity_mod
+    except ImportError:
+        import identity as identity_mod
+    matched = None
+    for kind in _identifier_types(channel):
+        if identity_mod._resolve_unshared(sender_hash, kind) is not None:
+            matched = kind
+            break
+    if matched is None:
         return None
     row = conn.execute(
         "SELECT entity_id FROM identity_links "
-        "WHERE link_kind = 'identifier' AND value = ? AND state = 'active' LIMIT 1",
-        (sender_hash,),
+        "WHERE link_kind = 'identifier' AND identifier_type = ? AND value = ? "
+        "AND state = 'active' LIMIT 1",
+        (matched, sender_hash),
     ).fetchone()
     return row["entity_id"] if row else None
 
@@ -337,7 +380,7 @@ def _sources_from_store(conn, session_id: str, turn_id: str, now: datetime) -> l
             {
                 "item_id": row["item_id"],
                 "channel": row["channel"],
-                "party_id": _party_for_hash(conn, row["sender_hash"]),
+                "party_id": _party_for_hash(conn, row["sender_hash"], row["channel"]),
                 "observed_at": row["seen_at"],
             }
         )
@@ -356,7 +399,11 @@ def live_context() -> dict:
         message = record.user_message or ""
         session_id = getattr(record, "session_id", "") or ""
         zola_context = bool(getattr(record, "zola_context", False))
-    now = datetime.now(timezone.utc)
+    try:
+        from .. import time_context
+    except ImportError:
+        import time_context
+    now = time_context.capture_now()
     sources = []
     coverage = "unknown"
     generation = None
@@ -474,9 +521,7 @@ def propose(
         except ImportError:
             from world import contracts
         rule = contracts.contract(predicate)
-        sensitivity = claim.get("sensitivity")
-        if sensitivity not in vocabulary.SENSITIVITY_VALUES:
-            sensitivity = "sensitive"
+        sensitivity = _stored_sensitivity(predicate, claim.get("sensitivity"))
         object_kind = claim.get("object_kind") or (rule["value_type"] if rule else None)
         specs.append(
             {

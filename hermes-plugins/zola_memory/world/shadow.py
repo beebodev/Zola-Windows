@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from datetime import datetime, timezone
 from typing import Callable, Optional
 
 _LOCK = threading.Lock()
@@ -138,7 +137,6 @@ def _evaluate(session_id: str, turn_id: str) -> dict:
             message = record.user_message or ""
             zola_context = bool(record.zola_context)
     sources = list(_SOURCES or [])
-    now = datetime.now(timezone.utc)
     try:
         from .. import time_context
     except ImportError:
