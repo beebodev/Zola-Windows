@@ -776,7 +776,20 @@ First run, 2026-12-11, about 457 s. Every suite passed. Overall was INFRA becaus
 | kotlin_unit | PASS | 98 | 0 | 0 | 98 | 56.932 |
 | gate_self | PASS | 34 | 0 | 0 | 34 | 43.444 |
 
-A clean re-run, after this section is committed, is recorded under that commit.
+Clean re-run on `dc49f7f`, dirty before and after false. OVERALL PASS, exit 0, about 431 s.
+
+| Suite | Result | Passed | Failed | Skipped | Floor | Seconds |
+|---|---|---|---|---|---|---|
+| client_checks | PASS | 424 | 0 | 0 | 424 | 27.739 |
+| stable_scripts | PASS | 60 | 0 | 0 | 60 | 150.465 |
+| dev_tools | PASS | 16 | 0 | 0 | 16 | 3.677 |
+| zola_workspace | PASS | 627 | 0 | 0 | 627 | 88.788 |
+| zola_memory | PASS | 443 | 0 | 0 | 443 | 64.452 |
+| zola_tools | PASS | 44 | 0 | 0 | 44 | 0.374 |
+| zola_phone | PASS | 72 | 0 | 0 | 72 | 21.725 |
+| speech_owner | PASS | 69 | 0 | 0 | 69 | 3.139 |
+| kotlin_unit | PASS | 98 | 0 | 0 | 98 | 24.936 |
+| gate_self | PASS | 34 | 0 | 0 | 34 | 42.966 |
 
 ---
 
