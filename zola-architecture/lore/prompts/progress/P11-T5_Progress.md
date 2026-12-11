@@ -18,7 +18,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 |-------|--------|-------|
 | 1 Setup | done | `3278693` `docs(P11-T5): progress doc` |
 | 2 Investigate and propose | done, stopped | this update · decisions below · no product code changed |
-| 3 Implement | not started | |
+| 3 Implement | BLOCKED before step 2 | C1 no fact-to-turn link; C7 `address_hash` is plain SHA-256. No product code. Pins not started. |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
 | 6 Commit, merge, tag and closeout | not started | only on "proceed to commit and merge" |
@@ -85,15 +85,95 @@ Expected after the T4 restore: schema 3. Matches. The first dev launch migrates 
 
 ## Brian's decisions
 
-(none yet)
-
 Brian, 2026-12-11, word for word, from the prompt: "We can hold off on the over-deletion fix until T7."
 
 Brian, 2026-12-11, word for word, from the prompt: "Beebodev is the gmail account used in Dev. That should no longer be in question."
 
+Brian, 2026-12-11, word for word, sent with Claude's Phase 2 review:
+
+- On forgetting a person (first answer, free text): "I don't know why I would every want Zola to forget a person.  Her experiences are hers.  I'm conflicted on this part of the code."
+- Forgetting a person, after the options were laid out: "Set aside, not erase (Recommended)"
+  - The option as shown to Brian: "\"Forget Micah\" archives him: she stops bringing him up or using what he said, but her history stays and you can undo it. A real erase only on an explicit \"erase everything about Micah\", and she confirms first."
+- Suppression: "Facts + summaries for a person (Recommended)"
+  - As shown: "For a whole person or thing, later conversation summaries about them are also kept out of recall. For a narrower subject (e.g. Micah's health), facts are blocked and she tells you summaries may still mention it."
+- Replay: "Accept, decide before T7 (Recommended)"
+  - As shown: "Build notice + disclosure now; the remaining limit is recorded for your decision before T7."
+- Everything else in the Phase 2 decision list: "Approve with Claude's changes (Recommended)"
+
+Brian, 2026-12-11, word for word: "I approve Claude's review."
+
+Design change, recorded for the lore closeout. Brian's "Set aside, not erase" changes design v0.5 §14.2's entity scope. "Forget <person or thing>" now archives the entity (v0.5 §3.1 already has the archived status). A full erase happens only on an explicit erase request, and she confirms first. This is Brian's decision, not a proposal.
+
+C14, for the lore closeout. v1.1's "one claim's revision chain" is approved through the wording table. Design §14.2 still says the whole revision chain for that subject and predicate.
+
 ## Claude's reviews
 
-(none yet)
+Claude, Phase 2 review, sent 2026-12-11 with the proceed. Recorded as Claude's. Brian approved it word for word: "I approve Claude's review."
+
+The investigation is strong. The over-deletion reproduction goes through the production entry point, the replay fingerprints show R2 honestly, and the flags (failure-path bump, fingerprints.forget_item as a second delete path, 30 vs 37 days, the age gate on seen_at, Gmail's clear id and missing tombstone) are real finds. Corrections follow. Each one is a condition of the approval.
+
+C1. Over-deletion: the turn where the forgotten fact was said (must answer before step 2). The narrowed cascade stops deleting by shared words. But today the word match is also what removes the forgotten fact from the pending turns of the session where it was said, and so from the episode those turns become. After the fix, "Remember that Rowena plays the cello" → "Forget that" → session end could consolidate an episode that still says she plays the cello, and a new session could recall it. That would fail G5 and the experience check. Before Phase 3 step 2, show with evidence:
+- when and from what episode_fact_refs is written, and whether a fact saved in a turn is linked to that turn's pending row before consolidation;
+- what a forget does to the current session's pending turns that carry the fact.
+If a recorded link covers them, use it: those pending turns and episodes are removed (or the turn content excluded from consolidation) by link, never by word match. If no link exists, STOP BLOCKED before step 2 with options (for example, record the saving turn's id on the fact at save time). Add a test through the production entry point: save in a session, forget in the same session, end the session so it consolidates, then a new session's recall has none of it. A linked episode is deleted whole, as today. Report that count.
+
+C2. Recovery: one in-flight mechanism, written first.
+- The recovery row is written in step 2, after the tombstone. A crash between steps 1 and 2 then leaves a tombstone, no row and nothing removed, with nobody knowing. Write the content-free recovery row first (its own small memory transaction), then the tombstone, then the memory deletions, then the workspace purge, then the hook. A failed tombstone write marks the row abandoned, with state nothing_committed.
+- forget.py already keeps in-flight forget state: pending_erasures, pending_proactive_forget and forget_hold. A new forget_recovery beside them would be two authorities for the same thing. Either fold the new needs into the existing mechanism, or move the existing ones into forget_recovery with their tests intact. Propose which in the Phase 3 STOP. Don't leave both.
+- Failure-path generation bump (decision 12): before removing it, show why it's there (P6's failed-cascade test (g), "failed cascade, then retry and read suppression") and that read suppression still holds without it. If (g) depends on it, STOP with options instead of weakening (g).
+
+C3. I-2 must not edit a claim in place. "Revised provenance writes the surviving source's party, channel, source_ref and lineage onto the claim" rewrites a claim's attribution fields, which design §11.1 forbids. Only the record-state field is ever updated in place. Do it this way:
+- the forgotten source's own claims and links are removed;
+- the surviving source's own claim stands as it is, and the view recomputes from what's left;
+- where the chain needs a successor, write a new record, never an edit.
+Test: after a source forget, no remaining row (claims, links, batches, attribution, fingerprints) references the forgotten item or names its sender as a source party, and the conclusion's state comes from the surviving source.
+
+C4. Topic and class are different keys. "Health" is a sensitivity class (§13), not a predicate group, and provides_service_to isn't health. Row 7 uses the class scope (subject plus sensitivity). Row 21's suppression needs a key by entity plus class, so the suppression record holds a predicate group or a sensitivity class. Fix the group list in contracts.py. For "Micah's car trouble" (row 6), the subject is the vehicle, so select vehicle_condition claims on the vehicles Micah owns or uses, derived at read time, never stored.
+
+C5. The notice: name it once, then refer back.
+- Same turn (tool result, through transform_tool_result or the handler): she's told in plain words what was forgotten, built from the scope (for example, "the detail that Rowena plays the cello"). She can't avoid something she can't identify. This text is never logged or stored by Zola.
+- Later turns (the adapter's standing notice): refers back to "what you were asked to forget earlier in this conversation" without restating it, because each notice is itself stored in api_content and in the transcript. Repeating the words every turn would write the forgotten thing into history again and again.
+- Held in process memory only, keyed by session. Never written to disk. A restart loses it, and the resumed session gets the changed-since note.
+- The disclosure sentence (the words are still in this conversation; forget removes what she knows, not old transcripts) rides with the same-turn notice and with session_search results after a forget.
+
+C6. Source dates. Gmail: use the message's internalDate (when Gmail received it), not the Date header, which the sender controls. Phone: newest_message_timestamp from the phone. The fallback may only be a phone-side time that stays the same on redelivery and resync. If intake or a resync rewrites detected_at, it isn't a source date: fail closed (source_date_unusable). Show which it is.
+
+C7. Keyed hashes. Confirm with file:line that address_hash is a keyed hash (secret key, not a plain SHA of the id). Gmail message ids must not be stored in clear in tombstones. If it isn't keyed, STOP with options.
+
+C8. Consolidation with a stale token. "Revalidate: do not write rows this forget removed" is too loose. Make it concrete: on a stale token, the consolidation attempt writes nothing and is retried from the pending turns as they are after the forget. No row-by-row filtering of a prepared result.
+
+C9. Undo after a forget (row 19). batch_touched_by_forget is accepted. Her tool result tells her plainly that she couldn't undo it because part of it was already forgotten, and she tells Brian in her own words.
+
+C10. Archive and erase (Brian's decision). Replaces the entity scope.
+- Archive ("forget Micah", "forget the Scout"): the forget module writes a content-free, reversible archive record for the entity. Nothing is deleted. Reads: the assembler and recall omit the entity, its claims, claims it sourced, its why_it_matters note, and episodes linked to it. Writes: new claims about it or sourced from it are refused (content-free event), as with suppression. It bumps the generation, so stale context is withheld, and the same-turn notice applies.
+- "Bring Micah back": a lift through the handler (and, from T6, her tool) restores the archived entity, its claims and linked episodes. Nothing was lost.
+- Archive and suppression are one record type and one reader path (an entity-wide suppression that also hides what exists). Don't build two.
+- Erase ("erase everything about Micah"): the full entity scope as Phase 2 designed it. She confirms first. The confirmation names what goes, including whether what Micah alone told her goes too, and nothing is removed until Brian answers. SELF and Brian are never archived or erased.
+- Phone and Gmail items from an archived person are untouched. Raw items follow their 7-day expiry. No tombstone, because nothing was forgotten as a source.
+
+C11. Suppression and summaries (Brian's decision). For an entity-wide record (archive, or "forget X and don't keep anything new" where X is a person or thing), episodes consolidated after the record that link to that entity are excluded from recall. For a narrower record (a predicate group or class), new claims are blocked and not spoken, episodes are unchanged, and her notice says plainly that conversation summaries may still mention it.
+
+C12. Wording table (amended before approval; the labels are fixed from here).
+- Row 4, "forget Micah": archive (C10). Nothing deleted. Hidden from recall and context. New claims about or from him refused. No ask.
+- Row 5, "forget Micah" when he is only a source: archive, the same as row 4. No ask.
+- Row 11, "forget the Scout": archive of that vehicle entity.
+- New row 23, "erase everything about Micah": erase, after her confirmation that names what goes (including what only he said). Nothing is removed until Brian confirms.
+- New row 24, "bring Micah back": lift the archive. Everything returns.
+- New row 25, "forget Micah, and don't keep anything new about him": archive. It already blocks new claims and hides later summaries (C11).
+- Rows 1–3, 6–10 and 12–22 stand as written, with row 7 under the class key (C4).
+
+C13. Dev check additions.
+- G1b: after G1, a new session: "Does Rowena play an instrument?" Expected: she doesn't know.
+- G9 follows C11 for the subject chosen. Make it a whole invented person, so the summary exclusion is exercised.
+- G10, archive and bring back: "Forget [invented person from G1's world, not Rowena]". Then ask about them: she doesn't use what she knew. Then "Bring [them] back" in a new session: she knows them again. Counts only, from you. Because the tool isn't offered until T6, say how this reaches her on dev (through forget_memory). If it can't be reached from conversation in T5, run it scripted through the handler and say so.
+
+C14. Proposition reading. v1.1's "one claim's revision chain" is approved through the wording table. Record the gap against design §14.2's wording for the lore closeout.
+
+Accepted as proposed: the over-deletion fix (with C1), the replay lever (b)+(d) with R2 recorded for Brian before T7, the notice route on the memory-tool path (with C5), deleting the why-it-matters note, past-chat disclosure, bad dates not distilled, schema 7 with Gmail sharing phone_tombstones (with C7), 37 days, audit counts for 1 year, episode attribution's write path to T6, ask-which left alone, fingerprints deletes folded into forget.py, the queue table (with C8), and no stable hotfix.
+
+At the Phase 3 STOP, the assertion table must have a row for each of C1–C13.
+
+C1 and C7 can each stop the track before or during Phase 3. If either does, report BLOCKED with options and wait.
 
 ## Assertion table (G-ASSERT)
 
@@ -475,6 +555,49 @@ The three invented G2–G4 facts, the G7 subject and body, and the G9 subject ar
 13. **Migration.** Schema 7. Gmail shares `phone_tombstones`. Tombstone lifetime 37 days. Audit counts for 1 year.
 14. **Ask-which clearing on the next turn.** Leave it. Not part of this fix.
 15. **No stable hotfix.** The over-deletion fix reaches stable with T7, as Brian already said.
+
+---
+
+## Phase 3 — blocked before step 2
+
+Unplanned stop. C1 and C7 each require a stop before the over-deletion fix and before tombstones. No product code was changed. Phase 3 step 1 (pins on the base commit) has not been run. Step 2 has not started.
+
+### C1 — no link from a saved fact to the turn that said it
+
+EVIDENCE.
+
+`episode_fact_refs` is written in one place in production: `consolidate.py` 1230–1235, inside the episode commit, from `ep["fact_refs"]`. Those ids are the model's list on the episode proposal, checked at `consolidate.py` 849–854 against facts that are already active. The link appears when the episode is committed, not when the fact is saved.
+
+`facts` has no session, turn, or pending column (`store.py` 462–473): id, target, text, tag, state, learned_at, indexed_at, updated_at, superseded_at, source.
+
+`pending.write_pending` inserts user text, assistant text, session, turn index, and a text fingerprint (`pending.py` 153–194). It does not store a fact id.
+
+A forget today removes pending turns only when `row_matches_terms` matches the fact's words (`forget.py` 913–925), and that call passes `row_fact_refs=set()`. There is no recorded link to use.
+
+A notebook fact saved in a turn is not linked to that turn's pending row before consolidation. C1 says stop before step 2.
+
+### C7 — `address_hash` is not keyed
+
+EVIDENCE. `hermes-plugins/zola_workspace/address_hash.py` 8–10:
+
+```python
+def address_hash(address: str) -> str:
+    return hashlib.sha256(address.strip().casefold().encode("utf-8")).hexdigest()
+```
+
+`proactive_store.address_hash` re-exports that function (`proactive_store.py` 145–147). Phone tombstones store `address_hash(identity_key)` (`proactive_store.py` 1071–1078). That is a plain SHA-256 of the id. No secret key. C7 says stop.
+
+### C2 — test (g) and the failure-path bump
+
+EVIDENCE. The bump after rollback is commented `P6-FORGET: failed cascade still bumps generation in a separate txn` (`forget.py` 632–633) and runs at `forget.py` 1005–1007, after `_mark_pending_erasure`.
+
+`test_g_failed_cascade_retry_and_suppression` (`test_forget_phase4.py` 323–348) asserts both `is_suppressed` (the pending-erasure set) and `get_consolidation_generation` greater than before the failure. The generation assertion depends on the bump. Removing the bump fails (g). That is a weakening, so the bump stays until Brian chooses.
+
+Read suppression does not depend on the bump. `is_suppressed` (`forget.py` 675–676) is membership in `pending_erasures`, written by `_mark_pending_erasure` before the bump. `can_commit` (`forget.py` 662–665) returns false when that set is non-empty, which is what `test_f` checks (`test_forget_phase4.py` 303–320).
+
+### Recovery shape, proposed, not built
+
+One table, `forget_recovery`, and move `pending_erasures`, `pending_proactive_forget`, and the durable part of `forget_hold` into it, with the existing tests retargeted. Folding source-key hashes and step state into the current meta strings would leave two shapes. This is the proposal for when the track resumes. It is not implemented.
 
 ---
 
