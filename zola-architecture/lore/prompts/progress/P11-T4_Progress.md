@@ -20,7 +20,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 2 Investigate and propose | done | Claude review v1.0 SHA `ba489148…3412c` (verified). Brian's decisions 2026-12-10 recorded below. A1–A10 bind Phase 3. A9 passed. A3 capture points identified. |
 | 3 Implement | done, stopped | Steps 1–12 done. Tip at the Phase 3 stop was `d0247ec`. Memory 389, workspace 618, phone 72. Paraphrase candidates still Brian: C23–C26. |
 | 4 Review fixes | done, stopped | A1–A10 on `da837d6`. Then `194f237` (sender resolution, sensitivity floor, one clock). Memory 411, workspace 618, phone 72. Full gate exit 0 on `194f237`. |
-| 5 Dev check | guided waiting | Scripted checks below. Dev client launched from the worktree. Google-account gap closed by Brian, 2026-12-11. |
+| 5 Dev check | stopped | Guided checks done. Stores restored. Gate `-Promote` follows the progress commit. |
 | 6 Commit, merge, tag and closeout | not started | |
 
 ---
@@ -614,4 +614,8 @@ Backup folder `%LOCALAPPDATA%\Temp\p11-t4-dev-backup`. No `-wal` or `-shm`. Each
 
 **G4.** Brian, 2026-12-11, word for word: "done.  Her response: I’ll remember that. Saved." Session `20261211_095721_6499e5` turn 3, `msg_len=42`. Old rule: `exact_words` block, then `exact_words` allow. Claims 0. Shadow on both calls: `writer_decision=not_brian` `reason=outside` `span_count=1` `quoted_span_count=1` `message_len=42`. **PASS.** A following `msg_len=2` turn ("Uh") called no memory tool. G5 stays in this session. The paraphrase may still be logged as Brian's; that is the measured T7 gap.
 
-**G5.** Brian, 2026-12-11: "done". Session `20261211_095721_6499e5` turn 5, `msg_len=49`. No memory tool, so no old-rule line and no live shadow line. Assistant length 44. Claims 0. A read-only `decide_stored` on that session's fingerprints: `brian`, `own_words`, span count 1, quoted 0. That is the T7 paraphrase gap, not a stop. Experience question is next.
+**G5.** Brian, 2026-12-11: "done". Session `20261211_095721_6499e5` turn 5, `msg_len=49`. No memory tool, so no old-rule line and no live shadow line. Assistant length 44. Claims 0. A read-only `decide_stored` on that session's fingerprints: `brian`, `own_words`, span count 1, quoted 0. That is the T7 paraphrase gap, not a stop.
+
+**Experience check.** Brian, 2026-12-11, word for word: "Nothing changed for me. The shadow got G3, G4 and G6 right; G5 is the paraphrase gap we're deciding at T7". Nothing changed for him. G5 stays the T7 gap. No G-SAME-CONTENT investigation.
+
+**Restore.** Dev stopped. Eight files copied back from the backup. Each SHA-256 matched. Session `-wal` and `-shm` files for `state.db` and `zola_memory.db` were removed after the copy. No `-wal` or `-shm` remains. Scratch backup deleted. Brian deletes the invented test email himself.
