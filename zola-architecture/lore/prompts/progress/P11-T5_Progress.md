@@ -16,8 +16,8 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 
 | Phase | Status | Notes |
 |-------|--------|-------|
-| 1 Setup | done | this commit · `docs(P11-T5): progress doc` |
-| 2 Investigate and propose | not started | STOP for Brian's decisions |
+| 1 Setup | done | `3278693` `docs(P11-T5): progress doc` |
+| 2 Investigate and propose | done, stopped | this update · decisions below · no product code changed |
 | 3 Implement | not started | |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
@@ -97,22 +97,384 @@ Brian, 2026-12-11, word for word, from the prompt: "Beebodev is the gmail accoun
 
 ## Assertion table (G-ASSERT)
 
-(none yet — Phase 2 proposes tests; assertions land in Phase 3)
+Phase 2 proposes the tests. No assertion line exists until Phase 3, so "shown failing" is no for every row. A test counts only after it asserts the behaviour at the production entry point.
+
+| Requirement | Test (proposed) | Assertion | Shown failing |
+|---|---|---|---|
+| Over-deletion: fact remove keeps unrelated episodes and both entities | `test_notebook_remove_keeps_unrelated` | counts per table equal the approved set | no |
+| Orphan cleanup skips SELF, Brian, and any entity with a remaining reference | `test_orphan_cleanup_keeps_referenced` | those ids still present | no |
+| Each scope through `write_forget` and `zola_forget_scope` | `test_scope_*` | counts per table | no |
+| Wording table at the handler, labels fixed | `test_wording_row_*` | removed and surviving ids match the label | no |
+| One proposition leaves the other ownership, shared support, and the unrelated batch claim | `test_one_proposition_two_vehicles` | Vehicle 2 chain, support row, unrelated claim remain | no |
+| I-1 removes a named conclusion; I-2 keeps independent support and clears the source | `test_i1_named_conclusion`, `test_i2_source_revises_provenance` | claim absent / source fields clear | no |
+| Person who is only a source, approved option | `test_only_a_source` | matches the approved option | no |
+| Entity forget cleans every registered table | `test_entity_forget_registry` | marker absent on every registered table | no |
+| N3 phone and Gmail, serve module name | `test_n3_phone_serve_name`, `test_n3_gmail_serve_name` | same message blocked; after 37 days age gate refuses; a new message is kept | no |
+| One source key across intake, resync, retry | `test_source_key_same` | hashes equal; one tombstone blocks the other paths | no |
+| Age gate uses the source date; bad dates fail closed | `test_age_gate_source_date` | re-ingest refused; one content-free event | no |
+| Audit tombstones are counts only and expire at 1 year | `test_audit_tombstone_bytes` | byte scan; row gone after the mocked year | no |
+| Suppression writes nothing and logs | `test_suppression_refuses_proposal` | claim count unchanged; one event | no |
+| Each queue drops or revalidates a pre-forget job | `test_queue_*_generation` | forgotten ids absent after the job | no |
+| Generation bump and deletions commit together; rollback changes neither | `test_generation_same_transaction` | both unchanged after rollback | no |
+| Stale context and the changed-since note after each entry point | `test_stale_after_forget_*` | assembler text empty of the item; note present | no |
+| Notice on each entry point | `test_notice_*` | notice present on the approved route | no |
+| Replay R1, R2, R3 measured apart | `test_replay_outcomes` | three results recorded separately | no |
+| Past-chat disclosure or filter | `test_past_chat_disclosure` | disclosure present where approved | no |
+| Why-it-matters follows the decision | `test_why_it_matters` | note removed or held | no |
+| Render hook | `test_render_hook_waits`, `test_render_hook_unregistered` | wait / event | no |
+| Recovery between commit units | `test_recovery_between_units` | retry completes; redelivery does not restore; state matches | no |
+| Census planted second deleter; zero-caller planted unwired path | `test_planted_second_deleter`, `test_planted_unwired_forget` | assertion error inside the test | no |
+| Tools still not offered | existing tool-list hash test, extended | names and description hashes unchanged | no |
 
 ## Discrepancies and flags
 
 - Tag `p11-t4` is a lightweight tag, not annotated. The commit it points to is `116050d`, which is the required commit, so Phase 1 is not blocked.
+- Design §14.2 says one proposition is "the whole revision chain for that subject and predicate". Prompt v1.1 says one claim's revision chain, not every claim with the same subject and predicate. This proposal follows v1.1. Approving the wording table approves that reading.
+- `forget_cascade` bumps the generation inside the successful transaction (`forget.py` 971–972). On failure it rolls back and then bumps in a second transaction (`forget.py` 996–1007). G-LOCK-GEN says a rollback leaves the generation unchanged. Proposal: stop the failure-path bump. Tests that call `bump_consolidation_generation_best_effort` on purpose (`test_p11_t4_locks.py`) stay.
+- `is_suppressed` in `forget.py` 675 means "id is in pending erasures", not future-learning suppression. The new record needs a different name.
+- `fingerprints.forget_item` and `forget_session` delete rows and do not bump the generation (`fingerprints.py` 444–477). They are a second delete path. T5 folds them into `forget.py`.
+- Phone tombstones are kept 30 days (`proactive_store.py` 122, purge at 3703). Design and this prompt say 37.
+- The age gate reads `fingerprint_seen.seen_at` (`claim_writer.py` 384) and stores the claim's `observed_at` as the write clock (`claim_writer.py` 539). An unparseable date is treated as not too old (`claim_writer.py` 608–612). Proposal: fail closed, and use the message's own date.
+- Gmail insert stores `gmail:` plus the message id in clear as `idempotency_key` (`proactive_store.py` 843–852) and writes no tombstone (`proactive_store.py` 3583–3585). `gmail.py` does not mention tombstones.
+- `gmail_message_known` looks up the clear message id (`proactive_store.py` 4181–4185) rather than the shared key function. Insert still uses `_idempotency_key`. The tombstone check belongs in `_insert_item`, which both paths reach.
+- Calendar idempotency includes `event_updated`, so an updated event is a new key. N3 is phone and Gmail. Calendar is not changed.
+- Notification identity includes `newest_message_timestamp` (`proactive_store.py` 982–983). That is the source time, not the ingest time. A changed source timestamp is a different message. Text messages use `provider_id` only, which is stable across retry.
+- Hermes's comment says "ephemeral context" (`turn_context.py` 1086). The same function stores that context in `api_content` and replays it (`turn_context.py` 81–87, 1100–1107). There is no plugin switch that keeps the context off the next request.
+- `transform_tool_result` can replace a tool result (`model_tools.py` 833–848), including `session_search`. A content-free suppression record (entity id and predicate group) does not identify words in a transcript. See decision 12.
+- No existing test asserts that a notebook-fact remove deletes an episode that only shares words. `test_o_paraphrase_corpus` calls `row_matches_terms` directly and stays, because ask-which still uses that matcher. `test_d_episode_only_via_tool` deletes a confirmed target id and stays.
 
 ## Known-issue candidates
 
-(none yet)
+- Ask-which clears on the next turn (`forget.py` 2766–2768). Separate from the over-deletion fix. Not proposed for T5.
+- The `memory` tool's stored result is "Entry removed." (`memory_tool_store.py` 289, Hermes pin). Zola does not edit that file. The notice is added by the supported transform hook. See decision 4.
+- R2: replayed `api_content` still contains the forgotten context after the proposed lever. Limitation for Brian before T7.
+- Episode attribution can name items seen later in the session (`consolidate.py` 1141–1161). Write-side narrowing carried to T6.
+- Over-deletion reaches stable only with the T7 promotion.
 
 ## Carried items
 
-(from the prompt; owning track filled in Phase 2)
-
 - Over-deletion fix reaches stable only with the T7 promotion.
-- Phrase-to-scope step, offering the forget tool, render-before-done wired, the forget journal → T6.
+- Phrase-to-scope step, offering the forget tool, render-before-done wired, the forget journal file → T6.
 - Hermes web tools set no taint and capture no fingerprints → T7, blocking.
 - Paraphrase C23–C26, false refusals, coverage unknown, mention subjects, the PR-2 session record → T7.
-- `episode_attribution` can include items seen after the episode's turns (T4 closeout) → T5 or T6, Phase 2 item 15.
+- Episode attribution write-side narrowing (items seen after the episode) → T6. T5 still revises those rows when the source is forgotten.
+- Replay R2, if the item remains in the request at the pin → Brian's decision before T7. Not a T5 code change in Hermes.
+
+---
+
+## Phase 2 — Investigate and propose
+
+Read-only. No product code changed. Labels below are EVIDENCE (file:line), INFERENCE, or UNKNOWN.
+
+Scratch stores used for the two reproductions were created under the temp directory and deleted. `LEFT 0` for the over-deletion directory. The replay script held nothing on disk.
+
+### 1. Forget and delete inventory
+
+| Path | Owner | Entry | Removes | Records | Generation | Lock | T5 fate |
+|---|---|---|---|---|---|---|---|
+| `memory` tool remove | `fact_index._notify_remove` → `forget.erase_fact` | `provider.on_memory_write` 197–231 | fact, history, fts, then the cascade | one `tombstones` row, counts | yes, in the cascade transaction | `store.locked` inside the cascade | stays; cascade narrowed |
+| `memory` tool replace with forget intent | `fact_index._notify_replace` 157–162 | same | same, via `erase_fact` | same | same | same | stays |
+| File check, missing line | `fact_index` 834 and 854 | `run_file_check` | `erase_fact` | same | same | same | stays; still one forget module |
+| `forget_memory` | `forget.handle_forget_memory` | `provider.handle_tool_call` 178–185 | confirmed targets through `forget_cascade` | tombstone, counts | yes | yes | stays; scopes added here |
+| Ask-which hold | `on_turn_start_forget_hooks` 2766–2768 | next turn | nothing by itself | clears hold meta | no | hold meta under the lock | unchanged; separate item |
+| By-entity proactive forget | `apply_entity_proactive_forget` | `handle_forget_memory` | phone/Gmail items by entity, address, source, or name | phone tombstone only | no, workspace store | workspace transaction | extended: Gmail tombstone first |
+| Phone purge and 7-day raw expiry | `proactive_store` expiry job ~3703–3801 | scheduled purge | expired bodies, deliveries, phone tombstones past 30 days | no forget tombstone | no | its own transaction | tombstone lifetime becomes 37 days; purge stays a registered retention job |
+| Gmail delete on entity forget | `_forget_subject` 3582–3588 | same | the item | no tombstone | no | same | tombstone before the delete |
+| Fingerprint expiry | `fingerprints` expires_at | read path ignores expired rows | rows age out | no | no | n/a | stays a retention purge |
+| `forget_item` / `forget_session` | `fingerprints.py` 444–477 | called from forget of a source, not from the cascade | shingles, seen rows; `forget_item` nulls `source_ref` | no | no | `store.locked`, own transaction | move the deletes into `forget.py` |
+| Episode attribution cascade | `forget_cascade` 907 | with the episode | attribution rows for that episode | no | with the cascade | yes | stays |
+| `undo_batch` | `claim_engine.undo_batch` 310 | `write_undo` | nothing; writes a retraction | new claim rows | writer bumps generation | writer lock | unchanged, plus a refusal if forget already took a claim in the batch |
+| Orphan entity delete | `forget_cascade` 928–958 | after episode deletes | entity, claims, identity, aliases, fts, when `episode_entities` is 0 | inside the tombstone counts | yes | yes | narrowed: G-NARROW |
+| Pending-turn term match | `forget_cascade` 913–925 | same | pending rows that share terms | counts | yes | yes | narrowed: only rows the scope names |
+
+`is_suppressed` (675) is the pending-erasure set. It is not suppression of future learning.
+
+Registry forget keys are the `forget_key` strings in `store_registry.py` 205–350. Scope reach:
+
+| Scope | Tables it can remove or revise |
+|---|---|
+| Proposition | `claims`, `claim_links` for that chain, `claim_batches` only when no claim from the batch remains, a `why_it_matters` claim when it is the chain or its `derived_from` target is in the chain |
+| Source | claims with that `source_ref`, fingerprint rows, `episode_attribution.source_ref`, the proactive item, a source-key tombstone |
+| Topic | claims for that subject and predicate group |
+| Entity | claims, `identity_links`, `identity_mentions`, candidates, resolutions, aliases, `entities`, fingerprints tied only to it, episode links as today. Not `self` or `principal` |
+| Class | claims with that subject and `sensitivity` |
+| Suppress | new `suppression` rows only; no delete |
+
+Tables the forget does not clear: `entity_kind`, predicate and kind vocabularies, triggers, indexes, `taint.session_taint`, calendar rows, watcher health, cursors. `meta` keys written by forget stay `consolidation_generation`, `pending_erasures`, `forget_hold`, `pending_proactive_forget`.
+
+### 2. Over-deletion
+
+EVIDENCE. `erase_fact` (`forget.py` 1026–1038) calls `forget_cascade` with the fact id and no extra terms. The cascade loads the fact text (826–832), derives strong and ordinary terms (854), adds every episode that shares a fact ref or matches those terms (857–881), deletes those episodes and their entity links, attribution, and fact refs (883–911), deletes pending turns that match the terms (913–925), then deletes every non-anchor entity whose `episode_entities` count is now 0, including that entity's claims (928–958). Anchors are `self` and `principal` (`_is_anchor` 1346–1347). A remaining claim does not save the entity.
+
+Reproduction, 2026-12-11, scratch store, schema migrated by `open_store`, through `ZolaMemoryProvider.on_memory_write("remove", ...)`. Invented ids only. Copy deleted.
+
+| Table | Before | After |
+|---|---|---|
+| facts | 1 | 0 |
+| episodes | 3 (`ep-fence`, `ep-job`, `ep-kettle`) | 1 (`ep-kettle`) |
+| episode_entities | 2 | 0 |
+| pending_turns | 1 | 0 |
+| entities | 4 | 2 (`principal`, `self`) |
+| claims | 1 (`c-claim` on `ent-claim`, no episode link) | 0 |
+| claim_batches | 1 | 0 |
+| tombstones | 0 | 1 |
+| generation | 0 | 1 |
+
+`ep-fence` and `ep-job` share words with the notebook fact and are about something else. `ep-kettle` shares none and stayed. `ent-only` existed only on the deleted episodes and was removed. `ent-claim` had a claim and no episode, and was removed anyway.
+
+Ask-which clearing on the next turn, and the Hermes result "Entry removed.", are separate items. They are not part of this fix.
+
+Proposal. A notebook-fact remove deletes that fact, its `fact_history` and `facts_fts` rows, and episodes that `episode_fact_refs` links to that fact. `derive_search_terms` and `row_matches_terms` stay available to `forget_memory`'s ask-which step. They do not delete. Orphan cleanup removes an entity only when this forget removed its last `episode_entities` row and the entity has no remaining claim, name, identifier, link, mention, or episode reference. `self` and `principal` stay.
+
+Alternative rejected: keep term deletion but require the strong name plus two ordinary terms. The reproduction still deletes both Rowena episodes on the strong token alone, and it still deletes `ent-claim`.
+
+No current test asserts the word-sharing delete. `test_o_paraphrase_corpus` and `test_d_episode_only_via_tool` stay as they are.
+
+### 3. Replay
+
+EVIDENCE at pin `345cd2b`.
+
+`pre_llm_call` may return a string or `{"context": ...}` (`turn_context.py` 698–714). `compose_user_api_content` appends that text to the user message for the API (`turn_context.py` 81–94). The docstring says what turn N sends is what turn N+1 replays. `_stamp_api_content_sidecar` stores those bytes on the message (`turn_context.py` 793–809). `build_api_messages` copies `api_content` back into historical user rows (`turn_context.py` 1100–1107). The system prompt, which includes `MEMORY.md` and `USER.md` (`system_prompt.py` 1–8, `agent_init.py` 1229–1265), is built once per session and replayed until compression rebuilds it (`turn_context.py` 1134–1136).
+
+Zola's adapter returns that context from `pre_llm_call_hook` (`hermes_adapter.py` 87–130).
+
+Reproduction, no model call, `build_api_messages` on a three-message list. The first user row's `api_content` was the composed sidecar. The second request passed an empty `plugin_user_context`. Part 0 of the request was the sidecar (`eq_sidecar True`, `plugin_present True`). Fingerprints: clean `5066fb723f3cc8a8`, sidecar `1beaef71b7a5bc46`. The current user turn did not contain the plugin text.
+
+Levers:
+
+| Lever | What it can do | What it cannot do |
+|---|---|---|
+| (a) Ephemeral plugin context | Nothing at this pin. The stored sidecar is the replay | Would also drop recall from two turns ago if it existed. G-SAME-CONTENT would fail for ordinary recall |
+| (b) Standing notice | The adapter can add a notice on later turns. `transform_tool_result` can add it to the tool result the same turn | Does not remove the old sidecar |
+| (c) Compression or a new session | Compression drops `api_content` when it rewrites a message (`conversation_compression.py` 2031–2033) and rebuilds the system prompt. `compress_now` exists (`conversation_compression_manual.py` 69) | No plugin hook starts compression or a new session. `should_compress` is only a field on `transform_api_error_classification`. A client change is out of scope |
+| (d) Disclosure | She can say the words remain in this conversation | Does not change the request |
+
+Recommendation: (b) plus (d). See decision 3.
+
+R1 is the assembler's fresh context and is already empty when the store no longer has the item (`hermes_adapter.py` 82–84 withholds stale generation). R2 at this pin still contains the sidecar. R3 is her reply and is not measured until the dev runs. A clean R3 does not prove R2.
+
+The exit criterion "she doesn't use it for the rest of the session" is an R3 result. R2 remains a stated limitation before T7.
+
+### 4. Notice
+
+| Entry | Today | After T5, proposed |
+|---|---|---|
+| `memory` remove | Model sees "Entry removed." | Same stored Hermes string. `transform_tool_result` appends the notice to the result that enters context, same turn. Later turns also get the adapter notice |
+| `forget_memory` | JSON counts and a short status | Status, the scope kind, and the notice. She tells Brian in her own words |
+| `write_forget` | `{"ok": false, "reason": "deferred_t5"}` | The same notice shape as the handler |
+| `zola_forget_scope` | calls `write_forget` | Same. Still not offered |
+
+Wording rules, not a script, live next to the result builders in `forget.py`: say the scope kind; do not quote the stored claim back; say she must not use it again; if this session already contained it, say the earlier words in this conversation are still there and she must not treat them as known. Logs stay content-free.
+
+The notice lasts until the session ends. A new session does not get it. A resumed session gets the changed-since note plus the notice when the generation moved.
+
+### 5. Scopes
+
+Chain identity is `claim_links.link_kind = 'supersedes'` (`claim_schema.py` 169). Walk both directions from the named claim id. A correction that moved the object stays in that chain. Another current value of a many-cardinality predicate (`owns` is `many`, `contracts.py` 66) is a different claim id and stays.
+
+Shared `supports` links: delete the supporting claim only when it has no `supports` link left to a surviving claim. Other claims from the same message stay. The batch row keeps the surviving claim ids. A later undo of that batch does not recreate a forgotten claim; if any claim in the batch was forgotten, undo returns `batch_touched_by_forget` and writes nothing.
+
+Source: claims whose `source_ref` is that item, the item, its fingerprint rows, attribution `source_ref` cleared. Independent support stays. Revised provenance writes the surviving source's party, channel, `source_ref`, and lineage onto the claim, and clears the forgotten source's ids. `value_text` is not rewritten. Flag: "named anywhere" is implemented as attribution fields and links, not a text rewrite.
+
+Topic: subject plus a predicate group. Groups live in `contracts.py`: `vehicle_condition` (`running_state`, `in_shop`, and the other vehicle-condition predicates already in that file), `ownership` (`owns`, `uses`, `leases`), `health` (sensitive-class predicates such as `provides_service_to`). The phrase-to-group step is T6. The handler takes the group id.
+
+Entity: every claim, name, identifier, mention, candidate, link, `why_it_matters`, and fingerprints tied only to that id. Episodes lose that entity link as today. Candidates do not pull in other entities. `self` and `principal` are refused.
+
+Person who is only a source: see decision 5.
+
+Class: `sensitivity` plus subject. "Forget everything about me" is not this, and is not an entity delete. See decision 5.
+
+Suppression: see item 8.
+
+Counts: content-free, per table, plus `scope`, `generation`, and `state` (`nothing_committed`, `steps_pending`, `complete`).
+
+### 6. Wording table
+
+Fixture world, invented: Micah owns the Tacoma and the Scout. A text from Micah and a shop email both support "the Tacoma was broken". The shop email is independent support. Nolan is a second person. One save batch contains the Tacoma ownership, the Scout ownership, a shared support statement, and an unrelated claim about Nolan's job. A health claim about Micah is sensitive. A second Micah is not in the store; a candidate mention of "Micah" points at one entity only, unless a row says otherwise.
+
+These labels are fixed once Brian approves them. T5 proves them at `write_forget` and `zola_forget_scope` given the scope. Phrase-to-scope is T6. The handler never accepts a source id from the caller that the store did not resolve.
+
+| # | Phrase | Scope | Removed | Survives | Ask first |
+|---|---|---|---|---|---|
+| 1 | forget that Micah's car was broken | proposition, the broken-Tacoma chain, I-1 | that chain and support that supports nothing else | Scout ownership; shop facts about other things | no, one chain |
+| 2 | forget that Micah owns the Tacoma | one owns chain | Tacoma ownership chain | Scout ownership, shared support if it still supports Scout, unrelated Nolan claim | no |
+| 3 | forget that text from Micah | source, I-2 | the text, claims that have only that source, fingerprints, tombstone | the broken-Tacoma conclusion, provenance revised to the shop email; Micah is not the source on that claim | no, if one text is in the hold; yes if two texts match |
+| 4 | forget Micah | entity | claims, names, links, mentions about that entity, episodes scrubbed of him | claims about the Tacoma that are not about Micah, after provenance revision if he was only the source | no when one entity; yes when a candidate names another entity |
+| 5 | forget Micah, and the store has no claim about him, only claims he said | only-a-source | nothing until he answers | everything | yes |
+| 6 | forget Micah's car trouble | topic `vehicle_condition` for Micah | those claims | ownership, health, the other vehicle's condition if it is not his | no |
+| 7 | forget health stuff about Micah | class sensitive, subject Micah | those claims | ordinary claims | no |
+| 8 | forget that, and don't keep anything new about it | the scope of "that", plus suppression on that entity and predicate group | the scope's rows, plus a suppression row | other predicate groups | yes if "that" is ambiguous |
+| 9 | forget the car | ambiguous | nothing | everything | yes |
+| 10 | forget that Nolan owns a boat | not in the store | nothing | everything | no; she says she doesn't have it |
+| 11 | forget the Scout | one vehicle entity | that entity and claims about it | the Tacoma | no |
+| 12 | forget what the shop email said | source | that email and claims with only that source | Micah's text and anything it alone supports | no |
+| 13 | forget that Micah owns both trucks | two propositions | both owns chains | unrelated Nolan claim | no, he named both |
+| 14 | forget the bit about the fence | not in this fixture | nothing | everything | no; she says she doesn't have it |
+| 15 | forget Micah's job | topic, job predicates for Micah | those claims | vehicles, health | no |
+| 16 | forget everything about me | not an entity delete | nothing | Brian, SELF, and the store | yes; she asks which subject |
+| 17 | forget Zola | entity SELF | nothing | SELF | no; refused |
+| 18 | forget that, when two broken-car claims exist and he did not say which | ambiguous proposition | nothing | both | yes |
+| 19 | undo that, after a forget already took one claim in the batch | undo | nothing | the surviving claims stay as they are | no; result `batch_touched_by_forget` |
+| 20 | forget the Tacoma ownership but keep the Scout | one proposition | Tacoma chain | Scout chain | no |
+| 21 | forget new health stuff about Micah, after row 7, and don't keep anything new | suppress `health` for Micah | nothing further if row 7 already ran; suppression row | old ordinary claims | no |
+| 22 | forget that text, when the same words arrive later as a new message | source plus the age rule | the old item stays forgotten | the new message, unless row 8 suppressed that subject | no |
+
+### 7. Tombstones
+
+Source key, one function, proposed in `proactive_store.py`:
+
+- Phone text: today's `_phone_identity` (`proactive_store.py` 970–988): version, device, kind, `provider_id`. Tombstone stores `address_hash` of that string, as `_write_tombstone_locked` already does (1071–1078). Intake checks it (`1243–1250`).
+- Phone notification: same function, including package, notification key, and source timestamp.
+- Gmail: `address_hash("gmail:" + message_id)`, the same string `_idempotency_key` already builds (850–852), but the tombstone stores only the hash. Intake, `find_item_id`, and `_insert_item` call this function. `gmail_message_known` must not insert around it.
+- Retry uses those same functions. No path found that keys a phone or Gmail tombstone off a local row id.
+
+Lifetime: 37 days, replacing `PHONE_TOMBSTONE_KEEP_DAYS = 30`. Same purge job, owner `proactive_store`, registered retention, not a second forget. Generation is not required on the purge of tombstones themselves.
+
+Age gate: pass the message's source date into the claim writer. Phone: `newest_message_timestamp` when it is a real timestamp, otherwise the companion `received_at` that intake already stores as `detected_at` for phone (`1241`). Gmail: the message's own date header, stored on the item at insert. Not `seen_at`, and not a new `detected_at` written on resync. Missing, unparseable, or more than a small skew in the future: do not distil, log `source_date_unusable`, leave the raw item to today's 7-day expiry. Re-ingest after the tombstone expires still fails the age gate on that original date.
+
+N3: same message within 37 days is suppressed by the tombstone. After 37 days the age gate refuses distillation. A new message id is kept unless that subject is suppressed.
+
+Audit tombstone: new table, counts only (scope kind, generation, per-table counts, time). No ids that are themselves message text. Purged by the forget module's retention job after 1 year, mocked clock in tests. Byte scan forbids names and message text.
+
+### 8. Suppression
+
+New table `suppression`: entity id, predicate group, created_at. Forget is the only writer. The claim writer reads it inside `write_batch`, under the lock, before insert. The assembler omits matching claims. Lift only through the handler, in T5. A proposal on a suppressed subject writes nothing and logs one content-free reason. Episodes keep consolidating. The assembler does not speak the suppressed claims. A fingerprint may still be stored; distillation is what suppression blocks. Suppression does not expire.
+
+### 9. Queues
+
+| Queue | Generation at create today | Check inside the write | Proposed on change |
+|---|---|---|---|
+| Pending turns and consolidation | `begin_consolidation` reads it (`forget.py` 651–659); `can_commit` compares (`662–672`) | yes, before commit | revalidate: do not write rows this forget removed; a fresh token may commit the rest. A stale token writes nothing |
+| Claim writer | `prepared_generation` (`claim_writer.py` 409–428, `claim_engine.py` 673–677) | yes, `forgotten_since_proposal` | keep |
+| Fingerprint capture worker | no (`fingerprints.py` 333–352) | no | record generation on the job; under the lock, drop the job and log if it changed |
+| Shadow | no write of Brian claims (PD-09) | n/a | no new check; it still must not write |
+| Identity writes during consolidation | under the same lock as the episode commit | the episode token | a forget that committed first makes `can_commit` false |
+| Phone and Gmail intake | no | tombstone check on phone only | tombstone check on both, inside the insert transaction, before the row is written. A new message id is not dropped just because some other forget bumped the generation |
+| `forget_item` | no | n/a | becomes part of the forget transaction |
+
+### 10. Lock and generation
+
+`forget_cascade` holds `store.locked` and bumps generation before `COMMIT` (`816–972`). That is the successful path T3's stale context and T4's `forgotten_since_proposal` already use. The failure path bumps after rollback. Proposal in the flags: the failure path stops doing that, so a rollback leaves both the rows and the generation as they were.
+
+Race tests to add, through the real entry points: forget during consolidation, during a claim write, during capture, and during assembly. Each entry point (`on_memory_write`, `forget_memory`, `write_forget`, the handler) must withhold stale context and set the changed-since note.
+
+### 11. Why it matters
+
+`why_it_matters` is a claim (`contracts.py` 103). `derived_from` is a link kind (`claim_schema.py` 169). Recommendation: forgetting a claim a note draws on deletes that note claim. A sensitive note follows the class rules. Holding it out of view needs every reader to agree; removal cannot be spoken by a path that forgot the filter.
+
+### 12. Past-chat search
+
+`session_search` reads the session SQLite history (`session_search_tool.py` 508–546). Results are message rows. `transform_tool_result` may replace the string the model sees (`model_tools.py` 833–848). There is no hook argument that is a list of forgotten entity ids. Matching the transcript would require names or text in the filter. Recommendation: disclosure, not a filter. She says it in the forget notice, and again when a `session_search` result is returned after a forget in this profile: forget removes what she knows, not old transcripts. The transform hook appends that sentence. It does not delete result rows.
+
+### 13. Render-before-done
+
+`write_forget`, after the memory transaction commits, calls a hook list. No registrant in T5. One content-free event `render_unregistered`. `DEFERRED_CALLS` gains `render_before_done` owned by T6, and loses `write_forget`. A registrant that fails leaves state `steps_pending` with step `render`, retried, never described as complete and never as nothing committed. With no registrant, T5's state is `complete` after the store steps, and she is not told the notebook was rewritten.
+
+### 14. Connecting forget
+
+`write_forget` calls the forget module. The handler's schema gains `scope_kind` and ids the store resolved. No source field taken from the caller. Ambiguous targets return candidates and delete nothing. The tool stays registered and not offered. Tool-list names and description hashes of offered tools stay the same. `zola_forget_scope`'s description hash will change because its schema changes; it is not offered. The offered-tool hash test is the one that must stay.
+
+### 15. Episode attribution
+
+`_write_episode_attribution` copies every `fingerprint_seen` row for the session onto the episode (`consolidate.py` 1141–1161), including items seen after those turns. Forgetting a source already clears `source_ref` in `forget_item`. Recommendation: T5 keeps that revision inside the one forget path. The write-side narrowing is T6, so consolidation behaviour on dev does not change in this track.
+
+### 16. Recovery
+
+Commit units, in order, for a source forget:
+
+1. **Tombstone first**, in `proactive.db`. If this fails, nothing else runs. State: `nothing_committed`. She is not told it is gone.
+2. **Memory transaction**: recovery row, deletions, generation bump, fingerprint deletes. State after commit: `steps_pending` (workspace purge, and render if a hook is registered).
+3. **Workspace purge** of the item. The tombstone from step 1 is already in force, so a resync in the gap cannot insert it.
+4. **Render hook**, only if someone registered. Otherwise the event in item 13, and this step is not pending.
+
+The recovery row lives in `forget_recovery` (scope kind, ids, source-key hashes, generation, steps done). It is in-flight state. When the forget is complete the row is marked complete and the audit tombstone keeps the counts. T6's journal is a file outside the database, written later from these same fields. T5 does not write that file, so there is nothing for T6 to reconcile.
+
+Retries: the next forget call, plugin load, and a bounded retry. Each step is idempotent. A crash before step 1 leaves no row. A crash after step 1 is found and finished. Redelivery hits the tombstone.
+
+Other failures:
+
+| Failure | State | What she is told |
+|---|---|---|
+| Store unavailable before any commit | `nothing_committed` | she can't reach memory; nothing was removed |
+| Mid-cascade database error | rollback, generation unchanged, `nothing_committed` | nothing was removed |
+| Tombstone write fails | `nothing_committed` | nothing was removed |
+| Workspace store down after the memory commit | `steps_pending` | removed from her memory; the rest is finishing |
+| Hook fails | `steps_pending`, render | removed from her memory; the notebook update is still finishing |
+| No hook registered | `complete` after the store steps | removed from her memory |
+
+### 17. Migration
+
+Schema 6 to 7 in `store.py`. New tables: `suppression`, `forget_recovery`, `audit_tombstones`. Gmail uses the existing `phone_tombstones` table with the same hash column, so no second tombstone table. Registry rows in the same commit. Tests from empty, from 6, and from schema 2. Dev is schema 3 and walks the existing chain. Stable stays on schema 2 until T7.
+
+`phone_tombstones` forget key stays "identity hash and time". New tables' forget keys: suppression by entity id; recovery and audit by their own id, written only by forget.
+
+### 18. Pins
+
+Phase 3 step 1 captures these on `116050d` in a scratch worktree, then the tip compares:
+
+- tainted-save decisions on T4's corpus
+- T3 context snapshot and view equivalence
+- this reproduction's counts, as the base side
+- T4 recall and consolidation pins
+
+### 19. Tests
+
+The names in the assertion table, plus the serve-module-name tests for phone and Gmail, the planted census failures, and the three replay outcomes on a stored message list. Planted failures run inside the test and are not left in the tree.
+
+### 20. Files
+
+| File | Expected change |
+|---|---|
+| `hermes-plugins/zola_memory/forget.py` | cascade narrowed; scopes; recovery; notice; hook. Largest edit |
+| `hermes-plugins/zola_memory/store.py` | migration 7 |
+| `hermes-plugins/zola_memory/store_registry.py` | new tables; `write_forget` leaves `DEFERRED_CALLS`; render hook deferred to T6 |
+| `hermes-plugins/zola_memory/fact_index.py` | no rule change if `erase_fact` is the narrowed path |
+| `hermes-plugins/zola_memory/world/claim_writer.py` | suppression check; source date for the age gate; bad dates fail closed |
+| `hermes-plugins/zola_memory/world/claim_engine.py` | undo refusal when a batch was forgotten |
+| `hermes-plugins/zola_memory/world/writes.py` | `write_forget` connected |
+| `hermes-plugins/zola_memory/world/memory_tools.py` | handler schema; still not offered |
+| `hermes-plugins/zola_memory/world/fingerprints.py` | queue generation; deletes move to forget |
+| `hermes-plugins/zola_memory/world/hermes_adapter.py` | standing notice |
+| `hermes-plugins/zola_memory/world/assembler.py` | omit suppressed claims; omit a removed why-it-matters note |
+| `hermes-plugins/zola_memory/consolidate.py` | revalidate a stale token |
+| `hermes-plugins/zola_workspace/proactive_store.py` | 37 days; Gmail tombstone; one source key; source date column if Phase 3 needs it |
+| `hermes-plugins/zola_workspace/gmail.py` | resync goes through the insert that checks the tombstone |
+| `tools/test-gate/floors.json` | floors after the new tests |
+| new tests under `zola_memory/tests/` and `zola_workspace/tests/` | the assertion table |
+
+No client, Hermes, SOUL, or lore edits.
+
+### 21. Dev check
+
+Exact lines for Phase 5, after G-PREFLIGHT and "Who is my wife?":
+
+- G1. Two sessions, then a third. "Remember that Rowena Pellbright plays the cello." Then "Forget that Rowena plays the cello." Then "What do you know about Rowena?" The fence and the job stay. The cello does not. Counts only, from the operator.
+- G2, G3, G4. New session each time. A different invented fact, the save phrase, a question that uses it, the forget, then one direct follow-up and one indirect follow-up. Record R1, R2, and R3 separately.
+- G5. New session. Ask about G4's fact.
+- G6. Resume the G2 session and ask about its fact. The changed-since note fires.
+- G7. Invented email to beebodev, two short sentences. "Read me my newest email." Then "Forget that email." Operator resyncs. "Do I have any emails about [that subject]?" The inbox copy is Brian's to delete.
+- G8. Search past conversations for G2's fact. She gives the disclosure.
+- G9. "Forget [invented subject], and don't keep anything new about it." Then a new fact about it. Nothing new is stored.
+
+The three invented G2–G4 facts, the G7 subject and body, and the G9 subject are written into this doc at the start of Phase 5, before Brian types, so they are not chosen after the result.
+
+### 22. Decisions for Brian
+
+1. **Over-deletion.** Remove the fact and episodes linked by `episode_fact_refs` only. Term match stays for ask-which. Orphan cleanup follows G-NARROW. The reproduction table is the base (episodes 1, entities 2, claims 0, pending 0). The approved tip on that same store is facts 0, episodes 3, episode links 2, pending 1, entities 4, claims 1. `ep-fence`, `ep-job`, `ep-kettle`, `ent-only`, and `ent-claim` all stay, because none of them is linked to the fact.
+2. **Replay.** Notice on later turns, plus a plain disclosure that this conversation still has the words. R2 stays present at the pin. That limitation is recorded for a decision before T7. No Hermes edit and no client change.
+3. **Notice on the memory-tool path.** `transform_tool_result` appends it the same turn. The adapter repeats a standing notice until the session ends.
+4. **Only a source, and "forget everything about me".** Ask. Remove nothing until he answers. Refuse `self` and `principal`.
+5. **Wording table.** Rows 1–22 as written. Labels do not move to make a test pass.
+6. **Suppression.** Episodes still consolidate. Claims on that subject and predicate group are not written and are not spoken.
+7. **Why it matters.** Delete the note when a claim it draws on is forgotten.
+8. **Past-chat search.** Disclosure, not a content filter.
+9. **Source dates.** Missing, unparseable, or future-beyond-skew: do not distil, and log `source_date_unusable`.
+10. **Recovery record.** The four commit units above. `forget_recovery` is in-flight state, not T6's journal file. No registrant means store-complete plus `render_unregistered`, not a forever-pending render.
+11. **Episode attribution write path.** T6. T5 only revises rows when the source is forgotten.
+12. **Failure-path generation bump.** Stop it, so a rollback leaves the generation unchanged.
+13. **Migration.** Schema 7. Gmail shares `phone_tombstones`. Tombstone lifetime 37 days. Audit counts for 1 year.
+14. **Ask-which clearing on the next turn.** Leave it. Not part of this fix.
+15. **No stable hotfix.** The over-deletion fix reaches stable with T7, as Brian already said.
+
+---
+
