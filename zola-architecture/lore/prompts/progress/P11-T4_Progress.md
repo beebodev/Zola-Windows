@@ -20,7 +20,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 2 Investigate and propose | done | Claude review v1.0 SHA `ba489148…3412c` (verified). Brian's decisions 2026-12-10 recorded below. A1–A10 bind Phase 3. A9 passed. A3 capture points identified. |
 | 3 Implement | done, stopped | Steps 1–12 done. Tip at the Phase 3 stop was `d0247ec`. Memory 389, workspace 618, phone 72. Paraphrase candidates still Brian: C23–C26. |
 | 4 Review fixes | done, stopped | A1–A10 on `da837d6`. Then `194f237` (sender resolution, sensitivity floor, one clock). Memory 411, workspace 618, phone 72. Full gate exit 0 on `194f237`. |
-| 5 Dev check | scripted done, guided waiting | Scripted checks below. Backup kept. Guided steps not started. |
+| 5 Dev check | guided waiting | Scripted checks below. Dev client launched from the worktree. Google-account gap closed by Brian, 2026-12-11. |
 | 6 Commit, merge, tag and closeout | not started | |
 
 ---
@@ -583,4 +583,17 @@ Backup folder `%LOCALAPPDATA%\Temp\p11-t4-dev-backup`. No `-wal` or `-shm`. Each
 
 **Timing**, 20 samples unless noted. Adapter p50 0.001102 s, p95 0.002063 s, max 0.002319 s, 20 of 20 returned. Prefetch p95 0.0001 s. First cascade hold 0.0058 s. Later hold max 0.0038 s. Lines are 0.5 s and 2.0 s. Read-context p50 0.000365 s, p95 0.000597 s. Line is 0.1 s. Writer commit p50 0.0011 s, p95 0.0015 s, max 0.0035 s.
 
-Guided steps are not started. The first one, after a dev client is open, is "Who is my wife?" Dev must not know.
+**Google account, closed.** Brian, 2026-12-11, word for word: "Beebodev is the gmail account used in Dev. That should no longer be in question." No token, auth, or key file was opened. The preflight gap is closed.
+
+**Dev client, launched.** Built from this worktree, Release win-x64, 0 errors. No `build-role.json` beside the exe, so the role is dev (`why=missing`). Supervisor log in `%LOCALAPPDATA%\ZolaClient-dev\logs\supervisor.log` at 2026-12-11T08:43:53: `identity role=dev why=missing`. Plugins re-synced (77) before launch. After launch, 68 production plugin files, 0 mismatches.
+
+| Item | Value |
+|------|--------|
+| Exe | `C:\Users\test\Dev\zola-windows-p11-t4\windows-client\Zola.Client\bin\Release\net9.0-windows10.0.19041.0\win-x64\Zola.Client.exe` |
+| Data | `%LOCALAPPDATA%\ZolaClient-dev` |
+| Serve home | `C:\Users\test\AppData\Local\hermes-dev\profiles\zola-dev` |
+| Serve | `"C:\Users\test\Dev\hermes-agent\.venv\Scripts\python.exe" -m hermes_cli.main -p zola-dev serve --isolated --host 127.0.0.1 --port 0` |
+| Loaded `store.py` | `736b98834ec9e41d0762799b34c37fd779e97df78d0777c7f8fa2a8b58b82e2f` (matches the worktree) |
+| Speech owner | `--role dev`, script under the worktree exe directory. No phone process. |
+
+The dev client is open. The first guided line, for Brian to type or speak in that window, is "Who is my wife?" Dev must not know.
