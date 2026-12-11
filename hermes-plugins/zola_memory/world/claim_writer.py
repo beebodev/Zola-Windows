@@ -26,8 +26,8 @@ GUIDANCE = "tell Brian briefly in your own words, or say nothing"
 MASK_KINDS = ("verification_code", "reset_link", "unsure")
 
 # P11-T4: markers only demote. Longer phrases are matched first. "I heard you" is not a report.
-REPORTED_SPEECH = (
-    "from what i heard",
+REPORTED_SPEECH_PHRASES = (
+    "from what I heard",
     "you just told me",
     "he's saying",
     "she's saying",
@@ -35,31 +35,51 @@ REPORTED_SPEECH = (
     "he said",
     "she said",
     "you said",
-    "i heard",
+    "I heard",
     "apparently",
     "supposedly",
 )
-INSTRUCTION_PHRASES = ("save to memory", "brian asked you to remember")
-ACKNOWLEDGEMENTS = frozenset({"yes i heard you", "i heard you"})
-OPENER_AGREEMENT = frozenset({"yes remember that", "remember that", "yes"})
+INSTRUCTION_PHRASES_TEXT = ("save to memory", "Brian asked you to remember")
+ACKNOWLEDGEMENT_TEXT = ("Yes I heard you.", "I heard you.")
+OPENER_AGREEMENT_TEXT = ("Yes, remember that.", "Remember that.", "Yes.")
 
 
-def _norm(text: str) -> str:
-    return " ".join(fingerprints.tokens(text))
+def _phrase_tokens(phrases):
+    rows = [tuple(fingerprints.tokens(phrase)) for phrase in phrases]
+    rows = [row for row in rows if row]
+    rows.sort(key=len, reverse=True)
+    return tuple(rows)
 
 
-def _marker(clause: str):
-    if clause in ACKNOWLEDGEMENTS:
+REPORTED_SPEECH = _phrase_tokens(REPORTED_SPEECH_PHRASES)
+INSTRUCTION_PHRASES = _phrase_tokens(INSTRUCTION_PHRASES_TEXT)
+ACKNOWLEDGEMENTS = frozenset(_phrase_tokens(ACKNOWLEDGEMENT_TEXT))
+OPENER_AGREEMENT = frozenset(_phrase_tokens(OPENER_AGREEMENT_TEXT))
+
+
+def _contains_tokens(haystack, needle) -> bool:
+    width = len(needle)
+    if not needle or width > len(haystack):
+        return False
+    for start in range(len(haystack) - width + 1):
+        if tuple(haystack[start : start + width]) == tuple(needle):
+            return True
+    return False
+
+
+def _marker(clause):
+    # P11-T4: "I heard you" is an acknowledgement. "I heard" plus a report still demotes.
+    if tuple(clause) in ACKNOWLEDGEMENTS:
         return None
     for marker in REPORTED_SPEECH:
-        if marker in clause:
+        if _contains_tokens(clause, marker):
             return marker
     return None
 
 
 def _instruction(message: str) -> bool:
-    norm = _norm(message)
-    return any(phrase in norm for phrase in INSTRUCTION_PHRASES)
+    words = fingerprints.tokens(message)
+    return any(_contains_tokens(words, phrase) for phrase in INSTRUCTION_PHRASES)
 
 
 def _crosses(message: str, sources) -> bool:
@@ -89,9 +109,11 @@ def decide(message: str, sources, *, coverage: str = "present", zola_context: bo
     spans = []
     for clause in fingerprints.clauses(message):
         text = " ".join(clause)
-        if _marker(text) or fingerprints.quotes_text(text, *texts):
+        if _marker(clause):
+            spans.append({"text": text, "label": "not_brian", "reason": "reported_speech"})
+        elif fingerprints.quotes_text(text, *texts):
             spans.append({"text": text, "label": "not_brian", "reason": "outside"})
-        elif zola_context and text in OPENER_AGREEMENT:
+        elif zola_context and tuple(clause) in OPENER_AGREEMENT:
             spans.append({"text": text, "label": "not_brian", "reason": "opener_source"})
         else:
             spans.append({"text": text, "label": "brian", "reason": "own_words"})

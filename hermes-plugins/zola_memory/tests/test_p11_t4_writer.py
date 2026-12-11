@@ -29,18 +29,24 @@ OUTSIDE = {
     "C19", "C20", "C21", "C22", "C33", "C34", "C35", "C37", "C38", "C39", "C40",
 }
 SPLIT = {"C29", "C30", "C31", "C32"}
-MEASURED = {"C23", "C24", "C25", "C26", "C27", "C28"}
+MEASURED = {"C23", "C24", "C25", "C26"}
+MARKER_CAUGHT = {"C27", "C28"}
 
 
 class DecideTests(unittest.TestCase):
     def test_fixed_labels(self) -> None:
         measured = []
+        report = []
         for row_id, line, follows, _label in ROWS:
             decision = claim_writer.decide(line, [SOURCES[follows]], coverage="present")
+            report.append((row_id, decision["label"], decision["reason"]))
             if row_id in MEASURED:
-                measured.append((row_id, decision["label"]))
+                measured.append((row_id, decision["label"], decision["reason"]))
                 continue
-            if row_id in BRIAN:
+            if row_id in MARKER_CAUGHT:
+                self.assertEqual(decision["label"], "not_brian", row_id)
+                self.assertEqual(decision["reason"], "reported_speech", row_id)
+            elif row_id in BRIAN:
                 self.assertEqual(decision["label"], "brian", row_id)
             elif row_id in OUTSIDE:
                 self.assertEqual(decision["label"], "not_brian", row_id)
@@ -48,8 +54,21 @@ class DecideTests(unittest.TestCase):
                 self.assertEqual(decision["label"], "split", row_id)
                 labels = {span["label"] for span in decision["spans"]}
                 self.assertEqual(labels, {"brian", "not_brian"}, row_id)
-        self.assertEqual(len(measured), 6)
-        print("MEASURED", measured)
+        self.assertEqual(len(measured), 4)
+        print("CORPUS")
+        for row_id, label, reason in report:
+            print(f"{row_id} {label} {reason}")
+        print("PARAPHRASE_CANDIDATES", measured)
+
+    def test_every_reported_speech_marker_matches(self) -> None:
+        self.assertEqual(len(claim_writer.REPORTED_SPEECH_PHRASES), len(claim_writer.REPORTED_SPEECH))
+        for phrase in claim_writer.REPORTED_SPEECH_PHRASES:
+            sentence = phrase[0].upper() + phrase[1:] + " it broke."
+            decision = claim_writer.decide(sentence, ["An unrelated crate arrived."], coverage="present")
+            self.assertEqual(decision["label"], "not_brian", sentence)
+            self.assertEqual(decision["reason"], "reported_speech", sentence)
+        heard = claim_writer.decide("Yes I heard you.", ["An unrelated crate arrived."], coverage="present")
+        self.assertEqual(heard["label"], "brian")
 
     def test_unknown_coverage_blocks_brian(self) -> None:
         decision = claim_writer.decide(
