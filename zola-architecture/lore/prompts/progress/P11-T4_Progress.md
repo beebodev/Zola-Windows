@@ -20,7 +20,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 2 Investigate and propose | done | Claude review v1.0 SHA `ba489148…3412c` (verified). Brian's decisions 2026-12-10 recorded below. A1–A10 bind Phase 3. A9 passed. A3 capture points identified. |
 | 3 Implement | done, stopped | Steps 1–12 done. Tip at the Phase 3 stop was `d0247ec`. Memory 389, workspace 618, phone 72. Paraphrase candidates still Brian: C23–C26. |
 | 4 Review fixes | done, stopped | A1–A10 on `da837d6`. Then `194f237` (sender resolution, sensitivity floor, one clock). Memory 411, workspace 618, phone 72. Full gate exit 0 on `194f237`. |
-| 5 Dev check | 5b in progress | Guided checks done. Phase 5 diff reviewed. 5b applies the review before merge. |
+| 5 Dev check | 5b stopped | Re-check passed. Stores restored. Gate `-Promote` follows this progress commit. |
 | 6 Commit, merge, tag and closeout | not started | |
 
 ---
@@ -650,3 +650,11 @@ Claude's review of `P11-T4_Phase5.diff` (SHA-256 `bd05caa302f5fb760a73c669ce2889
 2. Resolver names. Only `_hermes_user_memory.zola_memory__source_<16 hex>.world.*`, `hermes_plugins.zola_memory.world.*`, and `world.*`. A non-Zola module with a home is ignored. Workspace floor 625.
 3. Same store. One invented payload captured through `read_common` under `_hermes_user_memory.zola_memory__source_<16 hex>.world` is the file that shadow reads, coverage `present`. No home anywhere logs both events and writes no rows. Workspace floor 627.
 4. Turn id. `capture_shown` reads the approval turn id on the tool thread and passes it into the queued job. A worker capture stores that id. Three turns in one session: `_sources_from_store` keeps this turn and the one before. Memory floor 413.
+
+**Gate.** Full gate on `b6c0424` exited 0. Commit before and after `b6c042485e91fd3526657f087417c0b22360077c`, dirty false. zola_memory 413, zola_workspace 627, zola_phone 72. Log `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261211-113409`. Dev re-check is next.
+
+**Re-check read.** Brian, 2026-12-11: "done". Session `20261211_114337_ca33d1`, log text `Read my newest email.`, `chars=21`. `taint_set`. `gmail_search` count 1. `gmail_read` chars 69. Fingerprints: seen 2, both state `present` (`gmail_search` item length 16, `gmail_read` item length 32), shingles 801. Both turn ids length 54, prefix `20261211_114`, empty turn ids 0. Coverage `present`. No `fingerprint_capture_unavailable` and no `shadow_unavailable` in the workspace log. **PASS.**
+
+**Re-check own words.** Brian, 2026-12-11: "done". Same session, turn 2, log text `My cousin Marisol Okafor-Lind just got a puppy.`, `msg_len=47`. Old rule `save_blocked` reason `save_phrase`. Shadow `old_decision=block` `writer_decision=brian` `reason=own_words` `span_count=1` `quoted_span_count=0` `message_len=47`. **PASS.**
+
+**Restore.** Dev stopped. Eight files copied back. Each SHA-256 matched. No `-wal` or `-shm` remains. Scratch backup deleted. Brian deletes the invented test email himself.
