@@ -228,13 +228,26 @@ def mark_then_frame(
     return dump_result(tool_name, payload)
 
 
+def zola_fingerprints_name(name: str) -> bool:
+    """True for the provider, the plugin package, or a flat zola_memory import."""
+    # P11-T4: another plugin's world.fingerprints is not this store.
+    if name in ("world.fingerprints", "hermes_plugins.zola_memory.world.fingerprints"):
+        return True
+    prefix = "_hermes_user_memory.zola_memory__source_"
+    suffix = ".world.fingerprints"
+    if not name.startswith(prefix) or not name.endswith(suffix):
+        return False
+    digest = name[len(prefix) : -len(suffix)]
+    return len(digest) == 16 and all(c in "0123456789abcdefABCDEF" for c in digest)
+
+
 def memory_fingerprints():
     """The fingerprints module whose capture home is already set."""
     # P11-T4: a loaded module with no home is not a store.
     import sys
 
     for name, mod in list(sys.modules.items()):
-        if name != "world.fingerprints" and not name.endswith(".world.fingerprints"):
+        if not zola_fingerprints_name(name):
             continue
         home = getattr(mod, "capture_home", None)
         if not callable(home):

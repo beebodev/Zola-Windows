@@ -127,8 +127,8 @@ class ShadowResolveTests(unittest.TestCase):
     def test_uses_the_shadow_beside_the_initialized_fingerprints(self) -> None:
         import types
 
-        fps_name = "_hermes_user_memory.sample.world.fingerprints"
-        shadow_name = "_hermes_user_memory.sample.world.shadow"
+        fps_name = "_hermes_user_memory.zola_memory__source_0123456789abcdef.world.fingerprints"
+        shadow_name = "_hermes_user_memory.zola_memory__source_0123456789abcdef.world.shadow"
         fps = types.ModuleType(fps_name)
         fps.capture_home = lambda: "set"
         sibling = types.ModuleType(shadow_name)
@@ -159,10 +159,10 @@ class CaptureModuleTests(unittest.TestCase):
         pkg.capture_home = lambda: None
         flat = types.ModuleType("world.fingerprints")
         flat.capture_home = lambda: None
-        provider = types.ModuleType("_hermes_user_memory.zola_memory.world.fingerprints")
+        provider = types.ModuleType("_hermes_user_memory.zola_memory__source_0123456789abcdef.world.fingerprints")
         provider.capture_home = lambda: "set"
         key = "hermes_plugins.zola_memory.world.fingerprints"
-        provider_key = "_hermes_user_memory.zola_memory.world.fingerprints"
+        provider_key = "_hermes_user_memory.zola_memory__source_0123456789abcdef.world.fingerprints"
         saved_pkg = sys.modules.get(key)
         saved_flat = sys.modules.get("world.fingerprints")
         saved_provider = sys.modules.get(provider_key)
@@ -184,6 +184,30 @@ class CaptureModuleTests(unittest.TestCase):
                 sys.modules.pop("world.fingerprints", None)
             else:
                 sys.modules["world.fingerprints"] = saved_flat
+
+
+class ForeignModuleTests(unittest.TestCase):
+    def test_ignores_a_non_zola_module_with_a_home(self) -> None:
+        import types
+
+        import read_common
+
+        sample_name = "_hermes_user_memory.sample.world.fingerprints"
+        sample = types.ModuleType(sample_name)
+        sample.capture_home = lambda: "set"
+        saved = sys.modules.get(sample_name)
+        previous = fingerprints.capture_home()
+        fingerprints.set_capture_home(None)
+        sys.modules[sample_name] = sample
+        try:
+            self.assertIsNone(read_common.memory_fingerprints())
+            self.assertIsNone(guards.resolve_shadow())
+        finally:
+            fingerprints.set_capture_home(previous)
+            if saved is None:
+                sys.modules.pop(sample_name, None)
+            else:
+                sys.modules[sample_name] = saved
 
 
 class UnavailableTests(unittest.TestCase):

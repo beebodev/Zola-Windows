@@ -799,8 +799,13 @@ def resolve_shadow():
     import importlib
     import sys
 
+    try:
+        from . import read_common
+    except ImportError:
+        import read_common
+
     for name, mod in list(sys.modules.items()):
-        if name != "world.fingerprints" and not name.endswith(".world.fingerprints"):
+        if not read_common.zola_fingerprints_name(name):
             continue
         home = getattr(mod, "capture_home", None)
         if not callable(home):

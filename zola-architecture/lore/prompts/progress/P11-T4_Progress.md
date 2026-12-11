@@ -647,3 +647,4 @@ Proposed test, not added: load `fingerprints.py` and `shadow.py` as the package 
 Claude's review of `P11-T4_Phase5.diff` (SHA-256 `bd05caa302f5fb760a73c669ce288905a73e7bf99d14d698ebad42911dbe5c43`, verified by Claude): the three live fixes are needed and correct in effect. 5b applies the review before the merge. One commit per item. The old-rule pin stays on the base capture.
 
 1. Visible failure. No fingerprints module with a home logs `fingerprint_capture_unavailable` (channel) or `shadow_unavailable` (old_decision). A raise while resolving or observing logs `shadow_failed`. Workspace floor 624.
+2. Resolver names. Only `_hermes_user_memory.zola_memory__source_<16 hex>.world.*`, `hermes_plugins.zola_memory.world.*`, and `world.*`. A non-Zola module with a home is ignored. Workspace floor 625.
