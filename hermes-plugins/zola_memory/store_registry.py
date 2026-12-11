@@ -107,23 +107,8 @@ GUARD_RULES = (
 STAGE_SWITCHES = ()
 
 # Present, and not called from production. The list may only shrink.
+# P11-T4: the writer is the production caller. Forget stays deferred until T5.
 DEFERRED_CALLS = (
-    {"module": "identity", "function": "confirm_link", "track": "T4"},
-    {"module": "identity", "function": "resolve_mention", "track": "T4"},
-    # P11-T2: the engine and the view have no production caller.
-    {"module": "world.claim_engine", "function": "write_batch", "track": "T4"},
-    {"module": "world.claim_engine", "function": "update_claim", "track": "T4"},
-    {"module": "world.claim_engine", "function": "end_relationship", "track": "T4"},
-    {"module": "world.claim_engine", "function": "correct", "track": "T4"},
-    {"module": "world.claim_engine", "function": "retract", "track": "T4"},
-    {"module": "world.claim_engine", "function": "record_dispute", "track": "T4"},
-    {"module": "world.claim_engine", "function": "undo_batch", "track": "T4"},
-    {"module": "world.writes", "function": "write_propose", "track": "T4"},
-    {"module": "world.writes", "function": "write_confirm", "track": "T4"},
-    {"module": "world.writes", "function": "write_correct", "track": "T4"},
-    {"module": "world.writes", "function": "write_retract", "track": "T4"},
-    {"module": "world.writes", "function": "write_link", "track": "T4"},
-    {"module": "world.writes", "function": "write_resolve", "track": "T4"},
     {"module": "world.writes", "function": "write_forget", "track": "T5"},
 )
 

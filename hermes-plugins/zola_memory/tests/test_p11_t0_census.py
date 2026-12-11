@@ -725,13 +725,13 @@ class CensusTests(unittest.TestCase):
         problems = deferred_call_problems(store_registry.DEFERRED_CALLS, reachable)
         self.assertEqual(problems, [], "\n".join(problems))
         names = {(row["module"], row["function"]) for row in store_registry.DEFERRED_CALLS}
-        self.assertIn(("identity", "confirm_link"), names)
-        self.assertIn(("world.claim_engine", "write_batch"), names)
+        self.assertEqual(names, {("world.writes", "write_forget")})
         self.assertNotIn(("world.believed", "believed"), names)
 
     def test_planted_deferred_caller_fails(self) -> None:
         reachable = reachable_functions() | {("identity", "confirm_link")}
-        problems = deferred_call_problems(store_registry.DEFERRED_CALLS, reachable)
+        planted = [{"module": "identity", "function": "confirm_link", "track": "T4"}]
+        problems = deferred_call_problems(planted, reachable)
         self.assertTrue(any("confirm_link" in item and "production caller" in item for item in problems))
         print("DEMO deferred-caller:", next(item for item in problems if "confirm_link" in item))
 
@@ -754,8 +754,11 @@ class CensusTests(unittest.TestCase):
         )
         for source in samples:
             self.assertIn(("world.claim_engine", "write_batch"), world_callees(source))
-        reachable = reachable_functions() | {("world.claim_engine", "write_batch")}
-        problems = deferred_call_problems(store_registry.DEFERRED_CALLS, reachable)
+        planted = [{"module": "world.claim_engine", "function": "write_batch", "track": "T4"}]
+        problems = deferred_call_problems(
+            planted,
+            reachable_functions() | {("world.claim_engine", "write_batch")},
+        )
         self.assertTrue(
             any("write_batch" in item and "production caller" in item for item in problems)
         )

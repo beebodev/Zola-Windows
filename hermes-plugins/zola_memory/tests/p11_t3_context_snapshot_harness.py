@@ -23,7 +23,7 @@ _DESKTOP_TOOL_PLATFORM_EVIDENCE = (
     "_load_enabled_toolsets(session_platform) uses platform_toolsets.cli plus "
     "_gui_surface_toolsets('desktop') (project, desktop_ui)."
 )
-_ZOLA_MEMORY_CMDS_TOOLS = frozenset({"zola_save", "zola_forget_scope"})
+_ZOLA_MEMORY_CMDS_TOOLS = frozenset({"zola_save", "zola_undo", "zola_forget_scope"})
 
 TIME_LINE = "[Time: Mon Jun  9 12:00:00 2026]"
 WORKSPACE_LINE = ""

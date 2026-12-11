@@ -8,11 +8,15 @@ from datetime import datetime, timedelta, timezone
 
 try:
     from .. import forget
+    from .. import identity as identity_mod
+    from .. import store as store_mod
     from .. import vocabulary
     from . import fingerprints
     from . import claim_engine
 except ImportError:
     import forget
+    import identity as identity_mod
+    import store as store_mod
     import vocabulary
     from world import fingerprints
     from world import claim_engine
@@ -278,6 +282,81 @@ def _too_old(observed: str, now: datetime) -> bool:
     except ValueError:
         return False
     return now - stamp > timedelta(days=AGE_DAYS)
+
+
+def _engine_status(result: dict) -> dict:
+    if not result.get("ok"):
+        return _status(False, "not_saved", result.get("reason") or "refused")
+    saved = _status(True, "saved", "saved")
+    saved["batch_id"] = result.get("batch_id")
+    saved["claim_ids"] = result.get("claim_ids") or []
+    return saved
+
+
+def correct_claim(conn, writer: str, target_id: str, spec: dict, **kwargs) -> dict:
+    try:
+        return _engine_status(claim_engine.correct(conn, writer, target_id, spec, **kwargs))
+    except sqlite3.Error:
+        return _status(False, "not_saved", "db_error")
+
+
+def retract_claim(conn, writer: str, target_id: str, spec: dict, **kwargs) -> dict:
+    try:
+        return _engine_status(claim_engine.retract(conn, writer, target_id, spec, **kwargs))
+    except sqlite3.Error:
+        return _status(False, "not_saved", "db_error")
+
+
+def update_claim(conn, writer: str, target_id: str, spec: dict, **kwargs) -> dict:
+    try:
+        return _engine_status(claim_engine.update_claim(conn, writer, target_id, spec, **kwargs))
+    except sqlite3.Error:
+        return _status(False, "not_saved", "db_error")
+
+
+def end_relationship(conn, writer: str, target_id: str, events, revision: dict, **kwargs) -> dict:
+    try:
+        return _engine_status(
+            claim_engine.end_relationship(conn, writer, target_id, events, revision, **kwargs)
+        )
+    except sqlite3.Error:
+        return _status(False, "not_saved", "db_error")
+
+
+def record_dispute(conn, writer: str, target_id: str, spec: dict, **kwargs) -> dict:
+    try:
+        return _engine_status(claim_engine.record_dispute(conn, writer, target_id, spec, **kwargs))
+    except sqlite3.Error:
+        return _status(False, "not_saved", "db_error")
+
+
+def confirm_link(conn, link_id: str, by_whom: str) -> dict:
+    # P11-T4: the confirmation and its generation bump share one transaction.
+    with store_mod.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            confirmed = identity_mod.confirm_link(conn, link_id, by_whom)
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    saved = _status(True, "saved", "confirmed")
+    saved["link_id"] = confirmed
+    return saved
+
+
+def resolve_mention(conn, mention_id: str, entity_id: str, reason: str, by_whom: str) -> dict:
+    with store_mod.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            resolution = identity_mod.resolve_mention(conn, mention_id, entity_id, reason, by_whom)
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    saved = _status(True, "saved", "resolved")
+    saved["resolution_id"] = resolution
+    return saved
 
 
 def undo_latest(conn, *, session_id: str, turn_id: str, party_id: str) -> dict:

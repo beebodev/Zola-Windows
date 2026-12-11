@@ -863,19 +863,19 @@ class WriterTests(_StoreCase):
             0,
         )
 
-    def test_confirm_link_is_deferred_and_unreached(self) -> None:
+    def test_confirm_link_is_reached_only_from_the_writer(self) -> None:
         names = {(row["module"], row["function"]) for row in store_registry.DEFERRED_CALLS}
-        self.assertTrue(
-            {("identity", "confirm_link"), ("identity", "resolve_mention")} <= names
-        )
+        self.assertNotIn(("identity", "confirm_link"), names)
+        self.assertNotIn(("identity", "resolve_mention"), names)
         self.assertTrue(callable(identity.confirm_link))
         self.assertTrue(callable(identity.resolve_mention))
+        allowed = {"identity.py", "store_registry.py", "claim_writer.py", "writes.py"}
         for path in _MEMORY.rglob("*.py"):
-            if "tests" in path.parts or path.name in ("identity.py", "store_registry.py"):
+            if "tests" in path.parts or path.name in allowed:
                 continue
             text = path.read_text(encoding="utf-8")
-            self.assertNotIn("confirm_link", text)
-            self.assertNotIn("resolve_mention", text)
+            self.assertNotIn("confirm_link", text, path.name)
+            self.assertNotIn("resolve_mention", text, path.name)
 
 
 TOPIC = "Topic Thing"

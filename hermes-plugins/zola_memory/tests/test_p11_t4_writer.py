@@ -21,7 +21,8 @@ import identity
 import log as memlog
 import store
 from p11_t4_corpus import ROWS, SOURCES
-from world import claim_writer, stages
+import json
+from world import claim_writer, memory_tools, stages
 
 BRIAN = {"C01", "C02", "C03", "C04", "C05", "C06", "C07", "C08", "C36", "C41", "C42", "C43"}
 OUTSIDE = {
@@ -185,6 +186,15 @@ class ProposeTests(unittest.TestCase):
         self.assertEqual(refused["status"], "not_saved")
         self.assertEqual(refused["reason"], "cap")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 0)
+
+    def test_tool_schema_has_no_attribution_fields(self) -> None:
+        names = [item["name"] for item in memory_tools.schemas()]
+        self.assertEqual(names, ["zola_save", "zola_undo", "zola_forget_scope"])
+        blob = json.dumps(memory_tools.schemas())
+        for banned in ('"source"', '"speaker"', '"channel"'):
+            self.assertNotIn(banned, blob)
+        raw = memory_tools.handle("zola_forget_scope", {})
+        self.assertIn("deferred_t5", raw)
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 |-------|--------|-------|
 | 1 Setup | done | `25d413f` `docs(P11-T4): progress doc` |
 | 2 Investigate and propose | done | Claude review v1.0 SHA `ba489148…3412c` (verified). Brian's decisions 2026-12-10 recorded below. A1–A10 bind Phase 3. A9 passed. A3 capture points identified. |
-| 3 Implement | in progress | Steps 1–5 done. A returned pre_llm_call block sets `zola_context=1` on the turn record. The user message stays his words. Paraphrase candidates still Brian: C23–C26. |
+| 3 Implement | in progress | Steps 1–6 done. Write handlers call the claim writer. `write_forget` stays deferred. Tools stay registered and not offered. Schema has no source, speaker, or channel field. Paraphrase candidates still Brian: C23–C26. |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
 | 6 Commit, merge, tag and closeout | not started | |
