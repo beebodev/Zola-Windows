@@ -52,6 +52,11 @@ class _Store(unittest.TestCase):
     def tearDown(self) -> None:
         fingerprints.set_capture_connection_for_tests(None)
         fingerprints.set_capture_home(None)
+        token = getattr(self, "_turn_token", None)
+        if token is not None:
+            from tools.approval_context import _approval_turn_id
+
+            _approval_turn_id.reset(token)
         taint.reset_store_path_for_tests()
         turn_context.clear_all_for_tests()
         memlog.reset_log_handler_for_tests()
@@ -323,7 +328,7 @@ class CaptureTests(_Store):
         )
         from tools.approval_context import _approval_turn_id
 
-        _approval_turn_id.set("turn-c")
+        self._turn_token = _approval_turn_id.set("turn-c")
         payload = {"id": "m1", "subject": "Crate"}
         before = read_common.mark_then_frame(
             "gmail_read",

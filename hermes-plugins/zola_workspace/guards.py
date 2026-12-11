@@ -796,10 +796,13 @@ def evaluate_memory_taint(
 def _shadow_observe(old_decision: str, session_id: str, turn_id) -> None:
     # P11-T4: the shadow logs beside the old rule. Its return is discarded.
     try:
-        try:
-            from hermes_plugins.zola_memory.world import shadow
-        except ImportError:
-            from world import shadow
+        import sys
+        shadow = sys.modules.get("world.shadow")
+        if shadow is None:
+            try:
+                from world import shadow
+            except ImportError:
+                from hermes_plugins.zola_memory.world import shadow
         shadow.ensure_emit(wslog.write_event)
         shadow.observe(
             old_decision,

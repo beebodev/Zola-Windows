@@ -341,7 +341,7 @@ class ToolsTests(unittest.TestCase):
     def test_memory_cmds_toolset_isolated(self) -> None:
         self.assertEqual(memory_tools.TOOLSET, "zola_memory_cmds")
         names = {s["name"] for s in memory_tools.schemas()}
-        self.assertTrue(names.issubset({"zola_save", "zola_forget_scope"}))
+        self.assertTrue(names.issubset({"zola_save", "zola_undo", "zola_forget_scope"}))
 
 
 class WhoIsTests(_Case):

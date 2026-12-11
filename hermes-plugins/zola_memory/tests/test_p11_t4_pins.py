@@ -24,9 +24,21 @@ sys.path.insert(0, str(_HERMES))
 sys.path.insert(0, str(_MEMORY))
 sys.path.insert(0, str(_WORKSPACE))
 
+# P11-T4: the suite may already have memory's log. Guards keep the workspace logger.
+_cached_log = sys.modules.get("log")
+if _cached_log is not None and "zola_workspace" not in str(getattr(_cached_log, "__file__", "")):
+    del sys.modules["log"]
+    sys.modules.pop("guards", None)
+
 import guards
 import taint
 import turn_context
+
+_workspace_log = sys.modules.get("log")
+if _workspace_log is not None and "zola_workspace" in str(getattr(_workspace_log, "__file__", "")):
+    guards.wslog = _workspace_log
+if _cached_log is not None and _cached_log is not _workspace_log:
+    sys.modules["log"] = _cached_log
 from p11_t4_corpus import ROWS
 
 
