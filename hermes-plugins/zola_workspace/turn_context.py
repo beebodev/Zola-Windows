@@ -27,6 +27,7 @@ class TurnRecord:
     parent_session_id: str
     user_message: str  # in memory only — never logged or persisted
     created_at: float
+    zola_context: int = 0  # 1 when this turn's pre_llm_call returned an injection block
 
 
 def _origin():
@@ -68,6 +69,7 @@ def record_pre_llm_call(
     platform: str = "",
     parent_session_id: str = "",
     user_message: str = "",
+    zola_context: int = 0,
 ) -> None:
     """Store this turn's record. Keyed only by turn_id. Prunes expired entries first."""
     # P8-HARDEN: turn_id is the sole join key (TUI task_id == session_key) — P8-D02
@@ -90,6 +92,7 @@ def record_pre_llm_call(
         parent_session_id=str(parent_session_id or ""),
         user_message=user_message if isinstance(user_message, str) else "",
         created_at=now,
+        zola_context=1 if zola_context else 0,
     )
 
 
@@ -277,6 +280,21 @@ def pre_llm_call_hook(**kwargs: Any) -> None:
         block = surface.pre_llm_call_hook(**kwargs)
     except Exception:
         block = None
+    # P11-T4: her opener is hook context. The flag marks the turn; it is not user_message.
+    if block:
+        tid = str(kwargs.get("turn_id") or "")
+        rec = _records_by_turn_id.get(tid)
+        if rec is not None:
+            _records_by_turn_id[tid] = TurnRecord(
+                turn_id=rec.turn_id,
+                task_id=rec.task_id,
+                session_id=rec.session_id,
+                platform=rec.platform,
+                parent_session_id=rec.parent_session_id,
+                user_message=rec.user_message,
+                created_at=rec.created_at,
+                zola_context=1,
+            )
     return block or None
 
 
