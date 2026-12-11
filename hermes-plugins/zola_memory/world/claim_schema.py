@@ -300,14 +300,52 @@ CREATE INDEX IF NOT EXISTS idx_episode_attribution_source
 """
 
 
+_V7_DDL = """
+CREATE TABLE IF NOT EXISTS suppression (
+    id TEXT PRIMARY KEY,
+    entity_id TEXT,
+    predicate_group TEXT,
+    sensitivity_class TEXT,
+    record_kind TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    lifted_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS forget_recovery (
+    id TEXT PRIMARY KEY,
+    scope_kind TEXT NOT NULL,
+    state TEXT NOT NULL,
+    step TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    source_key_hash TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS audit_tombstones (
+    id TEXT PRIMARY KEY,
+    scope_kind TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    counts_json TEXT NOT NULL,
+    erased_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS forgotten_claim_ids (
+    id TEXT PRIMARY KEY
+);
+"""
+
+
 def apply_v7(conn: sqlite3.Connection) -> None:
-    """Record the session and turn a memory-tool fact was saved in. Both nullable."""
+    """Save-turn columns, plus archive, recovery, and count-only audit rows."""
     # P11-T5: pre-T5 facts have no link. Forget uses the link only when it is present.
     cols = {row[1] for row in conn.execute("PRAGMA table_info(facts)")}
     if "save_session_id" not in cols:
         conn.execute("ALTER TABLE facts ADD COLUMN save_session_id TEXT")
     if "save_turn_index" not in cols:
         conn.execute("ALTER TABLE facts ADD COLUMN save_turn_index INTEGER")
+    store_mod = _store_module()
+    store_mod.execute_statements(conn, _V7_DDL)
 
 
 def apply_v6(conn: sqlite3.Connection) -> None:

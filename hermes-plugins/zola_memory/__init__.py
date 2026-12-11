@@ -228,6 +228,11 @@ def register(ctx) -> None:
     except Exception:
         pass
     try:
+        # P11-T5: same-turn notice and past-chat disclosure. The words are not stored.
+        ctx.register_hook("transform_tool_result", forget.transform_tool_result_hook)
+    except Exception:
+        pass
+    try:
         from .world import memory_tools
 
         for spec in memory_tools.schemas():

@@ -125,6 +125,22 @@ def _contracts():
 
 CONTRACTS = _contracts()
 
+# P11-T5: health is a sensitivity class, not one of these groups.
+PREDICATE_GROUPS = {
+    "vehicle_condition": ("running_state", "in_shop"),
+    "ownership": ("owns", "uses", "leases"),
+    "job": ("works_for", "works_at", "reports_to"),
+}
+
+# Stored classes are ordinary, personal, and sensitive. Health is personal.
+# provides_service_to stays sensitive and is not health.
+SENSITIVITY_CLASSES = {
+    "health": "personal",
+    "personal": "personal",
+    "sensitive": "sensitive",
+    "ordinary": "ordinary",
+}
+
 
 def contract(predicate: str):
     return CONTRACTS.get(predicate)

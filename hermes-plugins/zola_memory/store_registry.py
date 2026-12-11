@@ -109,7 +109,13 @@ STAGE_SWITCHES = ()
 # Present, and not called from production. The list may only shrink.
 # P11-T4: the writer is the production caller. Forget stays deferred until T5.
 DEFERRED_CALLS = (
-    {"module": "world.writes", "function": "write_forget", "track": "T5"},
+    {"module": "world.writes", "function": "render_before_done", "track": "T6"},
+)
+
+# Deletes that are not the forget module and not the table's writer.
+# Consolidation consumes a pending turn once the episode is committed.
+APPROVED_PURGES = (
+    {"module": "consolidate", "function": "_commit", "table": "pending_turns"},
 )
 
 # Second writers that are not the table's owner. Do not add one without a
@@ -212,6 +218,10 @@ OBJECTS = (
     _obj("memory", "entity_aliases", "table", personal=True, forget_key="entity id", writers=(), content=("alias",), note="migrated rows only; no production inserter"),
     _obj("memory", "entity_kind", "table", writers=("store",), note="kind vocabulary; no subject's words"),
     _obj("memory", "tombstones", "table", writers=("forget",), note="id, kind, time, and counts"),
+    _obj("memory", "suppression", "table", forget_key="entity id", writers=("forget",), note="archive or a predicate group or a sensitivity class; no subject words"),
+    _obj("memory", "forget_recovery", "table", forget_key="recovery id", writers=("forget",), note="in-flight step, generation, and a source-key hash"),
+    _obj("memory", "audit_tombstones", "table", forget_key="audit id", writers=("forget",), note="counts only, kept one year"),
+    _obj("memory", "forgotten_claim_ids", "table", forget_key="claim id", writers=("forget",), note="ids only, so a later undo can see the forget"),
     _obj("memory", "episodes", "table", personal=True, forget_key="episode id, episode_fact_refs, or the saving turn's recorded session and turn range", writers=("consolidate",), content=("summary", "significance", "event_time_evidence", "open_items_json")),
     _obj("memory", "episodes_fts", "virtual", personal=True, forget_key="episode id, episode_fact_refs, or the saving turn's recorded session and turn range", writers=("consolidate",), content=("summary",)),
     _obj("memory", "episode_entities", "table", forget_key="deleted with the episode or the entity", writers=("consolidate",), note="ids only"),

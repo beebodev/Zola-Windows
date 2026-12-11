@@ -796,6 +796,7 @@ def forget_cascade(
     """Erase targets + linked/matched copies in one IMMEDIATE txn. Returns (ok, counts)."""
     global _forget_block_reason
     _forget_block_reason = ""
+    _set_forget_result(False, "nothing_committed")
     try:
         from . import store as _store
     except ImportError:
@@ -869,8 +870,9 @@ def forget_cascade(
                     episode_ids.add(r["episode_id"])
 
             # P11-T5: a consolidated episode is removed by the saving turn's recorded range.
-            # Word match does not select episodes. A session episode with no turn range,
-            # after that turn has left pending, is a missing link: this forget writes nothing.
+            # Word match does not select episodes. A session episode with no turn range
+            # is left in place. The fact and every linked row still go.
+            unlinked_episode = False
             for session_id, turn_index in save_links:
                 covered = conn.execute(
                     "SELECT id FROM episodes WHERE source_session_id = ? "
@@ -891,10 +893,8 @@ def forget_cascade(
                         (session_id,),
                     ).fetchone()
                     if unlinked is not None:
-                        # P11-T5: do not fall back to word match on episodes.
-                        conn.execute("ROLLBACK")
-                        _forget_block_reason = "no_turn_link"
-                        return False, dict(zero)
+                        # P11-T5: leave the unlinked episode. Do not word-match it.
+                        unlinked_episode = True
 
             touched_entities: Set[str] = set()
             for eid in list(episode_ids):
@@ -999,6 +999,13 @@ def forget_cascade(
             )
             _bump_consolidation_generation(conn)
             conn.execute("COMMIT")
+            _set_forget_result(True, "complete", unlinked_episode)
+            if unlinked_episode:
+                # P11-T5: one content-free event. The fact is gone; the summary may remain.
+                memlog.write_event(
+                    memlog.LOG_EVENT_FACT_EPISODE_UNLINKED,
+                    reason="no_turn_range",
+                )
             memlog.write_event(
                 memlog.LOG_EVENT_FORGET_CASCADE,
                 reason=reason,
@@ -1420,9 +1427,66 @@ def _entity_still_referenced(conn: sqlite3.Connection, entity_id: str) -> bool:
 
 _forget_block_reason = ""
 
+DISCLOSURE_UNLINKED = (
+    "The fact is forgotten, but an older conversation summary may still mention it."
+)
+_last_forget_result: Dict[str, Any] = {
+    "ok": False,
+    "state": "nothing_committed",
+    "disclosure": "",
+}
+
+
+def _set_forget_result(ok: bool, state: str, unlinked: bool = False) -> None:
+    global _last_forget_result
+    _last_forget_result = {
+        "ok": ok,
+        "state": state,
+        "disclosure": DISCLOSURE_UNLINKED if unlinked else "",
+    }
+
+
+def last_forget_result() -> Dict[str, Any]:
+    """What the last forget through this process told her. Content-free except the disclosure sentence."""
+    return dict(_last_forget_result)
+
+
+_NOTICES: Dict[str, Dict[str, str]] = {}
+_STANDING = "what you were asked to forget earlier in this conversation"
+_PAST_CHAT = "Forget removes what you know, not old transcripts."
+
+
+def note_forget(session_id: str, same_turn: str = "") -> None:
+    """Process memory only. A restart drops it. The standing line does not repeat the words."""
+    if not session_id:
+        return
+    _NOTICES[session_id] = {"same_turn": same_turn or "", "standing": _STANDING}
+
+
+def standing_notice(session_id: str) -> str:
+    row = _NOTICES.get(session_id or "")
+    if not row:
+        return ""
+    return row.get("standing") or ""
+
+
+def transform_tool_result_hook(*, tool_name: str = "", result: Any = None, **kwargs: Any) -> Optional[str]:
+    """Same-turn disclosure once, and a past-chat sentence after a forget. No transcript delete."""
+    # P11-T5: the forgotten words are named once, on this result, then only the standing line remains.
+    text = result if isinstance(result, str) else ""
+    name = str(tool_name or "")
+    if name == "memory":
+        disclosure = str(last_forget_result().get("disclosure") or "")
+        if disclosure and disclosure not in text:
+            return (text + "\n" + disclosure).strip()
+    if name == "session_search" and _NOTICES:
+        if _PAST_CHAT not in text:
+            return (text + "\n" + _PAST_CHAT).strip()
+    return None
+
 
 def last_forget_block_reason() -> str:
-    """Set when a forget stops because the saving turn has no episode link."""
+    """Kept for callers that still read it. An unlinked episode no longer refuses the forget."""
     return _forget_block_reason
 
 
@@ -3015,3 +3079,452 @@ def load_hold_meta_safe(provider: Any) -> bool:
         return load_hold_meta(conn) is not None
     except Exception:
         return False
+
+
+# --- P11-T5 scopes -----------------------------------------------------------
+
+_ANCHOR_REFUSAL = "self and Brian stay"
+
+
+def _anchors() -> set:
+    return set(_identity_module().ANCHOR_IDS)
+
+
+def _now_stamp() -> str:
+    return _utc_now()
+
+
+def proposal_blocked(
+    conn: sqlite3.Connection,
+    *,
+    subject_id: str = "",
+    predicate: str = "",
+    sensitivity: str = "",
+    source_party_id: str = "",
+) -> str:
+    """Archive hides the entity. A narrower record blocks that group or class."""
+    try:
+        from .world import contracts
+    except ImportError:
+        from world import contracts
+    group = ""
+    for name, predicates in contracts.PREDICATE_GROUPS.items():
+        if predicate in predicates:
+            group = name
+            break
+    for entity_id in (subject_id, source_party_id):
+        if not entity_id:
+            continue
+        rows = conn.execute(
+            "SELECT record_kind, predicate_group, sensitivity_class FROM suppression "
+            "WHERE entity_id = ? AND lifted_at IS NULL",
+            (entity_id,),
+        ).fetchall()
+        for row in rows:
+            if row["record_kind"] == "archive":
+                return "archived"
+            if row["predicate_group"] and row["predicate_group"] == group:
+                return "suppressed"
+            if row["sensitivity_class"] and row["sensitivity_class"] == (sensitivity or ""):
+                return "suppressed"
+    return ""
+
+
+def episode_archived(conn: sqlite3.Connection, episode_id: str) -> bool:
+    try:
+        rows = conn.execute(
+            "SELECT s.entity_id FROM episode_entities ee "
+            "JOIN suppression s ON s.entity_id = ee.entity_id "
+            "WHERE ee.episode_id = ? AND s.record_kind = 'archive' AND s.lifted_at IS NULL",
+            (episode_id,),
+        ).fetchall()
+    except sqlite3.Error:
+        return False
+    return bool(rows)
+
+
+def claim_withheld(conn: sqlite3.Connection, subject_id: str, predicate: str, sensitivity: str = "") -> bool:
+    return bool(
+        proposal_blocked(
+            conn,
+            subject_id=subject_id,
+            predicate=predicate,
+            sensitivity=sensitivity or "",
+        )
+    )
+
+
+def _delete_claim_ids(conn: sqlite3.Connection, claim_ids: Set[str]) -> int:
+    extra: Set[str] = set()
+    for claim_id in list(claim_ids):
+        for row in conn.execute(
+            "SELECT from_claim_id FROM claim_links WHERE link_kind = 'derived_from' AND to_claim_id = ?",
+            (claim_id,),
+        ):
+            extra.add(row["from_claim_id"])
+    claim_ids = set(claim_ids) | extra
+    removed = 0
+    for claim_id in claim_ids:
+        conn.execute(
+            "INSERT OR IGNORE INTO forgotten_claim_ids (id) VALUES (?)",
+            (claim_id,),
+        )
+        conn.execute(
+            "DELETE FROM claim_links WHERE from_claim_id = ? OR to_claim_id = ?",
+            (claim_id, claim_id),
+        )
+        cur = conn.execute("DELETE FROM claims WHERE id = ?", (claim_id,))
+        removed += cur.rowcount
+    return removed
+
+
+def _supersedes_chain(conn: sqlite3.Connection, start_ids: Sequence[str]) -> Set[str]:
+    seen: Set[str] = set()
+    stack = [item for item in start_ids if item]
+    while stack:
+        current = stack.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        for row in conn.execute(
+            "SELECT from_claim_id, to_claim_id FROM claim_links "
+            "WHERE link_kind = 'supersedes' AND (from_claim_id = ? OR to_claim_id = ?)",
+            (current, current),
+        ):
+            stack.append(row["from_claim_id"])
+            stack.append(row["to_claim_id"])
+    return seen
+
+
+def _exclusive_supporters(conn: sqlite3.Connection, doomed: Set[str]) -> Set[str]:
+    extra: Set[str] = set()
+    if not doomed:
+        return extra
+    for claim_id in list(doomed):
+        for row in conn.execute(
+            "SELECT from_claim_id FROM claim_links WHERE link_kind = 'supports' AND to_claim_id = ?",
+            (claim_id,),
+        ):
+            supporter = row["from_claim_id"]
+            if supporter in doomed:
+                continue
+            others = conn.execute(
+                "SELECT to_claim_id FROM claim_links WHERE link_kind = 'supports' AND from_claim_id = ?",
+                (supporter,),
+            ).fetchall()
+            if all(item["to_claim_id"] in doomed for item in others):
+                extra.add(supporter)
+    return extra
+
+
+def _audit(conn: sqlite3.Connection, scope_kind: str, counts: Dict[str, int]) -> None:
+    generation = get_consolidation_generation(conn)
+    conn.execute(
+        "INSERT INTO audit_tombstones (id, scope_kind, generation, counts_json, erased_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (new_id(), scope_kind, generation, json.dumps(counts, separators=(",", ":")), _now_stamp()),
+    )
+
+
+def _recovery(conn: sqlite3.Connection, scope_kind: str, state: str, step: str, source_hash: str = "") -> str:
+    row_id = new_id()
+    stamp = _now_stamp()
+    generation = get_consolidation_generation(conn)
+    conn.execute(
+        "INSERT INTO forget_recovery (id, scope_kind, state, step, generation, source_key_hash, "
+        "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (row_id, scope_kind, state, step, generation, source_hash or None, stamp, stamp),
+    )
+    return row_id
+
+
+def _finish_recovery(conn: sqlite3.Connection, row_id: str, state: str, step: str) -> None:
+    conn.execute(
+        "UPDATE forget_recovery SET state = ?, step = ?, updated_at = ? WHERE id = ?",
+        (state, step, _now_stamp(), row_id),
+    )
+
+
+_RENDER_HOOKS: List[Any] = []
+_fail_after = ""
+
+
+def set_recovery_fail_after_for_tests(step: Optional[str]) -> None:
+    global _fail_after
+    _fail_after = step or ""
+
+
+def register_render_hook_for_tests(fn: Optional[Callable]) -> None:
+    _RENDER_HOOKS.clear()
+    if fn is not None:
+        _RENDER_HOOKS.append(fn)
+
+
+def invoke_render_hooks(record: Dict[str, Any]) -> str:
+    """No registrant in T5 logs one event and leaves the forget complete."""
+    if not _RENDER_HOOKS:
+        memlog.write_event("zola_memory.render_unregistered", reason="no_registrant")
+        return "complete"
+    try:
+        for fn in _RENDER_HOOKS:
+            fn(record)
+    except Exception:
+        memlog.write_event("zola_memory.render_pending", reason="hook_failed")
+        return "steps_pending"
+    return "complete"
+
+
+def _empty(reason: str, state: str = "complete") -> Dict[str, Any]:
+    return {
+        "ok": True,
+        "state": state,
+        "reason": reason,
+        "removed": 0,
+        "disclosure": "",
+    }
+
+
+def apply_scope(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[str, Any]:
+    """One forget scope. Phrase-to-scope stays in T6. The handler passes the scope."""
+    # P11-T5: archive hides. Erase deletes, and only after confirmation.
+    kind = str(spec.get("scope_kind") or "")
+    if not kind:
+        return {"ok": False, "state": "nothing_committed", "reason": "missing_scope", "disclosure": ""}
+    if kind in ("ambiguous", "ask_subject"):
+        return _empty("ask")
+    if kind == "not_in_store":
+        return _empty("not_in_store")
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    if kind == "source" and _fail_after == "recovery_row":
+        with _store.locked(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                _recovery(conn, "source", "steps_pending", "tombstone", str(spec.get("item_id") or ""))
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                return {"ok": False, "state": "nothing_committed", "reason": "db_error", "disclosure": ""}
+        return {"ok": False, "state": "steps_pending", "reason": "interrupted", "disclosure": ""}
+    with _store.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            result = _apply_scope_locked(conn, spec)
+            _bump_consolidation_generation(conn)
+            conn.execute("COMMIT")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            return {"ok": False, "state": "nothing_committed", "reason": "db_error", "disclosure": ""}
+    if kind == "source" and result.get("ok"):
+        try:
+            from .world import fingerprints
+        except ImportError:
+            from world import fingerprints
+        try:
+            fingerprints.forget_item(conn, str(spec.get("item_id") or ""))
+            with _store.locked(conn):
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    row = conn.execute(
+                        "SELECT id FROM forget_recovery WHERE scope_kind = 'source' "
+                        "AND state = 'steps_pending' ORDER BY created_at DESC LIMIT 1"
+                    ).fetchone()
+                    if row is not None:
+                        _finish_recovery(conn, row["id"], "complete", "done")
+                    conn.execute("COMMIT")
+                except Exception:
+                    conn.execute("ROLLBACK")
+                    raise
+        except Exception:
+            result["state"] = "steps_pending"
+            result["reason"] = "fingerprints_pending"
+    render_state = invoke_render_hooks(result)
+    if render_state == "steps_pending":
+        result["state"] = "steps_pending"
+        result["disclosure"] = "Removed from memory; the notebook update is still finishing."
+    elif not result.get("disclosure"):
+        result["disclosure"] = ""
+    _set_forget_result(bool(result.get("ok")), result.get("state") or "complete", False)
+    if result.get("disclosure"):
+        _last_forget_result["disclosure"] = result["disclosure"]
+    return result
+
+
+def _apply_scope_locked(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[str, Any]:
+    kind = str(spec.get("scope_kind") or "")
+    entity_id = str(spec.get("entity_id") or "")
+    if entity_id and entity_id in _anchors() and kind in ("archive", "erase", "suppress"):
+        return {"ok": False, "state": "nothing_committed", "reason": "refused_anchor", "removed": 0, "disclosure": ""}
+    if kind == "archive":
+        return _archive(conn, entity_id)
+    if kind == "lift":
+        return _lift(conn, entity_id)
+    if kind == "erase":
+        if not spec.get("confirmed"):
+            return _empty("needs_confirmation", "nothing_committed") | {"ok": True, "removed": 0}
+        return _erase_entity(conn, entity_id)
+    if kind == "proposition":
+        ids = list(spec.get("claim_ids") or [])
+        if spec.get("claim_id"):
+            ids.append(str(spec["claim_id"]))
+        return _forget_proposition(conn, ids)
+    if kind == "source":
+        return _forget_source(conn, str(spec.get("item_id") or ""))
+    if kind == "topic":
+        return _forget_topic(conn, str(spec.get("subject_id") or ""), str(spec.get("predicate_group") or ""))
+    if kind == "class":
+        return _forget_class(conn, str(spec.get("subject_id") or ""), str(spec.get("sensitivity_class") or ""))
+    if kind == "suppress":
+        return _suppress(conn, entity_id, str(spec.get("predicate_group") or ""), str(spec.get("sensitivity_class") or ""))
+    return {"ok": False, "state": "nothing_committed", "reason": "unknown_scope", "removed": 0, "disclosure": ""}
+
+
+def _archive(conn: sqlite3.Connection, entity_id: str) -> Dict[str, Any]:
+    if not entity_id:
+        return {"ok": False, "state": "nothing_committed", "reason": "missing_entity", "removed": 0, "disclosure": ""}
+    existing = conn.execute(
+        "SELECT id FROM suppression WHERE entity_id = ? AND record_kind = 'archive' AND lifted_at IS NULL",
+        (entity_id,),
+    ).fetchone()
+    if existing is None:
+        conn.execute(
+            "INSERT INTO suppression (id, entity_id, predicate_group, sensitivity_class, record_kind, created_at, lifted_at) "
+            "VALUES (?, ?, NULL, NULL, 'archive', ?, NULL)",
+            (new_id(), entity_id, _now_stamp()),
+        )
+    _recovery(conn, "archive", "complete", "done")
+    _audit(conn, "archive", {"removed": 0})
+    return {
+        "ok": True,
+        "state": "complete",
+        "reason": "archived",
+        "removed": 0,
+        "disclosure": "Set aside. Nothing was deleted. She can bring them back.",
+    }
+
+
+def _lift(conn: sqlite3.Connection, entity_id: str) -> Dict[str, Any]:
+    conn.execute(
+        "UPDATE suppression SET lifted_at = ? WHERE entity_id = ? AND lifted_at IS NULL",
+        (_now_stamp(), entity_id),
+    )
+    return {"ok": True, "state": "complete", "reason": "lifted", "removed": 0, "disclosure": "Brought back."}
+
+
+def _suppress(conn: sqlite3.Connection, entity_id: str, group: str, sensitivity: str) -> Dict[str, Any]:
+    try:
+        from .world import contracts
+    except ImportError:
+        from world import contracts
+    stored = contracts.SENSITIVITY_CLASSES.get(sensitivity, sensitivity) if sensitivity else ""
+    conn.execute(
+        "INSERT INTO suppression (id, entity_id, predicate_group, sensitivity_class, record_kind, created_at, lifted_at) "
+        "VALUES (?, ?, ?, ?, 'suppress', ?, NULL)",
+        (new_id(), entity_id or None, group or None, stored or None, _now_stamp()),
+    )
+    return {
+        "ok": True,
+        "state": "complete",
+        "reason": "suppressed",
+        "removed": 0,
+        "disclosure": "She will not keep anything new about that. Conversation summaries may still mention it.",
+    }
+
+
+def _erase_entity(conn: sqlite3.Connection, entity_id: str) -> Dict[str, Any]:
+    claim_ids = {
+        row["id"]
+        for row in conn.execute(
+            "SELECT id FROM claims WHERE subject_id = ? OR object_entity_id = ? OR source_party_id = ?",
+            (entity_id, entity_id, entity_id),
+        )
+    }
+    removed = _delete_claim_ids(conn, claim_ids)
+    episode_ids = [
+        row["episode_id"]
+        for row in conn.execute(
+            "SELECT episode_id FROM episode_entities WHERE entity_id = ?",
+            (entity_id,),
+        )
+    ]
+    for episode_id in episode_ids:
+        conn.execute("DELETE FROM episode_entities WHERE episode_id = ?", (episode_id,))
+        conn.execute("DELETE FROM episode_fact_refs WHERE episode_id = ?", (episode_id,))
+        conn.execute("DELETE FROM episode_attribution WHERE episode_id = ?", (episode_id,))
+        conn.execute("DELETE FROM episodes WHERE id = ?", (episode_id,))
+    _drop_identity_for(conn, entity_id)
+    try:
+        conn.execute("DELETE FROM entities_fts WHERE entity_id = ?", (entity_id,))
+    except sqlite3.Error:
+        pass
+    conn.execute("DELETE FROM entity_aliases WHERE entity_id = ?", (entity_id,))
+    conn.execute("DELETE FROM entities WHERE id = ?", (entity_id,))
+    _audit(conn, "erase", {"removed": removed, "episodes": len(episode_ids)})
+    return {"ok": True, "state": "complete", "reason": "erased", "removed": removed, "disclosure": "Erased after confirmation."}
+
+
+def _forget_proposition(conn: sqlite3.Connection, claim_ids: Sequence[str]) -> Dict[str, Any]:
+    doomed = _supersedes_chain(conn, claim_ids)
+    doomed |= _exclusive_supporters(conn, doomed)
+    removed = _delete_claim_ids(conn, doomed)
+    _audit(conn, "proposition", {"removed": removed})
+    return {"ok": True, "state": "complete", "reason": "forgotten", "removed": removed, "disclosure": ""}
+
+
+def _forget_source(conn: sqlite3.Connection, item_id: str) -> Dict[str, Any]:
+    if not item_id:
+        return {"ok": False, "state": "nothing_committed", "reason": "missing_item", "removed": 0, "disclosure": ""}
+    recovery_id = _recovery(conn, "source", "steps_pending", "memory", item_id)
+    doomed = {
+        row["id"]
+        for row in conn.execute("SELECT id FROM claims WHERE source_ref = ?", (item_id,))
+    }
+    removed = _delete_claim_ids(conn, doomed)
+    _finish_recovery(conn, recovery_id, "steps_pending", "fingerprints")
+    _audit(conn, "source", {"removed": removed})
+    return {"ok": True, "state": "complete", "reason": "forgotten", "removed": removed, "disclosure": ""}
+
+
+def _forget_topic(conn: sqlite3.Connection, subject_id: str, group: str) -> Dict[str, Any]:
+    try:
+        from .world import contracts
+    except ImportError:
+        from world import contracts
+    predicates = contracts.PREDICATE_GROUPS.get(group) or ()
+    doomed: Set[str] = set()
+    for predicate in predicates:
+        for row in conn.execute(
+            "SELECT id FROM claims WHERE subject_id = ? AND predicate = ?",
+            (subject_id, predicate),
+        ):
+            doomed.add(row["id"])
+    removed = _delete_claim_ids(conn, doomed)
+    _audit(conn, "topic", {"removed": removed})
+    return {"ok": True, "state": "complete", "reason": "forgotten", "removed": removed, "disclosure": ""}
+
+
+def _forget_class(conn: sqlite3.Connection, subject_id: str, sensitivity: str) -> Dict[str, Any]:
+    try:
+        from .world import contracts
+    except ImportError:
+        from world import contracts
+    stored = contracts.SENSITIVITY_CLASSES.get(sensitivity, sensitivity)
+    doomed = {
+        row["id"]
+        for row in conn.execute(
+            "SELECT id FROM claims WHERE subject_id = ? AND sensitivity = ?",
+            (subject_id, stored),
+        )
+    }
+    removed = _delete_claim_ids(conn, doomed)
+    _audit(conn, "class", {"removed": removed})
+    return {"ok": True, "state": "complete", "reason": "forgotten", "removed": removed, "disclosure": ""}
+

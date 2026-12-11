@@ -55,6 +55,11 @@ class ZolaMemoryProvider(MemoryProvider):
         # P6-EPISODES: per-session turn index (ordering metadata only; not dedupe) — P6-D04
         self._turn_index = 0
         self._save_turn_index: Optional[int] = None
+        self._last_forget_result: Dict[str, Any] = {
+            "ok": False,
+            "state": "nothing_committed",
+            "disclosure": "",
+        }
 
     @staticmethod
     def _get_plugin_llm():
@@ -235,6 +240,7 @@ class ZolaMemoryProvider(MemoryProvider):
             user_message=self._current_user_message,
             provider=self,
         )
+        self._last_forget_result = forget.last_forget_result()
 
     def on_turn_start(self, turn_number: int, message: str, **kwargs) -> None:
         # P6-STORE: keep current user message in memory only for forget-intent — P6-D06

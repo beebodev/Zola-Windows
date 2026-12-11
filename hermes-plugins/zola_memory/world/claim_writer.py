@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 try:
     from .. import forget
     from .. import identity as identity_mod
+    from .. import log as memlog
     from .. import store as store_mod
     from .. import vocabulary
     from . import fingerprints
@@ -16,6 +17,7 @@ try:
 except ImportError:
     import forget
     import identity as identity_mod
+    import log as memlog
     import store as store_mod
     import vocabulary
     from world import fingerprints
@@ -497,9 +499,14 @@ def propose(
         if source is None:
             return _status(False, "not_saved", "not_brian")
         brian = span.get("label") == "brian"
-        observed = source.get("observed_at") if source else None
-        if observed and _too_old(observed, stamp):
-            return _status(False, "not_saved", "age_gate")
+        # P11-T5: the message's own date. A missing or unusable date is not distilled.
+        source_date = ""
+        if source:
+            source_date = str(source.get("source_date") or source.get("observed_at") or "")
+        if source_date:
+            gate = _source_date_gate(source_date, stamp)
+            if gate:
+                return _status(False, "not_saved", gate)
         if brian:
             source_ref = f"sess/{session_id}/turn/{turn_id}/{index}"
         else:
@@ -605,12 +612,22 @@ def _source_for_span(span: dict, sources):
     return None
 
 
-def _too_old(observed: str, now: datetime) -> bool:
+def _source_date_gate(observed: str, now: datetime) -> str:
     try:
         stamp = datetime.strptime(observed, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except ValueError:
-        return False
-    return now - stamp > timedelta(days=AGE_DAYS)
+        memlog.write_event("zola_memory.source_date_unusable", reason="unparseable")
+        return "source_date_unusable"
+    if stamp - now > timedelta(days=1):
+        memlog.write_event("zola_memory.source_date_unusable", reason="future")
+        return "source_date_unusable"
+    if now - stamp > timedelta(days=AGE_DAYS):
+        return "age_gate"
+    return ""
+
+
+def _too_old(observed: str, now: datetime) -> bool:
+    return _source_date_gate(observed, now) == "age_gate"
 
 
 def _engine_status(result: dict) -> dict:

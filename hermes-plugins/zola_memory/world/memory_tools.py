@@ -57,7 +57,21 @@ _SCHEMAS = (
     {
         "name": "zola_forget_scope",
         "description": "Internal forget hook (not offered).",
-        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        "parameters": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "scope_kind": {"type": "string"},
+                "claim_id": {"type": "string"},
+                "claim_ids": {"type": "array", "items": {"type": "string"}},
+                "entity_id": {"type": "string"},
+                "item_id": {"type": "string"},
+                "subject_id": {"type": "string"},
+                "predicate_group": {"type": "string"},
+                "sensitivity_class": {"type": "string"},
+                "confirmed": {"type": "boolean"},
+            },
+        },
     },
 )
 
@@ -114,5 +128,15 @@ def handle(name: str, args: dict | None = None, **kwargs: Any) -> str:
     if name == "zola_undo":
         return writes.write_undo()
     if name == "zola_forget_scope":
-        return writes.write_forget()
+        return writes.write_forget(
+            scope_kind=payload.get("scope_kind") or "",
+            claim_id=payload.get("claim_id") or "",
+            claim_ids=payload.get("claim_ids") or [],
+            entity_id=payload.get("entity_id") or "",
+            item_id=payload.get("item_id") or "",
+            subject_id=payload.get("subject_id") or "",
+            predicate_group=payload.get("predicate_group") or "",
+            sensitivity_class=payload.get("sensitivity_class") or "",
+            confirmed=bool(payload.get("confirmed")),
+        )
     return '{"ok":false,"reason":"unknown_tool"}'

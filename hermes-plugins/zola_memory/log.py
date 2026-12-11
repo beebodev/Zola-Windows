@@ -49,6 +49,7 @@ LOG_EVENT_CONSOLIDATE_TIME_UNRESOLVED = "zola_memory.consolidate.time_unresolved
 LOG_EVENT_STORE_OPEN = "zola_memory.store_open"
 LOG_EVENT_SANITIZE_AFTER_ERASE = "zola_memory.sanitize_after_erase"
 LOG_EVENT_SANITIZE_RETRY = "zola_memory.sanitize_retry"
+LOG_EVENT_FACT_EPISODE_UNLINKED = "zola_memory.fact_episode_unlinked"
 
 _logger = logging.getLogger("zola_memory")
 _file_handler_ready = False

@@ -220,7 +220,15 @@ def set_capture_hold_for_tests(hold: bool) -> None:
     _HOLD_DRAIN = hold
 
 
-def _capture_once(session_id: str, channel: str, item_id: str, text: str, sender_hash: str, turn_id: str = "") -> None:
+def _capture_once(
+    session_id: str,
+    channel: str,
+    item_id: str,
+    text: str,
+    sender_hash: str,
+    turn_id: str = "",
+    generation: int = -1,
+) -> None:
     conn = _CAPTURE_CONN
     opened = False
     try:
@@ -229,6 +237,19 @@ def _capture_once(session_id: str, channel: str, item_id: str, text: str, sender
             opened = True
         if conn is None:
             return
+        if generation >= 0:
+            try:
+                from .. import forget
+            except ImportError:
+                import forget
+            current = forget.get_consolidation_generation(conn)
+            if int(current) != int(generation):
+                try:
+                    from .. import log as memlog
+                except ImportError:
+                    import log as memlog
+                memlog.write_event("zola_memory.capture_generation_stale", reason="generation_changed")
+                return
         try:
             from .. import time_context
         except ImportError:
@@ -335,9 +356,20 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
     # P11-T4: one worker per session. Over the cap, the item is seen and not shingled.
     # P11-T4: read the turn id here. The worker thread does not see the tool context.
     turn_id = _current_turn_id()
+    generation = -1
+    try:
+        from .. import forget
+    except ImportError:
+        import forget
+    probe = _CAPTURE_CONN
+    if probe is not None:
+        try:
+            generation = int(forget.get_consolidation_generation(probe))
+        except Exception:
+            generation = -1
     if _CAPTURE_CONN is not None:
         try:
-            _capture_once(session_id, channel, item_id, text, sender_hash, turn_id)
+            _capture_once(session_id, channel, item_id, text, sender_hash, turn_id, generation)
         except Exception:
             return
         return
@@ -349,7 +381,7 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
         if len(queue) >= _CAPTURE_CAP:
             over = True
         else:
-            queue.append((session_id, channel, item_id, text, sender_hash, turn_id))
+            queue.append((session_id, channel, item_id, text, sender_hash, turn_id, generation))
             over = False
             worker = _WORKERS.get(session_id)
             if not _HOLD_DRAIN and (worker is None or not worker.is_alive()):

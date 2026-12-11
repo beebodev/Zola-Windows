@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set
 
 try:
+    from .. import forget
     from .. import identity
     from .. import log as memlog
     from .. import retrieve
@@ -20,6 +21,7 @@ try:
     from . import sensitivity
     from . import stages
 except ImportError:
+    import forget
     import identity
     import log as memlog
     import retrieve
@@ -230,6 +232,10 @@ def _claim_items(
                 if not isinstance(row, dict):
                     continue
                 if str(row.get("reason") or "") == "no_evidence":
+                    continue
+                if forget.claim_withheld(
+                    conn, subject_id, predicate, str(row.get("sensitivity") or "")
+                ):
                     continue
                 cls = sensitivity.item_sensitivity_class("claim", row.get("sensitivity"))
                 if not sensitivity.policy_allows(
