@@ -105,22 +105,24 @@ def _crosses(message: str, sources) -> bool:
     return False
 
 
-def decide(message: str, sources, *, coverage: str = "present", zola_context: bool = False) -> dict:
-    """Label a message. sources are the outside texts already shown this session."""
-    texts = [source for source in sources if source]
-    if _instruction(message) or _crosses(message, texts):
-        return {"label": "not_brian", "reason": "outside", "spans": []}
+def _span_list(message: str, quote, *, zola_context: bool) -> list:
     spans = []
     for clause in fingerprints.clauses(message):
         text = " ".join(clause)
         if _marker(clause):
-            spans.append({"text": text, "label": "not_brian", "reason": "reported_speech"})
-        elif fingerprints.quotes_text(text, *texts):
-            spans.append({"text": text, "label": "not_brian", "reason": "outside"})
-        elif zola_context and tuple(clause) in OPENER_AGREEMENT:
-            spans.append({"text": text, "label": "not_brian", "reason": "opener_source"})
+            spans.append({"text": text, "label": "not_brian", "reason": "reported_speech", "item_id": None})
         else:
-            spans.append({"text": text, "label": "brian", "reason": "own_words"})
+            item_id = quote(text)
+            if item_id:
+                spans.append({"text": text, "label": "not_brian", "reason": "outside", "item_id": item_id})
+            elif zola_context and tuple(clause) in OPENER_AGREEMENT:
+                spans.append({"text": text, "label": "not_brian", "reason": "opener_source", "item_id": item_id})
+            else:
+                spans.append({"text": text, "label": "brian", "reason": "own_words", "item_id": None})
+    return spans
+
+
+def _finish_decision(message: str, spans, *, coverage: str, zola_context: bool) -> dict:
     if not spans:
         label = "not_brian" if zola_context else "brian"
         return {"label": label, "reason": "empty", "spans": []}
@@ -137,6 +139,47 @@ def decide(message: str, sources, *, coverage: str = "present", zola_context: bo
                 span["label"] = "not_brian"
                 span["reason"] = "coverage_unknown"
     return {"label": "not_brian", "reason": spans[0]["reason"], "spans": spans}
+
+
+def decide(message: str, sources, *, coverage: str = "present", zola_context: bool = False) -> dict:
+    """Label a message. sources are the outside texts already shown this session."""
+    texts = [source for source in sources if source]
+    if _instruction(message) or _crosses(message, texts):
+        return {"label": "not_brian", "reason": "outside", "spans": []}
+
+    def _quote(text: str):
+        if fingerprints.quotes_text(text, *texts):
+            return "text"
+        return None
+
+    return _finish_decision(
+        message, _span_list(message, _quote, zola_context=zola_context), coverage=coverage, zola_context=zola_context
+    )
+
+
+def decide_stored(conn, session_id: str, message: str, *, coverage: str, zola_context: bool = False, now: datetime) -> dict:
+    """Same labels as decide(), using stored hashes instead of source text."""
+    # P11-T4: the live path never sees the original message text.
+    if _instruction(message):
+        return {"label": "not_brian", "reason": "outside", "spans": []}
+    whole = fingerprints.tokens(message)
+    clause_sets = [tuple(clause) for clause in fingerprints.clauses(message)]
+    for start in range(0, max(0, len(whole) - 5)):
+        window = whole[start : start + 6]
+        if tuple(window) in clause_sets:
+            continue
+        if not fingerprints.window_stored(conn, session_id, window, now):
+            continue
+        inside = any(" ".join(window) in " ".join(clause) for clause in clause_sets)
+        if not inside:
+            return {"label": "not_brian", "reason": "outside", "spans": []}
+
+    def _quote(text: str):
+        return fingerprints.matching_item(conn, session_id, text, now)
+
+    return _finish_decision(
+        message, _span_list(message, _quote, zola_context=zola_context), coverage=coverage, zola_context=zola_context
+    )
 
 
 def _status(ok: bool, status: str, reason: str) -> dict:
@@ -216,17 +259,25 @@ def propose(
             return _status(False, "not_saved", "l7")
         if not claim.get("subject_id"):
             return _status(False, "not_saved", "l6")
-        source = _source_for(decision, sources)
-        if source is None and decision["label"] != "brian":
+        span = _supporting_span(value, decision["spans"])
+        if span is None:
+            return _status(False, "not_saved", "unsupported")
+        source = _source_for_span(span, sources)
+        if source == "coverage_unknown":
+            return _status(False, "not_saved", "coverage_unknown")
+        if source == "ambiguous_source":
+            return _status(False, "not_saved", "ambiguous_source")
+        if source is None:
             return _status(False, "not_saved", "not_brian")
+        brian = span.get("label") == "brian"
         observed = source.get("observed_at") if source else None
         if observed and _too_old(observed, stamp):
             return _status(False, "not_saved", "age_gate")
         source_ref = f"sess/{session_id}/turn/{turn_id}/{index}"
         if len(source_ref) > vocabulary.SOURCE_REF_LIMIT or any(ch.isspace() for ch in source_ref):
             return _status(False, "not_saved", "l4")
-        party = vocabulary.ANCHOR_PRINCIPAL_ID if decision["label"] == "brian" else source.get("party_id")
-        channel = "conversation" if decision["label"] == "brian" else source.get("channel")
+        party = vocabulary.ANCHOR_PRINCIPAL_ID if brian else source.get("party_id")
+        channel = "conversation" if brian else source.get("channel")
         if not party or not channel:
             return _status(False, "not_saved", "not_brian")
         specs.append(
@@ -267,13 +318,45 @@ def propose(
     }
 
 
-def _source_for(decision: dict, sources):
-    if decision["label"] == "brian":
+def _content_words(text: str) -> list:
+    return [
+        word
+        for word in fingerprints.tokens(text)
+        if len(word) >= 3 and word not in forget._STOPWORDS
+    ]
+
+
+def _supporting_span(value: str, spans):
+    # P11-T4: a claim is bound to one clause, not to the whole message.
+    words = _content_words(value)
+    if not words:
+        return None
+    for span in spans:
+        clause = fingerprints.tokens(span["text"])
+        if all(word in clause for word in words):
+            return span
+    return None
+
+
+def _source_for_span(span: dict, sources):
+    if span.get("reason") == "coverage_unknown":
+        return "coverage_unknown"
+    if span.get("label") == "brian":
         return {}
+    if span.get("reason") == "reported_speech":
+        if len(sources) != 1:
+            return "ambiguous_source"
+        return sources[0]
+    item_id = span.get("item_id")
+    if item_id and item_id != "text":
+        for source in sources:
+            if source.get("item_id") == item_id:
+                return source
+        return None
     for source in sources:
-        if fingerprints.quotes_text(" ".join(span["text"] for span in decision["spans"]), source.get("text", "")):
+        if fingerprints.quotes_text(span.get("text") or "", source.get("text", "")):
             return source
-    return sources[0] if sources else None
+    return None
 
 
 def _too_old(observed: str, now: datetime) -> bool:

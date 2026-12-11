@@ -229,7 +229,7 @@ class LimitTests(_Store):
         old = (datetime.now(timezone.utc) - timedelta(days=40)).strftime("%Y-%m-%dT%H:%M:%SZ")
         quoted = "The starter on Vehicle 1 is gone today."
         aged = self._save(
-            "garage",
+            "starter gone",
             user_message=quoted,
             sources=[{
                 "text": quoted,
@@ -278,7 +278,7 @@ class LimitTests(_Store):
 
         claim_engine.write_batch = _boom
         try:
-            failed = self._save("garage door is still up")
+            failed = self._save("garage door up")
         finally:
             claim_engine.write_batch = real
         self.assertEqual(failed["status"], "not_saved")

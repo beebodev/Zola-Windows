@@ -83,36 +83,92 @@ def _finish(token: int) -> None:
             _RUNNING = False
 
 
+def load_turn_context():
+    """The same import the serve process uses. None when the workspace plugin is absent."""
+    # P11-T4: her turn record is workspace state. The length is logged, never the text.
+    try:
+        from hermes_plugins.zola_workspace import turn_context
+    except ImportError:
+        try:
+            import turn_context
+        except ImportError:
+            return None
+    return turn_context
+
+
+def _session_tainted(session_id: str) -> bool:
+    try:
+        from hermes_plugins.zola_workspace import taint as workspace_taint
+    except ImportError:
+        try:
+            import taint as workspace_taint
+        except ImportError:
+            return True
+    try:
+        return bool(workspace_taint.is_tainted(session_id))
+    except Exception:
+        return True
+
+
+def _store_file() -> Optional[str]:
+    if _STORE_PATH:
+        return _STORE_PATH
+    home = fingerprints.capture_home()
+    if home is None:
+        return None
+    try:
+        from .. import store as store_mod
+    except ImportError:
+        import store as store_mod
+    path = store_mod.db_path(home)
+    if not path.exists():
+        return None
+    return str(path)
+
+
 def _evaluate(session_id: str, turn_id: str) -> dict:
     if _PAUSE is not None:
         _PAUSE()
     message = ""
     zola_context = False
-    try:
-        import turn_context
-    except ImportError:
-        turn_context = None
+    turn_context = load_turn_context()
     if turn_context is not None:
         record = turn_context.get_record(turn_id)
         if record is not None:
             message = record.user_message or ""
             zola_context = bool(record.zola_context)
     sources = list(_SOURCES or [])
-    coverage = "unknown"
-    if _STORE_PATH and not sources:
-        conn = sqlite3.connect(f"file:{_STORE_PATH}?mode=ro", uri=True)
-        conn.row_factory = sqlite3.Row
-        try:
-            coverage = fingerprints.coverage(
-                conn, session_id, tainted=True, now=datetime.now(timezone.utc)
-            )
-        finally:
-            conn.close()
-    elif sources:
-        coverage = "present"
-    decision = claim_writer.decide(
-        message, sources, coverage=coverage, zola_context=zola_context
-    )
+    now = datetime.now(timezone.utc)
+    try:
+        from .. import time_context
+    except ImportError:
+        import time_context
+    now = time_context.capture_now()
+    if sources:
+        decision = claim_writer.decide(
+            message, sources, coverage="present", zola_context=zola_context
+        )
+    else:
+        path = _store_file()
+        coverage = "unknown"
+        decision = claim_writer.decide(message, [], coverage="unknown", zola_context=zola_context)
+        if path:
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            conn.row_factory = sqlite3.Row
+            try:
+                coverage = fingerprints.coverage(
+                    conn, session_id, tainted=_session_tainted(session_id), now=now
+                )
+                decision = claim_writer.decide_stored(
+                    conn,
+                    session_id,
+                    message,
+                    coverage=coverage,
+                    zola_context=zola_context,
+                    now=now,
+                )
+            finally:
+                conn.close()
     spans = decision.get("spans") or []
     quoted = sum(1 for span in spans if span.get("reason") == "outside")
     return {
@@ -120,6 +176,7 @@ def _evaluate(session_id: str, turn_id: str) -> dict:
         "reason": decision.get("reason") or "shadow_failed",
         "span_count": len(spans),
         "quoted_span_count": quoted,
+        "message_len": len(message),
     }
 
 
@@ -140,6 +197,7 @@ def _worker(token: int, old_decision: str, session_id: str, turn_id: str) -> Non
                 reason=fields["reason"],
                 span_count=fields["span_count"],
                 quoted_span_count=fields["quoted_span_count"],
+                message_len=fields["message_len"],
             )
     except Exception:
         if not _cancelled(token):

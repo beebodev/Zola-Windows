@@ -18,7 +18,8 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 |-------|--------|-------|
 | 1 Setup | done | `25d413f` `docs(P11-T4): progress doc` |
 | 2 Investigate and propose | done | Claude review v1.0 SHA `ba489148…3412c` (verified). Brian's decisions 2026-12-10 recorded below. A1–A10 bind Phase 3. A9 passed. A3 capture points identified. |
-| 3 Implement | done, stopped | Steps 1–12 done at `1183c78` plus the floor commit. Memory 389, workspace 618, phone 72, all pass. Floors raised to those counts. Paraphrase candidates still Brian: C23–C26. C27 and C28 are `reported_speech`. |
+| 3 Implement | done, stopped | Steps 1–12 done. Tip at the Phase 3 stop was `d0247ec`. Memory 389, workspace 618, phone 72. Paraphrase candidates still Brian: C23–C26. |
+| 4 Review fixes | in progress | Claude's Phase 3 review v1.0 is binding. A1–A10 are the only fixes. |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
 | 6 Commit, merge, tag and closeout | not started | |
@@ -101,6 +102,23 @@ Under decision 4, the approved forms are the Phase 2 proposals as amended by A1�
 Corpus: C01–C40 as proposed, plus C41–C43 from A8. Labels are fixed. The pass line is as proposed, except C23–C28 are measured and reported, not gating (A7).
 
 ## Claude's reviews
+
+Claude, Phase 3 review v1.0, 2026-12-11. SHA-256 `305b4d0d6d3c74c6ea36e6768800acfe68aa93073ff4a23118f7376c88bfa4c3` (verified, matches). Source file `C:\Users\test\Dev\zola-spikes\prompts\P11-T4_Phase3_Review_v1.0.md`, not committed by this track. A1–A10 are the Phase 4 fixes. A1, A2, A4 and A5 are blocking.
+
+- **A1.** Live shadow attribution uses stored hashes and the session's real taint. `decide()` stays the text form for unit tests. The corpus is re-run through the stored-hash path.
+- **A2.** Each proposed claim is bound to one clause. No supporting clause is `unsupported`, including an untainted session.
+- **A3.** No guessed source. A reported-speech clause needs exactly one outside item in this turn or the previous one, else `ambiguous_source`.
+- **A4.** Handlers build attribution in code and ignore forged caller keys.
+- **A5.** Each captured item keeps its own id. A second read must not wipe the first item's shingles.
+- **A6.** Missing sensitivity fails closed to `sensitive`. A missing predicate is refused. Relationship fields pass through. Times use the T0 clock.
+- **A7.** Outside claims cite the item. L3 applies only to outside claims and counts existing citations. A Brian batch of 6–10 is not an L3 refusal.
+- **A8.** Planted failures and L5 run the real scanner and the real writer.
+- **A9.** The missing item-19 tests.
+- **A10.** One capture worker per session, with a cap. Over the cap, a seen row only.
+
+Recorded from the review, not a code change: `episode_attribution` can include items seen after the episode's turns (known-issue candidate for T5 or T6). The consolidator treats a failed taint import as tainted.
+
+## Claude's reviews (Phase 2)
 
 Claude, Phase 2 review v1.0, 2026-12-10. SHA-256 `ba489148e4b6a92748349fd86083283b5e13d10690cda11ae7c465e3ee83412c` (verified, matches). Source file `C:\Users\test\Dev\zola-spikes\prompts\P11-T4_Phase2_Review_v1.0.md`, not committed by this track. Corrections A1–A10 are binding. Where one changes a Phase 2 proposal, the correction wins.
 

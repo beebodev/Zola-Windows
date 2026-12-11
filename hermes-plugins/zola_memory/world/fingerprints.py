@@ -190,6 +190,10 @@ _CAPTURE_HOME: Optional[Path] = None
 _CAPTURE_CONN = None
 
 
+def capture_home() -> Optional[Path]:
+    return _CAPTURE_HOME
+
+
 def set_capture_home(home: Optional[Path]) -> None:
     global _CAPTURE_HOME
     _CAPTURE_HOME = None if home is None else Path(home)
@@ -267,6 +271,37 @@ def coverage(conn, session_id: str, *, tainted: bool, now: datetime) -> str:
         if live is None:
             return "unknown"
     return "present"
+
+
+def matching_item(conn, session_id: str, message: str, now: datetime):
+    """Item id whose stored hashes match this text, or None. No source text."""
+    # P11-T4: production quotes are hashes scoped to this session.
+    stamp = _stamp(now)
+    wanted = _message_signatures(message)
+    if not wanted:
+        return None
+    for digest in wanted:
+        hit = conn.execute(
+            "SELECT item_id FROM fingerprint_shingles "
+            "WHERE session_id = ? AND shingle_hash = ? AND expires_at > ? LIMIT 1",
+            (session_id, digest, stamp),
+        ).fetchone()
+        if hit is not None:
+            return hit["item_id"]
+    return None
+
+
+def window_stored(conn, session_id: str, words, now: datetime) -> bool:
+    if len(words) < 6:
+        return False
+    stamp = _stamp(now)
+    digest = _digest([_token_hash(word) for word in words])
+    hit = conn.execute(
+        "SELECT 1 FROM fingerprint_shingles "
+        "WHERE session_id = ? AND shingle_hash = ? AND expires_at > ? LIMIT 1",
+        (session_id, digest, stamp),
+    ).fetchone()
+    return hit is not None
 
 
 def quotes_stored(conn, session_id: str, message: str, now: datetime) -> bool:
