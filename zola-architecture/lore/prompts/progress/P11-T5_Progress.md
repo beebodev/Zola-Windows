@@ -18,7 +18,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 |-------|--------|-------|
 | 1 Setup | done | `3278693` `docs(P11-T5): progress doc` |
 | 2 Investigate and propose | done, stopped | this update · decisions below · no product code changed |
-| 3 Implement | BLOCKED before step 2 | C1 no fact-to-turn link; C7 `address_hash` is plain SHA-256. No product code. Pins not started. |
+| 3 Implement | in progress | Block released. Pins first, then forget. |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
 | 6 Commit, merge, tag and closeout | not started | only on "proceed to commit and merge" |
@@ -598,6 +598,59 @@ Read suppression does not depend on the bump. `is_suppressed` (`forget.py` 675�
 ### Recovery shape, proposed, not built
 
 One table, `forget_recovery`, and move `pending_erasures`, `pending_proactive_forget`, and the durable part of `forget_hold` into it, with the existing tests retargeted. Folding source-key hashes and step state into the current meta strings would leave two shapes. This is the proposal for when the track resumes. It is not implemented.
+
+---
+
+## Brian's choices on the Phase 3 BLOCKED stop
+
+Recorded word for word, with the option text shown to him.
+
+C1: "Link + recent turns (Recommended)"
+As shown: "Record the turn a fact was saved in. Forgetting it also removes that turn and any not-yet-summarized turns that repeat it. Conversations already summarized are only touched if they're linked to the fact."
+
+C7: "Plain hash is fine (Recommended)"
+As shown: "A message ID isn't the message, and a secret key adds a way to fail: if it were ever lost, forgotten messages could come back. ID still never stored as-is."
+
+C2: "Keep it (Recommended)"
+As shown: "Cursor's option A. Errs on the safe side: after a failed forget, in-flight saves and context re-check. The test stays as is; recorded as an exception."
+
+### Claude's notes (recorded as Claude's)
+
+C1, how to build it:
+
+- Save-turn link. When a fact is saved through the memory tool (on_memory_write add or replace), store the session id and turn index of that turn on the fact. This is a column in the schema 7 migration, with registry and forget keys updated in the same commit and from-empty / from-6 / from-schema-2 tests. Facts saved before T5 have no link; say what they do (below).
+- On forgetting a fact:
+  1. the pending turn with that session id and turn index is removed;
+  2. pending turns that are not yet consolidated (any session) and match the fact's words are removed. This is the only place word match may delete, and it applies to pending turns only. It never applies to episodes, entities, claims or anything else (a bounded exception to G-NARROW, recorded as such);
+  3. episodes are removed only by link: episode_fact_refs, or the episode that consolidated the saving turn if a recorded turn-to-episode link exists. A linked episode is deleted whole, as today.
+- If the saving turn was already consolidated and there is no recorded link from that turn to its episode, STOP BLOCKED with options. Don't fall back to word match on episodes.
+- Facts without a save-turn link (pre-T5) get steps 2 and 3 only.
+- Re-state the approved tip counts on the reproduction store under this rule (the pending turn there may now be removed if it matches). Explain any change from the counts in decision 1.
+- Tests, through the production entry point:
+  (a) save in a session; she repeats the fact on the next turn; forget; end the session so it consolidates; a new session's recall has none of it;
+  (b) the reproduction store: unrelated episodes and both entities survive;
+  (c) a pre-T5 fact without a link.
+- G1 and G1b in Phase 5 cover this live.
+
+The recorded turn-to-episode link that step 3 uses is already written on every production episode: `source_session_id`, `source_turn_start`, and `source_turn_end` (`consolidate.py` `_commit`). A consolidated episode that lacks those fields is the blocked case. Production commits write them.
+
+C7: Brian waives the keyed-hash requirement. Source-key tombstones use the existing address_hash (plain SHA-256), as phone tombstones do. Gmail message ids are never stored in clear on a tombstone or in any new column, and a byte-scan test proves it. Record the waiver in Brian's words in the progress doc.
+
+Waiver, Brian's words: "Plain hash is fine (Recommended)". As shown: "A message ID isn't the message, and a secret key adds a way to fail: if it were ever lost, forgotten messages could come back. ID still never stored as-is."
+
+C2: keep the failure-path generation bump and test (g) unchanged. Record it in the discrepancies as an exception to G-LOCK-GEN's "a rollback leaves the generation unchanged". A failed forget still bumps the generation so in-flight work re-checks; no rows change. The race and rollback tests assert the rows are unchanged after a failed forget, not the generation.
+
+Exception to G-LOCK-GEN: a rollback of a failed forget leaves the rows unchanged and still bumps the consolidation generation, so in-flight saves and context re-check. `test_g_failed_cascade_retry_and_suppression` stays as it is.
+
+Everything else in Claude's Phase 2 review (C3–C6, C8–C14) stands.
+
+### Approved tip counts on the reproduction store (decision 1, revised by C1)
+
+Decision 1, before C1, said the tip should be facts 0, episodes 3, episode links 2, pending 1, entities 4, claims 1. The base capture on `116050d` is facts 0, episodes 1 (`ep-kettle`), episode links 0, pending 0, entities 2 (the anchors), claims 0, batches 0, tombstones 1, generation 1.
+
+Under C1 the pending turn that repeats the fact's words is removed. That pending row was inserted with the fence sentence, which shares words with the cello fact, so the word match hits and pending goes to 0. That is the change from decision 1 (pending 1 → pending 0). Episodes are not word-matched. The three episodes have no `episode_fact_refs` and the fact has no save-turn link, so all three stay. Both non-anchor entities stay, and the claim stays, because the orphan sweep no longer deletes an entity that still has an episode or a claim.
+
+Approved tip: facts 0, episodes 3, episode links 2, pending 0, entities 4, claims 1, batches 1, tombstones 1.
 
 ---
 
