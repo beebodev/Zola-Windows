@@ -177,9 +177,27 @@ def decide_stored(conn, session_id: str, message: str, *, coverage: str, zola_co
     def _quote(text: str):
         return fingerprints.matching_item(conn, session_id, text, now)
 
-    return _finish_decision(
+    decision = _finish_decision(
         message, _span_list(message, _quote, zola_context=zola_context), coverage=coverage, zola_context=zola_context
     )
+    only = _only_seen_item(conn, session_id, now)
+    if only:
+        for span in decision["spans"]:
+            if span.get("reason") == "opener_source" and not span.get("item_id"):
+                span["item_id"] = only
+    return decision
+
+
+def _only_seen_item(conn, session_id: str, now: datetime):
+    stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = conn.execute(
+        "SELECT item_id FROM fingerprint_seen WHERE session_id = ? AND expires_at > ?",
+        (session_id, stamp),
+    ).fetchall()
+    ids = {row["item_id"] for row in rows}
+    if len(ids) == 1:
+        return next(iter(ids))
+    return None
 
 
 def _status(ok: bool, status: str, reason: str) -> dict:

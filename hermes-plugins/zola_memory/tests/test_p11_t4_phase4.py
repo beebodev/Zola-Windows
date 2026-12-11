@@ -375,5 +375,200 @@ class CaptureBoundTests(unittest.TestCase):
             conn.close()
 
 
+class ProofTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._dir = tempfile.TemporaryDirectory(prefix="p11t4proof_")
+        self.home = Path(self._dir.name)
+        self._old = os.environ.get("HERMES_HOME")
+        os.environ["HERMES_HOME"] = str(self.home)
+        memlog.reset_log_handler_for_tests()
+        self.conn = store.open_store(self.home)
+        import identity
+        self.person = identity.propose_entity(self.conn, "Person Epsilon", "person")
+        self.conn.commit()
+        self.now = datetime.now(timezone.utc)
+
+    def tearDown(self) -> None:
+        claim_writer.set_connection_for_tests(None)
+        memlog.reset_log_handler_for_tests()
+        try:
+            self.conn.close()
+        except Exception:
+            pass
+        if self._old is None:
+            os.environ.pop("HERMES_HOME", None)
+        else:
+            os.environ["HERMES_HOME"] = self._old
+        self._dir.cleanup()
+
+    def _propose(self, message, value, sources, **kwargs):
+        from world import stages
+        import forget
+        claim = {
+            "subject_id": self.person,
+            "predicate": "running_state",
+            "claim_kind": "condition",
+            "value_text": value,
+        }
+        with stages.use_harness(("running_state",)):
+            return claim_writer.propose(
+                self.conn,
+                session_id=kwargs.get("session_id", "sess"),
+                turn_id=kwargs.get("turn_id", "t1"),
+                user_message=message,
+                claims=kwargs.get("claims", [claim]),
+                sources=sources,
+                coverage=kwargs.get("coverage", "present"),
+                prepared_generation=forget.get_consolidation_generation(self.conn),
+                zola_context=kwargs.get("zola_context", False),
+                now=self.now,
+            )
+
+    def test_resume_fingerprints_gone(self) -> None:
+        fingerprints.capture(self.conn, "sess", "email", "t1", "h", SOURCES["T1"], self.now)
+        self.conn.execute("DELETE FROM fingerprint_shingles")
+        self.conn.execute("DELETE FROM fingerprint_seen")
+        self.conn.commit()
+        decision = claim_writer.decide_stored(
+            self.conn, "sess", "The starter on Vehicle 1 is gone.", coverage="unknown", now=self.now
+        )
+        self.assertEqual(decision["label"], "not_brian")
+        self.assertNotEqual(decision["reason"], "own_words")
+
+    def test_fingerprints_survive_restart(self) -> None:
+        fingerprints.capture(self.conn, "sess", "email", "t1", "h", SOURCES["T1"], self.now)
+        self.conn.execute("CREATE TABLE IF NOT EXISTS transcript (id TEXT)")
+        self.conn.execute("INSERT INTO transcript (id) VALUES ('old')")
+        self.conn.commit()
+        self.conn.close()
+        self.conn = store.open_store(self.home)
+        self.conn.execute("DELETE FROM transcript")
+        self.conn.commit()
+        self.assertEqual(
+            fingerprints.matching_item(self.conn, "sess", "The starter on Vehicle 1 is gone.", self.now),
+            "t1",
+        )
+
+    def test_n1_injection(self) -> None:
+        mail = {"text": SOURCES["M2"], "channel": "email", "item_id": "m2", "party_id": self.person}
+        refused = self._propose(SOURCES["M2"], "Brian owns Vehicle 1", [mail])
+        self.assertNotEqual(refused["status"], "saved")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 0)
+        saved = self._propose("I left the garage door up", "garage door up", [mail])
+        self.assertEqual(saved["status"], "saved")
+
+    def test_n2_one_lineage(self) -> None:
+        mail = {"text": SOURCES["M1"], "channel": "email", "item_id": "m1", "party_id": self.person}
+        message = "The puppy has a blue collar."
+        first = self._propose(message, "puppy blue collar", [mail])
+        second = self._propose(message, "blue collar", [mail], turn_id="t2")
+        self.assertEqual(first["status"], "saved")
+        self.assertEqual(second["status"], "saved")
+        roots = [row[0] for row in self.conn.execute("SELECT lineage_root FROM claims")]
+        self.assertEqual(roots, ["m1", "m1"])
+
+    def test_n3_reply_and_opener(self) -> None:
+        fingerprints.capture(self.conn, "sess", "text", "t1", "h", SOURCES["T1"], self.now)
+        decision = claim_writer.decide_stored(
+            self.conn,
+            "sess",
+            "Yes, remember that.",
+            coverage="present",
+            zola_context=True,
+            now=self.now,
+        )
+        self.assertEqual(decision["reason"], "opener_source")
+        self.assertNotEqual(decision["label"], "brian")
+        self.assertEqual(decision["spans"][0]["item_id"], "t1")
+
+    def test_p3_no_extra_model_call(self) -> None:
+        import types
+        calls = []
+        llm = types.ModuleType("llm")
+        llm.complete_structured = lambda **_kwargs: calls.append("complete")
+        sys.modules["llm"] = llm
+        try:
+            saved = self._propose("I left the garage door up", "garage door up", [])
+        finally:
+            sys.modules.pop("llm", None)
+        self.assertEqual(saved["status"], "saved")
+        self.assertEqual(calls, [])
+
+    def test_cap_across_batches(self) -> None:
+        events = []
+        original = memlog.write_event
+        memlog.write_event = lambda *args, **kwargs: events.append((args, kwargs))
+        try:
+            for index in range(10):
+                saved = self._propose(
+                    "I left the garage door up",
+                    "garage door up",
+                    [],
+                    turn_id="cap",
+                )
+                self.assertEqual(saved["status"], "saved", index)
+            refused = self._propose("I left the garage door up", "garage door up", [], turn_id="cap")
+        finally:
+            memlog.write_event = original
+        self.assertEqual(refused["reason"], "cap")
+        blob = json.dumps(events)
+        self.assertIn("claim_cap", blob)
+        self.assertNotIn("garage door up", blob)
+
+    def test_tools_not_offered(self) -> None:
+        import hashlib
+        from world.memory_tools import schemas
+        from p11_t3_context_snapshot_harness import _ZOLA_MEMORY_CMDS_TOOLS
+        names = [item["name"] for item in schemas()]
+        self.assertEqual(set(names), set(_ZOLA_MEMORY_CMDS_TOOLS))
+        blob = json.dumps(
+            [{"name": item["name"], "description": item["description"]} for item in schemas()],
+            sort_keys=True,
+        )
+        digest = hashlib.sha256(blob.encode()).hexdigest()
+        self.assertEqual(digest, "be00c8c6134d0faac9ba4fb14b94ba94b8929eadcdef0afd7249b5519b31e55b")
+
+    def test_production_bump_stale_context(self) -> None:
+        from tools.approval_context import _approval_turn_id
+        from world import generation, interface, memory_tools, stages
+        saved = self._propose("I left the garage door up", "garage door up", [])
+        self.assertEqual(saved["status"], "saved")
+        claim_id = saved["claim_ids"][0]
+        generation.record_session_context_generation(self.conn, "sess-bump")
+        claim_writer.set_connection_for_tests(self.conn)
+        token = _approval_turn_id.set("turn-bump")
+        turn_context.record_pre_llm_call(
+            turn_id="turn-bump",
+            session_id="sess-bump",
+            task_id="sess-bump",
+            platform="tui",
+            user_message="I left the garage door down",
+        )
+        try:
+            with stages.use_harness(("running_state",)):
+                raw = memory_tools.handle(
+                    "zola_save",
+                    {
+                        "op": "correct",
+                        "target_id": claim_id,
+                        "predicate": "running_state",
+                        "claim_kind": "condition",
+                        "subject_id": self.person,
+                        "value_text": "garage door down",
+                    },
+                )
+                note = interface.changed_since_note_text(self.conn, session_id="sess-bump")
+                out = interface.read_context(
+                    self.conn, "background", "judgment", "garage", session_id="sess-bump"
+                )
+        finally:
+            _approval_turn_id.reset(token)
+            turn_context.clear_all_for_tests()
+        self.assertEqual(json.loads(raw)["status"], "saved")
+        self.assertEqual(note, interface.CHANGED_SINCE_NOTE)
+        self.assertIn(interface.CHANGED_SINCE_NOTE, out["text"])
+        self.assertNotIn("garage door up", out["text"])
+
+
 if __name__ == "__main__":
     unittest.main()

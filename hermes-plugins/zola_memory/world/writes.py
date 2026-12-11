@@ -74,6 +74,16 @@ def _bound_spec(spec: dict) -> dict | str:
         bound["lineage_root"] = source.get("item_id") or ""
     if not bound.get("source_party_id") or not bound.get("channel"):
         return "not_brian"
+    if bound.get("sensitivity") not in ("ordinary", "personal", "sensitive"):
+        bound["sensitivity"] = "sensitive"
+    if not bound.get("object_kind") and bound.get("predicate"):
+        try:
+            from . import contracts
+        except ImportError:
+            from world import contracts
+        rule = contracts.contract(bound["predicate"])
+        if rule is not None:
+            bound["object_kind"] = rule["value_type"]
     return bound
 
 
