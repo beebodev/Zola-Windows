@@ -316,10 +316,15 @@ class ScopeTests(unittest.TestCase):
         self.assertTrue(self._alive("support-both"))
         self.assertTrue(self._alive("nolan-job"))
         fresh()
-        # 3 and 12. A source forget does not rewrite the surviving claim.
+        # 3. Micah's text. The shop claim stays, and its source fields are not rewritten.
         self.assertEqual(reason(scope_kind="source", item_id="micah-text"), "forgotten")
         self.assertFalse(self._alive("broken-text"))
         self.assertTrue(self._alive("broken-shop"))
+        fresh()
+        # 12. The shop email. Micah's text stays.
+        self.assertEqual(reason(scope_kind="source", item_id="shop-mail"), "forgotten")
+        self.assertFalse(self._alive("broken-shop"))
+        self.assertTrue(self._alive("broken-text"))
         fresh()
         # 4, 5, 11, 25. Archive. Nothing deleted.
         before = self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0]
