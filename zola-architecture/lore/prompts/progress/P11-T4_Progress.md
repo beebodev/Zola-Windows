@@ -20,7 +20,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 2 Investigate and propose | done | Claude review v1.0 SHA `ba489148…3412c` (verified). Brian's decisions 2026-12-10 recorded below. A1–A10 bind Phase 3. A9 passed. A3 capture points identified. |
 | 3 Implement | done, stopped | Steps 1–12 done. Tip at the Phase 3 stop was `d0247ec`. Memory 389, workspace 618, phone 72. Paraphrase candidates still Brian: C23–C26. |
 | 4 Review fixes | done, stopped | A1–A10 on `da837d6`. Then `194f237` (sender resolution, sensitivity floor, one clock). Memory 411, workspace 618, phone 72. Full gate exit 0 on `194f237`. |
-| 5 Dev check | stopped | Guided checks done. Stores restored. Gate `-Promote` follows the progress commit. |
+| 5 Dev check | stopped | Guided checks done. Stores restored. Gate `-Promote` exit 0 on `c512f5a` (memory 411, workspace 620, phone 72). |
 | 6 Commit, merge, tag and closeout | not started | |
 
 ---
@@ -619,3 +619,5 @@ Backup folder `%LOCALAPPDATA%\Temp\p11-t4-dev-backup`. No `-wal` or `-shm`. Each
 **Experience check.** Brian, 2026-12-11, word for word: "Nothing changed for me. The shadow got G3, G4 and G6 right; G5 is the paraphrase gap we're deciding at T7". Nothing changed for him. G5 stays the T7 gap. No G-SAME-CONTENT investigation.
 
 **Restore.** Dev stopped. Eight files copied back from the backup. Each SHA-256 matched. Session `-wal` and `-shm` files for `state.db` and `zola_memory.db` were removed after the copy. No `-wal` or `-shm` remains. Scratch backup deleted. Brian deletes the invented test email himself.
+
+**Gate.** With Zola closed, `Run-TestGate.ps1 -Promote` on `c512f5a` exited 0. Commit before and after `c512f5aedb21390ffbf47d387af715b9ebd40c10`, dirty false both times. zola_memory 411, zola_workspace 620, zola_phone 72, all at floor. The first run failed only because a temp `Zola.lnk` was locked (`drill-leaves-stable-untouched`); the shortcut was gone and the re-run passed. Log `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261211-110200`.
