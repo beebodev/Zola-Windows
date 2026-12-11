@@ -770,7 +770,9 @@ def evaluate_memory_taint(
         _count_memory_decision(
             wslog.LOG_EVENT_SAVE_BLOCKED, session_id, name, "block", "save_phrase"
         )
-        return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_MEMORY_SAVE_REQUEST}
+        decision = {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_MEMORY_SAVE_REQUEST}
+        _shadow_observe("block", session_id, kwargs.get("turn_id"))
+        return decision
 
     # P8-CONNECT: operations[] — block WHOLE batch if any op fails — P8-D09
     # MEMFILE-GUARD: a tainted add or replace must equal his words.
@@ -781,11 +783,31 @@ def evaluate_memory_taint(
             _count_memory_decision(
                 wslog.LOG_EVENT_EXACT_WORDS_BLOCKED, session_id, name, "block", "exact_words"
             )
-            return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_MEMORY_TAINT}
+            decision = {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_MEMORY_TAINT}
+            _shadow_observe("block", session_id, kwargs.get("turn_id"))
+            return decision
     _count_memory_decision(
         wslog.LOG_EVENT_SAVE_ALLOWED_TAINTED, session_id, name, "allow", "exact_words"
     )
+    _shadow_observe("allow", session_id, kwargs.get("turn_id"))
     return None
+
+
+def _shadow_observe(old_decision: str, session_id: str, turn_id) -> None:
+    # P11-T4: the shadow logs beside the old rule. Its return is discarded.
+    try:
+        try:
+            from hermes_plugins.zola_memory.world import shadow
+        except ImportError:
+            from world import shadow
+        shadow.ensure_emit(wslog.write_event)
+        shadow.observe(
+            old_decision,
+            session_id=str(session_id or ""),
+            turn_id=str(turn_id or ""),
+        )
+    except Exception:
+        pass
 
 
 def memory_taint_stub(tool_name: str = "", args: Any = None, **kwargs: Any) -> Optional[Dict[str, str]]:
