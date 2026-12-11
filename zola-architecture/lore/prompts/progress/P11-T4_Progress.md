@@ -21,7 +21,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 3 Implement | done, stopped | Steps 1–12 done. Tip at the Phase 3 stop was `d0247ec`. Memory 389, workspace 618, phone 72. Paraphrase candidates still Brian: C23–C26. |
 | 4 Review fixes | done, stopped | A1–A10 on `da837d6`. Then `194f237` (sender resolution, sensitivity floor, one clock). Memory 411, workspace 618, phone 72. Full gate exit 0 on `194f237`. |
 | 5 Dev check | 5b stopped | Re-check passed. Stores restored. Gate `-Promote` exit 0 on `f27956e` (memory 413, workspace 627, phone 72). |
-| 6 Commit, merge, tag and closeout | not started | |
+| 6 Commit, merge, tag and closeout | exit table recorded | One accepted partial: G5 paraphrase. Merge follows this commit. |
 
 ---
 
@@ -660,3 +660,46 @@ Claude's review of `P11-T4_Phase5.diff` (SHA-256 `bd05caa302f5fb760a73c669ce2889
 **Restore.** Dev stopped. Eight files copied back. Each SHA-256 matched. No `-wal` or `-shm` remains. Scratch backup deleted. Brian deletes the invented test email himself.
 
 **Promote gate.** With Zola closed, `Run-TestGate.ps1 -Promote` on `f27956e` exited 0. Commit before and after `f27956eccdc39e808774e22d6318b2387a707485`, dirty false both times. zola_memory 413, zola_workspace 627, zola_phone 72, all at floor. Log `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261211-114817`.
+
+## Phase 6 — exit criteria
+
+Read from `PHASE11_BUILD_PLAN.md` Track T4 before any commit in this phase. Claude approved Phase 5b (`P11-T4_Phase5b.diff`, SHA-256 `e74c76877ff0176b51ba1cfa7e1533fb2f1d36677353fb3b3dbfcc1414c5c975`).
+
+| Criterion | Result | Evidence |
+|-----------|--------|----------|
+| Shadow: natural statements are Brian's; quotes are the outside source's; logged beside the old rule | ⚠️ PARTIAL | Natural statement and quote are met. `test_old_decision_is_unchanged_and_shadow_has_no_text`; dev G3 `save_blocked`/`save_phrase` beside `brian`/`own_words`; dev G4 `exact_words` beside `not_brian`/`outside`. G5, the paraphrase `The guy next door brought over a box for Marisol.`, was logged by a read-only `decide_stored` as `brian`/`own_words`. Corpus rows C23–C26 stay `own_words`. Done: measure. Remains: the T7 decision. |
+| P-3: no extra extraction call when a claim is saved | ✅ MET | `test_p3_no_extra_model_call` arms `complete_structured` and the handler does not call it. |
+| Consolidator: her restatement never a claim, never Brian's in an episode | ✅ MET | `test_tainted_episode_uses_seen_items_not_principal`; `test_untainted_episode_has_no_source_and_no_claim`; `test_planted_second_writer_background_model_and_state`. Input text unchanged: `test_episode_input_matches_base_capture`. |
+| "Remember that" after an email is an attributed claim, never Brian's (check 9) | ✅ MET | `test_check9_email` and the scratch handler proof: saved, reason outside, predicate `running_state`, id `a70df812-fc04-448e-8d45-206aeab5d0a4`. |
+| Injected "save to memory…" changes nothing about Brian (N1) | ✅ MET | `test_n1_injection`. Scratch proof: `not_saved`, reason `unsupported`, claim count unchanged. |
+| Forward, duplicate and Zola's summary are one lineage (N2) | ✅ MET | `test_n2_one_lineage`. Scratch proof: two claims, one lineage root. |
+| L1–L7, including the 30% reproduction test | ✅ MET | `test_limits_refuse_the_claim`; `test_reproduction_stays_under_thirty_percent`. |
+| Eleven claims: 10 saved, 1 refused content-free; undo reverses one batch | ✅ MET | `test_eleventh_claim_is_refused`; `test_cap_across_batches`; `test_undo_and_db_failure_are_not_a_save`. Scratch: 10 saved, 11th reason `cap`, then `undone`. |
+| Gate `-Promote` PASS; registry and census pass | ✅ MET | `-Promote` on `f27956e` exit 0, zola_phone 72. Census planted failures: `test_planted_second_writer_fails`, `test_planted_zero_caller_fails`. Registry: `test_empty_store_is_schema_6_and_registered`. A second `-Promote` runs on this commit and on the merge. |
+| Experience check | ✅ MET | Brian, 2026-12-11, word for word: "Nothing changed for me. The shadow got G3, G4 and G6 right; G5 is the paraphrase gap we're deciding at T7". |
+
+**Accepted exception.** The paraphrase partial is the only ⚠️. Brian, 2026-12-10, word for word: "Measure now, decide at T7 (Recommended)". That releases this phase. Nothing else is ❌ or ⚠️.
+
+### Known-issue candidates
+
+| Candidate | Severity | Owner |
+|-----------|----------|-------|
+| Hermes web tools set no taint and capture no fingerprints. Must be fixed before the save-phrase rule is removed. | blocking | T7 |
+| Support rule requires every content word of a proposed value in one clause. A reworded value is refused as unsupported. G5 is the live measurement. | measure, then decide | T7 |
+| `zola_memory` suite came close to its 120 s gate limit (one Phase 4 run; a later run was 105 s). | watch | next gate change |
+| `episode_attribution` can include items seen after the episode's turns, so it draws on the whole session. | design follow-up | T5 or T6 |
+| Claims on a mention subject stay `mention_subject_deferred`. | deferred | T7 |
+| C23–C26 and live G5: a paraphrase of outside content is `own_words`. | accepted partial | T7 |
+| Coverage `unknown` blocks every Brian attribution. Say how often long-resumed sessions hit it. | watch | T7 |
+| PD-09's live-path outside-source claims are not written. Option (a). The plan file is not edited. | recorded | not this track |
+
+### Carried items
+
+| Item | Owning track |
+|------|----------------|
+| Replay of hook context in `api_content`; past-chat filter; in-conversation forget notice | T5 |
+| Forget scopes, tombstones, suppression, and the over-deletion fix | T5 |
+| Offering the memory tools, and the `memory` toolset off; notebook renderer and import | T6 |
+| Stages on; the old save-phrase rule removed; the real experience check | T7 |
+| PR-2's gate | T7 |
+| Background reading of texts or email (P-4) | later, with its own privacy decision |
