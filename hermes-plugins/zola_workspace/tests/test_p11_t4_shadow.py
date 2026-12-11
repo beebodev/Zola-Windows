@@ -101,6 +101,24 @@ class ShadowTests(unittest.TestCase):
         self.assertIn("shadow_skipped", names)
         self.assertIsNotNone(second)
 
+    def test_shadow_never_takes_the_writer_lock(self) -> None:
+        import store
+
+        calls = []
+        real = store.locked
+
+        def _wrapped(conn, **kwargs):
+            calls.append("locked")
+            return real(conn, **kwargs)
+
+        store.locked = _wrapped
+        try:
+            shadow.set_sources_for_tests(["The puppy has a blue collar."])
+            self._eval("Remember that the puppy has a blue collar.", "the puppy has a blue collar")
+        finally:
+            store.locked = real
+        self.assertEqual(calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()
