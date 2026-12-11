@@ -1033,6 +1033,8 @@ def forget_cascade(
             )
             for fid in fact_ids:
                 _mark_pending_erasure(conn, fid)
+            # P11-T5: exception to G-LOCK-GEN. A failed forget bumps the generation
+            # so in-flight saves re-check. Rows are unchanged. test (g) stays.
             bump_consolidation_generation_best_effort(conn)
             memlog.write_event(
                 memlog.LOG_EVENT_FORGET_CASCADE,
