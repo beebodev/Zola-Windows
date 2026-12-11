@@ -164,6 +164,25 @@ class SupportTests(unittest.TestCase):
         parties = [row[0] for row in self.conn.execute("SELECT source_party_id FROM claims ORDER BY value_text")]
         self.assertIn("principal", parties)
         self.assertIn(self.person, parties)
+        cited = self.conn.execute(
+            "SELECT source_ref FROM claims WHERE source_party_id = ?",
+            (self.person,),
+        ).fetchone()[0]
+        self.assertEqual(cited, "m1")
+
+    def test_brian_batch_of_six_is_not_an_outside_limit(self) -> None:
+        claims = [
+            {
+                "subject_id": self.person,
+                "predicate": "running_state",
+                "claim_kind": "condition",
+                "value_text": "garage door up",
+            }
+            for _ in range(6)
+        ]
+        saved = self._propose("I left the garage door up", claims, [])
+        self.assertEqual(saved["status"], "saved")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 6)
 
     def test_two_seen_items_make_reported_speech_ambiguous(self) -> None:
         claim = {

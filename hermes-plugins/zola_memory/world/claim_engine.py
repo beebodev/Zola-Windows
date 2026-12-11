@@ -116,6 +116,7 @@ def write_batch(
     *,
     prepared_generation: Optional[int] = None,
     before_commit: Optional[Callable] = None,
+    turn_ref: Optional[str] = None,
 ) -> dict:
     """Insert claims that are well shaped. Does not compare them to other claims."""
     reason = _batch_writer(writer)
@@ -138,6 +139,7 @@ def write_batch(
         (),
         prepared_generation=prepared_generation,
         before_commit=before_commit,
+        turn_ref=turn_ref,
     )
 
 
@@ -625,6 +627,7 @@ def _commit(
     *,
     prepared_generation: Optional[int] = None,
     before_commit: Optional[Callable] = None,
+    turn_ref: Optional[str] = None,
 ) -> dict:
     batch_id = str(uuid.uuid4())
     claim_ids = [row["id"] for row in claims]
@@ -645,6 +648,7 @@ def _commit(
             stamp,
             prepared_generation=prepared_generation,
             before_commit=before_commit,
+            turn_ref=turn_ref,
         )
 
 
@@ -662,6 +666,7 @@ def _commit_locked(
     *,
     prepared_generation: Optional[int] = None,
     before_commit: Optional[Callable] = None,
+    turn_ref: Optional[str] = None,
 ) -> dict:
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -672,8 +677,8 @@ def _commit_locked(
                 return _refused_write("forgotten_since_proposal")
         conn.execute(
             "INSERT INTO claim_batches (id, writer, created_at, undone_at, undo_reason, "
-            "batch_kind, claim_ids) VALUES (?, ?, ?, NULL, NULL, ?, ?)",
-            (batch_id, writer, stamp, batch_kind, json.dumps(claim_ids)),
+            "batch_kind, claim_ids, turn_ref) VALUES (?, ?, ?, NULL, NULL, ?, ?, ?)",
+            (batch_id, writer, stamp, batch_kind, json.dumps(claim_ids), turn_ref),
         )
         for row in claims:
             conn.execute(

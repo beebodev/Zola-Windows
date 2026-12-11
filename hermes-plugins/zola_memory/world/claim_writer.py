@@ -212,9 +212,11 @@ def _l2(value: str, sources) -> bool:
 
 def _count_turn(conn, session_id: str, turn_id: str) -> int:
     prefix = f"sess/{session_id}/turn/{turn_id}/%"
+    turn_ref = f"sess/{session_id}/turn/{turn_id}"
     row = conn.execute(
-        "SELECT COUNT(*) FROM claims WHERE source_ref LIKE ?",
-        (prefix,),
+        "SELECT COUNT(*) FROM claims WHERE source_ref LIKE ? OR batch_id IN ("
+        "SELECT id FROM claim_batches WHERE turn_ref = ?)",
+        (prefix, turn_ref),
     ).fetchone()
     return int(row[0]) if row else 0
 
@@ -381,12 +383,17 @@ def propose(
     if not claims:
         return _status(False, "not_saved", "empty_batch")
     if len(claims) > CAP or _count_turn(conn, session_id, turn_id) + len(claims) > CAP:
+        try:
+            from .. import log as memlog
+        except ImportError:
+            import log as memlog
+        memlog.write_event("claim_cap", count=len(claims), turn_len=len(turn_id))
         return _status(False, "not_saved", "cap")
     specs = []
-    total_chars = 0
+    outside_count = 0
+    outside_chars = 0
     for index, claim in enumerate(claims):
         value = str(claim.get("value_text") or "")
-        total_chars += len(value)
         if len(value) > vocabulary.L1_TEXT_LIMIT:
             return _status(False, "not_saved", "value_over_l1")
         if _l2(value, [row.get("text", "") for row in sources]):
@@ -412,7 +419,19 @@ def propose(
         observed = source.get("observed_at") if source else None
         if observed and _too_old(observed, stamp):
             return _status(False, "not_saved", "age_gate")
-        source_ref = f"sess/{session_id}/turn/{turn_id}/{index}"
+        if brian:
+            source_ref = f"sess/{session_id}/turn/{turn_id}/{index}"
+        else:
+            source_ref = str(source.get("item_id") or "")
+            outside_count += 1
+            outside_chars += len(value)
+            existing = conn.execute(
+                "SELECT COUNT(*) FROM claims WHERE source_ref = ?",
+                (source_ref,),
+            ).fetchone()
+            already = int(existing[0]) if existing else 0
+            if already + outside_count > L3_CLAIMS or outside_chars > L3_CHARS:
+                return _status(False, "not_saved", "l3")
         if len(source_ref) > vocabulary.SOURCE_REF_LIMIT or any(ch.isspace() for ch in source_ref):
             return _status(False, "not_saved", "l4")
         party = vocabulary.ANCHOR_PRINCIPAL_ID if brian else source.get("party_id")
@@ -440,7 +459,7 @@ def propose(
                 "source_party_id": party,
                 "channel": channel,
                 "source_ref": source_ref,
-                "lineage_root": source.get("item_id") if source else f"turn/{turn_id}",
+                "lineage_root": source_ref if not brian else f"turn/{turn_id}",
                 "sensitivity": sensitivity,
                 "observed_at": stamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "valid_from": claim.get("valid_from"),
@@ -448,14 +467,13 @@ def propose(
                 "event_time": claim.get("event_time"),
             }
         )
-    if len(specs) > L3_CLAIMS or total_chars > L3_CHARS:
-        return _status(False, "not_saved", "l3")
     try:
         result = claim_engine.write_batch(
             conn,
             writer,
             specs,
             prepared_generation=prepared_generation,
+            turn_ref=f"sess/{session_id}/turn/{turn_id}",
         )
     except sqlite3.Error:
         return _status(False, "not_saved", "db_error")
@@ -598,12 +616,16 @@ def resolve_mention(conn, mention_id: str, entity_id: str, reason: str, by_whom:
 def undo_latest(conn, *, session_id: str, turn_id: str, party_id: str) -> dict:
     """Undo the latest not-yet-undone batch for this session."""
     prefix = f"sess/{session_id}/turn/%"
+    turn_prefix = f"sess/{session_id}/turn/"
     rows = conn.execute(
-        "SELECT id FROM claim_batches WHERE undone_at IS NULL AND batch_kind != 'undo' "
+        "SELECT id, turn_ref FROM claim_batches WHERE undone_at IS NULL AND batch_kind != 'undo' "
         "ORDER BY created_at DESC"
     ).fetchall()
     target = None
     for row in rows:
+        if str(row["turn_ref"] or "").startswith(turn_prefix):
+            target = row["id"]
+            break
         claim = conn.execute(
             "SELECT source_ref FROM claims WHERE batch_id = ? AND source_ref LIKE ? LIMIT 1",
             (row["id"], prefix),
