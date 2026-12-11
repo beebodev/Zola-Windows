@@ -271,5 +271,136 @@ class UnavailableTests(unittest.TestCase):
         self.assertNotIn("observe", str(self.events))
 
 
+def _install_provider_package(digest: str):
+    """Load fingerprints.py and shadow.py under the serve module name."""
+    import importlib
+    import importlib.machinery
+    import types
+
+    base = f"_hermes_user_memory.zola_memory__source_{digest}"
+    world_name = f"{base}.world"
+    parents = {
+        "_hermes_user_memory": None,
+        base: _MEMORY,
+        world_name: _MEMORY / "world",
+    }
+    created = [name for name in parents if name not in sys.modules]
+    for name, path in parents.items():
+        if name in sys.modules:
+            continue
+        mod = types.ModuleType(name)
+        mod.__package__ = name
+        mod.__path__ = [] if path is None else [str(path)]
+        spec = importlib.machinery.ModuleSpec(name, None, is_package=True)
+        spec.submodule_search_locations = mod.__path__
+        mod.__spec__ = spec
+        sys.modules[name] = mod
+    before = set(sys.modules)
+    fps = importlib.import_module(f"{world_name}.fingerprints")
+    shadow_mod = importlib.import_module(f"{world_name}.shadow")
+    loaded = [name for name in sys.modules if name not in before]
+    return fps, shadow_mod, created + loaded
+
+
+def _drop_modules(names) -> None:
+    for name in names:
+        sys.modules.pop(name, None)
+
+
+class SameStoreTests(unittest.TestCase):
+    def test_capture_and_shadow_share_the_provider_store(self) -> None:
+        import os
+        import sqlite3
+        from datetime import datetime, timezone
+
+        import read_common
+
+        digest = "0123456789abcdef"
+        previous = fingerprints.capture_home()
+        fingerprints.set_capture_home(None)
+        folder = tempfile.TemporaryDirectory(prefix="p11t4same_")
+        old_home = os.environ.get("HERMES_HOME")
+        os.environ["HERMES_HOME"] = folder.name
+        names = []
+        try:
+            fps, shadow_mod, names = _install_provider_package(digest)
+            fps.set_capture_home(Path(folder.name))
+            fps.set_capture_hold_for_tests(False)
+            read_common._capture_shown(
+                "sess-same",
+                "gmail_read",
+                "The crate has a green ribbon today.",
+            )
+            worker = fps._WORKERS.get("sess-same")
+            if worker is not None:
+                worker.join(2)
+            self.assertIs(guards.resolve_shadow(), shadow_mod)
+            path = shadow_mod._store_file()
+            self.assertEqual(Path(path), Path(folder.name) / "zola_memory" / "zola_memory.db")
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            conn.row_factory = sqlite3.Row
+            try:
+                coverage = shadow_mod.fingerprints.coverage(
+                    conn,
+                    "sess-same",
+                    tainted=True,
+                    now=datetime.now(timezone.utc),
+                )
+                count = conn.execute(
+                    "SELECT COUNT(*) FROM fingerprint_seen WHERE session_id = 'sess-same'"
+                ).fetchone()[0]
+            finally:
+                conn.close()
+            self.assertEqual(count, 1)
+            self.assertEqual(coverage, "present")
+            self.assertIs(shadow_mod.fingerprints, fps)
+        finally:
+            fingerprints.set_capture_home(previous)
+            memlog = sys.modules.get(f"_hermes_user_memory.zola_memory__source_{digest}.log")
+            if memlog is not None and hasattr(memlog, "reset_log_handler_for_tests"):
+                memlog.reset_log_handler_for_tests()
+            _drop_modules(names)
+            if old_home is None:
+                os.environ.pop("HERMES_HOME", None)
+            else:
+                os.environ["HERMES_HOME"] = old_home
+            folder.cleanup()
+
+    def test_no_home_logs_both_events_and_writes_no_rows(self) -> None:
+        import os
+
+        import read_common
+
+        events = []
+        write = wslog.write_event
+        wslog.write_event = lambda event, **fields: events.append((event, fields))
+        previous = fingerprints.capture_home()
+        fingerprints.set_capture_home(None)
+        folder = tempfile.TemporaryDirectory(prefix="p11t4none_")
+        old_home = os.environ.get("HERMES_HOME")
+        os.environ["HERMES_HOME"] = folder.name
+        try:
+            read_common._capture_shown(
+                "sess-none",
+                "gmail_read",
+                "The crate has a green ribbon today.",
+            )
+            guards._shadow_observe("block", "sess-none", "turn-none")
+            self.assertIn(
+                ("fingerprint_capture_unavailable", {"channel": "gmail_read"}),
+                events,
+            )
+            self.assertIn(("shadow_unavailable", {"old_decision": "block"}), events)
+            self.assertFalse((Path(folder.name) / "zola_memory" / "zola_memory.db").exists())
+        finally:
+            wslog.write_event = write
+            fingerprints.set_capture_home(previous)
+            if old_home is None:
+                os.environ.pop("HERMES_HOME", None)
+            else:
+                os.environ["HERMES_HOME"] = old_home
+            folder.cleanup()
+
+
 if __name__ == "__main__":
     unittest.main()
