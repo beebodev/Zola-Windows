@@ -147,7 +147,20 @@ class SupportTests(unittest.TestCase):
             [own, quoted],
             [{"text": SOURCES["M1"], "channel": "email", "item_id": "m1", "party_id": self.person}],
         )
+        missing = self._propose(
+            "I left the garage door up",
+            [{
+                "subject_id": self.person,
+                "claim_kind": "condition",
+                "value_text": "garage door up",
+            }],
+            [],
+        )
+        self.assertEqual(missing["reason"], "missing_predicate")
         self.assertEqual(split["status"], "saved")
+        stored = self.conn.execute("SELECT sensitivity FROM claims").fetchall()
+        self.assertTrue(stored)
+        self.assertTrue(all(row[0] == "sensitive" for row in stored))
         parties = [row[0] for row in self.conn.execute("SELECT source_party_id FROM claims ORDER BY value_text")]
         self.assertIn("principal", parties)
         self.assertIn(self.person, parties)
@@ -193,6 +206,7 @@ class HandlerTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         claim_writer.set_connection_for_tests(None)
+        fingerprints.set_capture_connection_for_tests(None)
         self._approval.reset(self._token)
         turn_context.clear_all_for_tests()
         memlog.reset_log_handler_for_tests()
@@ -274,6 +288,26 @@ class HandlerTests(unittest.TestCase):
         party = self.conn.execute("SELECT source_party_id FROM claims").fetchone()[0]
         self.assertEqual(party, self.person)
         self.assertNotEqual(party, "principal")
+
+    def test_two_emails_keep_separate_fingerprints(self) -> None:
+        first = {"id": "mail-a", "body": "The puppy has a blue collar."}
+        second = {"id": "mail-b", "body": "The starter on Vehicle 1 is gone."}
+        fingerprints.set_capture_connection_for_tests(self.conn)
+        fingerprints.capture_payload("sess-h", "email", {"emails": [first, second]})
+        now = datetime.now(timezone.utc)
+        decision = claim_writer.decide_stored(
+            self.conn,
+            "sess-h",
+            "The puppy has a blue collar.",
+            coverage="present",
+            now=now,
+        )
+        self.assertEqual(decision["label"], "not_brian")
+        self.assertEqual(decision["reason"], "outside")
+        rows = self.conn.execute(
+            "SELECT item_id FROM fingerprint_seen WHERE session_id = 'sess-h'"
+        ).fetchall()
+        self.assertEqual(sorted(row["item_id"] for row in rows), ["mail-a", "mail-b"])
 
 
 if __name__ == "__main__":

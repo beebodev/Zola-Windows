@@ -236,9 +236,7 @@ def _capture_shown(session_id: str, channel: str, payload: Dict[str, Any]) -> No
             from hermes_plugins.zola_memory.world import fingerprints
         except ImportError:
             return
-    item_id = str(payload.get("id") or payload.get("message_id") or channel)
-    text = json.dumps(payload, ensure_ascii=False, default=str)
-    fingerprints.capture_shown(session_id, channel, item_id, text)
+    fingerprints.capture_payload(session_id, channel, payload)
 
 
 def google_get(

@@ -362,7 +362,11 @@ def propose(
     writer: str = "claim_writer",
 ) -> dict:
     """Save a batch or refuse it. status is saved only after commit."""
-    stamp = now or datetime.now(timezone.utc)
+    try:
+        from .. import time_context
+    except ImportError:
+        import time_context
+    stamp = now or time_context.capture_now()
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=timezone.utc)
     texts = [row.get("text", "") for row in sources if row.get("text")]
@@ -391,6 +395,9 @@ def propose(
             return _status(False, "not_saved", "l7")
         if not claim.get("subject_id"):
             return _status(False, "not_saved", "l6")
+        predicate = claim.get("predicate")
+        if not predicate:
+            return _status(False, "not_saved", "missing_predicate")
         span = _supporting_span(value, decision["spans"])
         if span is None:
             return _status(False, "not_saved", "unsupported")
@@ -412,19 +419,33 @@ def propose(
         channel = "conversation" if brian else source.get("channel")
         if not party or not channel:
             return _status(False, "not_saved", "not_brian")
+        rule = None
+        try:
+            from . import contracts
+        except ImportError:
+            from world import contracts
+        rule = contracts.contract(predicate)
+        sensitivity = claim.get("sensitivity")
+        if sensitivity not in vocabulary.SENSITIVITY_VALUES:
+            sensitivity = "sensitive"
+        object_kind = claim.get("object_kind") or (rule["value_type"] if rule else None)
         specs.append(
             {
                 "subject_id": claim["subject_id"],
-                "predicate": claim.get("predicate") or "knows",
+                "predicate": predicate,
                 "claim_kind": claim.get("claim_kind") or "statement",
-                "object_kind": "text",
+                "object_kind": object_kind,
+                "object_entity_id": claim.get("object_entity_id"),
                 "value_text": value,
                 "source_party_id": party,
                 "channel": channel,
                 "source_ref": source_ref,
                 "lineage_root": source.get("item_id") if source else f"turn/{turn_id}",
-                "sensitivity": "ordinary",
+                "sensitivity": sensitivity,
                 "observed_at": stamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "valid_from": claim.get("valid_from"),
+                "valid_to": claim.get("valid_to"),
+                "event_time": claim.get("event_time"),
             }
         )
     if len(specs) > L3_CLAIMS or total_chars > L3_CHARS:

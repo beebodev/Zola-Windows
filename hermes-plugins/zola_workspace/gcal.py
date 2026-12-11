@@ -762,12 +762,7 @@ def _calendar_query_impl(args: Dict[str, Any]) -> str:
         except ImportError:
             fingerprints = None
     if fingerprints is not None and session_id:
-        fingerprints.capture_shown(
-            session_id,
-            "calendar",
-            "calendar-query",
-            json.dumps(result, ensure_ascii=False),
-        )
+        fingerprints.capture_payload(session_id, "calendar", result)
 
     # Log state/counts/range only — NEVER titles/locations/attendees/descriptions
     try:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import sqlite3
 import threading
@@ -213,6 +214,10 @@ def _capture_once(session_id: str, channel: str, item_id: str, text: str, sender
             opened = True
         if conn is None:
             return
+        try:
+            from .. import time_context
+        except ImportError:
+            import time_context
         capture(
             conn,
             session_id,
@@ -220,11 +225,44 @@ def _capture_once(session_id: str, channel: str, item_id: str, text: str, sender
             item_id,
             sender_hash or "-",
             text,
-            datetime.now(timezone.utc),
+            time_context.capture_now(),
+            _current_turn_id(),
         )
     finally:
         if opened and conn is not None:
             conn.close()
+
+
+def _current_turn_id() -> str:
+    try:
+        from tools.approval_context import _approval_turn_id
+    except ImportError:
+        return ""
+    return str(_approval_turn_id.get() or "")
+
+
+def stable_item_id(body) -> str:
+    """A real id, or a content hash. Never the tool name."""
+    # P11-T4: two messages in one session must not share a fingerprint row.
+    if isinstance(body, dict):
+        for key in ("id", "message_id", "item_id"):
+            if body.get(key):
+                return str(body[key])
+    raw = json.dumps(body, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+
+def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "-") -> None:
+    bodies = [payload]
+    if isinstance(payload, dict):
+        for key in ("messages", "items", "emails"):
+            rows = payload.get(key)
+            if isinstance(rows, list) and rows:
+                bodies = list(rows)
+                break
+    for body in bodies:
+        text = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False, default=str)
+        capture_shown(session_id, channel, stable_item_id(body), text, sender_hash)
 
 
 def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender_hash: str = "-") -> None:

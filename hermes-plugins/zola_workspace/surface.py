@@ -924,7 +924,7 @@ def _capture_rows(session_id: str, rows: List[Dict[str, Any]]) -> None:
         fingerprints.capture_shown(
             session_id,
             str(row.get("source") or "mail"),
-            str(row.get("id") or "item"),
+            fingerprints.stable_item_id(row),
             str(row.get("gist") or row.get("subject") or ""),
         )
 
