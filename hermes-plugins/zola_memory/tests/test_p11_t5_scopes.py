@@ -364,7 +364,7 @@ class ScopeTests(unittest.TestCase):
         self.assertFalse(self._alive("broken-shop"))
         self.assertTrue(self._alive("owns-tacoma"))
         fresh()
-        # 7 and 21. Health is personal. A sensitive service claim is not health.
+        # 7 and 21. Health is sensitive cares_for only. A personal claim and a sensitive service claim stay.
         self.assertEqual(
             reason(scope_kind="class", subject_id="micah", sensitivity_class="health"),
             "forgotten",
