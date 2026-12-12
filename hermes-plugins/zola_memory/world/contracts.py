@@ -132,14 +132,10 @@ PREDICATE_GROUPS = {
     "job": ("works_for", "works_at", "reports_to"),
 }
 
-# Stored classes are ordinary, personal, and sensitive. Health is personal.
-# provides_service_to stays sensitive and is not health.
-SENSITIVITY_CLASSES = {
-    "health": "personal",
-    "personal": "personal",
-    "sensitive": "sensitive",
-    "ordinary": "ordinary",
-}
+# Design §13: health is sensitive. The stored predicate for medical care is
+# cares_for. Mood and a named condition are not in the pinned predicate list,
+# so they are not selectable. provides_service_to is sensitive and is not health.
+HEALTH_PREDICATES = ("cares_for",)
 
 
 def contract(predicate: str):

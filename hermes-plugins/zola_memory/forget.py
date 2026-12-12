@@ -3101,8 +3101,9 @@ def proposal_blocked(
     predicate: str = "",
     sensitivity: str = "",
     source_party_id: str = "",
+    object_entity_id: str = "",
 ) -> str:
-    """Archive hides the entity. A narrower record blocks that group or class."""
+    """Archive hides the entity as subject, source, or object. Health is sensitive predicates only."""
     try:
         from .world import contracts
     except ImportError:
@@ -3112,9 +3113,8 @@ def proposal_blocked(
         if predicate in predicates:
             group = name
             break
-    for entity_id in (subject_id, source_party_id):
-        if not entity_id:
-            continue
+    parties = [item for item in (subject_id, source_party_id, object_entity_id) if item]
+    for entity_id in parties:
         rows = conn.execute(
             "SELECT record_kind, predicate_group, sensitivity_class FROM suppression "
             "WHERE entity_id = ? AND lifted_at IS NULL",
@@ -3123,8 +3123,14 @@ def proposal_blocked(
         for row in rows:
             if row["record_kind"] == "archive":
                 return "archived"
+            if entity_id != subject_id:
+                continue
             if row["predicate_group"] and row["predicate_group"] == group:
                 return "suppressed"
+            if row["sensitivity_class"] == "health":
+                if predicate in contracts.HEALTH_PREDICATES and (sensitivity or "") == "sensitive":
+                    return "suppressed"
+                continue
             if row["sensitivity_class"] and row["sensitivity_class"] == (sensitivity or ""):
                 return "suppressed"
     return ""
@@ -3143,13 +3149,22 @@ def episode_archived(conn: sqlite3.Connection, episode_id: str) -> bool:
     return bool(rows)
 
 
-def claim_withheld(conn: sqlite3.Connection, subject_id: str, predicate: str, sensitivity: str = "") -> bool:
+def claim_withheld(
+    conn: sqlite3.Connection,
+    subject_id: str,
+    predicate: str,
+    sensitivity: str = "",
+    object_entity_id: str = "",
+    source_party_id: str = "",
+) -> bool:
     return bool(
         proposal_blocked(
             conn,
             subject_id=subject_id,
             predicate=predicate,
             sensitivity=sensitivity or "",
+            object_entity_id=object_entity_id or "",
+            source_party_id=source_party_id or "",
         )
     )
 
@@ -3420,11 +3435,7 @@ def _lift(conn: sqlite3.Connection, entity_id: str) -> Dict[str, Any]:
 
 
 def _suppress(conn: sqlite3.Connection, entity_id: str, group: str, sensitivity: str) -> Dict[str, Any]:
-    try:
-        from .world import contracts
-    except ImportError:
-        from world import contracts
-    stored = contracts.SENSITIVITY_CLASSES.get(sensitivity, sensitivity) if sensitivity else ""
+    stored = sensitivity or ""
     conn.execute(
         "INSERT INTO suppression (id, entity_id, predicate_group, sensitivity_class, record_kind, created_at, lifted_at) "
         "VALUES (?, ?, ?, ?, 'suppress', ?, NULL)",
@@ -3516,14 +3527,22 @@ def _forget_class(conn: sqlite3.Connection, subject_id: str, sensitivity: str) -
         from .world import contracts
     except ImportError:
         from world import contracts
-    stored = contracts.SENSITIVITY_CLASSES.get(sensitivity, sensitivity)
-    doomed = {
-        row["id"]
-        for row in conn.execute(
-            "SELECT id FROM claims WHERE subject_id = ? AND sensitivity = ?",
-            (subject_id, stored),
-        )
-    }
+    if sensitivity == "health":
+        doomed = set()
+        for predicate in contracts.HEALTH_PREDICATES:
+            for row in conn.execute(
+                "SELECT id FROM claims WHERE subject_id = ? AND predicate = ? AND sensitivity = 'sensitive'",
+                (subject_id, predicate),
+            ):
+                doomed.add(row["id"])
+    else:
+        doomed = {
+            row["id"]
+            for row in conn.execute(
+                "SELECT id FROM claims WHERE subject_id = ? AND sensitivity = ?",
+                (subject_id, sensitivity),
+            )
+        }
     removed = _delete_claim_ids(conn, doomed)
     _audit(conn, "class", {"removed": removed})
     return {"ok": True, "state": "complete", "reason": "forgotten", "removed": removed, "disclosure": ""}

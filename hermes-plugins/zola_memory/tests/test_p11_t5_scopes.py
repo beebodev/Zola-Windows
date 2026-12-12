@@ -90,7 +90,8 @@ class ScopeTests(unittest.TestCase):
         _claim(self.conn, "broken-shop", "tacoma", "running_state", source_ref="shop-mail", value="broken")
         _claim(self.conn, "broken-text", "tacoma", "running_state", source_ref="micah-text", value="broken-text")
         _claim(self.conn, "nolan-job", "nolan", "works_for", value="harbour")
-        _claim(self.conn, "micah-health", "micah", "cares_for", sensitivity="personal", value="health")
+        _claim(self.conn, "micah-health", "micah", "cares_for", sensitivity="sensitive", value="health")
+        _claim(self.conn, "micah-personal", "micah", "knows", sensitivity="personal", value="a plan")
         _claim(
             self.conn,
             "service",
@@ -177,6 +178,7 @@ class ScopeTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertFalse(self._alive("micah-health"))
         self.assertTrue(self._alive("service"))
+        self.assertTrue(self._alive("micah-personal"))
 
     def test_topic_is_the_vehicle(self) -> None:
         result = self._handle(
@@ -354,6 +356,7 @@ class ScopeTests(unittest.TestCase):
         )
         self.assertFalse(self._alive("micah-health"))
         self.assertTrue(self._alive("service"))
+        self.assertTrue(self._alive("micah-personal"))
         self.assertEqual(
             reason(scope_kind="suppress", entity_id="micah", sensitivity_class="health"),
             "suppressed",
