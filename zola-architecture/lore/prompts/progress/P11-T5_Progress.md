@@ -20,7 +20,8 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 2 Investigate and propose | done, stopped | this update · decisions below · no product code changed |
 | 3 Implement | stopped | Unlinked episode is disclosed. Scopes through the handler. Claude's review is recorded under Phase 4. |
 | 4 Review fixes | done | Claude's review: Phase 4 met. |
-| 5 Dev check | stopped | Scripted check 6. The workspace purge does not finish at plugin load. |
+| 5 Dev check | stopped | Check 6. Phase 5b is the fix. Guided steps wait. |
+| 5b Dependency wait | stopped | Suites below. Waiting on the gate, then Claude. |
 | 6 Commit, merge, tag and closeout | not started | only on "proceed to commit and merge" |
 
 ---
@@ -203,6 +204,9 @@ A test counts when it asserts the behaviour at the production entry point. "Show
 | Why-it-matters | `test_why_it_matters_goes_with_the_claim` | the `derived_from` note is deleted with the claim; Scout ownership stays | pass |
 | Render hook with no registrant | `test_render_unregistered_logs_once` | `render_unregistered` once; forget still completes | pass |
 | Recovery interrupted after the recovery row | `test_recovery_interruption_leaves_steps_pending` and `test_each_gap_retries_at_the_next_call_and_at_plugin_load` | each injected gap leaves `steps_pending`; the next `resume_recovery` finishes; plugin load finishes a held row | pass |
+| Cold load waits when the workspace store is not imported | `test_a_memory_cold_load_waits_and_workspace_load_purges` | after the memory plugin loads, state is `steps_pending`, step `purge`, attempts stay 1, the item row is still there, and `recovery_waiting_dependency` is logged; after workspace `register`, state is `complete`, the item row is gone, and the resend is `suppressed` | pass |
+| Workspace load first does not guess a memory module | `test_b_workspace_load_first_then_memory_load_purges` | workspace `register` leaves the row at `purge` with attempts 1 and logs `forget_resume_unavailable`; the later memory load completes the purge and the resend stays `suppressed` | pass |
+| A real purge failure counts, and exhaustion still retries | `test_c_a_real_purge_failure_counts_and_exhaustion_still_retries` | three real failures leave `steps_pending` at attempts 3 and log `recovery_exhausted`; the next call runs the step again; a later success reaches `complete` | pass |
 | Planted second deleter; unwired forget; queue; hook | `test_planted_second_deleter_fails`, `test_planted_unwired_forget_fails`, `test_planted_queue_without_generation_fails`, `test_planted_hook_without_registrant_fails` | each prints DEMO and asserts the planted problem | yes |
 | Tools still not offered | `test_tools_not_offered` | offered names and description hash `be00c8c6134d0faac9ba4fb14b94ba94b8929eadcdef0afd7249b5519b31e55b` | pass |
 
@@ -927,6 +931,26 @@ Options:
 1. Phase 5b applies that import at the purge step only.
 2. Phase 5b leaves the import out and does not count `missing_proactive` as an attempt. The workspace plugin calls `resume_recovery` after it has imported the store.
 3. Record it as a known issue and continue the guided steps. A cold load can exhaust the three attempts and leave the item.
+
+## Phase 5b — Claude's review
+
+Claude's review of the Phase 5 STOP: the stop was correct. Apply Option 2. Do not apply the import fallback. Importing `proactive_store` by plain name from the memory plugin is the T4 failure pattern. Under serve, the workspace store is loaded under its own module name, and a plain import can create a second copy. The memory plugin does not import the workspace store.
+
+A missing store is not an attempt. `missing_proactive` leaves the row `steps_pending` at that step, does not increment `attempts`, and logs `zola_memory.recovery_waiting_dependency`. A real failure increments `attempts`.
+
+After `zola_workspace` has loaded and opened `proactive.db`, `register` calls `resume_recovery` on the forget module the T4 name check already recognizes: `zola_memory.forget`, `hermes_plugins.zola_memory.forget`, or `_hermes_user_memory.zola_memory__source_<16 hex>.forget`. A plain `forget` import is not used. If that module is missing, or two serve copies are loaded, one `zola_workspace.forget_resume_unavailable` line is written and nothing is imported.
+
+The bound is three real failures. Reaching it logs `zola_memory.recovery_exhausted`. The row stays `steps_pending` and is not marked complete. The next forget call and the next load run that step again. A further real failure increments the counter and logs exhaustion again.
+
+The Phase 4 intake and gap tests still build the item in a process that has imported the store, and they pass. The new tests are a separate interpreter in which `proactive_store` has not been imported when the memory plugin loads.
+
+| Suite | Passed | Seconds | Floor | Limit |
+|---|---|---|---|---|
+| zola_memory | 459 | 68.427 s | 459 | 120 s |
+| zola_workspace | 627 | 88.529 s | 627 | 360 s |
+| zola_phone | 72 | 19.915 s | 72 | 120 s |
+
+Memory finished under 120 s. TimeoutSec was not raised.
 
 ---
 

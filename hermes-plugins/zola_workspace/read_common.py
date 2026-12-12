@@ -241,6 +241,53 @@ def zola_fingerprints_name(name: str) -> bool:
     return len(digest) == 16 and all(c in "0123456789abcdefABCDEF" for c in digest)
 
 
+def zola_forget_name(name: str) -> bool:
+    """True for this plugin's forget module under a serve or package name."""
+    # P11-T5: a plain ``forget`` import is not this plugin.
+    if name in ("hermes_plugins.zola_memory.forget", "zola_memory.forget"):
+        return True
+    prefix = "_hermes_user_memory.zola_memory__source_"
+    suffix = ".forget"
+    if not name.startswith(prefix) or not name.endswith(suffix):
+        return False
+    digest = name[len(prefix) : -len(suffix)]
+    return len(digest) == 16 and all(c in "0123456789abcdefABCDEF" for c in digest)
+
+
+def memory_forget():
+    """The loaded forget module. None when the name is missing or ambiguous."""
+    # P11-T5: do not import one. A second copy is the wrong store.
+    import sys
+
+    serve = []
+    packaged = []
+    for name, mod in list(sys.modules.items()):
+        if not zola_forget_name(name):
+            continue
+        if name.startswith("_hermes_user_memory.zola_memory__source_"):
+            serve.append(mod)
+        else:
+            packaged.append(mod)
+    if len(serve) == 1:
+        return serve[0]
+    if serve:
+        return None
+    if len(packaged) == 1:
+        return packaged[0]
+    return None
+
+
+def memory_store_beside(forget_mod: Any):
+    """The store module loaded next to ``forget_mod``. None if it is not loaded."""
+    import sys
+
+    name = str(getattr(forget_mod, "__name__", "") or "")
+    parent, _sep, _leaf = name.rpartition(".")
+    if not parent:
+        return None
+    return sys.modules.get(parent + ".store")
+
+
 def memory_fingerprints():
     """The fingerprints module whose capture home is already set."""
     # P11-T4: a loaded module with no home is not a store.

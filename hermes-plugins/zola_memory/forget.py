@@ -3494,13 +3494,32 @@ def advance_recovery(conn: sqlite3.Connection, row_id: str) -> Dict[str, Any]:
             "recovery_id": row_id,
         }
     except Exception as exc:
+        # P11-T5: the workspace store is not loaded yet. That is not an attempt.
+        if type(exc).__name__ == "RuntimeError" and str(exc) == "missing_proactive":
+            memlog.write_event("zola_memory.recovery_waiting_dependency", step=step)
+            return {
+                "ok": False,
+                "state": "steps_pending",
+                "reason": "waiting_dependency",
+                "removed": 0,
+                "disclosure": "",
+                "recovery_id": row_id,
+            }
         memlog.write_event("zola_memory.recovery_interrupted", reason=type(exc).__name__)
         with _store.locked(conn):
+            current = conn.execute(
+                "SELECT attempts FROM forget_recovery WHERE id = ?",
+                (row_id,),
+            ).fetchone()
+            attempts = int(current["attempts"] if current else 0) + 1
             conn.execute(
-                "UPDATE forget_recovery SET attempts = attempts + 1, updated_at = ? WHERE id = ?",
-                (_now_stamp(), row_id),
+                "UPDATE forget_recovery SET attempts = ?, updated_at = ? WHERE id = ?",
+                (attempts, _now_stamp(), row_id),
             )
             conn.commit()
+        if attempts >= _RECOVERY_ATTEMPTS:
+            # The row stays steps_pending. Later calls still run this step.
+            memlog.write_event("zola_memory.recovery_exhausted", attempts=attempts)
         return {
             "ok": False,
             "state": "steps_pending",
@@ -3512,13 +3531,16 @@ def advance_recovery(conn: sqlite3.Connection, row_id: str) -> Dict[str, Any]:
 
 
 def resume_recovery(conn: sqlite3.Connection) -> int:
-    """Retry pending rows. Plugin load and the next forget call both use this. Bounded."""
+    """Retry every steps_pending row. Plugin load and the next forget call use this.
+
+    Three real failures log ``recovery_exhausted``. The row is not marked
+    complete and is not dropped. The next forget call and the next load run
+    the same step again, and a further real failure logs exhaustion again.
+    """
     _fold_legacy_inflight(conn)
     try:
         rows = conn.execute(
-            "SELECT id, attempts FROM forget_recovery WHERE state = 'steps_pending' "
-            "AND attempts < ?",
-            (_RECOVERY_ATTEMPTS,),
+            "SELECT id, attempts FROM forget_recovery WHERE state = 'steps_pending'"
         ).fetchall()
     except sqlite3.Error:
         return 0
