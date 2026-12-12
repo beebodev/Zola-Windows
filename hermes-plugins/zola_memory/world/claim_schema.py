@@ -267,6 +267,7 @@ CREATE TABLE IF NOT EXISTS fingerprint_seen (
     state TEXT NOT NULL,
     seen_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
+    message_date TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (session_id, channel, item_id)
 );
 
@@ -360,6 +361,11 @@ def apply_v7(conn: sqlite3.Connection) -> None:
     if "attempts" not in recovery_cols:
         conn.execute(
             "ALTER TABLE forget_recovery ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0"
+        )
+    seen_cols = {row[1] for row in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+    if "message_date" not in seen_cols:
+        conn.execute(
+            "ALTER TABLE fingerprint_seen ADD COLUMN message_date TEXT NOT NULL DEFAULT ''"
         )
 
 

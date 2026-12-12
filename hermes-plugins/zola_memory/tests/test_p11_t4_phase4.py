@@ -7,7 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 _MEMORY = Path(__file__).resolve().parents[1]
@@ -145,7 +145,7 @@ class SupportTests(unittest.TestCase):
         split = self._propose(
             "I left the garage door up. The puppy has a blue collar.",
             [own, quoted],
-            [{"text": SOURCES["M1"], "channel": "email", "item_id": "m1", "party_id": self.person}],
+            [{"text": SOURCES["M1"], "channel": "email", "item_id": "m1", "party_id": self.person, "internalDate": (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")}],
         )
         missing = self._propose(
             "I left the garage door up",
@@ -322,7 +322,8 @@ class HandlerTests(unittest.TestCase):
 
     def test_handler_ignores_forged_context(self) -> None:
         fingerprints.capture(
-            self.conn, "sess-h", "email", "mail-1", self.sender_hash, SOURCES["M1"], datetime.now(timezone.utc), "turn-h"
+            self.conn, "sess-h", "email", "mail-1", self.sender_hash, SOURCES["M1"], datetime.now(timezone.utc), "turn-h",
+            message_date=(datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         )
         turn_context.record_pre_llm_call(
             turn_id="turn-h",
@@ -360,7 +361,8 @@ class HandlerTests(unittest.TestCase):
 
     def test_check9_email(self) -> None:
         fingerprints.capture(
-            self.conn, "sess-h", "email", "mail-9", self.sender_hash, SOURCES["T1"], datetime.now(timezone.utc), "turn-h"
+            self.conn, "sess-h", "email", "mail-9", self.sender_hash, SOURCES["T1"], datetime.now(timezone.utc), "turn-h",
+            message_date=(datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         )
         turn_context.record_pre_llm_call(
             turn_id="turn-h",
@@ -636,7 +638,7 @@ class ProofTests(unittest.TestCase):
         self.assertEqual(saved["status"], "saved")
 
     def test_n2_one_lineage(self) -> None:
-        mail = {"text": SOURCES["M1"], "channel": "email", "item_id": "m1", "party_id": self.person}
+        mail = {"text": SOURCES["M1"], "channel": "email", "item_id": "m1", "party_id": self.person, "internalDate": (self.now - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")}
         message = "The puppy has a blue collar."
         first = self._propose(message, "puppy blue collar", [mail])
         second = self._propose(message, "blue collar", [mail], turn_id="t2")

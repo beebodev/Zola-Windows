@@ -355,7 +355,7 @@ def _sources_from_store(conn, session_id: str, turn_id: str, now: datetime) -> l
     # P11-T4: this turn and the one before it. An empty turn id keeps the session's rows.
     stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows = conn.execute(
-        "SELECT item_id, channel, sender_hash, turn_id, seen_at FROM fingerprint_seen "
+        "SELECT item_id, channel, sender_hash, turn_id, seen_at, message_date FROM fingerprint_seen "
         "WHERE session_id = ? AND expires_at > ? ORDER BY seen_at",
         (session_id, stamp),
     ).fetchall()
@@ -378,14 +378,20 @@ def _sources_from_store(conn, session_id: str, turn_id: str, now: datetime) -> l
         tid = row["turn_id"] or ""
         if keep is not None and tid not in keep:
             continue
-        sources.append(
-            {
-                "item_id": row["item_id"],
-                "channel": row["channel"],
-                "party_id": _party_for_hash(conn, row["sender_hash"], row["channel"]),
-                "observed_at": row["seen_at"],
-            }
-        )
+        built = {
+            "item_id": row["item_id"],
+            "channel": row["channel"],
+            "party_id": _party_for_hash(conn, row["sender_hash"], row["channel"]),
+            "observed_at": row["seen_at"],
+        }
+        message_date = str(row["message_date"] or "")
+        if row["channel"] in ("email", "gmail"):
+            built["internalDate"] = message_date
+        elif row["channel"] in ("text", "sms", "notification", "phone"):
+            built["newest_message_timestamp"] = message_date
+        else:
+            built["source_date"] = message_date
+        sources.append(built)
     return sources
 
 
@@ -495,21 +501,6 @@ def propose(
         if source is None:
             return _status(False, "not_saved", "not_brian")
         brian = span.get("label") == "brian"
-        # P11-T5: the message's own date. Ingest time is not a fallback. A missing date is not distilled.
-        if source and not brian:
-            channel = str(source.get("channel") or "")
-            if channel in ("email", "gmail"):
-                source_date = str(source.get("internalDate") or source.get("internal_date") or "")
-            elif channel in ("text", "sms", "notification", "phone"):
-                source_date = str(source.get("newest_message_timestamp") or "")
-            else:
-                source_date = str(source.get("source_date") or "")
-            if not source_date.strip():
-                memlog.write_event("zola_memory.source_date_unusable", reason="missing")
-                return _status(False, "not_saved", "source_date_unusable")
-            gate = _source_date_gate(source_date, stamp)
-            if gate:
-                return _status(False, "not_saved", gate)
         if brian:
             source_ref = f"sess/{session_id}/turn/{turn_id}/{index}"
         else:
@@ -525,6 +516,21 @@ def propose(
         channel = "conversation" if brian else source.get("channel")
         if not party or not channel:
             return _status(False, "not_saved", "not_brian")
+        # P11-T5: the message's own date. Ingest time is not a fallback. A missing date is not distilled.
+        if not brian:
+            kind = str(channel or "")
+            if kind in ("email", "gmail"):
+                source_date = str(source.get("internalDate") or source.get("internal_date") or "")
+            elif kind in ("text", "sms", "notification", "phone"):
+                source_date = str(source.get("newest_message_timestamp") or "")
+            else:
+                source_date = str(source.get("source_date") or "")
+            if not source_date.strip():
+                memlog.write_event("zola_memory.source_date_unusable", reason="missing")
+                return _status(False, "not_saved", "source_date_unusable")
+            gate = _source_date_gate(source_date, stamp)
+            if gate:
+                return _status(False, "not_saved", gate)
         rule = None
         try:
             from . import contracts

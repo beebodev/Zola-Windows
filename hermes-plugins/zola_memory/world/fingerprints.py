@@ -147,7 +147,7 @@ def _drop_for_forget(conn, session_id: str, item_id: str, generation: int) -> bo
     return forget.forget_touches(conn, item_id, session_id, generation)
 
 
-def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime, turn_id: str = "", generation: int = -1):
+def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime, turn_id: str = "", generation: int = -1, message_date: str = ""):
     """Write the seen row, then shingles. A shingle failure leaves state seen."""
     seen_at = _stamp(now)
     expires = _expires(now if now.tzinfo else now.replace(tzinfo=timezone.utc))
@@ -162,10 +162,10 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
                 )
                 conn.execute(
                     "INSERT INTO fingerprint_seen ("
-                    "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at"
-                    ") VALUES (?, ?, ?, ?, ?, 'unknown', ?, ?) "
+                    "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at, message_date"
+                    ") VALUES (?, ?, ?, ?, ?, 'unknown', ?, ?, ?) "
                     "ON CONFLICT(session_id, channel, item_id) DO UPDATE SET state = 'unknown'",
-                    (session_id, item_id, channel, sender_hash, turn_id or "", seen_at, expires),
+                    (session_id, item_id, channel, sender_hash, turn_id or "", seen_at, expires, message_date or ""),
                 )
                 conn.execute("COMMIT")
                 try:
@@ -176,12 +176,13 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
                 return "unknown"
             conn.execute(
                 "INSERT INTO fingerprint_seen ("
-                "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at"
-                ") VALUES (?, ?, ?, ?, ?, 'seen', ?, ?) "
+                "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at, message_date"
+                ") VALUES (?, ?, ?, ?, ?, 'seen', ?, ?, ?) "
                 "ON CONFLICT(session_id, channel, item_id) DO UPDATE SET "
                 "sender_hash = excluded.sender_hash, turn_id = excluded.turn_id, state = 'seen', "
-                "seen_at = excluded.seen_at, expires_at = excluded.expires_at",
-                (session_id, item_id, channel, sender_hash, turn_id or "", seen_at, expires),
+                "seen_at = excluded.seen_at, expires_at = excluded.expires_at, "
+                "message_date = excluded.message_date",
+                (session_id, item_id, channel, sender_hash, turn_id or "", seen_at, expires, message_date or ""),
             )
             conn.execute("COMMIT")
         except Exception:

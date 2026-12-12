@@ -16,6 +16,8 @@ for _entry in (str(_HERMES), str(_MEMORY), str(_HERE)):
         sys.path.remove(_entry)
     sys.path.insert(0, _entry)
 
+from datetime import datetime, timedelta, timezone
+
 import forget
 import identity
 import log as memlog
@@ -162,6 +164,7 @@ class ProposeTests(unittest.TestCase):
                     "channel": "text",
                     "item_id": "t1",
                     "party_id": other,
+                    "newest_message_timestamp": (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 }],
                 coverage="present",
                 prepared_generation=forget.get_consolidation_generation(self.conn),
