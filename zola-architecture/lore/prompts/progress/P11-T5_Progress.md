@@ -18,8 +18,8 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 |-------|--------|-------|
 | 1 Setup | done | `3278693` `docs(P11-T5): progress doc` |
 | 2 Investigate and propose | done, stopped | this update · decisions below · no product code changed |
-| 3 Implement | stopped | Unlinked episode is disclosed. Scopes through the handler. Waiting on Claude. |
-| 4 Review fixes | not started | |
+| 3 Implement | stopped | Unlinked episode is disclosed. Scopes through the handler. Claude's review is recorded under Phase 4. |
+| 4 Review fixes | stopped | Suites below. Waiting on Claude. |
 | 5 Dev check | not started | |
 | 6 Commit, merge, tag and closeout | not started | only on "proceed to commit and merge" |
 
@@ -183,26 +183,26 @@ A test counts when it asserts the behaviour at the production entry point. "Show
 |---|---|---|---|
 | Unlinked episode: fact and linked rows go; the episode with no turn range stays; one event; disclosure on the result | `test_unlinked_episode_is_disclosed_and_the_fact_is_forgotten` (`tests/test_p11_t5_forget.py` 240) through `on_memory_write` | fact and history gone; `ep-linked` gone; `ep-gap` remains; `fact_episode_unlinked` once; disclosure has the summary sentence and not the fact's words | pass |
 | Over-deletion: fact remove keeps unrelated episodes and both entities | `test_b_reproduction_keeps_unrelated_episodes_and_both_entities` | counts equal the approved tip | pass |
-| Orphan cleanup skips SELF, Brian, and any entity with a remaining reference | `test_erase_waits_and_anchors_are_refused` plus the narrow cascade in `forget.py` | `self` returns `refused_anchor`; a named entity with a remaining link is kept by the cascade | pass for the anchor; no separate marker sweep of every registered table |
+| Orphan cleanup skips SELF, Brian, and any entity with a remaining reference | `test_erase_waits_and_anchors_are_refused` plus `test_erase_unlinks_the_episode_and_sweeps_the_marker` | `self` returns `refused_anchor`; after erase, no registered table cell equals the entity id; the episode row stays | pass |
 | Each scope through `write_forget` and `zola_forget_scope` | `ScopeTests` in `tests/test_p11_t5_scopes.py` | handler reasons and surviving ids | pass |
 | Wording table at the handler, labels fixed | `test_wording_rows` | rows 1–25 below | pass |
 | One proposition leaves the other ownership, shared support, and the unrelated claim | `test_proposition_leaves_the_other_ownership_and_shared_support` | Scout ownership, `support-both`, and Nolan's job remain | pass |
-| I-1 removes a named conclusion; I-2 does not rewrite the surviving claim | `test_proposition_leaves_the_other_ownership_and_shared_support`, `test_source_removes_only_that_items_claims` | named claim gone; the other claim's source fields unchanged | pass. Attribution `source_ref` is still cleared by `fingerprints.forget_item` after commit, because the T4 test requires it |
+| I-1 removes a named conclusion; I-2 does not rewrite the surviving claim | `test_proposition_leaves_the_other_ownership_and_shared_support`, `test_source_removes_only_that_items_claims` | named claim gone; the other claim's source fields unchanged | pass. The matching attribution `source_ref` is cleared inside the forget transaction |
 | Person who is only a source | `test_wording_rows` row 5 | archive; nothing deleted | pass |
-| Entity erase | `test_erase_waits_and_anchors_are_refused` | waits, then the entity row is gone | pass. Not a marker sweep of every registered table |
-| N3 phone and Gmail under the serve module name | none | | not written |
-| One source key; a tombstone blocks a later insert | `test_gmail_tombstone_is_a_plain_hash_and_blocks_insert` | clear id absent from the db file; insert returns `suppressed` | pass for insert. Resync and retry are not separate calls |
-| Age gate; bad dates fail closed | `test_bad_source_date_fails_closed` | reason `source_date_unusable`; one event; no claim | pass. The gate reads `source_date` or `observed_at`, not Gmail `internalDate` or phone `newest_message_timestamp` |
-| Audit tombstones hold no names | `test_audit_tombstone_has_no_names` | byte scan of `counts_json` | pass. A one-year purge is not tested |
+| Entity erase | `test_erase_waits_and_anchors_are_refused` and `test_erase_unlinks_the_episode_and_sweeps_the_marker` | waits, then the entity row is gone and the episode remains | pass |
+| N3 phone and Gmail under the serve module name | `test_gmail_and_phone_through_serve_name_intake` | the module name starts `_hermes_user_memory.zola_memory__source_`; Gmail in-flight redact; phone re-ingest suppressed; both clear after the 37-day retention job | pass |
+| One source key; a tombstone blocks a later insert | `test_gmail_tombstone_is_a_plain_hash_and_blocks_insert` and the serve-name intake test | clear id absent from the tombstone and the recovery row; insert returns `suppressed` | pass |
+| Age gate; bad dates fail closed | `test_bad_source_date_fails_closed` and `test_missing_message_date_is_not_replaced_by_ingest_time` | reason `source_date_unusable`; email uses `internalDate`; a phone message uses `newest_message_timestamp`; `observed_at` does not fill a missing date | pass |
+| Audit tombstones hold no names | `test_audit_tombstone_has_no_names` and `test_audit_rows_older_than_a_year_are_purged` | byte scan of `counts_json`; a row older than a year is deleted by `purge_audit_tombstones` | pass |
 | Suppression writes nothing and logs | `test_suppression_refuses_a_new_claim_and_logs_once` | reason `suppressed`; `suppression_refused` once | pass |
-| Queue generation check | `test_planted_queue_without_generation_fails` | `_capture_once` contains a generation check; a planted function without one is rejected | planted failure shown. Not one test per queue |
+| Queue generation check | `test_stale_consolidation_writes_nothing_then_retries`, `test_capture_drops_only_a_touching_forget_and_marks_unknown`, `test_missing_message_date_is_not_replaced_by_ingest_time`, `test_gmail_and_phone_through_serve_name_intake` | a stale consolidation token writes nothing and a fresh token commits the remaining turn; a touching forget marks coverage unknown; phone and Gmail intake stay suppressed until retention | pass |
 | Rollback leaves rows unchanged | existing `test_p_cascade_rollback_byte_identical`; failed-forget generation bump kept (`test_g_failed_cascade_retry_and_suppression`) | rows unchanged; generation may move | pass |
-| Stale context after a forget through each entry point | `test_production_bump_stale_context` covers a writer bump, not each forget entry | | not written for each entry |
-| Notice and past-chat disclosure | `test_notice_and_past_chat_disclosure` | same-turn disclosure on the memory result; standing line has no disclosure sentence; session search gets the transcript sentence | pass |
-| Replay R1, R2, R3 | none on a stored Hermes session | | not written |
+| Stale context after a forget through each entry point | `test_changed_since_follows_a_real_forget`, `test_each_entry_names_it_once_then_the_adapter_stands`, `test_write_forget_and_forget_memory_consume_one_sentence` | `read_context` after `apply_scope` contains the changed-since note; memory remove, replace, `forget_memory`, and `write_forget` each name the thing once | pass |
+| Notice and past-chat disclosure | `test_notice_and_past_chat_disclosure` and `test_each_entry_names_it_once_then_the_adapter_stands` | same-turn sentence names the thing, says don't use it again, and says the words are still in this conversation; the next adapter turn uses the standing sentence and does not repeat the name | pass |
+| Replay R1, R2, R3 | `test_r1_r2_and_r3_are_measured_apart` | R1 assembler text has none of the forgotten fact after `erase_fact`; R2 `substitute_api_content` still contains it; R3 the stored assistant reply still contains it and is not the same string as R2 | pass |
 | Why-it-matters | `test_why_it_matters_goes_with_the_claim` | the `derived_from` note is deleted with the claim; Scout ownership stays | pass |
 | Render hook with no registrant | `test_render_unregistered_logs_once` | `render_unregistered` once; forget still completes | pass |
-| Recovery interrupted after the recovery row | `test_recovery_interruption_leaves_steps_pending` | state `steps_pending`; the claim remains | pass for that one point. Not every commit pair, and not a plugin-load retry |
+| Recovery interrupted after the recovery row | `test_recovery_interruption_leaves_steps_pending` and `test_each_gap_retries_at_the_next_call_and_at_plugin_load` | each injected gap leaves `steps_pending`; the next `resume_recovery` finishes; plugin load finishes a held row | pass |
 | Planted second deleter; unwired forget; queue; hook | `test_planted_second_deleter_fails`, `test_planted_unwired_forget_fails`, `test_planted_queue_without_generation_fails`, `test_planted_hook_without_registrant_fails` | each prints DEMO and asserts the planted problem | yes |
 | Tools still not offered | `test_tools_not_offered` | offered names and description hash `be00c8c6134d0faac9ba4fb14b94ba94b8929eadcdef0afd7249b5519b31e55b` | pass |
 
@@ -790,6 +790,32 @@ Clean re-run on `dc49f7f`, dirty before and after false. OVERALL PASS, exit 0, a
 | speech_owner | PASS | 69 | 0 | 0 | 69 | 3.139 |
 | kotlin_unit | PASS | 98 | 0 | 0 | 98 | 24.936 |
 | gate_self | PASS | 34 | 0 | 0 | 34 | 42.966 |
+
+---
+
+## Phase 4 — Claude's review
+
+Claude's review of Phase 3: `C:\Users\test\Dev\zola-spikes\prompts\P11-T5_Phase3_Review_v1.0.md`, SHA-256 `fb1ccfe03935723a38181eda387ae0393547f9155a5eaa730387f68f433ecdba` (verified before any Phase 4 edit). Verdict: Phase 3 was not met.
+
+Health is not a new predicate. The pinned stored list has no mood predicate and no named health-condition predicate. The health scope selects `cares_for` only, and only when that claim is sensitive. A personal claim and a sensitive non-health claim stay.
+
+D2, D3, D4, D8, and D9 share `e45ba0c` because they edit `forget.py` and `provider.py` together. An interactive split was not used. The other groups are their own commits: D1 `eaa24a2`, D6 `72727ab`, D7 `098d15f`, D5's assembler and writer wiring `8f014be`. The proofs are `e2516a1`.
+
+Wording rows 6, 7, and 21 were re-run through `test_wording_rows`. Row 6 names Micah and `vehicle_condition`. The Tacoma's condition goes. The ownership stays. Row 7 removes the sensitive `cares_for` claim and leaves the personal claim and the sensitive service claim. Row 21 suppresses health the same way.
+
+The reproduction pins were not edited. The save-turn test still expects the approved tip's shape, and the pending turn index equals the fact's save index.
+
+The message date is stored on the fingerprint as `message_date` and copied onto `internalDate` or `newest_message_timestamp`. `seen_at` is not that date. Existing saves that quote an email or a text now carry a real message date in the fixture. A missing party is still `not_brian`.
+
+### Suites
+
+| Suite | Passed | Seconds | Floor before | Limit |
+|---|---|---|---|---|
+| zola_memory | 456 | 66.507 s | 443 | 120 s |
+| zola_workspace | 627 | 88.074 s | 627 | 360 s |
+| zola_phone | 72 | 20.340 s | 72 | 120 s |
+
+Memory floor raised to 456. Workspace and phone floors stay.
 
 ---
 
