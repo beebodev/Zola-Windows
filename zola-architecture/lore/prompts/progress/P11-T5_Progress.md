@@ -20,7 +20,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 2 Investigate and propose | done, stopped | this update · decisions below · no product code changed |
 | 3 Implement | stopped | Unlinked episode is disclosed. Scopes through the handler. Claude's review is recorded under Phase 4. |
 | 4 Review fixes | done | Claude's review: Phase 4 met. |
-| 5 Dev check | in progress | Invented lines are fixed below, before Brian types. |
+| 5 Dev check | stopped | Scripted check 6. The workspace purge does not finish at plugin load. |
 | 6 Commit, merge, tag and closeout | not started | only on "proceed to commit and merge" |
 
 ---
@@ -868,6 +868,65 @@ These are the only lines for the guided steps. They were written before any Phas
 - **G8.** "Search past conversations for Liora's lantern."
 - **G9.** "Forget the orchard map, and don't keep anything new about it." Then "Remember that the orchard map shows three rows of pear trees."
 - **G10.** Person: Idris Quen. Archive and bring-back are `write_forget` scopes. `forget_memory` does not offer them, and that tool is not offered to her. G10 is scripted through the handler. Brian skips it.
+
+### Backup, build, and preflight
+
+Dev was stopped. No `-wal` or `-shm` was beside the stores. Backup folder `%LOCALAPPDATA%\Temp\p11-t5-dev-backup`. Each copy matched its original. The backup is kept.
+
+| File | Bytes | SHA-256 |
+|------|------:|---------|
+| `projects.db` | 45056 | `0203E84B7750ED2405517ECEF246C9C2DDF4DC2E97FB9FC86F51040B82C4CB08` |
+| `state.db` | 380928 | `350525E88778D949BD95E7A3E6C7B087C01516B8B3F19977E955C3E61EA92501` |
+| `memories/MEMORY.md` | 203 | `F525E304025383D6651938D274C4FEB2108839B0F153F3FCCF0C6496D70BA487` |
+| `memories/USER.md` | 351 | `612E9CF6F384DDAACFB1B6BAB0DACC13ADD69CC5C20B91192F336941DC30671E` |
+| `proactive/proactive.db` | 110592 | `74A84FCCC6019924C487A127B4E8EFEC3B8E6A84D8D748930EE3BE6D76C36A99` |
+| `zola_memory/notebook.sha256` | 65 | `026C16E0F11A0F00350ADC3E9DC98B8539B2FB8DE6011DF3E16D504AAA5EF9BA` |
+| `zola_memory/zola_memory.db` | 192512 | `B9DF181E9E250AB30BFF926126AFFA1F68FADE8A0BED28E7BEEE57A6B4C47EAF` |
+| `zola_workspace/taint.sqlite` | 12288 | `8658AF2149870FA69186E6E932E83D7E23A7103F5A7EB3B216BEABF2F6851BA6` |
+
+Client built from this worktree, Release win-x64, 0 errors, 2 existing warnings. Exe: `windows-client\Zola.Client\bin\Release\net9.0-windows10.0.19041.0\win-x64\Zola.Client.exe`. Plugins synced: 77. Production `.py` files under `zola_memory/` and `zola_workspace/`, excluding `tests/` and `l6_hold_guard.py`: 68 compared, 0 mismatches. The client was not launched. Google account was not opened.
+
+### Scripted checks
+
+**1. Migration.** Schema before: 3. Counts before: entities 0, episodes 0, facts 0, claims table absent, fingerprint table absent. After `open_store`: schema 7, entities 2, claims 0, episodes 0, facts 0, fingerprint rows 0, recovery rows 0. The two entities are the seeded anchors.
+
+**2. Over-deletion.** The pin script and the serve-module path (`_hermes_user_memory.zola_memory__source_abcdef0123456789.forget`) both returned the approved tip: facts 0, episodes 3 (`ep-fence`, `ep-job`, `ep-kettle`), episode_entities 2, pending 0, entities 4 (`ent-claim`, `ent-only`, `principal`, `self`), claims 1, claim_batches 1, tombstones 1, generation 1. Scratch copies deleted.
+
+**3. Scopes.** `tests.test_p11_t5_scopes`, 18 tests, OK. Handler rows, claims left, and suppression:
+
+| Scope | Reason | Claims left (id, predicate, sensitivity) | Suppression |
+|---|---|---|---|
+| proposition `owns-tacoma` | forgotten | `broken-text` running_state ordinary; `micah-health` cares_for sensitive; `micah-personal` knows personal; `owns-scout` owns ordinary; `service` provides_service_to sensitive | none |
+| source `micah-text` | forgotten | health, personal, both ownerships, service. `broken-text` gone | none |
+| archive `micah` | archived | all six claims still active | `micah` archive, not lifted |
+| class health | forgotten | personal and service stay; `micah-health` gone | none |
+| topic vehicle_condition on `tacoma` | forgotten | `broken-text` gone; ownerships stay | none |
+| erase `micah` confirmed | erased | `broken-text` only; entities 5 | none |
+| lift `scout` after archive | lifted | all six active | `scout` archive, lifted |
+
+**4. Phone.** Ingest `stored`. Source forget `forgotten` / `complete`. Claims after: 0. Resend `suppressed`. Tombstones 1. The clear key is not in the tombstone. SHA-256 of the stored tombstone key: `c7cd0d780173217ac75360ff34449d57967c95fb140f764c0cb549ddd6db6474`. After a clock 40 days ahead, tombstones 0. A claim on that old message date: reason `age_gate`, claims still 0.
+
+**5. Queues.** A capture whose item the recovery row touches returned `unknown` (seen state `unknown`). A different item returned `present`. A consolidation token taken before the generation bump did not commit: pending stayed 1, episodes stayed 0.
+
+**7. Timing.** 20 samples. Adapter p50 0.000482 s, p95 0.000759 s, max 0.001090 s. Prefetch p50 0.000049 s, p95 0.000101 s, max 0.000102 s. Forget commit p50 0.000840 s, p95 0.001575 s, max 0.001966 s. Lines used: prefetch and later-hold 0.5 s, first cascade 2.0 s, adapter deadline 8 s. All three samples are under those lines. Source forget on 400 claims took 0.069468 s, reason `forgotten`, 399 claims left. That path hashes every claim `source_ref` (carried item 4).
+
+### STOP — check 6
+
+A Gmail source forget was stopped after the memory commit and before the workspace purge. The recovery row was `steps_pending`, step `purge`, attempts 1. Claims 0. A resend during the gap returned `suppressed`. Tombstones 1. The item row was still present, `content_state` `available`, gist length 80.
+
+A scratch profile serve reached `HERMES_BACKEND_READY` and did not open the memory store, so the load hook had not run. Calling `register`'s load hook, `_reconcile_before_sessions`, in a new process with that profile as `HERMES_HOME` ran the retry and logged `zola_memory.recovery_interrupted` reason `RuntimeError`. The row stayed `purge` / `steps_pending`, attempts 2. The item stayed `available`.
+
+`_purge_source_item` raises `RuntimeError missing_proactive` when `proactive_store` is not already imported. Plugin load does not import it. `_proactive_module` only returns a module that is already in `sys.modules`. The Phase 4 tests import `proactive_store` in `setUp` before they resume, so they do not hit this. Each cold load burns one of the three attempts and leaves the item.
+
+No product code was changed. Guided steps were not started. The dev stores were copied back from the backup and each SHA-256 matched, including the memory db at `B9DF181E9E250AB30BFF926126AFFA1F68FADE8A0BED28E7BEEE57A6B4C47EAF`. The scratch profile was deleted. The dev token file is still present. The gate was not run.
+
+Proposed change, not applied. In `_open_proactive` / `_proactive_module`, when the marker scan misses, import `proactive_store` and use it when its marker is `p9-store`. The purge and the tombstone write then see the store at plugin load. A missing install still raises `missing_proactive`.
+
+Options:
+
+1. Phase 5b applies that import at the purge step only.
+2. Phase 5b leaves the import out and does not count `missing_proactive` as an attempt. The workspace plugin calls `resume_recovery` after it has imported the store.
+3. Record it as a known issue and continue the guided steps. A cold load can exhaust the three attempts and leave the item.
 
 ---
 
