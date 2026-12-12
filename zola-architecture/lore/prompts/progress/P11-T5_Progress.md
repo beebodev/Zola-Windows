@@ -21,7 +21,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 3 Implement | stopped | Unlinked episode is disclosed. Scopes through the handler. Claude's review is recorded under Phase 4. |
 | 4 Review fixes | done | Claude's review: Phase 4 met. |
 | 5 Dev check | stopped | Check 6. Phase 5b is the fix. Guided steps wait. |
-| 5b Dependency wait | stopped | Suites below. Waiting on the gate, then Claude. |
+| 5b Dependency wait | stopped | Gate pass on `68f20fd`. Waiting on Claude. Guided steps are not queued. |
 | 6 Commit, merge, tag and closeout | not started | only on "proceed to commit and merge" |
 
 ---
@@ -951,6 +951,28 @@ The Phase 4 intake and gap tests still build the item in a process that has impo
 | zola_phone | 72 | 19.915 s | 72 | 120 s |
 
 Memory finished under 120 s. TimeoutSec was not raised.
+
+### Gate
+
+`Run-TestGate.ps1 -Promote` on `68f20fd`. Zola was closed. Dirty before and after false. OVERALL PASS, exit 0. Memory finished in 68.853 s, under 120 s.
+
+| Suite | Result | Passed | Failed | Skipped | Floor | Seconds |
+|---|---|---|---|---|---|---|
+| client_checks | PASS | 424 | 0 | 0 | 424 | 27.807 |
+| stable_scripts | PASS | 60 | 0 | 0 | 60 | 135.183 |
+| dev_tools | PASS | 16 | 0 | 0 | 16 | 3.631 |
+| zola_workspace | PASS | 627 | 0 | 0 | 627 | 89.197 |
+| zola_memory | PASS | 459 | 0 | 0 | 459 | 68.853 |
+| zola_tools | PASS | 44 | 0 | 0 | 44 | 0.322 |
+| zola_phone | PASS | 72 | 0 | 0 | 72 | 20.156 |
+| speech_owner | PASS | 69 | 0 | 0 | 69 | 3.294 |
+| kotlin_unit | PASS | 98 | 0 | 0 | 98 | 21.702 |
+| assemble_debug | PASS | 1 | 0 | 0 | 1 | 23.966 |
+| gate_self | PASS | 34 | 0 | 0 | 34 | 43.175 |
+
+Log `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261211-172449`.
+
+Phase 5 does not resume until this is reviewed. The guided steps are not queued.
 
 ---
 
