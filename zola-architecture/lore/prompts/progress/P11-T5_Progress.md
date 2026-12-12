@@ -817,5 +817,24 @@ The message date is stored on the fingerprint as `message_date` and copied onto 
 
 Memory floor raised to 456. Workspace and phone floors stay.
 
+### Gate
+
+First run, 2026-12-11, about 669 s. OVERALL INFRA. `zola_memory` was killed at its 120 s limit. The other suites passed. The tree was clean on `dd3834c`. TimeoutSec was not raised.
+
+Clean re-run on `dd3834c`, dirty before and after false. OVERALL PASS, exit 0, about 564 s. Memory finished in 79.936 s, under 120 s.
+
+| Suite | Result | Passed | Failed | Skipped | Floor | Seconds |
+|---|---|---|---|---|---|---|
+| client_checks | PASS | 424 | 0 | 0 | 424 | 30.674 |
+| stable_scripts | PASS | 60 | 0 | 0 | 60 | 249.266 |
+| dev_tools | PASS | 16 | 0 | 0 | 16 | 3.639 |
+| zola_workspace | PASS | 627 | 0 | 0 | 627 | 94.258 |
+| zola_memory | PASS | 456 | 0 | 0 | 456 | 79.936 |
+| zola_tools | PASS | 44 | 0 | 0 | 44 | 0.341 |
+| zola_phone | PASS | 72 | 0 | 0 | 72 | 26.062 |
+| speech_owner | PASS | 69 | 0 | 0 | 69 | 3.397 |
+| kotlin_unit | PASS | 98 | 0 | 0 | 98 | 22.668 |
+| gate_self | PASS | 34 | 0 | 0 | 34 | 49.124 |
+
 ---
 
