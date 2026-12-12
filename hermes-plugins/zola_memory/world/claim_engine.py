@@ -694,6 +694,7 @@ def _commit_locked(
                 predicate=str(row.get("predicate") or ""),
                 sensitivity=str(row.get("sensitivity") or ""),
                 source_party_id=str(row.get("source_party_id") or ""),
+                object_entity_id=str(row.get("object_entity_id") or ""),
             )
             if blocked:
                 conn.execute("ROLLBACK")

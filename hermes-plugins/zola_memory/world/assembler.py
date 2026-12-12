@@ -234,7 +234,12 @@ def _claim_items(
                 if str(row.get("reason") or "") == "no_evidence":
                     continue
                 if forget.claim_withheld(
-                    conn, subject_id, predicate, str(row.get("sensitivity") or "")
+                    conn,
+                    subject_id,
+                    predicate,
+                    str(row.get("sensitivity") or ""),
+                    str(row.get("object_entity_id") or ""),
+                    str(row.get("source_party_id") or ""),
                 ):
                     continue
                 cls = sensitivity.item_sensitivity_class("claim", row.get("sensitivity"))
