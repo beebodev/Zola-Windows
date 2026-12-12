@@ -230,6 +230,7 @@ class ZolaMemoryProvider(MemoryProvider):
         if self._session_id and self._save_turn_index is not None:
             meta.setdefault("save_session_id", self._session_id)
             meta.setdefault("save_turn_index", self._save_turn_index)
+        forget.clear_tool_notice()
         fact_index.handle_memory_write(
             self._conn,
             self._hermes_home,
@@ -241,16 +242,23 @@ class ZolaMemoryProvider(MemoryProvider):
             provider=self,
         )
         self._last_forget_result = forget.last_forget_result()
+        if action in ("remove", "replace") and self._last_forget_result.get("ok"):
+            spoken = str(meta.get("old_text") or content or "that")
+            extra = str(self._last_forget_result.get("disclosure") or "")
+            forget.note_forget(self._session_id or "", forget.same_turn_notice(spoken, extra))
 
     def on_turn_start(self, turn_number: int, message: str, **kwargs) -> None:
         # P6-STORE: keep current user message in memory only for forget-intent — P6-D06
         with self._lock:
             self._current_user_message = message if isinstance(message, str) else ""
             # P11-T5: sync_turn increments _turn_index later. The save link uses this number.
+            # The pending row is written later as _turn_index + 1. Use that, so the
+            # save link cannot disagree with the turn sync_turn records.
+            self._save_turn_index = int(self._turn_index) + 1
             try:
-                self._save_turn_index = int(turn_number)
+                int(turn_number)
             except (TypeError, ValueError):
-                self._save_turn_index = None
+                pass
             session_id = self._session_id or ""
             memlog.write_event(
                 memlog.LOG_EVENT_ON_TURN_START,
@@ -310,7 +318,11 @@ class ZolaMemoryProvider(MemoryProvider):
                 and decision == "keep"
             ):
                 sid = session_id or self._session_id or ""
-                self._turn_index += 1
+                if self._save_turn_index is not None:
+                    self._turn_index = int(self._save_turn_index)
+                    self._save_turn_index = None
+                else:
+                    self._turn_index += 1
                 user_time = pending.resolve_user_time(
                     messages, user_content or ""
                 )

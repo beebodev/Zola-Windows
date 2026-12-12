@@ -203,5 +203,9 @@ def write_forget(**kwargs: Any) -> str:
         import forget
     result = forget.apply_scope(conn, kwargs)
     if ctx.get("session_id"):
-        forget.note_forget(str(ctx["session_id"]), str(result.get("disclosure") or ""))
+        spoken = str(kwargs.get("spoken") or kwargs.get("entity_id") or kwargs.get("item_id") or "that")
+        forget.note_forget(
+            str(ctx["session_id"]),
+            forget.same_turn_notice(spoken, str(result.get("disclosure") or "")),
+        )
     return json.dumps(result)

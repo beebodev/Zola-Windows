@@ -14,7 +14,7 @@ import time
 import unicodedata
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -562,17 +562,29 @@ def normalize_disposition_key(text: str) -> str:
 
 
 def _load_pending(conn: sqlite3.Connection) -> list[str]:
+    found: list[str] = []
+    try:
+        rows = conn.execute(
+            "SELECT item_hash FROM forget_recovery WHERE scope_kind = 'fact' AND state = 'steps_pending'"
+        ).fetchall()
+        found = [str(row[0]) for row in rows if row[0]]
+    except sqlite3.Error:
+        found = []
     row = conn.execute(
         "SELECT value FROM meta WHERE key = ?",
         (META_PENDING_ERASURES,),
     ).fetchone()
-    if not row:
-        return []
+    if not row or not row[0]:
+        return found
     try:
         data = json.loads(row[0])
-        return [str(x) for x in data] if isinstance(data, list) else []
+        legacy = [str(x) for x in data] if isinstance(data, list) else []
     except Exception:
-        return []
+        legacy = []
+    for fact_id in legacy:
+        if fact_id not in found:
+            found.append(fact_id)
+    return found
 
 
 def _save_pending(conn: sqlite3.Connection, ids: list[str]) -> None:
@@ -587,10 +599,7 @@ def _mark_pending_erasure(conn: sqlite3.Connection, fact_id: str) -> None:
     ok = False
     try:
         conn.execute("BEGIN IMMEDIATE")
-        ids = _load_pending(conn)
-        if fact_id not in ids:
-            ids.append(fact_id)
-        _save_pending(conn, ids)
+        _recovery(conn, "fact", "steps_pending", "memory", item_hash=fact_id)
         conn.execute("COMMIT")
         ok = True
     except Exception:
@@ -602,8 +611,14 @@ def _mark_pending_erasure(conn: sqlite3.Connection, fact_id: str) -> None:
 
 
 def _remove_pending_erasure(conn: sqlite3.Connection, fact_id: str) -> None:
-    ids = [x for x in _load_pending(conn) if x != fact_id]
-    _save_pending(conn, ids)
+    try:
+        conn.execute(
+            "UPDATE forget_recovery SET state = 'complete', step = 'done', updated_at = ? "
+            "WHERE scope_kind = 'fact' AND item_hash = ? AND state = 'steps_pending'",
+            (_now_stamp(), fact_id),
+        )
+    except sqlite3.Error:
+        pass
 
 
 def get_consolidation_generation(conn: sqlite3.Connection) -> int:
@@ -1452,14 +1467,34 @@ def last_forget_result() -> Dict[str, Any]:
 
 
 _NOTICES: Dict[str, Dict[str, str]] = {}
-_STANDING = "what you were asked to forget earlier in this conversation"
+_STANDING = (
+    "Earlier in this conversation you asked her to forget something. "
+    "Don't use it again. The words are still in this conversation."
+)
 _PAST_CHAT = "Forget removes what you know, not old transcripts."
+_NOTICE_SESSION = ""
+
+
+def same_turn_notice(name: str, extra: str = "") -> str:
+    shown = (name or "that").strip() or "that"
+    line = f"{shown}. Don't use it again. The words are still in this conversation."
+    if extra and extra not in line:
+        line = line + " " + extra
+    return line
+
+
+def clear_tool_notice() -> None:
+    row = _NOTICES.get(_NOTICE_SESSION)
+    if row is not None:
+        row["same_turn"] = ""
 
 
 def note_forget(session_id: str, same_turn: str = "") -> None:
     """Process memory only. A restart drops it. The standing line does not repeat the words."""
+    global _NOTICE_SESSION
     if not session_id:
         return
+    _NOTICE_SESSION = session_id
     _NOTICES[session_id] = {"same_turn": same_turn or "", "standing": _STANDING}
 
 
@@ -1475,10 +1510,14 @@ def transform_tool_result_hook(*, tool_name: str = "", result: Any = None, **kwa
     # P11-T5: the forgotten words are named once, on this result, then only the standing line remains.
     text = result if isinstance(result, str) else ""
     name = str(tool_name or "")
-    if name == "memory":
-        disclosure = str(last_forget_result().get("disclosure") or "")
-        if disclosure and disclosure not in text:
-            return (text + "\n" + disclosure).strip()
+    session_id = str(kwargs.get("session_id") or _NOTICE_SESSION or "")
+    if name in ("memory", "forget_memory"):
+        row = _NOTICES.get(session_id)
+        pending = str((row or {}).get("same_turn") or "")
+        if pending and pending not in text:
+            if row is not None:
+                row["same_turn"] = ""
+            return (text + "\n" + pending).strip()
     if name == "session_search" and _NOTICES:
         if _PAST_CHAT not in text:
             return (text + "\n" + _PAST_CHAT).strip()
@@ -2233,6 +2272,16 @@ def handle_forget_memory(
         )
         payload.pop("_cand_count", None)
         payload.pop("_group_count", None)
+        if (
+            payload.get("ok")
+            and payload.get("confirm") is True
+            and not payload.get("refused_reason")
+        ):
+            spoken = str(args.get("description") or "that")
+            note_forget(
+                str(getattr(provider, "_session_id", "") or ""),
+                same_turn_notice(spoken),
+            )
         return json.dumps(payload, separators=(",", ":"))
 
     if not is_brian_conversation(provider._platform, provider._parent_session_id):
@@ -3241,14 +3290,40 @@ def _audit(conn: sqlite3.Connection, scope_kind: str, counts: Dict[str, int]) ->
     )
 
 
-def _recovery(conn: sqlite3.Connection, scope_kind: str, state: str, step: str, source_hash: str = "") -> str:
+def _plain_hash(value: str) -> str:
+    return hashlib.sha256((value or "").strip().casefold().encode("utf-8")).hexdigest()
+
+
+def _recovery(
+    conn: sqlite3.Connection,
+    scope_kind: str,
+    state: str,
+    step: str,
+    source_hash: str = "",
+    item_hash: str = "",
+    session_hash: str = "",
+    payload: str = "",
+) -> str:
     row_id = new_id()
     stamp = _now_stamp()
     generation = get_consolidation_generation(conn)
     conn.execute(
         "INSERT INTO forget_recovery (id, scope_kind, state, step, generation, source_key_hash, "
-        "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (row_id, scope_kind, state, step, generation, source_hash or None, stamp, stamp),
+        "created_at, updated_at, item_hash, session_hash, payload_json, attempts) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+        (
+            row_id,
+            scope_kind,
+            state,
+            step,
+            generation,
+            source_hash or None,
+            stamp,
+            stamp,
+            item_hash or None,
+            session_hash or None,
+            payload or None,
+        ),
     )
     return row_id
 
@@ -3261,17 +3336,13 @@ def _finish_recovery(conn: sqlite3.Connection, row_id: str, state: str, step: st
 
 
 _RENDER_HOOKS: List[Any] = []
-_fail_after = ""
+FORGET_MODULE_MARKER = "p11-t5"
+_RECOVERY_ATTEMPTS = 3
 
 
-def set_recovery_fail_after_for_tests(step: Optional[str]) -> None:
-    global _fail_after
-    _fail_after = step or ""
-
-
-def register_render_hook_for_tests(fn: Optional[Callable]) -> None:
-    _RENDER_HOOKS.clear()
-    if fn is not None:
+def register_render_hook(fn: Any) -> None:
+    """T6 registers the notebook renderer here. T5 has none."""
+    if fn is not None and fn not in _RENDER_HOOKS:
         _RENDER_HOOKS.append(fn)
 
 
@@ -3299,6 +3370,266 @@ def _empty(reason: str, state: str = "complete") -> Dict[str, Any]:
     }
 
 
+def _open_proactive():
+    mod = _proactive_module()
+    if mod is None:
+        return None
+    home = os.environ.get("HERMES_HOME") or ""
+    if not home:
+        return None
+    path = Path(home) / "proactive" / "proactive.db"
+    if not path.exists():
+        return None
+    return mod.connect(path)
+
+
+def _write_source_tombstone(digest: str) -> None:
+    """Insert the plain hash. The message id is not written."""
+    proactive = _open_proactive()
+    if proactive is None:
+        raise RuntimeError("missing_proactive")
+    try:
+        mod = _proactive_module()
+        mod.forget_hashed_source(proactive, digest, purge=False)
+    finally:
+        proactive.close()
+
+
+def _purge_source_item(digest: str) -> None:
+    """Remove or redact the item whose idempotency key hashes to this digest."""
+    proactive = _open_proactive()
+    if proactive is None:
+        raise RuntimeError("missing_proactive")
+    try:
+        mod = _proactive_module()
+        mod.forget_hashed_source(proactive, digest, purge=True)
+    finally:
+        proactive.close()
+
+
+def _delete_source_memory(conn: sqlite3.Connection, item_hash: str) -> int:
+    """Match the stored source by hash. The message id is not copied onto the recovery row."""
+    doomed = set()
+    clear_ids = set()
+    for row in conn.execute("SELECT id, source_ref FROM claims"):
+        ref = str(row["source_ref"] or "")
+        if ref and _plain_hash(ref) == item_hash:
+            doomed.add(row["id"])
+            clear_ids.add(ref)
+    removed = _delete_claim_ids(conn, doomed)
+    for row in conn.execute("SELECT DISTINCT item_id FROM fingerprint_shingles"):
+        ref = str(row["item_id"] or "")
+        if ref and _plain_hash(ref) == item_hash:
+            clear_ids.add(ref)
+    for row in conn.execute("SELECT DISTINCT item_id FROM fingerprint_seen"):
+        ref = str(row["item_id"] or "")
+        if ref and _plain_hash(ref) == item_hash:
+            clear_ids.add(ref)
+    for ref in clear_ids:
+        conn.execute("DELETE FROM fingerprint_shingles WHERE item_id = ?", (ref,))
+        conn.execute("DELETE FROM fingerprint_seen WHERE item_id = ?", (ref,))
+        conn.execute(
+            "UPDATE episode_attribution SET source_ref = NULL WHERE source_ref = ?",
+            (ref,),
+        )
+    return removed
+
+
+def advance_recovery(conn: sqlite3.Connection, row_id: str) -> Dict[str, Any]:
+    """Run the next steps of one recovery row. A raised step leaves that step for the retry."""
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        row = conn.execute("SELECT * FROM forget_recovery WHERE id = ?", (row_id,)).fetchone()
+    if row is None:
+        return {"ok": False, "state": "nothing_committed", "reason": "missing_recovery", "disclosure": ""}
+    step = str(row["step"] or "")
+    item_hash = str(row["item_hash"] or "")
+    digest = str(row["source_key_hash"] or "")
+    try:
+        if step == "tombstone":
+            _write_source_tombstone(digest)
+            _finish_recovery(conn, row_id, "steps_pending", "memory")
+            conn.commit()
+            step = "memory"
+        if step == "memory":
+            with _store.locked(conn):
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    removed = _delete_source_memory(conn, item_hash)
+                    _bump_consolidation_generation(conn)
+                    _finish_recovery(conn, row_id, "steps_pending", "purge")
+                    _audit(conn, "source", {"removed": removed})
+                    conn.execute("COMMIT")
+                except Exception:
+                    conn.execute("ROLLBACK")
+                    raise
+            step = "purge"
+        if step == "purge":
+            _purge_source_item(digest)
+            _finish_recovery(conn, row_id, "steps_pending", "hook")
+            conn.commit()
+            step = "hook"
+        if step == "hook":
+            state = invoke_render_hooks({"id": row_id, "scope_kind": "source"})
+            if state == "steps_pending":
+                return {
+                    "ok": True,
+                    "state": "steps_pending",
+                    "reason": "hook_pending",
+                    "removed": 0,
+                    "disclosure": "Removed from memory; the notebook update is still finishing.",
+                    "recovery_id": row_id,
+                }
+            _finish_recovery(conn, row_id, "complete", "done")
+            conn.commit()
+        return {
+            "ok": True,
+            "state": "complete",
+            "reason": "forgotten",
+            "removed": 0,
+            "disclosure": "",
+            "recovery_id": row_id,
+        }
+    except Exception as exc:
+        memlog.write_event("zola_memory.recovery_interrupted", reason=type(exc).__name__)
+        with _store.locked(conn):
+            conn.execute(
+                "UPDATE forget_recovery SET attempts = attempts + 1, updated_at = ? WHERE id = ?",
+                (_now_stamp(), row_id),
+            )
+            conn.commit()
+        return {
+            "ok": False,
+            "state": "steps_pending",
+            "reason": "interrupted",
+            "removed": 0,
+            "disclosure": "",
+            "recovery_id": row_id,
+        }
+
+
+def resume_recovery(conn: sqlite3.Connection) -> int:
+    """Retry pending rows. Plugin load and the next forget call both use this. Bounded."""
+    _fold_legacy_inflight(conn)
+    try:
+        rows = conn.execute(
+            "SELECT id, attempts FROM forget_recovery WHERE state = 'steps_pending' "
+            "AND attempts < ?",
+            (_RECOVERY_ATTEMPTS,),
+        ).fetchall()
+    except sqlite3.Error:
+        return 0
+    done = 0
+    for row in rows:
+        result = advance_recovery(conn, row["id"])
+        if result.get("state") == "complete":
+            done += 1
+    purge_audit_tombstones(conn)
+    return done
+
+
+def _fold_legacy_inflight(conn: sqlite3.Connection) -> None:
+    """Move the old meta rows into forget_recovery, then drop them."""
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    raw = _store.meta_get(conn, META_PENDING_ERASURES)
+    if raw:
+        try:
+            ids = json.loads(raw)
+        except Exception:
+            ids = []
+        if isinstance(ids, list):
+            for fact_id in ids:
+                _recovery(conn, "fact", "steps_pending", "memory", item_hash=str(fact_id))
+        _store.meta_set(conn, META_PENDING_ERASURES, "")
+        conn.execute(
+            "DELETE FROM meta WHERE key = ? AND value = ''",
+            (META_PENDING_ERASURES,),
+        )
+    raw = _store.meta_get(conn, META_PENDING_PROACTIVE)
+    if raw:
+        _recovery(conn, "proactive", "steps_pending", "memory", payload=raw)
+        _store.meta_set(conn, META_PENDING_PROACTIVE, "")
+        conn.execute(
+            "DELETE FROM meta WHERE key = ? AND value = ''",
+            (META_PENDING_PROACTIVE,),
+        )
+    raw = _store.meta_get(conn, META_FORGET_HOLD)
+    if raw:
+        _recovery(conn, "hold", "steps_pending", "memory", payload=raw)
+        _store.meta_set(conn, META_FORGET_HOLD, "")
+        conn.execute(
+            "DELETE FROM meta WHERE key = ? AND value = ''",
+            (META_FORGET_HOLD,),
+        )
+
+
+def purge_audit_tombstones(conn: sqlite3.Connection, *, now: Optional[datetime] = None) -> int:
+    """The retention job. Counts older than a year go."""
+    clock = now or datetime.now(timezone.utc)
+    cutoff = (clock - timedelta(days=366)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        cur = conn.execute(
+            "DELETE FROM audit_tombstones WHERE erased_at < ?",
+            (cutoff,),
+        )
+        conn.commit()
+        return int(cur.rowcount)
+    except sqlite3.Error:
+        return 0
+
+
+def forget_touches(conn: sqlite3.Connection, item_id: str, session_id: str, generation: int) -> bool:
+    """True when a forget since this job started names this item or session."""
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM forget_recovery WHERE generation >= ? "
+            "AND (item_hash = ? OR session_hash = ?) LIMIT 1",
+            (int(generation), _plain_hash(item_id), _plain_hash(session_id)),
+        ).fetchone()
+    except sqlite3.Error:
+        return False
+    return row is not None
+
+
+def run_source_forget(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[str, Any]:
+    """Recovery row, then tombstone, memory, purge, and the hook. Each on that row."""
+    item_id = str(spec.get("item_id") or "")
+    if not item_id:
+        return {"ok": False, "state": "nothing_committed", "reason": "missing_item", "removed": 0, "disclosure": ""}
+    key = str(spec.get("source_key") or ("gmail:" + item_id))
+    digest = _plain_hash(key)
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row_id = _recovery(
+                conn,
+                "source",
+                "steps_pending",
+                "tombstone",
+                source_hash=digest,
+                item_hash=_plain_hash(item_id),
+                session_hash=_plain_hash(str(spec.get("session_id") or "")),
+            )
+            conn.execute("COMMIT")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            return {"ok": False, "state": "nothing_committed", "reason": "db_error", "disclosure": ""}
+    return advance_recovery(conn, row_id)
+
+
 def apply_scope(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[str, Any]:
     """One forget scope. Phrase-to-scope stays in T6. The handler passes the scope."""
     # P11-T5: archive hides. Erase deletes, and only after confirmation.
@@ -3310,22 +3641,17 @@ def apply_scope(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[str, Any
     if kind == "not_in_store":
         return _empty("not_in_store")
     try:
+        resume_recovery(conn)
+    except Exception:
+        pass
+    if kind == "source":
+        result = run_source_forget(conn, spec)
+        _set_forget_result(bool(result.get("ok")), result.get("state") or "complete", False)
+        return result
+    try:
         from . import store as _store
     except ImportError:
         import store as _store
-    if kind == "source" and _fail_after == "recovery_row":
-        with _store.locked(conn):
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                _recovery(conn, "source", "steps_pending", "tombstone", str(spec.get("item_id") or ""))
-                conn.execute("COMMIT")
-            except Exception:
-                try:
-                    conn.execute("ROLLBACK")
-                except Exception:
-                    pass
-                return {"ok": False, "state": "nothing_committed", "reason": "db_error", "disclosure": ""}
-        return {"ok": False, "state": "steps_pending", "reason": "interrupted", "disclosure": ""}
     with _store.locked(conn):
         conn.execute("BEGIN IMMEDIATE")
         try:
@@ -3338,29 +3664,6 @@ def apply_scope(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[str, Any
             except Exception:
                 pass
             return {"ok": False, "state": "nothing_committed", "reason": "db_error", "disclosure": ""}
-    if kind == "source" and result.get("ok"):
-        try:
-            from .world import fingerprints
-        except ImportError:
-            from world import fingerprints
-        try:
-            fingerprints.forget_item(conn, str(spec.get("item_id") or ""))
-            with _store.locked(conn):
-                conn.execute("BEGIN IMMEDIATE")
-                try:
-                    row = conn.execute(
-                        "SELECT id FROM forget_recovery WHERE scope_kind = 'source' "
-                        "AND state = 'steps_pending' ORDER BY created_at DESC LIMIT 1"
-                    ).fetchone()
-                    if row is not None:
-                        _finish_recovery(conn, row["id"], "complete", "done")
-                    conn.execute("COMMIT")
-                except Exception:
-                    conn.execute("ROLLBACK")
-                    raise
-        except Exception:
-            result["state"] = "steps_pending"
-            result["reason"] = "fingerprints_pending"
     render_state = invoke_render_hooks(result)
     if render_state == "steps_pending":
         result["state"] = "steps_pending"
@@ -3422,13 +3725,16 @@ def _archive(conn: sqlite3.Connection, entity_id: str) -> Dict[str, Any]:
         "state": "complete",
         "reason": "archived",
         "removed": 0,
-        "disclosure": "Set aside. Nothing was deleted. She can bring them back.",
+        "disclosure": (
+            "Set aside. Nothing was deleted. She can bring them back. "
+            "Notebook lines can still name them until the notebook renderer lands."
+        ),
     }
 
 
 def _lift(conn: sqlite3.Connection, entity_id: str) -> Dict[str, Any]:
     conn.execute(
-        "UPDATE suppression SET lifted_at = ? WHERE entity_id = ? AND lifted_at IS NULL",
+        "UPDATE suppression SET lifted_at = ? WHERE entity_id = ? AND record_kind = 'archive' AND lifted_at IS NULL",
         (_now_stamp(), entity_id),
     )
     return {"ok": True, "state": "complete", "reason": "lifted", "removed": 0, "disclosure": "Brought back."}
@@ -3458,7 +3764,22 @@ def _erase_entity(conn: sqlite3.Connection, entity_id: str) -> Dict[str, Any]:
             (entity_id, entity_id, entity_id),
         )
     }
+    source_refs = [
+        str(row["source_ref"] or "")
+        for row in conn.execute(
+            "SELECT source_ref FROM claims WHERE subject_id = ? OR object_entity_id = ? OR source_party_id = ?",
+            (entity_id, entity_id, entity_id),
+        )
+        if row["source_ref"]
+    ]
     removed = _delete_claim_ids(conn, claim_ids)
+    for ref in source_refs:
+        conn.execute("DELETE FROM fingerprint_shingles WHERE item_id = ?", (ref,))
+        conn.execute("DELETE FROM fingerprint_seen WHERE item_id = ?", (ref,))
+        conn.execute(
+            "UPDATE episode_attribution SET source_ref = NULL WHERE source_ref = ?",
+            (ref,),
+        )
     episode_ids = [
         row["episode_id"]
         for row in conn.execute(
@@ -3466,11 +3787,12 @@ def _erase_entity(conn: sqlite3.Connection, entity_id: str) -> Dict[str, Any]:
             (entity_id,),
         )
     ]
+    # Today's by-entity delete drops the link. The episode stays. forget.py 1622.
     for episode_id in episode_ids:
-        conn.execute("DELETE FROM episode_entities WHERE episode_id = ?", (episode_id,))
-        conn.execute("DELETE FROM episode_fact_refs WHERE episode_id = ?", (episode_id,))
-        conn.execute("DELETE FROM episode_attribution WHERE episode_id = ?", (episode_id,))
-        conn.execute("DELETE FROM episodes WHERE id = ?", (episode_id,))
+        conn.execute(
+            "DELETE FROM episode_entities WHERE episode_id = ? AND entity_id = ?",
+            (episode_id, entity_id),
+        )
     _drop_identity_for(conn, entity_id)
     try:
         conn.execute("DELETE FROM entities_fts WHERE entity_id = ?", (entity_id,))
@@ -3510,13 +3832,22 @@ def _forget_topic(conn: sqlite3.Connection, subject_id: str, group: str) -> Dict
     except ImportError:
         from world import contracts
     predicates = contracts.PREDICATE_GROUPS.get(group) or ()
+    subjects = {subject_id}
+    if group == "vehicle_condition" and subject_id:
+        for row in conn.execute(
+            "SELECT object_entity_id FROM claims WHERE subject_id = ? "
+            "AND predicate IN ('owns', 'uses', 'leases') AND object_entity_id IS NOT NULL",
+            (subject_id,),
+        ):
+            subjects.add(row["object_entity_id"])
     doomed: Set[str] = set()
     for predicate in predicates:
-        for row in conn.execute(
-            "SELECT id FROM claims WHERE subject_id = ? AND predicate = ?",
-            (subject_id, predicate),
-        ):
-            doomed.add(row["id"])
+        for owner in subjects:
+            for row in conn.execute(
+                "SELECT id FROM claims WHERE subject_id = ? AND predicate = ?",
+                (owner, predicate),
+            ):
+                doomed.add(row["id"])
     removed = _delete_claim_ids(conn, doomed)
     _audit(conn, "topic", {"removed": removed})
     return {"ok": True, "state": "complete", "reason": "forgotten", "removed": removed, "disclosure": ""}

@@ -82,6 +82,11 @@ def _reconcile_before_sessions() -> None:
         home = Path(get_hermes_home())
         conn = store.open_store(home)
         fact_index.run_file_check(conn, home, force=False)
+        try:
+            from . import forget
+        except ImportError:
+            import forget
+        forget.resume_recovery(conn)
     except Exception as exc:
         try:
             memlog.write_event(

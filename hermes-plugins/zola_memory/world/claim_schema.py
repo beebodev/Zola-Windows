@@ -319,7 +319,11 @@ CREATE TABLE IF NOT EXISTS forget_recovery (
     generation INTEGER NOT NULL,
     source_key_hash TEXT,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    item_hash TEXT,
+    session_hash TEXT,
+    payload_json TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS audit_tombstones (
@@ -346,6 +350,17 @@ def apply_v7(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE facts ADD COLUMN save_turn_index INTEGER")
     store_mod = _store_module()
     store_mod.execute_statements(conn, _V7_DDL)
+    recovery_cols = {row[1] for row in conn.execute("PRAGMA table_info(forget_recovery)")}
+    if "item_hash" not in recovery_cols:
+        conn.execute("ALTER TABLE forget_recovery ADD COLUMN item_hash TEXT")
+    if "session_hash" not in recovery_cols:
+        conn.execute("ALTER TABLE forget_recovery ADD COLUMN session_hash TEXT")
+    if "payload_json" not in recovery_cols:
+        conn.execute("ALTER TABLE forget_recovery ADD COLUMN payload_json TEXT")
+    if "attempts" not in recovery_cols:
+        conn.execute(
+            "ALTER TABLE forget_recovery ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0"
+        )
 
 
 def apply_v6(conn: sqlite3.Connection) -> None:
