@@ -466,10 +466,6 @@ def propose(
     if not claims:
         return _status(False, "not_saved", "empty_batch")
     if len(claims) > CAP or _count_turn(conn, session_id, turn_id) + len(claims) > CAP:
-        try:
-            from .. import log as memlog
-        except ImportError:
-            import log as memlog
         memlog.write_event("claim_cap", count=len(claims), turn_len=len(turn_id))
         return _status(False, "not_saved", "cap")
     specs = []
@@ -499,11 +495,18 @@ def propose(
         if source is None:
             return _status(False, "not_saved", "not_brian")
         brian = span.get("label") == "brian"
-        # P11-T5: the message's own date. A missing or unusable date is not distilled.
-        source_date = ""
-        if source:
-            source_date = str(source.get("source_date") or source.get("observed_at") or "")
-        if source_date:
+        # P11-T5: the message's own date. Ingest time is not a fallback. A missing date is not distilled.
+        if source and not brian:
+            channel = str(source.get("channel") or "")
+            if channel in ("email", "gmail"):
+                source_date = str(source.get("internalDate") or source.get("internal_date") or "")
+            elif channel in ("text", "sms", "notification", "phone"):
+                source_date = str(source.get("newest_message_timestamp") or "")
+            else:
+                source_date = str(source.get("source_date") or "")
+            if not source_date.strip():
+                memlog.write_event("zola_memory.source_date_unusable", reason="missing")
+                return _status(False, "not_saved", "source_date_unusable")
             gate = _source_date_gate(source_date, stamp)
             if gate:
                 return _status(False, "not_saved", gate)
@@ -613,11 +616,21 @@ def _source_for_span(span: dict, sources):
 
 
 def _source_date_gate(observed: str, now: datetime) -> str:
-    try:
-        stamp = datetime.strptime(observed, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    except ValueError:
-        memlog.write_event("zola_memory.source_date_unusable", reason="unparseable")
-        return "source_date_unusable"
+    text = (observed or "").strip()
+    stamp = None
+    if text.isdigit():
+        raw = int(text)
+        seconds = raw / 1000.0 if raw > 10_000_000_000 else float(raw)
+        try:
+            stamp = datetime.fromtimestamp(seconds, timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            stamp = None
+    if stamp is None:
+        try:
+            stamp = datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        except ValueError:
+            memlog.write_event("zola_memory.source_date_unusable", reason="unparseable")
+            return "source_date_unusable"
     if stamp - now > timedelta(days=1):
         memlog.write_event("zola_memory.source_date_unusable", reason="future")
         return "source_date_unusable"
