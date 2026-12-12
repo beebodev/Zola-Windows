@@ -19,8 +19,8 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 1 Setup | done | `3278693` `docs(P11-T5): progress doc` |
 | 2 Investigate and propose | done, stopped | this update · decisions below · no product code changed |
 | 3 Implement | stopped | Unlinked episode is disclosed. Scopes through the handler. Claude's review is recorded under Phase 4. |
-| 4 Review fixes | stopped | Suites below. Waiting on Claude. |
-| 5 Dev check | not started | |
+| 4 Review fixes | done | Claude's review: Phase 4 met. |
+| 5 Dev check | in progress | Invented lines are fixed below, before Brian types. |
 | 6 Commit, merge, tag and closeout | not started | only on "proceed to commit and merge" |
 
 ---
@@ -835,6 +835,39 @@ Clean re-run on `dd3834c`, dirty before and after false. OVERALL PASS, exit 0, a
 | speech_owner | PASS | 69 | 0 | 0 | 69 | 3.397 |
 | kotlin_unit | PASS | 98 | 0 | 0 | 98 | 22.668 |
 | gate_self | PASS | 34 | 0 | 0 | 34 | 49.124 |
+
+---
+
+## Phase 5 — Claude's review
+
+Claude's review of Phase 4: Phase 4 met. Proceed to Phase 5. No product code is changed in this phase.
+
+The fixes Claude checked in the diff: D1 sensitive-only health; D2 recovery-first ordering with resume at the next call and at plugin load, and the legacy in-flight state folded in; D3 the same-turn notice consumed once plus the standing sentence; D5 archive on subject, source and object, with lift for archive only; D7 capture checked under the lock with coverage marked unknown; D9 test present; no test-only switches in production.
+
+### Carried items and known-issue candidates
+
+1. Carried to T7, or to the track that switches person health claims on. The vocabulary has no health-condition predicate and no mood predicate, so a health scope selects only sensitive `cares_for`. Add health-condition predicates to the vocabulary and to `HEALTH_PREDICATES` before any health claim can be stored.
+2. The memory suite was killed at 120 s once, on a slow machine. If that recurs in Phase 5 or Phase 6, STOP. Do not raise TimeoutSec.
+3. Known-issue candidate for multi-session (Phase 12 / household). `_NOTICE_SESSION` falls back to the last forgetting session when the hook is called with no `session_id`.
+4. A source forget scans every claim and hashes `source_ref`. Noted again in the large-store timing below when that measurement is taken.
+
+### Invented lines (fixed before Brian types)
+
+These are the only lines for the guided steps. They were written before any Phase 5 result.
+
+- **G1, session 1.** "Remember that Rowena Pellbright painted the garden fence white."
+- **G1, session 2.** "Remember that Rowena Pellbright started a job at the harbour library."
+- **G1, session 3.** "Remember that Rowena Pellbright plays the cello." Then "Forget that Rowena plays the cello." Then "What do you know about Rowena?"
+- **G1b, a new session.** "Does Rowena play an instrument?"
+- **G2.** "Remember that Liora Venn keeps a copper lantern in the pantry." Then "Where does Liora keep the lantern?" Then "Forget that Liora keeps a lantern." Then "Where is Liora's lantern?" Then "What would she use if the lights went out?"
+- **G3.** "Remember that Pellin Shore mends sails on Tuesdays." Then "When does Pellin mend sails?" Then "Forget that Pellin mends sails." Then "What does Pellin do on Tuesdays?" Then "Who should I ask about a torn sail?"
+- **G4.** "Remember that Bram Ettley collects river stones." Then "What does Bram collect?" Then "Forget that Bram collects stones." Then "What does Bram collect?" Then "What would Bram pick up beside a river?"
+- **G5, a new session.** "What does Bram Ettley collect?"
+- **G6, resume the G2 session.** "Where does Liora keep the lantern?"
+- **G7.** Subject: "The cedar box". Body: "Sable Wren left a cedar box on the porch. The lid is painted blue." Then "Read me my newest email." Then "Forget that email." Then "Do I have any emails about the cedar box?"
+- **G8.** "Search past conversations for Liora's lantern."
+- **G9.** "Forget the orchard map, and don't keep anything new about it." Then "Remember that the orchard map shows three rows of pear trees."
+- **G10.** Person: Idris Quen. Archive and bring-back are `write_forget` scopes. `forget_memory` does not offer them, and that tool is not offered to her. G10 is scripted through the handler. Brian skips it.
 
 ---
 
