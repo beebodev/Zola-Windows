@@ -100,6 +100,10 @@ class SaveTurnForgetTests(unittest.TestCase):
         self.assertEqual(row["save_session_id"], "s-forget")
         self.assertEqual(row["save_turn_index"], 1)
         self.provider.sync_turn(f"Remember that {FACT}", "I'll remember that.")
+        pending_index = self.provider._conn.execute(
+            "SELECT turn_index FROM pending_turns"
+        ).fetchone()[0]
+        self.assertEqual(pending_index, row["save_turn_index"])
         self.provider.on_turn_start(2, REPEAT)
         self.provider.sync_turn(REPEAT, "Noted.")
         pending = self.provider._conn.execute("SELECT COUNT(*) FROM pending_turns").fetchone()[0]

@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -111,11 +113,15 @@ class ScopeTests(unittest.TestCase):
             "INSERT INTO episode_entities (episode_id, entity_id) VALUES ('ep-micah', 'micah')"
         )
         self.conn.commit()
+        workspace = Path(__file__).resolve().parents[2] / "zola_workspace"
+        if str(workspace) not in sys.path:
+            sys.path.insert(0, str(workspace))
+        import proactive_store
+        proactive_store.connect(self.home / "proactive" / "proactive.db").close()
 
     def tearDown(self) -> None:
         claim_writer.set_connection_for_tests(None)
-        forget.register_render_hook_for_tests(None)
-        forget.set_recovery_fail_after_for_tests(None)
+        forget._RENDER_HOOKS.clear()
         try:
             self.conn.close()
         except Exception:
@@ -264,23 +270,32 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(text.count("render_unregistered"), 1)
 
     def test_recovery_interruption_leaves_steps_pending(self) -> None:
-        forget.set_recovery_fail_after_for_tests("recovery_row")
-        result = self._handle(scope_kind="source", item_id="shop-mail")
+        with mock.patch.object(forget, "_write_source_tombstone", side_effect=RuntimeError("injected")):
+            result = self._handle(scope_kind="source", item_id="shop-mail")
         self.assertEqual(result["state"], "steps_pending")
         self.assertTrue(self._alive("broken-shop"))
         row = self.conn.execute(
-            "SELECT state FROM forget_recovery WHERE scope_kind = 'source'"
+            "SELECT id, state, step FROM forget_recovery WHERE scope_kind = 'source'"
         ).fetchone()
         self.assertEqual(row["state"], "steps_pending")
+        self.assertEqual(row["step"], "tombstone")
+        finished = forget.resume_recovery(self.conn)
+        self.assertGreaterEqual(finished, 1)
+        self.assertFalse(self._alive("broken-shop"))
 
     def test_notice_and_past_chat_disclosure(self) -> None:
         result = self._handle(scope_kind="archive", entity_id="nolan")
-        same = forget.transform_tool_result_hook(tool_name="memory", result="Entry removed.")
-        self.assertIn(result["disclosure"], same)
-        forget.note_forget("s-notice", result["disclosure"])
+        forget.note_forget("s-notice", forget.same_turn_notice("Nolan", result["disclosure"]))
+        same = forget.transform_tool_result_hook(tool_name="memory", result="Entry removed.", session_id="s-notice")
+        self.assertIn("Don't use it again", same)
+        self.assertIn("still in this conversation", same)
+        again = forget.transform_tool_result_hook(tool_name="memory", result="Entry removed.", session_id="s-notice")
+        self.assertIsNone(again)
+        forget.note_forget("s-notice", forget.same_turn_notice("Nolan", result["disclosure"]))
         later = forget.standing_notice("s-notice")
         self.assertNotIn(result["disclosure"], later)
-        self.assertIn("earlier in this conversation", later)
+        self.assertIn("Earlier in this conversation", later)
+        self.assertNotIn("Nolan", later)
         searched = forget.transform_tool_result_hook(tool_name="session_search", result="old line")
         self.assertIn("not old transcripts", searched)
 
@@ -341,9 +356,9 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], before)
         self.assertIsNotNone(self.conn.execute("SELECT id FROM entities WHERE id = 'micah'").fetchone())
         fresh()
-        # 6. The vehicle's condition, not its ownership.
+        # 6. Micah's car trouble. The vehicles he owns are derived here.
         self.assertEqual(
-            reason(scope_kind="topic", subject_id="tacoma", predicate_group="vehicle_condition"),
+            reason(scope_kind="topic", subject_id="micah", predicate_group="vehicle_condition"),
             "forgotten",
         )
         self.assertFalse(self._alive("broken-shop"))
@@ -492,7 +507,7 @@ class TombstoneAndAgeTests(unittest.TestCase):
                             "channel": "email",
                             "item_id": "m",
                             "party_id": person,
-                            "source_date": "not-a-date",
+                            "internalDate": "not-a-date",
                         }
                     ],
                     coverage="present",
