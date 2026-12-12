@@ -137,13 +137,43 @@ def _stamp(now: datetime) -> str:
     return now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime, turn_id: str = ""):
+def _drop_for_forget(conn, session_id: str, item_id: str, generation: int) -> bool:
+    if generation < 0:
+        return False
+    try:
+        from .. import forget
+    except ImportError:
+        import forget
+    return forget.forget_touches(conn, item_id, session_id, generation)
+
+
+def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime, turn_id: str = "", generation: int = -1):
     """Write the seen row, then shingles. A shingle failure leaves state seen."""
     seen_at = _stamp(now)
     expires = _expires(now if now.tzinfo else now.replace(tzinfo=timezone.utc))
     with store.locked(conn):
         conn.execute("BEGIN IMMEDIATE")
         try:
+            # P11-T5: the check and the write share this transaction.
+            if _drop_for_forget(conn, session_id, item_id, generation):
+                conn.execute(
+                    "UPDATE fingerprint_seen SET state = 'unknown' WHERE session_id = ?",
+                    (session_id,),
+                )
+                conn.execute(
+                    "INSERT INTO fingerprint_seen ("
+                    "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at"
+                    ") VALUES (?, ?, ?, ?, ?, 'unknown', ?, ?) "
+                    "ON CONFLICT(session_id, channel, item_id) DO UPDATE SET state = 'unknown'",
+                    (session_id, item_id, channel, sender_hash, turn_id or "", seen_at, expires),
+                )
+                conn.execute("COMMIT")
+                try:
+                    from .. import log as memlog
+                except ImportError:
+                    import log as memlog
+                memlog.write_event("zola_memory.capture_generation_stale", reason="forget_touches")
+                return "unknown"
             conn.execute(
                 "INSERT INTO fingerprint_seen ("
                 "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at"
@@ -237,19 +267,6 @@ def _capture_once(
             opened = True
         if conn is None:
             return
-        if generation >= 0:
-            try:
-                from .. import forget
-            except ImportError:
-                import forget
-            current = forget.get_consolidation_generation(conn)
-            if int(current) != int(generation):
-                try:
-                    from .. import log as memlog
-                except ImportError:
-                    import log as memlog
-                memlog.write_event("zola_memory.capture_generation_stale", reason="generation_changed")
-                return
         try:
             from .. import time_context
         except ImportError:
@@ -263,6 +280,7 @@ def _capture_once(
             text,
             time_context.capture_now(),
             turn_id,
+            generation,
         )
     finally:
         if opened and conn is not None:
