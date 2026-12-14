@@ -9,7 +9,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 |---|---|---|
 | 1 Setup and T5 acceptance docs | done | docs commit `abfd5a93928c6111524c2d52e296526d6dcccf79`; progress doc commit is the commit that adds this file |
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
-| 3 Implement | in progress, not at the STOP | not committed yet |
+| 3 Implement | in progress, not at the STOP | `e967ee8e0cc1bd4a3ca6c4927ae5cd18bda9c6eb` |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
 | 6 Closeout | not started | |
