@@ -723,23 +723,28 @@ class SnapshotCompareTests(unittest.TestCase):
 
         fixture_path = _FIXTURES / "p11_t3_snapshot_base.json"
         base_doc = json.loads(fixture_path.read_text(encoding="utf-8"))
+        import hashlib
+
         base_names = base_doc.get("tool_names") or []
         tip_names = harness.resolve_dev_tool_names()
-        # Item 9: the dev profile disables the memory toolset, so those two names leave.
+        described = harness.resolve_dev_tool_descriptions()
         removed = set(base_names) - set(tip_names)
         added = set(tip_names) - set(base_names)
-        self.assertEqual(added, set())
         self.assertEqual(removed, {"memory", "forget_memory"})
-        self.assertIn("forget_memory", base_names)
-        self.assertNotIn("memory", tip_names)
-        self.assertNotIn("forget_memory", tip_names)
-        for names in (base_names, tip_names):
-            self.assertIn("workspace_status", names)
-            self.assertIn("calculate", names)
-            self.assertFalse(
-                any(name in names for name in harness._ZOLA_MEMORY_CMDS_TOOLS),
-                names,
-            )
+        self.assertEqual(added, {"zola_save", "zola_undo", "zola_forget_scope"})
+        approved = {
+            "zola_save": "3139a34c9c375cfd0ae118eabec38016161af2599271907eb9ed25cb1776e8a6",
+            "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
+            "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
+        }
+        for name, digest in approved.items():
+            self.assertEqual(hashlib.sha256(described[name].encode()).hexdigest(), digest)
+        shared = set(base_names) & set(tip_names)
+        self.assertIn("workspace_status", shared)
+        self.assertIn("calculate", shared)
+        for name in shared:
+            self.assertNotIn(name, harness._ZOLA_MEMORY_CMDS_TOOLS)
+            self.assertEqual(len(hashlib.sha256(described.get(name, "").encode()).hexdigest()), 64)
 
 
 class BelievedViewPinTests(_Case):

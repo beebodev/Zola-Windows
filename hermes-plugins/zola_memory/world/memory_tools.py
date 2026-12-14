@@ -1,4 +1,4 @@
-"""Zola memory command tools — registered, not offered."""
+"""Zola memory command tools. Offered when the memory toolset is off."""
 
 from __future__ import annotations
 
@@ -26,7 +26,12 @@ _CLAIM = {
 _SCHEMAS = (
     {
         "name": "zola_save",
-        "description": "Internal save hook (not offered).",
+        "description": (
+            "Keep a note Brian asked you to remember. "
+            "about is brian_or_people or world. "
+            "sensitivity is ordinary, personal, or sensitive. "
+            "Say you kept it only when the result state is complete."
+        ),
         "parameters": {
             "type": "object",
             "additionalProperties": False,
@@ -56,12 +61,20 @@ _SCHEMAS = (
     },
     {
         "name": "zola_undo",
-        "description": "Internal undo hook (not offered).",
+        "description": (
+            "Undo the last save from this session. "
+            "Say what the result state is. "
+            "Do not say it is undone unless the state is complete."
+        ),
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "zola_forget_scope",
-        "description": "Internal forget hook (not offered).",
+        "description": (
+            "Forget what Brian named. You pick the scope kind. "
+            "about is his words for the target. "
+            "Say it is gone only when the result state is complete."
+        ),
         "parameters": {
             "type": "object",
             "additionalProperties": False,

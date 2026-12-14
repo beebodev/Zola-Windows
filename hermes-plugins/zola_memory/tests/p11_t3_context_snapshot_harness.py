@@ -374,17 +374,39 @@ def _resolve_dev_tool_names_impl() -> List[str]:
         disabled_toolsets=disabled,
         quiet_mode=True,
     )
-    names = {d["function"]["name"] for d in defs if isinstance(d, dict)}
+    described: dict = {}
+    names = set()
+    for item in defs:
+        if not isinstance(item, dict):
+            continue
+        function = item.get("function") or {}
+        name = str(function.get("name") or "")
+        if not name:
+            continue
+        names.add(name)
+        described[name] = str(function.get("description") or "")
     names.update(_plugin_tool_names(enabled))
     if "memory" in enabled:
         names.update(_memory_provider_tool_names())
     if "vision" in enabled:
         names.add("vision_analyze")
-    names -= _ZOLA_MEMORY_CMDS_TOOLS
-    return sorted(names)
+    # Dev setting: the memory toolset is off, and these three are offered instead.
+    if "memory" in {str(item) for item in disabled}:
+        from world.memory_tools import schemas
+
+        for spec in schemas():
+            name = str(spec["name"])
+            names.add(name)
+            described[name] = str(spec.get("description") or "")
+    return sorted(names), described
 
 
-def resolve_dev_tool_names() -> List[str]:
+_DEV_TOOLS: dict = {}
+
+
+def _load_dev_tools() -> dict:
+    if _DEV_TOOLS:
+        return _DEV_TOOLS
     venv_py = _HERMES / ".venv" / "Scripts" / "python.exe"
     if venv_py.is_file():
         import subprocess
@@ -396,7 +418,8 @@ def resolve_dev_tool_names() -> List[str]:
         script = (
             "import json; "
             "from tests.p11_t3_context_snapshot_harness import _resolve_dev_tool_names_impl; "
-            "print(json.dumps(_resolve_dev_tool_names_impl()))"
+            "names, described = _resolve_dev_tool_names_impl(); "
+            "print(json.dumps({'names': names, 'descriptions': described}))"
         )
         out = subprocess.check_output(
             [str(venv_py), "-c", script],
@@ -404,8 +427,20 @@ def resolve_dev_tool_names() -> List[str]:
             env=env,
             text=True,
         )
-        return json.loads(out.strip())
-    return _resolve_dev_tool_names_impl()
+        payload = json.loads(out.strip())
+        _DEV_TOOLS.update(payload)
+        return _DEV_TOOLS
+    names, described = _resolve_dev_tool_names_impl()
+    _DEV_TOOLS.update({"names": names, "descriptions": described})
+    return _DEV_TOOLS
+
+
+def resolve_dev_tool_names() -> List[str]:
+    return list(_load_dev_tools()["names"])
+
+
+def resolve_dev_tool_descriptions() -> dict:
+    return dict(_load_dev_tools()["descriptions"])
 
 
 def _capture_scenario_base(key: str, home: Path) -> Dict[str, Any]:

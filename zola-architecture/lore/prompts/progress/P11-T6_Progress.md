@@ -10,7 +10,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 1 Setup and T5 acceptance docs | done | docs commit `abfd5a93928c6111524c2d52e296526d6dcccf79`; progress doc commit is the commit that adds this file |
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
-| 4 Review fixes | not started | |
+| 4 Review fixes | in progress | F1 offers the three tools |
 | 5 Dev check | not started | |
 | 6 Closeout | not started | |
 
@@ -639,3 +639,15 @@ C12 before the cutover: dev stopped; put the reconstructed config back; script t
 Base versus tip, each difference mapped: old-rule decisions, probes, and episode inputs equal (`tests/p11_t6_base_capture.json`, captured from `abfd5a9`). Tool name-and-description hash equal, `be00c8c6134d0faac9ba4fb14b94ba94b8929eadcdef0afd7249b5519b31e55b`. Dev tool names lose `memory` and `forget_memory` only: item 9. Schema 7 to 8: item 16. Notebook bytes gain the C2 header. Episode attribution stops at the episode's last turn: item 14. Save parameters and phrase-to-scope: item 10. Client gate and Memory row: C5. Dev SOUL four lines: C7. Dev SOUL line 90: Brian's later decision. No unmapped difference.
 
 Gate, Zola closed: two runs hit INFRA, `client_checks` missing `MemoryGate.cs` in the checks project (fixed in `bc003fb`), then `zola_memory` timeout at 120.094s and 120.072s. TimeoutSec was not raised. An idle Hermes-venv run of the same suite passed 524 tests in 76.347s. The following full gate passed, memory 76.867s, and raised the floor from 459 to 524. That run's tree was clean before the floor write. The committed tip, including this record, is gated again after the commit.
+
+## Phase 4
+
+Brian, word for word: Phase 4 "Send fixes F1–F10 (Recommended)". F5, the model chooses the forget kind: "Yes, she picks the kind (Recommended)".
+
+Claude's review is `Claude outputs/P11-T6_Phase3_Review_v1.0.md`, recorded as Claude's. Verdict: Phase 3 not met. Findings 1–3 each block. (1) The tools aren't offered: `test_p11_t3_phase4.py` asserted `added == set()`. (2) `notebook.save_entry` saves without the old rule when the guards import fails. (3) `phrase_scope` matches whole sentences against fixed strings, so G2's own line returns `not_in_store` and paraphrases are unparsed. Also recorded: a name forget without an entity forgets every matching note without asking; confirmations accept the model's `confirm` or `confirmed`; `save_entry` runs outside `store.locked` with no generation bump and its duplicate check ignores `record_state`; the save's file is chosen from sensitivity; the planted-writer tests count a string they appended; `test_journal_unmatched_does_not_block` cannot fail; the session-boundary test checks only the status file; row 28 accepts either outcome; the pre-cutover rollback test uses a store that already has `notebook_entries`; `MemoryGate.Allows` passes when the status file is missing, and `RequireMemoryReady` throws with no plain message.
+
+G-PREFLIGHT approved description hashes, F1:
+
+- `zola_save` `3139a34c9c375cfd0ae118eabec38016161af2599271907eb9ed25cb1776e8a6`
+- `zola_undo` `ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65`
+- `zola_forget_scope` `a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13`
