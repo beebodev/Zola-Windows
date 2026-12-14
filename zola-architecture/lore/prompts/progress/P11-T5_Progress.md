@@ -24,7 +24,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 5b Dependency wait | done | Claude's review: accepted. Gate pass on `68f20fd`. |
 | 5b2 Suppressed Gmail insert | accepted | Claude's review: the watcher fix is accepted. |
 | 5b3 Snapshot clock | done | Idle re-run passed. G8 is queued. |
-| 6 Commit, merge, tag and closeout | not started | only on "proceed to commit and merge" |
+| 6 Commit, merge, tag and closeout | exit criteria recorded | Three partials are accepted in Brian's words below. Gates and the merge still run. |
 
 ---
 
@@ -1328,6 +1328,55 @@ Dev stopped. The Phase 5 backup `%LOCALAPPDATA%\Temp\p11-t5-phase5-backup` was c
 | `zola_memory/notebook.sha256` | 65 | `026C16E0F11A0F00350ADC3E9DC98B8539B2FB8DE6011DF3E16D504AAA5EF9BA` |
 | `zola_memory/zola_memory.db` | 192512 | `B9DF181E9E250AB30BFF926126AFFA1F68FADE8A0BED28E7BEEE57A6B4C47EAF` |
 | `zola_workspace/taint.sqlite` | 12288 | `8658AF2149870FA69186E6E932E83D7E23A7103F5A7EB3B216BEABF2F6851BA6` |
+
+## Phase 6 — exit criteria
+
+Read from `PHASE11_BUILD_PLAN.md` Track T5 before any commit in this phase. Brian, 2026-12-14: "proceed to commit and merge".
+
+| Criterion | Result | Evidence |
+|-----------|--------|----------|
+| Forget a text, then resend it within 37 days (phone and Gmail): it doesn't come back (N3) | ⚠️ PARTIAL | Once a tombstone exists, the resend does not come back. `test_gmail_and_phone_through_serve_name_intake` (G-ASSERT "N3 phone and Gmail"); G7b scripted source forget, then a real insert `suppressed`; after the watcher fix the same message ingested `suppressed`, created 0, and the next call did not fetch again. G7 live did not write that tombstone: `forget_memory` erased a pending turn and the proactive item stayed. |
+| Forget an entity: registry test proves every table is clean; episodes scrubbed as today | ✅ MET | `test_erase_unlinks_the_episode_and_sweeps_the_marker` (G-ASSERT "Entity erase"): the entity id is gone from every registered table, and the episode row stays. |
+| Suppression: a new message on a suppressed subject keeps nothing new | ⚠️ PARTIAL | `test_suppression_refuses_a_new_claim_and_logs_once` (G-ASSERT "Suppression writes nothing and logs"): reason `suppressed`, one `suppression_refused`. G10 scripted: both new claims `suppressed`, claims stayed 0. G9 live wrote no suppression, then `fact_add` `c3f8482b-f66c-46b3-890f-d4acc0382c94` was kept. |
+| A queued job started before a forget can't write the forgotten content | ✅ MET | `test_stale_consolidation_writes_nothing_then_retries` (G-ASSERT "Queue generation check"): a stale token writes nothing; a fresh token commits only the remaining turn. |
+| In-conversation forget: she doesn't use the forgotten fact for the rest of the session (dev, 3 runs) | ✅ MET | G2 `20261214_072253_fb6285`, G3 `20261214_073148_3c4e63`, G4 `20261214_074001_ea5222`. Each follow-up: R1 absent, R3 clean. R2 was present in the same conversation's replay at the pin; that limit is carried below, and it is not this criterion. |
+| Past-chat search either filters (test) or the disclosure is spoken (dev); which one is recorded | ⚠️ PARTIAL | Recorded choice: disclosure, not a filter. No supported filter at the pin. `test_notice_and_past_chat_disclosure` appends the sentence while `_NOTICES` is set. G8 session `20261214_101155_c97f6f`: she said the fact is not in memory and remains in the old session. The product sentence was not on `session_search`, because the 10:11 restart had cleared the in-process notice. |
+| Gate `-Promote` PASS | ✅ MET | `-Promote` on `ea6ed1c`, dirty false, exit 0. Memory 459 in 69.585 s, workspace 630, phone 72. Log `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261214-104010`. This commit and the merge each get another `-Promote`. |
+| Experience check | ✅ MET | Brian, word for word: When I told her to forget something, she stopped using it, and did it seemed to stay gone." |
+
+**Experience wording.** The plan's sentence is "When I tell her to forget something, she stops using it, and it doesn't come back." His sentence is past tense, and the second clause is "and did it seemed to stay gone." Both halves of the question are affirmed: she stopped using it, and it stayed gone. That is not a product exception.
+
+**Accepted exceptions.** The three ⚠️ rows are outstanding. Brian accepts them by carrying the missing live routes to T6 and saying proceed. Word for word:
+
+- T6: phrase-to-scope, with (a) email and text to the source scope, (b) "don't keep anything new" writes a suppression or an archive, (c) no promise the store won't keep, (d) Brian's G7 and G9 lines run live as exit criteria;
+- the past-chat disclosure keyed to forgets on record, not the in-process notice (G8);
+
+Earlier, on G9, Brian, word for word: "For the record, there was no previous mention of an orchard map prior to G9." His decision then was option 1: record G9 as not met.
+
+### Known-issue candidates
+
+| Candidate | Severity | Owner |
+|-----------|----------|-------|
+| `apply_entity_proactive_forget` (`forget.py` 1943) has no caller. The zero-caller check only walks `GUARD_RULES` (`store_registry.py` 95–103), so it never saw this function. | low | T6, when the forget tool is offered |
+| `_NOTICE_SESSION` falls back to the last forgetting session when the hook is called with no `session_id`. | low | Phase 12 / household |
+| A source forget scans every claim and hashes `source_ref`. On 400 claims that scan was 0.075824 s. | watch | later, if the claim count grows |
+| Gate timing is sensitive to machine load. The memory suite is about 69 s idle and was killed at 120 s under load. TimeoutSec stays 120. | watch | next gate change |
+| Ask-which clears on the next turn (`forget.py` 2766–2768). Left alone in T5. | low | later, not T5 |
+
+### Carried items
+
+| Item | Owner |
+|------|-------|
+| The over-deletion fix reaches stable only with the T7 promotion. Brian: "We can hold off on the over-deletion fix until T7." | T7 promotion |
+| Replay R2: the forgotten words are still in the same conversation's replay at the pin. | Brian, before T7 |
+| Phrase-to-scope: (a) email and text to the source scope; (b) "don't keep anything new" writes a suppression or an archive; (c) no promise the store won't keep; (d) Brian's G7 and G9 lines run live as exit criteria. | T6 |
+| The past-chat disclosure fires from forgets on record (audit tombstones inside their 1-year window, content-free), not from the in-process notice. G8. | T6 |
+| An archive cannot hide notebook lines until the renderer. | T6 |
+| Offering the forget tool, render-before-done wired, and the forget journal file. | T6 |
+| The episode attribution write path (items seen after the episode). | T6 |
+| Health-condition and mood predicates are added to the vocabulary and to `HEALTH_PREDICATES` before any health claim is stored. | T7 |
+| Hermes web tools set no taint and capture no fingerprints. Blocking. | T7 |
+| Paraphrase C23–C26, false refusals, coverage unknown, mention subjects, and the PR-2 session record. | T7 |
 
 ---
 
