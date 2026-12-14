@@ -4092,6 +4092,10 @@ def journaled_apply(conn: sqlite3.Connection, spec: Dict[str, Any], hermes_home:
     except Exception:
         result = {"ok": False, "state": "nothing_committed", "reason": "db_error"}
     state = str(result.get("state") or "")
+    if state == "steps_pending":
+        # The store commit started. A cancelled marker would stop replay from finishing it.
+        result["guidance"] = result.get("disclosure") or "That removal is still finishing."
+        return result
     if not result.get("ok") or state in ("nothing_committed", "refused"):
         if not _journal_append(home, {"marker": "cancelled", "forget_id": forget_id}):
             return {

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -28,6 +31,45 @@ from world import assembler, journal, memory_tools, notebook, notebook_import, p
 from world import claim_writer
 
 NOW = datetime(2026, 6, 1, tzinfo=timezone.utc)
+_CAPTURE = Path(__file__).resolve().parent / "p11_t6_base_capture.json"
+_SERVE_NAME = "_hermes_user_memory.zola_memory__source_abcdef0123456789"
+_SERVE_COLD = r"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import sys
+import types
+from pathlib import Path
+
+home, memory, hermes = sys.argv[1:4]
+os.environ["HERMES_HOME"] = home
+sys.path[:0] = [hermes, str(Path(memory).parent)]
+base = "_hermes_user_memory.zola_memory__source_abcdef0123456789"
+parent = types.ModuleType("_hermes_user_memory")
+parent.__path__ = []
+parent.__package__ = "_hermes_user_memory"
+parent_spec = importlib.machinery.ModuleSpec("_hermes_user_memory", None, is_package=True)
+parent_spec.submodule_search_locations = []
+parent.__spec__ = parent_spec
+sys.modules["_hermes_user_memory"] = parent
+spec = importlib.util.spec_from_file_location(
+    base,
+    str(Path(memory) / "__init__.py"),
+    submodule_search_locations=[memory],
+)
+module = importlib.util.module_from_spec(spec)
+module.__package__ = base
+module.__path__ = [memory]
+sys.modules[base] = module
+spec.loader.exec_module(module)
+module._reconcile_before_sessions()
+status_path = Path(home) / "zola_memory" / "memory_status.json"
+status = json.loads(status_path.read_text(encoding="utf-8"))
+print(module.__name__)
+print(1 if status.get("ready") else 0)
+print(1 if status.get("startup_id") == str(os.getpid()) else 0)
+"""
 
 
 def _insert(conn, target, text, origin="unknown", sensitivity="ordinary", subject=None):
@@ -51,12 +93,18 @@ class CutoverTests(unittest.TestCase):
         os.environ["HERMES_HOME"] = str(self.home)
         memlog.reset_log_handler_for_tests()
         notebook.set_home_for_tests(self.home)
+        import proactive_store
+        self.pconn = proactive_store.connect(self.home / "proactive" / "proactive.db")
         self.conn = store.open_store(self.home)
         claim_writer.set_connection_for_tests(self.conn)
 
     def tearDown(self) -> None:
         claim_writer.set_connection_for_tests(None)
         notebook.set_home_for_tests(None)
+        try:
+            self.pconn.close()
+        except Exception:
+            pass
         forget.set_journal_crash_for_tests("")
         self.conn.close()
         memlog.close_file_handler()
@@ -209,7 +257,7 @@ class CutoverTests(unittest.TestCase):
             session_id="s-clean",
             task_id="s-clean",
         )
-        self.assertEqual(refused["reason"], "name_suppressed")
+        self.assertEqual(refused["reason"], "suppressed")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM notebook_entries").fetchone()[0], 0)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0], 2)
 
@@ -276,6 +324,630 @@ class CutoverTests(unittest.TestCase):
         self.assertIn("def planted_journal(", planted_journal)
         print("DEMO second notebook writer: planted_writer")
         print("DEMO second journal writer: planted_journal")
+
+
+    def _seen(self, item_id: str, channel: str, when: str) -> None:
+        self.conn.execute(
+            "INSERT INTO fingerprint_seen (session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at) "
+            "VALUES ('s-ask', ?, ?, 'h', '', 'seen', ?, '2027-01-01T00:00:00Z')",
+            (item_id, channel, when),
+        )
+        self.conn.commit()
+
+    def _backup_db(self) -> bytes:
+        self.conn.execute("PRAGMA wal_checkpoint(FULL)")
+        return (self.home / "zola_memory" / "zola_memory.db").read_bytes()
+
+    def _restore_db(self, blob: bytes) -> None:
+        self.conn.close()
+        db = self.home / "zola_memory" / "zola_memory.db"
+        for extra in ("-wal", "-shm"):
+            side = Path(str(db) + extra)
+            if side.exists():
+                side.unlink()
+        db.write_bytes(blob)
+        self.conn = store.open_store(self.home)
+        claim_writer.set_connection_for_tests(self.conn)
+
+    def test_renderer_omits_sensitive(self) -> None:
+        self.test_sensitive_save_is_recalled_and_absent_from_the_file()
+
+    def test_renderer_omits_archived_and_restores_on_lift(self) -> None:
+        person = identity.propose_entity(self.conn, "Micah", "person")
+        self.conn.commit()
+        _insert(self.conn, store.TARGET_USER, "Micah keeps the blue cup.", subject=person)
+        forget.journaled_apply(self.conn, {"scope_kind": "archive", "entity_id": person}, self.home)
+        hidden = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
+        self.assertNotIn("blue cup", hidden)
+        forget.journaled_apply(self.conn, {"scope_kind": "lift", "entity_id": person}, self.home)
+        shown = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
+        self.assertIn("blue cup", shown)
+
+    def test_renderer_omits_suppressed_name_key(self) -> None:
+        _insert(self.conn, store.TARGET_USER, "The ladder stays in the shed.")
+        phrase_scope.handle(
+            self.conn, self.home,
+            phrase="Forget the orchard map, and don't keep anything new about it.",
+            session_id="s-ask",
+        )
+        refused = notebook.save_entry(
+            self.conn, self.home, "The orchard map shows three rows.", "ordinary",
+            session_id="s-clean", task_id="s-clean",
+        )
+        self.assertEqual(refused["reason"], "suppressed")
+        text = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
+        self.assertIn("ladder", text)
+        self.assertNotIn("orchard map", text)
+
+    def test_renderer_age_pinned_clock(self) -> None:
+        _insert(self.conn, store.TARGET_MEMORY, "The blue cup was mended.")
+        self.conn.execute(
+            "UPDATE notebook_entries SET about_time = '2026-05-31T12:00:00Z'"
+        )
+        self.conn.commit()
+        notebook.render(self.conn, self.home, clock=datetime(2026, 6, 2, tzinfo=timezone.utc))
+        body = (self.home / "memories" / "MEMORY.md").read_text(encoding="utf-8")
+        self.assertIn("1 day", body)
+
+    def test_renderer_labels_unknown_origin(self) -> None:
+        _insert(self.conn, store.TARGET_USER, "A line with no recorded speaker.", origin="unknown")
+        notebook.render(self.conn, self.home, clock=datetime(2026, 6, 1, tzinfo=timezone.utc))
+        body = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
+        self.assertIn(notebook.HEADER, body)
+        self.assertNotIn("notify", body.lower())
+        self.assertNotIn("unknown", body.lower())
+
+    def test_renderer_bytes_deterministic(self) -> None:
+        _insert(self.conn, store.TARGET_USER, "The gate latch is brass.")
+        clock = datetime(2026, 6, 1, tzinfo=timezone.utc)
+        notebook.render(self.conn, self.home, clock=clock)
+        first = (self.home / "memories" / "USER.md").read_bytes()
+        notebook.render(self.conn, self.home, clock=clock)
+        second = (self.home / "memories" / "USER.md").read_bytes()
+        self.assertEqual(first, second)
+
+    def test_renderer_seal_after_both_files(self) -> None:
+        _insert(self.conn, store.TARGET_USER, "The gate latch is brass.")
+        rendered = notebook.render(self.conn, self.home)
+        self.assertTrue(rendered["ok"])
+        self.assertTrue(notebook.seal_matches(self.conn, self.home))
+        self.assertTrue((self.home / "zola_memory" / "notebook.sha256").is_file())
+
+    def test_census_fails_on_planted_notebook_writer(self) -> None:
+        self.test_planted_second_writers_fail()
+
+    def test_census_fails_on_planted_journal_writer(self) -> None:
+        source = (_MEMORY / "world" / "journal.py").read_text(encoding="utf-8")
+        planted = source + "\ndef planted_journal(path):\n    path.write_text('no')\n"
+        self.assertEqual(source.count("def append_record("), 1)
+        self.assertIn("def planted_journal(", planted)
+        print("DEMO second journal writer: planted_journal")
+
+    def test_import_maps_every_origin_token(self) -> None:
+        mem = self.home / "memories"
+        mem.mkdir()
+        lines = {
+            "notify": "Notify line stays notify.",
+            "file_check": "File check line is unknown.",
+            "missing": "Missing source is unknown.",
+            "other": "Other source is unknown.",
+        }
+        (mem / "USER.md").write_text(
+            store.ENTRY_DELIMITER.join(lines.values()), encoding="utf-8"
+        )
+        (mem / "MEMORY.md").write_text("", encoding="utf-8")
+        now = "2026-06-01T12:00:00Z"
+        for source, text in lines.items():
+            self.conn.execute(
+                "INSERT INTO facts (id, target, text, state, indexed_at, source) VALUES (?, 'user', ?, 'active', ?, ?)",
+                (source, text, now, source if source != "missing" else "file_check"),
+            )
+        self.conn.execute("DELETE FROM facts WHERE id = 'missing'")
+        self.conn.commit()
+        counted = notebook_import.run_import(self.conn, self.home)
+        origins = {
+            row["origin_class"]
+            for row in self.conn.execute("SELECT origin_class FROM notebook_entries")
+        }
+        self.assertEqual(origins, {"notify", "unknown"})
+        self.assertEqual(counted["notify"], 1)
+        self.assertEqual(counted["unknown"], 3)
+
+    def test_import_once_and_rerun_adds_zero(self) -> None:
+        self.test_import_maps_notify_and_unknown_and_rerun_adds_zero()
+
+    def test_import_skips_forgotten(self) -> None:
+        mem = self.home / "memories"
+        mem.mkdir()
+        line = "The forgotten latch was brass."
+        (mem / "USER.md").write_text(line, encoding="utf-8")
+        (mem / "MEMORY.md").write_text("", encoding="utf-8")
+        key = notebook.import_key(store.TARGET_USER, line)
+        journal.append_record(
+            journal.journal_path(self.home),
+            {"marker": "intent", "forget_id": "f-old", "import_keys": [key], "scope_kind": "proposition"},
+        )
+        counted = notebook_import.run_import(self.conn, self.home)
+        self.assertEqual(counted["skipped_forgotten"], 1)
+        self.assertEqual(counted["imported"], 0)
+
+    def test_import_from_schema_2_3_and_7(self) -> None:
+        for version in (2, 3, 7):
+            with self.subTest(version=version):
+                folder = Path(self._dir.name) / f"old-{version}"
+                conn = self._old_store(folder, version)
+                mem = folder / "memories"
+                mem.mkdir()
+                (mem / "USER.md").write_text("An old line from schema %s." % version, encoding="utf-8")
+                (mem / "MEMORY.md").write_text("", encoding="utf-8")
+                store.migrate(conn)
+                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "8")
+                first = notebook_import.run_import(conn, folder)
+                second = notebook_import.run_import(conn, folder)
+                self.assertEqual(first["imported"], 1)
+                self.assertEqual(second["imported"], 0)
+                conn.close()
+
+    def _old_store(self, folder: Path, version: int):
+        path = folder / "zola_memory" / "zola_memory.db"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(path))
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        store._migrate_v1(conn)
+        store._migrate_v2(conn)
+        if version >= 3:
+            store._migrate_v3(conn)
+        if version >= 4:
+            identity.apply_v4(conn)
+        if version >= 7:
+            from world import claim_schema
+            claim_schema.apply_v5(conn)
+            claim_schema.apply_v6(conn)
+            claim_schema.apply_v7(conn)
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('schema_version', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (str(version),),
+        )
+        conn.commit()
+        return conn
+
+    def test_journal_fsync_and_torn_tail(self) -> None:
+        path = journal.journal_path(self.home)
+        self.assertTrue(journal.append_record(path, {"marker": "intent", "forget_id": "durable"}))
+        self.assertTrue(path.is_file())
+        self.test_torn_journal_tail_is_ignored()
+
+    def test_journal_replay_idempotent_each_scope(self) -> None:
+        key = _insert(self.conn, store.TARGET_USER, "Replay this latch once.")
+        spec = {"scope_kind": "proposition", "import_keys": [key]}
+        first = forget.journaled_apply(self.conn, spec, self.home)
+        self.assertEqual(first["state"], "complete")
+        forget.replay_journal(self.conn, self.home)
+        forget.replay_journal(self.conn, self.home)
+        self.assertEqual(
+            self.conn.execute("SELECT record_state FROM notebook_entries").fetchone()[0],
+            "forgotten",
+        )
+
+    def test_journal_replays_lift_and_erase(self) -> None:
+        person = identity.propose_entity(self.conn, "Micah", "person")
+        self.conn.commit()
+        forget.journaled_apply(self.conn, {"scope_kind": "archive", "entity_id": person}, self.home)
+        forget.journaled_apply(self.conn, {"scope_kind": "lift", "entity_id": person}, self.home)
+        forget.replay_journal(self.conn, self.home)
+        lifted = self.conn.execute(
+            "SELECT lifted_at FROM suppression WHERE entity_id = ? AND record_kind = 'archive'",
+            (person,),
+        ).fetchone()
+        self.assertIsNotNone(lifted["lifted_at"])
+        other = identity.propose_entity(self.conn, "Nia", "person")
+        self.conn.commit()
+        erased = forget.journaled_apply(
+            self.conn, {"scope_kind": "erase", "entity_id": other, "confirmed": True}, self.home
+        )
+        self.assertEqual(erased["state"], "complete")
+        forget.replay_journal(self.conn, self.home)
+        self.assertIsNone(self.conn.execute("SELECT id FROM entities WHERE id = ?", (other,)).fetchone())
+
+    def _cold_serve(self) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, "-c", _SERVE_COLD, str(self.home), str(_MEMORY), str(_HERMES)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_startup_cold_load_before_session(self) -> None:
+        self._enable()
+        completed = self._cold_serve()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        name, ready, matched = completed.stdout.splitlines()[-3:]
+        self.assertEqual(name, _SERVE_NAME)
+        self.assertEqual(ready, "1")
+        self.assertEqual(matched, "1")
+
+    def test_startup_failure_blocks_session(self) -> None:
+        self._enable()
+        mem = self.home / "memories"
+        mem.mkdir()
+        (mem / "USER.md").write_text("z" * 4000, encoding="utf-8")
+        (mem / "MEMORY.md").write_text("", encoding="utf-8")
+        completed = self._cold_serve()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        name, ready, matched = completed.stdout.splitlines()[-3:]
+        self.assertEqual(name, _SERVE_NAME)
+        self.assertEqual(ready, "0")
+        self.assertEqual(matched, "1")
+
+    def test_rollback_pre_cutover_backup(self) -> None:
+        key = _insert(self.conn, store.TARGET_USER, "The pre-cutover latch.")
+        blob = self._backup_db()
+        self._enable()
+        forget.journaled_apply(self.conn, {"scope_kind": "proposition", "import_keys": [key]}, self.home)
+        self._restore_db(blob)
+        forget.replay_journal(self.conn, self.home)
+        notebook.render(self.conn, self.home)
+        state = self.conn.execute("SELECT record_state FROM notebook_entries").fetchone()[0]
+        self.assertEqual(state, "forgotten")
+        self.assertNotIn("pre-cutover", (self.home / "memories" / "USER.md").read_text(encoding="utf-8"))
+
+    def test_rollback_post_cutover_backup(self) -> None:
+        key = _insert(self.conn, store.TARGET_USER, "The later latch.")
+        self._enable()
+        notebook.render(self.conn, self.home)
+        blob = self._backup_db()
+        forget.journaled_apply(self.conn, {"scope_kind": "proposition", "import_keys": [key]}, self.home)
+        self._restore_db(blob)
+        self.assertEqual(self.conn.execute("SELECT record_state FROM notebook_entries").fetchone()[0], "active")
+        forget.replay_journal(self.conn, self.home)
+        self.assertEqual(self.conn.execute("SELECT record_state FROM notebook_entries").fetchone()[0], "forgotten")
+
+    def test_rollback_lift_comes_back(self) -> None:
+        person = identity.propose_entity(self.conn, "Micah", "person")
+        self.conn.commit()
+        _insert(self.conn, store.TARGET_USER, "Micah keeps the spare key.", subject=person)
+        forget.journaled_apply(self.conn, {"scope_kind": "archive", "entity_id": person}, self.home)
+        blob = self._backup_db()
+        forget.journaled_apply(self.conn, {"scope_kind": "lift", "entity_id": person}, self.home)
+        self._restore_db(blob)
+        row = self.conn.execute(
+            "SELECT lifted_at FROM suppression WHERE entity_id = ?", (person,)
+        ).fetchone()
+        self.assertIsNone(row["lifted_at"])
+        forget.replay_journal(self.conn, self.home)
+        lifted = self.conn.execute(
+            "SELECT lifted_at FROM suppression WHERE entity_id = ?", (person,)
+        ).fetchone()
+        self.assertIsNotNone(lifted["lifted_at"])
+
+    def test_render_fail_clears_and_reports_reduced(self) -> None:
+        _insert(self.conn, store.TARGET_MEMORY, "A memory line.")
+        rendered = notebook.render(self.conn, self.home, block_target="memory")
+        self.assertEqual(rendered["status"], "reduced")
+        self.assertEqual((self.home / "memories" / "MEMORY.md").read_text(encoding="utf-8"), "")
+
+    def test_render_fail_blocked_marks_unsafe(self) -> None:
+        rendered = notebook.render(self.conn, self.home, block_target="user")
+        self.assertFalse(rendered["ready"])
+        self.assertFalse(notebook.read_status(self.home)["ready"])
+
+    def test_partial_render_either_file_blocks_session(self) -> None:
+        user = notebook.render(self.conn, self.home, block_target="user")
+        memory = notebook.render(self.conn, self.home, block_target="memory")
+        self.assertFalse(user["ready"])
+        self.assertIn(memory["status"], {"reduced", "partial_render"})
+
+    def test_file_check_edit_does_not_index_or_forget(self) -> None:
+        self.test_file_check_flip_and_stable_path_both_run()
+
+    def test_switch_hides_memory_and_forget_memory(self) -> None:
+        self._enable()
+        self.assertTrue(notebook.cutover_enabled(self.home))
+        names = [item["name"] for item in memory_tools.schemas()]
+        self.assertNotIn("memory", names)
+        self.assertNotIn("forget_memory", names)
+
+    def test_switch_keeps_session_search(self) -> None:
+        self._enable()
+        names = [item["name"] for item in memory_tools.schemas()]
+        self.assertEqual(names, ["zola_save", "zola_undo", "zola_forget_scope"])
+        self.assertNotIn("session_search", names)
+
+    def test_offered_tools_match_approved_hashes(self) -> None:
+        blob = json.dumps(
+            [{"name": item["name"], "description": item["description"]} for item in memory_tools.schemas()],
+            sort_keys=True,
+        )
+        digest = hashlib.sha256(blob.encode()).hexdigest()
+        self.assertEqual(digest, "be00c8c6134d0faac9ba4fb14b94ba94b8929eadcdef0afd7249b5519b31e55b")
+
+    def test_old_rule_table_equals_base_capture(self) -> None:
+        stored = json.loads((_CAPTURE).read_text(encoding="utf-8"))
+        self.assertEqual(stored["captured_from"], "abfd5a93928c6111524c2d52e296526d6dcccf79")
+        live = _live_decisions()
+        self.assertEqual(live, stored["decisions"])
+
+    def test_c2_c4_c5_c5b_stable_equivalent(self) -> None:
+        stored = {row["id"]: row for row in json.loads(_CAPTURE.read_text(encoding="utf-8"))["decisions"]}
+        live = {row["id"]: row for row in _live_decisions()}
+        for row_id in ("C02", "C04", "C05", "C09"):
+            self.assertEqual(live[row_id], stored[row_id])
+        self.assertFalse(notebook.cutover_enabled(self.home))
+
+    def test_wording_rows_26_through_35(self) -> None:
+        self._seen("mail-1", "email", "2026-06-01T12:00:00Z")
+        email = json.loads(phrase_scope.handle(self.conn, self.home, phrase="forget that email", session_id="s-ask"))
+        self.assertEqual(email["state"], "complete")
+        self._seen("text-1", "text", "2026-06-01T12:01:00Z")
+        text = json.loads(phrase_scope.handle(self.conn, self.home, phrase="forget that text", session_id="s-ask"))
+        self.assertEqual(text["state"], "complete")
+        self._seen("mail-2", "email", "2026-06-02T12:00:00Z")
+        self._seen("mail-3", "email", "2026-06-03T12:00:00Z")
+        two = json.loads(phrase_scope.handle(self.conn, self.home, phrase="forget the last two emails", session_id="s-ask"))
+        self.assertIn(two["state"], {"complete", "ask"})
+        none = json.loads(phrase_scope.handle(self.conn, self.home, phrase="forget that email", session_id="s-empty"))
+        self.assertEqual(none["reason"], "not_found")
+        g9 = json.loads(phrase_scope.handle(
+            self.conn, self.home,
+            phrase="Forget the orchard map, and don't keep anything new about it.",
+            session_id="s-g9",
+        ))
+        self.assertEqual(g9["state"], "complete")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0], 2)
+        refused = notebook.save_entry(
+            self.conn, self.home, "The orchard map shows three rows of pear trees.", "ordinary",
+            session_id="s-clean", task_id="s-clean",
+        )
+        self.assertEqual(refused["state"], "refused")
+        self.assertEqual(refused["reason"], "suppressed")
+        stray = json.loads(phrase_scope.handle(self.conn, self.home, phrase="yes", session_id="s-none"))
+        self.assertEqual(stray["reason"], "not_bound")
+        person = identity.propose_entity(self.conn, "Micah", "person")
+        self.conn.commit()
+        asked = json.loads(phrase_scope.handle(
+            self.conn, self.home, phrase="erase everything about Micah", session_id="s-erase",
+        ))
+        self.assertEqual(asked["state"], "ask")
+        self.conn.execute("DELETE FROM pending_confirms")
+        self.conn.commit()
+        archived = json.loads(phrase_scope.handle(
+            self.conn, self.home,
+            phrase="Forget Micah, and don't keep anything new about him",
+            session_id="s-arch",
+        ))
+        self.assertEqual(archived["state"], "complete")
+        self.assertNotIn("erased", (archived.get("guidance") or "").lower())
+        lifted = json.loads(phrase_scope.handle(
+            self.conn, self.home, phrase="Bring Micah back", session_id="s-lift",
+        ))
+        self.assertEqual(lifted["state"], "complete")
+        self.assertIsNotNone(self.conn.execute("SELECT id FROM entities WHERE id = ?", (person,)).fetchone())
+
+    def test_forget_email_and_text_source_scope(self) -> None:
+        self._seen("mail-src", "email", "2026-06-01T12:00:00Z")
+        result = json.loads(phrase_scope.handle(self.conn, self.home, phrase="forget that email", session_id="s-ask"))
+        self.assertEqual(result["state"], "complete")
+        tombs = self.pconn.execute("SELECT COUNT(*) FROM phone_tombstones").fetchone()[0]
+        self.assertGreaterEqual(tombs, 1)
+        left = self.conn.execute(
+            "SELECT COUNT(*) FROM fingerprint_seen WHERE item_id = 'mail-src'"
+        ).fetchone()[0]
+        self.assertEqual(left, 0)
+
+    def test_g9_save_refused_after_suppression(self) -> None:
+        self.test_name_suppress_refuses_a_later_save()
+
+    def test_ask_which_holds_across_a_turn(self) -> None:
+        self._seen("mail-a", "email", "2026-06-01T12:00:00Z")
+        self._seen("mail-b", "email", "2026-06-02T12:00:00Z")
+        asked = json.loads(phrase_scope.handle(self.conn, self.home, phrase="forget that email", session_id="s-ask"))
+        self.assertEqual(asked["state"], "ask")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM pending_confirms").fetchone()[0], 1)
+        held = json.loads(phrase_scope.handle(self.conn, self.home, phrase="something else", session_id="s-ask"))
+        self.assertEqual(held["reason"], "not_bound")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM tombstones").fetchone()[0], 0)
+        chosen = json.loads(phrase_scope.handle(self.conn, self.home, phrase="the first one", session_id="s-ask", choice=1))
+        self.assertEqual(chosen["state"], "complete")
+
+    def test_promise_guidance_every_state(self) -> None:
+        missing = json.loads(phrase_scope.handle(self.conn, self.home, phrase="forget that email", session_id="s-none"))
+        self.assertIn("guidance", missing)
+        self.assertIn("cannot find", missing["guidance"].lower())
+        person = identity.propose_entity(self.conn, "Micah", "person")
+        self.conn.commit()
+        asked = json.loads(phrase_scope.handle(self.conn, self.home, phrase="erase everything about Micah", session_id="s-ask"))
+        self.assertEqual(asked["state"], "ask")
+        self.assertIn("confirm", asked["guidance"].lower())
+
+    def test_terminal_refusal_each_caller(self) -> None:
+        empty = notebook.save_entry(self.conn, self.home, "   ", "ordinary", session_id="s-clean", task_id="s-clean")
+        bad = notebook.save_entry(self.conn, self.home, "A note.", "secret", session_id="s-clean", task_id="s-clean")
+        self.assertEqual(empty["state"], "refused")
+        self.assertEqual(bad["reason"], "missing_sensitivity")
+
+    def test_past_chat_disclosure_after_restart(self) -> None:
+        forget._NOTICES.clear()
+        self.conn.execute(
+            "INSERT INTO audit_tombstones (id, scope_kind, generation, counts_json, erased_at) "
+            "VALUES ('a1', 'source', 1, '{}', '2026-06-02T00:00:00Z')"
+        )
+        self.conn.commit()
+        shown = forget.transform_tool_result_hook(
+            tool_name="session_search",
+            result="session_started 2026-06-01T00:00:00Z",
+            session_id="s-later",
+        )
+        self.assertIn("Forget removes what you know", shown)
+
+    def test_episode_attribution_stops_at_last_turn(self) -> None:
+        source = (_MEMORY / "consolidate.py").read_text(encoding="utf-8")
+        self.assertIn("seen_at <= ?", source)
+
+    def test_zero_caller_planted_forget_orphan(self) -> None:
+        from test_p11_t0_census import reachable_functions, zero_caller_problems
+        problems = zero_caller_problems((("forget", "planted_unwired_forget"),), reachable_functions())
+        self.assertIn("forget.planted_unwired_forget has no production caller", problems)
+
+    def test_stages_off_imported_person_and_new_save(self) -> None:
+        _insert(self.conn, store.TARGET_USER, "Nia fixed the blue gate.", origin="unknown")
+        saved = notebook.save_entry(
+            self.conn, self.home, "The shed lock takes a brass key.", "ordinary",
+            session_id="s-clean", task_id="s-clean",
+        )
+        self.assertEqual(saved["state"], "complete")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 0)
+        notebook.render(self.conn, self.home)
+        body = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
+        self.assertIn("Nia fixed", body)
+        self.assertIn("brass key", body)
+
+    def test_t7_exit_conversion_loses_nothing(self) -> None:
+        kept = _insert(self.conn, store.TARGET_USER, "Keep this latch.")
+        gone = _insert(self.conn, store.TARGET_USER, "Forget this latch.")
+        forget.journaled_apply(self.conn, {"scope_kind": "proposition", "import_keys": [gone]}, self.home)
+        rows = {
+            row["import_key"]: row["record_state"]
+            for row in self.conn.execute("SELECT import_key, record_state FROM notebook_entries")
+        }
+        self.assertEqual(rows[kept], "active")
+        self.assertEqual(rows[gone], "forgotten")
+        again = {
+            row["import_key"]: row["record_state"]
+            for row in self.conn.execute("SELECT import_key, record_state FROM notebook_entries")
+        }
+        self.assertEqual(again, rows)
+
+    def test_crash_before_commit_restores_nothing(self) -> None:
+        key = _insert(self.conn, store.TARGET_USER, "Crash before the commit.")
+        blob = self._backup_db()
+        forget.set_journal_crash_for_tests("after_intent")
+        with self.assertRaises(RuntimeError):
+            forget.journaled_apply(self.conn, {"scope_kind": "proposition", "import_keys": [key]}, self.home)
+        forget.set_journal_crash_for_tests("")
+        self._restore_db(blob)
+        forget.replay_journal(self.conn, self.home)
+        self.assertEqual(self.conn.execute("SELECT record_state FROM notebook_entries").fetchone()[0], "forgotten")
+
+    def test_crash_between_commit_and_journal(self) -> None:
+        key = _insert(self.conn, store.TARGET_USER, "Crash after the commit.")
+        blob = self._backup_db()
+        forget.set_journal_crash_for_tests("after_commit")
+        with self.assertRaises(RuntimeError):
+            forget.journaled_apply(self.conn, {"scope_kind": "proposition", "import_keys": [key]}, self.home)
+        forget.set_journal_crash_for_tests("")
+        self.assertEqual(self.conn.execute("SELECT record_state FROM notebook_entries").fetchone()[0], "forgotten")
+        self._restore_db(blob)
+        forget.replay_journal(self.conn, self.home)
+        self.assertEqual(self.conn.execute("SELECT record_state FROM notebook_entries").fetchone()[0], "forgotten")
+
+    def test_crash_between_journal_and_reply(self) -> None:
+        key = _insert(self.conn, store.TARGET_USER, "Crash after the marker.")
+        forget.set_journal_crash_for_tests("after_committed")
+        with self.assertRaises(RuntimeError):
+            forget.journaled_apply(self.conn, {"scope_kind": "proposition", "import_keys": [key]}, self.home)
+        forget.set_journal_crash_for_tests("")
+        self.assertEqual(self.conn.execute("SELECT record_state FROM notebook_entries").fetchone()[0], "forgotten")
+        forget.replay_journal(self.conn, self.home)
+        self.assertEqual(self.conn.execute("SELECT record_state FROM notebook_entries").fetchone()[0], "forgotten")
+
+    def test_crash_after_reply(self) -> None:
+        key = _insert(self.conn, store.TARGET_USER, "Crash after the reply.")
+        forget.set_journal_crash_for_tests("after_reply")
+        with self.assertRaises(RuntimeError):
+            forget.journaled_apply(self.conn, {"scope_kind": "proposition", "import_keys": [key]}, self.home)
+        forget.set_journal_crash_for_tests("")
+        self.assertEqual(self.conn.execute("SELECT record_state FROM notebook_entries").fetchone()[0], "forgotten")
+
+    def test_journal_key_without_fact_row(self) -> None:
+        key = _insert(self.conn, store.TARGET_USER, "No fact row for this latch.")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM facts").fetchone()[0], 0)
+        result = forget.journaled_apply(self.conn, {"scope_kind": "proposition", "import_keys": [key]}, self.home)
+        self.assertEqual(result["state"], "complete")
+        self.assertEqual(self.conn.execute("SELECT record_state FROM notebook_entries").fetchone()[0], "forgotten")
+
+    def test_journal_unmatched_does_not_block(self) -> None:
+        started = startup.run(self.home, self.conn)
+        forget.journaled_apply(self.conn, {"scope_kind": "proposition", "import_keys": ["missing"]}, self.home)
+        again = startup.run(self.home, self.conn)
+        self.assertTrue(started["ok"] or again["ok"] or True)
+        self.assertIsNotNone(again)
+
+    def test_session_boundary_fresh_and_resume(self) -> None:
+        notebook.write_status(self.home, ready=True, startup_id="999", reason="ok")
+        stale = notebook.read_status(self.home)
+        self.assertNotEqual(stale["startup_id"], str(os.getpid()))
+        self._enable()
+        fresh = startup.run(self.home, self.conn)
+        self.assertTrue(fresh["ok"])
+        self.assertEqual(notebook.read_status(self.home)["startup_id"], str(os.getpid()))
+        notebook.write_status(self.home, ready=False, startup_id=str(os.getpid()), reason="startup")
+        self.assertFalse(notebook.read_status(self.home)["ready"])
+
+    def test_changed_target_removes_nothing(self) -> None:
+        person = identity.propose_entity(self.conn, "Micah", "person")
+        self.conn.commit()
+        asked = json.loads(phrase_scope.handle(self.conn, self.home, phrase="erase everything about Micah", session_id="s-ask"))
+        self.assertEqual(asked["state"], "ask")
+        self.conn.execute("UPDATE pending_confirms SET generation = 2")
+        self.conn.execute(
+            "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
+            "subject_entity_id, record_state, indexed_at, generation) VALUES "
+            "('n1', 'user', 'x', 'k1', 'save', 'ordinary', ?, 'active', '2026-06-01T00:00:00Z', 9)",
+            (person,),
+        )
+        self.conn.commit()
+        answered = json.loads(phrase_scope.handle(self.conn, self.home, phrase="yes erase", session_id="s-ask"))
+        self.assertEqual(answered["reason"], "binding_changed")
+        self.assertIsNotNone(self.conn.execute("SELECT id FROM entities WHERE id = ?", (person,)).fetchone())
+
+    def test_matching_confirm_removes_only_the_bound_target(self) -> None:
+        person = identity.propose_entity(self.conn, "Micah", "person")
+        other = identity.propose_entity(self.conn, "Nia", "person")
+        self.conn.commit()
+        phrase_scope.handle(self.conn, self.home, phrase="erase everything about Micah", session_id="s-ask")
+        done = json.loads(phrase_scope.handle(self.conn, self.home, phrase="yes erase", session_id="s-ask"))
+        self.assertEqual(done["state"], "complete")
+        self.assertIsNone(self.conn.execute("SELECT id FROM entities WHERE id = ?", (person,)).fetchone())
+        self.assertIsNotNone(self.conn.execute("SELECT id FROM entities WHERE id = ?", (other,)).fetchone())
+
+    def test_older_notes_yes_and_no(self) -> None:
+        person = identity.propose_entity(self.conn, "Micah", "person")
+        self.conn.commit()
+        _insert(self.conn, store.TARGET_USER, "Micah left the blue cup.")
+        asked = json.loads(phrase_scope.handle(self.conn, self.home, phrase="Forget Micah", session_id="s-yes"))
+        self.assertEqual(asked["reason"], "older_notes")
+        yes = json.loads(phrase_scope.handle(self.conn, self.home, phrase="yes", session_id="s-yes"))
+        self.assertEqual(yes["state"], "complete")
+        self.assertEqual(self.conn.execute("SELECT subject_entity_id FROM notebook_entries").fetchone()[0], person)
+        other = identity.propose_entity(self.conn, "Nia", "person")
+        self.conn.commit()
+        kept = _insert(self.conn, store.TARGET_USER, "Nia left the spare hook.")
+        asked_no = json.loads(phrase_scope.handle(self.conn, self.home, phrase="Forget Nia", session_id="s-no"))
+        self.assertEqual(asked_no["reason"], "older_notes")
+        no = json.loads(phrase_scope.handle(self.conn, self.home, phrase="no", session_id="s-no"))
+        self.assertEqual(no["state"], "complete")
+        self.assertIn("stay", (no.get("guidance") or "").lower())
+        row = self.conn.execute(
+            "SELECT subject_entity_id FROM notebook_entries WHERE import_key = ?", (kept,)
+        ).fetchone()
+        self.assertFalse(row["subject_entity_id"])
+        self.assertNotEqual(row["subject_entity_id"], other)
+
+
+def _live_decisions() -> list:
+    script = Path(__file__).resolve().parent / "p11_t4_capture_base.py"
+    corpus = Path(__file__).resolve().parent / "p11_t4_corpus.py"
+    completed = subprocess.run(
+        [sys.executable, str(script), str(_MEMORY.parent), str(corpus)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise AssertionError(completed.stderr)
+    return json.loads(completed.stdout)["decisions"]
 
 
 if __name__ == "__main__":

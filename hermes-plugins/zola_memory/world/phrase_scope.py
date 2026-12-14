@@ -163,7 +163,10 @@ def _suppress_phrase(conn, home, text, session_hash) -> str:
     name = name.strip(" .")
     key = notebook.name_key(name)
     notes = _entries_mentioning(conn, name)
-    if notes and _entity_id(conn, name):
+    entity = _entity_id(conn, name)
+    if entity and not notes:
+        return json.dumps(forget.journaled_apply(conn, {"scope_kind": "archive", "entity_id": entity}, home))
+    if notes and entity:
         _save_pending(
             conn,
             {

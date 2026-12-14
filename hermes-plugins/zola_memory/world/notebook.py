@@ -298,7 +298,7 @@ def save_entry(
         return {
             "ok": False,
             "state": "refused",
-            "reason": "name_suppressed",
+            "reason": "suppressed",
             "guidance": "Say you did not keep it. That name is set aside.",
         }
     target = store.TARGET_USER if sensitivity == "ordinary" else store.TARGET_MEMORY

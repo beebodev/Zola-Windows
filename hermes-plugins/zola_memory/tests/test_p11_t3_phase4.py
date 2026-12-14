@@ -725,9 +725,15 @@ class SnapshotCompareTests(unittest.TestCase):
         base_doc = json.loads(fixture_path.read_text(encoding="utf-8"))
         base_names = base_doc.get("tool_names") or []
         tip_names = harness.resolve_dev_tool_names()
-        self.assertEqual(sorted(tip_names), sorted(base_names))
+        # Item 9: the dev profile disables the memory toolset, so those two names leave.
+        removed = set(base_names) - set(tip_names)
+        added = set(tip_names) - set(base_names)
+        self.assertEqual(added, set())
+        self.assertEqual(removed, {"memory", "forget_memory"})
+        self.assertIn("forget_memory", base_names)
+        self.assertNotIn("memory", tip_names)
+        self.assertNotIn("forget_memory", tip_names)
         for names in (base_names, tip_names):
-            self.assertIn("forget_memory", names)
             self.assertIn("workspace_status", names)
             self.assertIn("calculate", names)
             self.assertFalse(
