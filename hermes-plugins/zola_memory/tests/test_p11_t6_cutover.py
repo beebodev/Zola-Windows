@@ -125,7 +125,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_sensitive_save_is_recalled_and_absent_from_the_file(self) -> None:
         saved = notebook.save_entry(
-            self.conn, self.home, "The cedar latch sticks in winter.", "sensitive", session_id="s-clean", task_id="s-clean"
+            self.conn, self.home, "The cedar latch sticks in winter.", "sensitive", about="brian_or_people", session_id="s-clean", task_id="s-clean"
         )
         self.assertEqual(saved["state"], "complete")
         user = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
@@ -140,6 +140,34 @@ class CutoverTests(unittest.TestCase):
             self.conn, caller="turn", purpose="reply", query="porch swing", budget_chars=2000
         )
         self.assertFalse(any("cedar latch" in item.text for item in volunteered.items))
+
+    def test_about_chooses_the_file_and_a_forgotten_line_saves_again(self) -> None:
+        before = forget.get_consolidation_generation(self.conn)
+        saved = notebook.save_entry(
+            self.conn, self.home, "The mill door sticks.", "ordinary", about="world",
+            session_id="s-clean", task_id="s-clean",
+        )
+        self.assertEqual(saved["state"], "complete")
+        self.assertIn("mill door", (self.home / "memories" / "MEMORY.md").read_text(encoding="utf-8"))
+        self.assertNotIn("mill door", (self.home / "memories" / "USER.md").read_text(encoding="utf-8"))
+        self.assertGreater(forget.get_consolidation_generation(self.conn), before)
+        self.conn.execute("UPDATE notebook_entries SET record_state = 'forgotten' WHERE text = ?", ("The mill door sticks.",))
+        self.conn.commit()
+        again = notebook.save_entry(
+            self.conn, self.home, "The mill door sticks.", "ordinary", about="world",
+            session_id="s-clean", task_id="s-clean",
+        )
+        self.assertEqual(again["reason"], "saved")
+        active = self.conn.execute(
+            "SELECT COUNT(*) FROM notebook_entries WHERE text = ? AND record_state = 'active'",
+            ("The mill door sticks.",),
+        ).fetchone()[0]
+        self.assertEqual(active, 1)
+        duplicate = notebook.save_entry(
+            self.conn, self.home, "The mill door sticks.", "ordinary", about="world",
+            session_id="s-clean", task_id="s-clean",
+        )
+        self.assertEqual(duplicate["reason"], "already")
 
     def test_imported_health_line_is_still_rendered(self) -> None:
         _insert(self.conn, store.TARGET_USER, "Sam's health has been poor this month.")
@@ -168,6 +196,7 @@ class CutoverTests(unittest.TestCase):
             self.home,
             "x" * 5000,
             "ordinary",
+            about="brian_or_people",
             session_id="s-clean",
             task_id="s-clean",
         )
@@ -257,6 +286,7 @@ class CutoverTests(unittest.TestCase):
             self.home,
             "The orchard map shows three rows of pear trees.",
             "ordinary",
+            about="world",
             session_id="s-clean",
             task_id="s-clean",
         )
@@ -374,7 +404,7 @@ class CutoverTests(unittest.TestCase):
             session_id="s-ask",
         )
         refused = notebook.save_entry(
-            self.conn, self.home, "The orchard map shows three rows.", "ordinary",
+            self.conn, self.home, "The orchard map shows three rows.", "ordinary", about="world",
             session_id="s-clean", task_id="s-clean",
         )
         self.assertEqual(refused["reason"], "suppressed")
@@ -700,7 +730,7 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(g9["state"], "complete")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0], 2)
         refused = notebook.save_entry(
-            self.conn, self.home, "The orchard map shows three rows of pear trees.", "ordinary",
+            self.conn, self.home, "The orchard map shows three rows of pear trees.", "ordinary", about="world",
             session_id="s-clean", task_id="s-clean",
         )
         self.assertEqual(refused["state"], "refused")
@@ -796,7 +826,7 @@ class CutoverTests(unittest.TestCase):
     def test_stages_off_imported_person_and_new_save(self) -> None:
         _insert(self.conn, store.TARGET_USER, "Nia fixed the blue gate.", origin="unknown")
         saved = notebook.save_entry(
-            self.conn, self.home, "The shed lock takes a brass key.", "ordinary",
+            self.conn, self.home, "The shed lock takes a brass key.", "ordinary", about="brian_or_people",
             session_id="s-clean", task_id="s-clean",
         )
         self.assertEqual(saved["state"], "complete")

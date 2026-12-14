@@ -246,12 +246,16 @@ def profile_home() -> Path:
     return Path(get_hermes_home())
 
 
+_ABOUT = {"brian_or_people": store.TARGET_USER, "world": store.TARGET_MEMORY}
+
+
 def save_entry(
     conn: sqlite3.Connection,
     hermes_home: Path,
     text: str,
     sensitivity: str,
     *,
+    about: str = "",
     session_id: str = "",
     task_id: str = "",
     turn_id: str = "",
@@ -314,10 +318,15 @@ def save_entry(
             "reason": "suppressed",
             "guidance": "Say you did not keep it. That name is set aside.",
         }
-    target = store.TARGET_USER if sensitivity == "ordinary" else store.TARGET_MEMORY
+    target = _ABOUT.get(str(about or ""))
+    if target is None:
+        return {
+            "ok": False,
+            "state": "refused",
+            "reason": "missing_about",
+            "guidance": "Say you did not keep it.",
+        }
     key = import_key(target, cleaned)
-    if conn.execute("SELECT id FROM notebook_entries WHERE import_key = ?", (key,)).fetchone():
-        return {"ok": True, "state": "complete", "reason": "already", "guidance": "Say you already have it."}
     extra = {
         "target": target,
         "origin_class": "save",
@@ -335,14 +344,28 @@ def save_entry(
             "guidance": "Say the notebook is full and you did not keep it.",
         }
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    conn.execute(
-        "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
-        "subject_entity_id, name_key, source_item_hash, record_state, supersedes_id, batch_id, "
-        "indexed_at, about_time, save_session_id, save_turn_index, generation) "
-        "VALUES (?, ?, ?, ?, 'save', ?, NULL, NULL, NULL, 'active', NULL, NULL, ?, NULL, ?, NULL, 0)",
-        (str(uuid.uuid4()), target, cleaned, key, sensitivity, now, session_id or None),
-    )
-    conn.commit()
+    with store.locked(conn):
+        existing = conn.execute(
+            "SELECT id, record_state FROM notebook_entries WHERE import_key = ?",
+            (key,),
+        ).fetchone()
+        if existing is not None and str(existing["record_state"]) == "active":
+            return {"ok": True, "state": "complete", "reason": "already", "guidance": "Say you already have it."}
+        conn.execute("BEGIN IMMEDIATE")
+        if existing is not None:
+            conn.execute(
+                "UPDATE notebook_entries SET import_key = ? WHERE id = ?",
+                (key + "#" + str(existing["id"]), existing["id"]),
+            )
+        conn.execute(
+            "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
+            "subject_entity_id, name_key, source_item_hash, record_state, supersedes_id, batch_id, "
+            "indexed_at, about_time, save_session_id, save_turn_index, generation) "
+            "VALUES (?, ?, ?, ?, 'save', ?, NULL, NULL, NULL, 'active', NULL, NULL, ?, NULL, ?, NULL, 0)",
+            (str(uuid.uuid4()), target, cleaned, key, sensitivity, now, session_id or None),
+        )
+        _forget._bump_consolidation_generation(conn)
+        conn.commit()
     rendered = render(conn, hermes_home)
     if not rendered.get("ok") and sensitivity != "sensitive":
         return {

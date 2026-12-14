@@ -52,6 +52,10 @@ _SCHEMAS = (
                 "value_text": {"type": "string"},
                 "subject_id": {"type": "string"},
                 "text": {"type": "string"},
+                "about": {
+                    "type": "string",
+                    "enum": ["brian_or_people", "world"],
+                },
                 "sensitivity": {
                     "type": "string",
                     "enum": ["ordinary", "personal", "sensitive"],
@@ -131,6 +135,7 @@ def handle(name: str, args: dict | None = None, **kwargs: Any) -> str:
                 notebook.profile_home(),
                 str(payload.get("text") or ""),
                 str(payload.get("sensitivity") or ""),
+                about=str(payload.get("about") or ""),
                 session_id=str(ctx.get("session_id") or ""),
                 task_id=str(ctx.get("session_id") or ""),
                 turn_id=str(ctx.get("turn_id") or ""),

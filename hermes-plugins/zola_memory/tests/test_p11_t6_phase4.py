@@ -90,7 +90,7 @@ conn = store.open_store(home_path)
 writer.set_connection_for_tests(conn)
 notebook.set_home_for_tests(home_path)
 try:
-    result = json.loads(tools.handle("zola_save", {"text": "A new note about the shed.", "sensitivity": "ordinary"}))
+    result = json.loads(tools.handle("zola_save", {"text": "A new note about the shed.", "sensitivity": "ordinary", "about": "brian_or_people"}))
 finally:
     if token is not None:
         _approval_turn_id.reset(token)
@@ -208,7 +208,7 @@ class DecisionTableTests(unittest.TestCase):
 
         token = _approval_turn_id.set(turn_id)
         try:
-            result = json.loads(self.tools.handle("zola_save", {"text": line, "sensitivity": "ordinary"}))
+            result = json.loads(self.tools.handle("zola_save", {"text": line, "sensitivity": "ordinary", "about": "brian_or_people"}))
         finally:
             _approval_turn_id.reset(token)
         if result.get("reason") == "save_rule":
