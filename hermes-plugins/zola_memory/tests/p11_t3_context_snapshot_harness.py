@@ -9,6 +9,7 @@ import re
 import sys
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
@@ -26,6 +27,8 @@ _DESKTOP_TOOL_PLATFORM_EVIDENCE = (
 _ZOLA_MEMORY_CMDS_TOOLS = frozenset({"zola_save", "zola_undo", "zola_forget_scope"})
 
 TIME_LINE = "[Time: Mon Jun  9 12:00:00 2026]"
+# One clock for the snapshot age. Base is re-captured at this instant; tip reads it too.
+SNAPSHOT_CLOCK = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
 WORKSPACE_LINE = ""
 PERSON_ALPHA = "Person Alpha"
 SUMMARY_ALPHA = "Person Alpha visited Vehicle 1."
@@ -151,6 +154,18 @@ def compose_tip_turn(
         workspace=workspace or "",
         whole=whole or query,
     )
+
+
+def pin_snapshot_clock() -> None:
+    import time_context
+
+    time_context.set_clock_for_tests(lambda: SNAPSHOT_CLOCK, timezone=timezone.utc)
+
+
+def unpin_snapshot_clock() -> None:
+    import time_context
+
+    time_context.set_clock_for_tests(None)
 
 
 def _ensure_paths() -> None:
@@ -437,11 +452,20 @@ def capture_base_fixture(out_path: Path) -> Dict[str, Any]:
 
 
 def capture_tip_sections() -> Dict[str, ComposedSections]:
+    pin_snapshot_clock()
+    try:
+        return _capture_tip_sections()
+    finally:
+        unpin_snapshot_clock()
+
+
+def _capture_tip_sections() -> Dict[str, ComposedSections]:
     import tempfile
 
     from world import interface
 
     out: Dict[str, ComposedSections] = {}
+
     for key in ("recall", "no_recall", "first_name", "replay_turn2"):
         home = Path(tempfile.mkdtemp(prefix=f"p11t3tip_{key}_"))
         os.environ["HERMES_HOME"] = str(home)

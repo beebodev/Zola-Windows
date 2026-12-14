@@ -48,7 +48,7 @@ class FingerprintTests(unittest.TestCase):
         self._dir.cleanup()
 
     def test_empty_store_is_schema_6_and_registered(self) -> None:
-        self.assertEqual(store.meta_get(self.conn, store.META_SCHEMA_VERSION), "6")
+        self.assertEqual(store.meta_get(self.conn, store.META_SCHEMA_VERSION), "7")
         enumerate_store(self.conn, "memory")
 
     def test_migrate_from_schema_5(self) -> None:
@@ -57,7 +57,7 @@ class FingerprintTests(unittest.TestCase):
         store.meta_set(self.conn, store.META_SCHEMA_VERSION, "5")
         self.conn.commit()
         store.migrate(self.conn)
-        self.assertEqual(store.meta_get(self.conn, store.META_SCHEMA_VERSION), "6")
+        self.assertEqual(store.meta_get(self.conn, store.META_SCHEMA_VERSION), "7")
         enumerate_store(self.conn, "memory")
 
     def test_seen_row_survives_a_shingle_failure(self) -> None:

@@ -129,6 +129,61 @@ def workspace_status_handler(args: dict, **kwargs) -> str:
         )
 
 
+def _resume_forget_after_store_open(proactive_store: Any) -> None:
+    """Open this plugin's store, then resume a forget that was waiting on it."""
+    # P11-T5: the memory plugin does not import this store. This process already has.
+    try:
+        from . import read_common
+    except ImportError:
+        import read_common
+    path = proactive_store.profile_db_path()
+    if path is None:
+        try:
+            wslog.write_event("zola_workspace.forget_resume_unavailable")
+        except Exception:
+            pass
+        return
+    try:
+        conn = proactive_store.connect(path)
+        conn.close()
+    except Exception:
+        try:
+            wslog.write_event("zola_workspace.forget_resume_unavailable")
+        except Exception:
+            pass
+        return
+    forget_mod = read_common.memory_forget()
+    store_mod = read_common.memory_store_beside(forget_mod) if forget_mod is not None else None
+    if forget_mod is None or store_mod is None or not hasattr(forget_mod, "resume_recovery"):
+        try:
+            wslog.write_event("zola_workspace.forget_resume_unavailable")
+        except Exception:
+            pass
+        return
+    memory = None
+    try:
+        from hermes_constants import get_hermes_home
+        from pathlib import Path
+
+        memory = store_mod.open_store(Path(get_hermes_home()))
+        forget_mod.resume_recovery(memory)
+    except Exception:
+        try:
+            wslog.write_event("zola_workspace.forget_resume_unavailable")
+        except Exception:
+            pass
+    finally:
+        if memory is not None:
+            try:
+                store_mod.release_lock(memory)
+            except Exception:
+                pass
+            try:
+                memory.close()
+            except Exception:
+                pass
+
+
 def register(ctx) -> None:
     """Register hooks, workspace_status, and calendar_query (synchronous)."""
     # P10-INTAKE: take the launch secret out of the environment before any tool runs — P10-D12
@@ -260,5 +315,6 @@ def register(ctx) -> None:
         except ImportError:
             import proactive_store
         proactive_store.start_purge_thread()
+        _resume_forget_after_store_open(proactive_store)
     except Exception:
         pass

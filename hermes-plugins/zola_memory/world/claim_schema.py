@@ -267,6 +267,7 @@ CREATE TABLE IF NOT EXISTS fingerprint_seen (
     state TEXT NOT NULL,
     seen_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
+    message_date TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (session_id, channel, item_id)
 );
 
@@ -298,6 +299,74 @@ CREATE INDEX IF NOT EXISTS idx_episode_attribution_episode
 CREATE INDEX IF NOT EXISTS idx_episode_attribution_source
     ON episode_attribution (source_ref);
 """
+
+
+_V7_DDL = """
+CREATE TABLE IF NOT EXISTS suppression (
+    id TEXT PRIMARY KEY,
+    entity_id TEXT,
+    predicate_group TEXT,
+    sensitivity_class TEXT,
+    record_kind TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    lifted_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS forget_recovery (
+    id TEXT PRIMARY KEY,
+    scope_kind TEXT NOT NULL,
+    state TEXT NOT NULL,
+    step TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    source_key_hash TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    item_hash TEXT,
+    session_hash TEXT,
+    payload_json TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS audit_tombstones (
+    id TEXT PRIMARY KEY,
+    scope_kind TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    counts_json TEXT NOT NULL,
+    erased_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS forgotten_claim_ids (
+    id TEXT PRIMARY KEY
+);
+"""
+
+
+def apply_v7(conn: sqlite3.Connection) -> None:
+    """Save-turn columns, plus archive, recovery, and count-only audit rows."""
+    # P11-T5: pre-T5 facts have no link. Forget uses the link only when it is present.
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(facts)")}
+    if "save_session_id" not in cols:
+        conn.execute("ALTER TABLE facts ADD COLUMN save_session_id TEXT")
+    if "save_turn_index" not in cols:
+        conn.execute("ALTER TABLE facts ADD COLUMN save_turn_index INTEGER")
+    store_mod = _store_module()
+    store_mod.execute_statements(conn, _V7_DDL)
+    recovery_cols = {row[1] for row in conn.execute("PRAGMA table_info(forget_recovery)")}
+    if "item_hash" not in recovery_cols:
+        conn.execute("ALTER TABLE forget_recovery ADD COLUMN item_hash TEXT")
+    if "session_hash" not in recovery_cols:
+        conn.execute("ALTER TABLE forget_recovery ADD COLUMN session_hash TEXT")
+    if "payload_json" not in recovery_cols:
+        conn.execute("ALTER TABLE forget_recovery ADD COLUMN payload_json TEXT")
+    if "attempts" not in recovery_cols:
+        conn.execute(
+            "ALTER TABLE forget_recovery ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0"
+        )
+    seen_cols = {row[1] for row in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+    if "message_date" not in seen_cols:
+        conn.execute(
+            "ALTER TABLE fingerprint_seen ADD COLUMN message_date TEXT NOT NULL DEFAULT ''"
+        )
 
 
 def apply_v6(conn: sqlite3.Connection) -> None:

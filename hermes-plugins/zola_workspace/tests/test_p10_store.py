@@ -330,7 +330,8 @@ class IngestTests(_StoreCase):
         key = proactive_store._phone_identity(
             kind="sms", device_id=DEVICE, provider_id="tomb", package="", notification_key="", newest_message_timestamp=""
         )
-        old = proactive_store.record_phone_tombstone(self.conn, key, now=_at(days=-31))
+        # P11-T5: tombstones are kept 37 days, so this row is past the window.
+        old = proactive_store.record_phone_tombstone(self.conn, key, now=_at(days=-38))
         fresh_key = proactive_store._phone_identity(
             kind="sms", device_id=DEVICE, provider_id="fresh-tomb", package="", notification_key="", newest_message_timestamp=""
         )

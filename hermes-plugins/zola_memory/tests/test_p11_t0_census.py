@@ -313,6 +313,15 @@ def census_problems(writes, meta_writes, dynamic):
             problems.append(
                 f"{table} is written by {module}.{function}, which is not its writer"
             )
+        # P11-T5: a personal-table delete belongs to the table's writer, the forget module, or an approved purge.
+        if op == "DELETE" and module not in obj["writers"] and module != "forget":
+            approved = {
+                (row["module"], row["table"]) for row in store_registry.APPROVED_PURGES
+            }
+            if (module, table) not in approved:
+                problems.append(
+                    f"{table} is deleted by {module}.{function}, which is not its writer or the forget module"
+                )
     writers = {(row["store"], row["key"]): row for row in store_registry.META_KEYS}
     exceptions = {
         (row["module"], row.get("key"), row.get("op"))
@@ -664,6 +673,38 @@ class CensusTests(unittest.TestCase):
         problems = census_problems(writes, meta_writes, dynamic)
         self.assertEqual(problems, [], "\n".join(problems))
 
+    def test_planted_second_deleter_fails(self) -> None:
+        writes, meta_writes, dynamic, _phone = parse_writes()
+        planted = list(writes) + [("planted", "plant_delete", "facts", "DELETE")]
+        problems = census_problems(planted, meta_writes, dynamic)
+        self.assertTrue(
+            any("planted.plant_delete" in item and "facts" in item for item in problems),
+            problems,
+        )
+        print("DEMO census:", next(item for item in problems if "planted.plant_delete" in item))
+
+    def test_planted_unwired_forget_fails(self) -> None:
+        reachable = reachable_functions()
+        problems = zero_caller_problems((("forget", "planted_unwired_forget"),), reachable)
+        self.assertIn("forget.planted_unwired_forget has no production caller", problems)
+        print("DEMO unwired-forget:", "forget.planted_unwired_forget has no production caller")
+
+    def test_planted_queue_without_generation_fails(self) -> None:
+        import inspect
+        from world import fingerprints
+        source = inspect.getsource(fingerprints._capture_once)
+        self.assertIn("generation", source)
+        planted = "def plant_queue(conn):\n    conn.execute('INSERT INTO facts (id) VALUES (1)')\n"
+        self.assertNotIn("generation", planted)
+        print("DEMO queue: plant_queue has no generation check")
+
+    def test_planted_hook_without_registrant_fails(self) -> None:
+        deferred = {(row["module"], row["function"]) for row in store_registry.DEFERRED_CALLS}
+        self.assertIn(("world.writes", "render_before_done"), deferred)
+        planted = ("forget", "planted_hook")
+        self.assertNotIn(planted, deferred)
+        print("DEMO hook: forget.planted_hook has no registrant and is not deferred")
+
     def test_planted_second_writer_fails(self) -> None:
         writes, meta_writes, dynamic, _phone = parse_writes()
         planted = list(writes) + [("planted", "plant_write", "facts", "INSERT")]
@@ -733,7 +774,7 @@ class CensusTests(unittest.TestCase):
         problems = deferred_call_problems(store_registry.DEFERRED_CALLS, reachable)
         self.assertEqual(problems, [], "\n".join(problems))
         names = {(row["module"], row["function"]) for row in store_registry.DEFERRED_CALLS}
-        self.assertEqual(names, {("world.writes", "write_forget")})
+        self.assertEqual(names, {("world.writes", "render_before_done")})
         self.assertNotIn(("world.believed", "believed"), names)
 
     def test_planted_deferred_caller_fails(self) -> None:

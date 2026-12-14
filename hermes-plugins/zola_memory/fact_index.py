@@ -66,7 +66,14 @@ def handle_memory_write(
         action = (action or "").strip().lower()
 
         if action == "add":
-            _notify_add(conn, hermes_home, tgt, content)
+            _notify_add(
+                conn,
+                hermes_home,
+                tgt,
+                content,
+                save_session_id=meta.get("save_session_id"),
+                save_turn_index=meta.get("save_turn_index"),
+            )
         elif action == "replace":
             _notify_replace(
                 conn,
@@ -76,6 +83,8 @@ def handle_memory_write(
                 meta.get("old_text"),
                 user_message,
                 provider=provider,
+                save_session_id=meta.get("save_session_id"),
+                save_turn_index=meta.get("save_turn_index"),
             )
         elif action == "remove":
             _notify_remove(
@@ -91,7 +100,15 @@ def handle_memory_write(
         seal_after_tool_write(conn, hermes_home)
 
 
-def _notify_add(conn: sqlite3.Connection, hermes_home: Path, target: str, content: str) -> None:
+def _notify_add(
+    conn: sqlite3.Connection,
+    hermes_home: Path,
+    target: str,
+    content: str,
+    *,
+    save_session_id: Optional[str] = None,
+    save_turn_index: Optional[int] = None,
+) -> None:
     text = store.normalize_entry(content)
     if not text:
         return
@@ -101,7 +118,8 @@ def _notify_add(conn: sqlite3.Connection, hermes_home: Path, target: str, conten
         conn.execute("BEGIN IMMEDIATE")
         conn.execute(
             "INSERT INTO facts (id, target, text, tag, state, learned_at, indexed_at, "
-            "updated_at, superseded_at, source) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)",
+            "updated_at, superseded_at, source, save_session_id, save_turn_index) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)",
             (
                 fact_id,
                 target,
@@ -111,6 +129,8 @@ def _notify_add(conn: sqlite3.Connection, hermes_home: Path, target: str, conten
                 now,
                 now,
                 store.SOURCE_NOTIFY,
+                save_session_id or None,
+                save_turn_index,
             ),
         )
         conn.execute(
@@ -142,6 +162,8 @@ def _notify_replace(
     user_message: str,
     *,
     provider: Any = None,
+    save_session_id: Optional[str] = None,
+    save_turn_index: Optional[int] = None,
 ) -> None:
     new_text = store.normalize_entry(content)
     old = store.normalize_entry(old_text or "")
@@ -178,9 +200,19 @@ def _notify_replace(
             "INSERT INTO fact_history (id, fact_id, text, superseded_at) VALUES (?, ?, ?, ?)",
             (hist_id, fact_id, old_row["text"], now),
         )
+        # P11-T5: a replace through the memory tool is a new save of this text.
         conn.execute(
-            "UPDATE facts SET text = ?, tag = ?, updated_at = ?, source = ? WHERE id = ?",
-            (new_text, store.extract_tag(new_text), now, store.SOURCE_NOTIFY, fact_id),
+            "UPDATE facts SET text = ?, tag = ?, updated_at = ?, source = ?, "
+            "save_session_id = ?, save_turn_index = ? WHERE id = ?",
+            (
+                new_text,
+                store.extract_tag(new_text),
+                now,
+                store.SOURCE_NOTIFY,
+                save_session_id or None,
+                save_turn_index,
+                fact_id,
+            ),
         )
         conn.execute("DELETE FROM facts_fts WHERE fact_id = ?", (fact_id,))
         conn.execute(

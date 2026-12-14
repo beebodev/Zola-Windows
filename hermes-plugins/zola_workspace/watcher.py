@@ -540,6 +540,8 @@ def _history_pages(conn: sqlite3.Connection, start_id: str, now: Any):
                     if outcome == "held":
                         hard_hold = True
                         continue
+                    if outcome == "suppressed":
+                        continue
                     if skip:
                         skipped += 1
                     else:
@@ -560,6 +562,8 @@ def _history_pages(conn: sqlite3.Connection, start_id: str, now: Any):
                 continue
             if outcome == "held":
                 hard_hold = True
+                continue
+            if outcome == "suppressed":
                 continue
             if skip:
                 skipped += 1
@@ -805,6 +809,25 @@ def _ingest_message(
             return "held", False, False
         _warn(_store_reason(inserted) or "insert", source="gmail")
         return "held", False, False
+    # P11-T5: a tombstone is terminal. There is no row to mark evaluated.
+    if str(inserted.get("result") or "") == "suppressed":
+        noted = proactive_store.note_watcher_passed(
+            conn,
+            source="gmail",
+            source_id_hash=source_hash,
+            error_class="suppressed",
+            now=now,
+        )
+        if not noted.get("ok"):
+            if _store_reason(noted) == "locked":
+                return "held", False, False
+            _warn(_store_reason(noted) or "suppressed", source="gmail", prefix=source_hash[:12])
+            return "held", False, False
+        digest = proactive_store.address_hash(
+            "gmail:" + str(message.get("message_id") or message_id)
+        )
+        _log.info("zola_watcher.gmail_ingest_suppressed hash=%s", digest)
+        return "suppressed", False, False
     view = {
         "source": "gmail",
         "message_id": message.get("message_id") or message_id,
@@ -905,6 +928,8 @@ def _recover_gmail(
                 continue
             if outcome == "held":
                 hard_hold = True
+                continue
+            if outcome == "suppressed":
                 continue
             if skip:
                 skipped += 1

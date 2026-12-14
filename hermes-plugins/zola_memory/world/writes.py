@@ -179,5 +179,33 @@ def write_undo(**_forged: Any) -> str:
     return _dump(result)
 
 
-def write_forget(*_args: Any, **_kwargs: Any) -> str:
-    return json.dumps({"ok": False, "reason": "deferred_t5"})
+def render_before_done(_record: Any = None) -> None:
+    """T6 owns the notebook renderer. T5 does not call this."""
+    return None
+
+
+def write_forget(**kwargs: Any) -> str:
+    """Forget a scope the store already resolved. Not offered to the model."""
+    # P11-T5: the deferred entry is gone. The handler passes scope kind and ids.
+    if not kwargs.get("scope_kind"):
+        return json.dumps(
+            {"ok": False, "state": "nothing_committed", "reason": "missing_scope", "disclosure": ""}
+        )
+    ctx = claim_writer.live_context()
+    conn = ctx.get("conn")
+    if conn is None:
+        return json.dumps(
+            {"ok": False, "state": "nothing_committed", "reason": "missing_store", "disclosure": ""}
+        )
+    try:
+        from .. import forget
+    except ImportError:
+        import forget
+    result = forget.apply_scope(conn, kwargs)
+    if ctx.get("session_id"):
+        spoken = str(kwargs.get("spoken") or kwargs.get("entity_id") or kwargs.get("item_id") or "that")
+        forget.note_forget(
+            str(ctx["session_id"]),
+            forget.same_turn_notice(spoken, str(result.get("disclosure") or "")),
+        )
+    return json.dumps(result)

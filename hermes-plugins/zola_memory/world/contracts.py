@@ -125,6 +125,18 @@ def _contracts():
 
 CONTRACTS = _contracts()
 
+# P11-T5: health is a sensitivity class, not one of these groups.
+PREDICATE_GROUPS = {
+    "vehicle_condition": ("running_state", "in_shop"),
+    "ownership": ("owns", "uses", "leases"),
+    "job": ("works_for", "works_at", "reports_to"),
+}
+
+# Design §13: health is sensitive. The stored predicate for medical care is
+# cares_for. Mood and a named condition are not in the pinned predicate list,
+# so they are not selectable. provides_service_to is sensitive and is not health.
+HEALTH_PREDICATES = ("cares_for",)
+
 
 def contract(predicate: str):
     return CONTRACTS.get(predicate)

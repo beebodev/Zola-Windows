@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 try:
     from .. import forget
     from .. import identity as identity_mod
+    from .. import log as memlog
     from .. import store as store_mod
     from .. import vocabulary
     from . import fingerprints
@@ -16,6 +17,7 @@ try:
 except ImportError:
     import forget
     import identity as identity_mod
+    import log as memlog
     import store as store_mod
     import vocabulary
     from world import fingerprints
@@ -353,7 +355,7 @@ def _sources_from_store(conn, session_id: str, turn_id: str, now: datetime) -> l
     # P11-T4: this turn and the one before it. An empty turn id keeps the session's rows.
     stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows = conn.execute(
-        "SELECT item_id, channel, sender_hash, turn_id, seen_at FROM fingerprint_seen "
+        "SELECT item_id, channel, sender_hash, turn_id, seen_at, message_date FROM fingerprint_seen "
         "WHERE session_id = ? AND expires_at > ? ORDER BY seen_at",
         (session_id, stamp),
     ).fetchall()
@@ -376,14 +378,20 @@ def _sources_from_store(conn, session_id: str, turn_id: str, now: datetime) -> l
         tid = row["turn_id"] or ""
         if keep is not None and tid not in keep:
             continue
-        sources.append(
-            {
-                "item_id": row["item_id"],
-                "channel": row["channel"],
-                "party_id": _party_for_hash(conn, row["sender_hash"], row["channel"]),
-                "observed_at": row["seen_at"],
-            }
-        )
+        built = {
+            "item_id": row["item_id"],
+            "channel": row["channel"],
+            "party_id": _party_for_hash(conn, row["sender_hash"], row["channel"]),
+            "observed_at": row["seen_at"],
+        }
+        message_date = str(row["message_date"] or "")
+        if row["channel"] in ("email", "gmail"):
+            built["internalDate"] = message_date
+        elif row["channel"] in ("text", "sms", "notification", "phone"):
+            built["newest_message_timestamp"] = message_date
+        else:
+            built["source_date"] = message_date
+        sources.append(built)
     return sources
 
 
@@ -464,10 +472,6 @@ def propose(
     if not claims:
         return _status(False, "not_saved", "empty_batch")
     if len(claims) > CAP or _count_turn(conn, session_id, turn_id) + len(claims) > CAP:
-        try:
-            from .. import log as memlog
-        except ImportError:
-            import log as memlog
         memlog.write_event("claim_cap", count=len(claims), turn_len=len(turn_id))
         return _status(False, "not_saved", "cap")
     specs = []
@@ -497,9 +501,6 @@ def propose(
         if source is None:
             return _status(False, "not_saved", "not_brian")
         brian = span.get("label") == "brian"
-        observed = source.get("observed_at") if source else None
-        if observed and _too_old(observed, stamp):
-            return _status(False, "not_saved", "age_gate")
         if brian:
             source_ref = f"sess/{session_id}/turn/{turn_id}/{index}"
         else:
@@ -515,6 +516,21 @@ def propose(
         channel = "conversation" if brian else source.get("channel")
         if not party or not channel:
             return _status(False, "not_saved", "not_brian")
+        # P11-T5: the message's own date. Ingest time is not a fallback. A missing date is not distilled.
+        if not brian:
+            kind = str(channel or "")
+            if kind in ("email", "gmail"):
+                source_date = str(source.get("internalDate") or source.get("internal_date") or "")
+            elif kind in ("text", "sms", "notification", "phone"):
+                source_date = str(source.get("newest_message_timestamp") or "")
+            else:
+                source_date = str(source.get("source_date") or "")
+            if not source_date.strip():
+                memlog.write_event("zola_memory.source_date_unusable", reason="missing")
+                return _status(False, "not_saved", "source_date_unusable")
+            gate = _source_date_gate(source_date, stamp)
+            if gate:
+                return _status(False, "not_saved", gate)
         rule = None
         try:
             from . import contracts
@@ -605,12 +621,32 @@ def _source_for_span(span: dict, sources):
     return None
 
 
+def _source_date_gate(observed: str, now: datetime) -> str:
+    text = (observed or "").strip()
+    stamp = None
+    if text.isdigit():
+        raw = int(text)
+        seconds = raw / 1000.0 if raw > 10_000_000_000 else float(raw)
+        try:
+            stamp = datetime.fromtimestamp(seconds, timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            stamp = None
+    if stamp is None:
+        try:
+            stamp = datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        except ValueError:
+            memlog.write_event("zola_memory.source_date_unusable", reason="unparseable")
+            return "source_date_unusable"
+    if stamp - now > timedelta(days=1):
+        memlog.write_event("zola_memory.source_date_unusable", reason="future")
+        return "source_date_unusable"
+    if now - stamp > timedelta(days=AGE_DAYS):
+        return "age_gate"
+    return ""
+
+
 def _too_old(observed: str, now: datetime) -> bool:
-    try:
-        stamp = datetime.strptime(observed, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    except ValueError:
-        return False
-    return now - stamp > timedelta(days=AGE_DAYS)
+    return _source_date_gate(observed, now) == "age_gate"
 
 
 def _engine_status(result: dict) -> dict:

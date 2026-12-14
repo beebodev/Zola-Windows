@@ -82,6 +82,11 @@ def _reconcile_before_sessions() -> None:
         home = Path(get_hermes_home())
         conn = store.open_store(home)
         fact_index.run_file_check(conn, home, force=False)
+        try:
+            from . import forget
+        except ImportError:
+            import forget
+        forget.resume_recovery(conn)
     except Exception as exc:
         try:
             memlog.write_event(
@@ -225,6 +230,11 @@ def register(ctx) -> None:
     try:
         # P6-EPISODES: G2 forget guard — block memory remove/replace + confirm=true while ask pending — P6-D04
         ctx.register_hook("pre_tool_call", forget.pre_tool_call_hook)
+    except Exception:
+        pass
+    try:
+        # P11-T5: same-turn notice and past-chat disclosure. The words are not stored.
+        ctx.register_hook("transform_tool_result", forget.transform_tool_result_hook)
     except Exception:
         pass
     try:

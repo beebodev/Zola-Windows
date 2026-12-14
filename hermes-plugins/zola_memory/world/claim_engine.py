@@ -344,6 +344,18 @@ def undo_batch(
     if batch["undone_at"]:
         return _refused_undo(batch_id, "undo_refused_already_undone", [])
     claim_ids = json.loads(batch["claim_ids"])
+    # P11-T5: a forget that already took a claim in this batch writes nothing.
+    touched = [
+        claim_id
+        for claim_id in claim_ids
+        if conn.execute(
+            "SELECT 1 FROM forgotten_claim_ids WHERE id = ?",
+            (claim_id,),
+        ).fetchone()
+        is not None
+    ]
+    if touched:
+        return _refused_undo(batch_id, "batch_touched_by_forget", touched)
     rows = load_claims_by_ids(conn, claim_ids)
     found = {row["id"] for row in rows}
     missing = [claim_id for claim_id in claim_ids if claim_id not in found]
@@ -675,6 +687,19 @@ def _commit_locked(
             if current != int(prepared_generation):
                 conn.execute("ROLLBACK")
                 return _refused_write("forgotten_since_proposal")
+        for row in claims:
+            blocked = forget.proposal_blocked(
+                conn,
+                subject_id=str(row.get("subject_id") or ""),
+                predicate=str(row.get("predicate") or ""),
+                sensitivity=str(row.get("sensitivity") or ""),
+                source_party_id=str(row.get("source_party_id") or ""),
+                object_entity_id=str(row.get("object_entity_id") or ""),
+            )
+            if blocked:
+                conn.execute("ROLLBACK")
+                memlog.write_event("zola_memory.suppression_refused", reason=blocked)
+                return _refused_write("suppressed")
         conn.execute(
             "INSERT INTO claim_batches (id, writer, created_at, undone_at, undo_reason, "
             "batch_kind, claim_ids, turn_ref) VALUES (?, ?, ?, NULL, NULL, ?, ?, ?)",

@@ -137,21 +137,52 @@ def _stamp(now: datetime) -> str:
     return now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime, turn_id: str = ""):
+def _drop_for_forget(conn, session_id: str, item_id: str, generation: int) -> bool:
+    if generation < 0:
+        return False
+    try:
+        from .. import forget
+    except ImportError:
+        import forget
+    return forget.forget_touches(conn, item_id, session_id, generation)
+
+
+def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime, turn_id: str = "", generation: int = -1, message_date: str = ""):
     """Write the seen row, then shingles. A shingle failure leaves state seen."""
     seen_at = _stamp(now)
     expires = _expires(now if now.tzinfo else now.replace(tzinfo=timezone.utc))
     with store.locked(conn):
         conn.execute("BEGIN IMMEDIATE")
         try:
+            # P11-T5: the check and the write share this transaction.
+            if _drop_for_forget(conn, session_id, item_id, generation):
+                conn.execute(
+                    "UPDATE fingerprint_seen SET state = 'unknown' WHERE session_id = ?",
+                    (session_id,),
+                )
+                conn.execute(
+                    "INSERT INTO fingerprint_seen ("
+                    "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at, message_date"
+                    ") VALUES (?, ?, ?, ?, ?, 'unknown', ?, ?, ?) "
+                    "ON CONFLICT(session_id, channel, item_id) DO UPDATE SET state = 'unknown'",
+                    (session_id, item_id, channel, sender_hash, turn_id or "", seen_at, expires, message_date or ""),
+                )
+                conn.execute("COMMIT")
+                try:
+                    from .. import log as memlog
+                except ImportError:
+                    import log as memlog
+                memlog.write_event("zola_memory.capture_generation_stale", reason="forget_touches")
+                return "unknown"
             conn.execute(
                 "INSERT INTO fingerprint_seen ("
-                "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at"
-                ") VALUES (?, ?, ?, ?, ?, 'seen', ?, ?) "
+                "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at, message_date"
+                ") VALUES (?, ?, ?, ?, ?, 'seen', ?, ?, ?) "
                 "ON CONFLICT(session_id, channel, item_id) DO UPDATE SET "
                 "sender_hash = excluded.sender_hash, turn_id = excluded.turn_id, state = 'seen', "
-                "seen_at = excluded.seen_at, expires_at = excluded.expires_at",
-                (session_id, item_id, channel, sender_hash, turn_id or "", seen_at, expires),
+                "seen_at = excluded.seen_at, expires_at = excluded.expires_at, "
+                "message_date = excluded.message_date",
+                (session_id, item_id, channel, sender_hash, turn_id or "", seen_at, expires, message_date or ""),
             )
             conn.execute("COMMIT")
         except Exception:
@@ -220,7 +251,15 @@ def set_capture_hold_for_tests(hold: bool) -> None:
     _HOLD_DRAIN = hold
 
 
-def _capture_once(session_id: str, channel: str, item_id: str, text: str, sender_hash: str, turn_id: str = "") -> None:
+def _capture_once(
+    session_id: str,
+    channel: str,
+    item_id: str,
+    text: str,
+    sender_hash: str,
+    turn_id: str = "",
+    generation: int = -1,
+) -> None:
     conn = _CAPTURE_CONN
     opened = False
     try:
@@ -242,6 +281,7 @@ def _capture_once(session_id: str, channel: str, item_id: str, text: str, sender
             text,
             time_context.capture_now(),
             turn_id,
+            generation,
         )
     finally:
         if opened and conn is not None:
@@ -335,9 +375,20 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
     # P11-T4: one worker per session. Over the cap, the item is seen and not shingled.
     # P11-T4: read the turn id here. The worker thread does not see the tool context.
     turn_id = _current_turn_id()
+    generation = -1
+    try:
+        from .. import forget
+    except ImportError:
+        import forget
+    probe = _CAPTURE_CONN
+    if probe is not None:
+        try:
+            generation = int(forget.get_consolidation_generation(probe))
+        except Exception:
+            generation = -1
     if _CAPTURE_CONN is not None:
         try:
-            _capture_once(session_id, channel, item_id, text, sender_hash, turn_id)
+            _capture_once(session_id, channel, item_id, text, sender_hash, turn_id, generation)
         except Exception:
             return
         return
@@ -349,7 +400,7 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
         if len(queue) >= _CAPTURE_CAP:
             over = True
         else:
-            queue.append((session_id, channel, item_id, text, sender_hash, turn_id))
+            queue.append((session_id, channel, item_id, text, sender_hash, turn_id, generation))
             over = False
             worker = _WORKERS.get(session_id)
             if not _HOLD_DRAIN and (worker is None or not worker.is_alive()):

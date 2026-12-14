@@ -119,6 +119,13 @@ def pre_llm_call_hook(**kwargs: Any) -> Optional[Dict[str, str]]:
         )
         return None
     text = str(box.get("text") or "")
+    try:
+        from .. import forget
+    except ImportError:
+        import forget
+    standing = forget.standing_notice(str(sid))
+    if standing:
+        text = (text + "\n" + standing).strip()
     if not text or not str(text).strip():
         return None
     memlog.write_event(

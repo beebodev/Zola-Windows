@@ -54,6 +54,12 @@ class ZolaMemoryProvider(MemoryProvider):
         self._forget_state = forget.ForgetSessionState()
         # P6-EPISODES: per-session turn index (ordering metadata only; not dedupe) — P6-D04
         self._turn_index = 0
+        self._save_turn_index: Optional[int] = None
+        self._last_forget_result: Dict[str, Any] = {
+            "ok": False,
+            "state": "nothing_committed",
+            "disclosure": "",
+        }
 
     @staticmethod
     def _get_plugin_llm():
@@ -219,21 +225,40 @@ class ZolaMemoryProvider(MemoryProvider):
         content: str,
         metadata: Optional[Dict[str, Any]],
     ) -> None:
+        meta = dict(metadata or {})
+        # P11-T5: record this turn on a memory-tool add or replace. Callers do not pass it.
+        if self._session_id and self._save_turn_index is not None:
+            meta.setdefault("save_session_id", self._session_id)
+            meta.setdefault("save_turn_index", self._save_turn_index)
+        forget.clear_tool_notice()
         fact_index.handle_memory_write(
             self._conn,
             self._hermes_home,
             action=action,
             target=target,
             content=content,
-            metadata=metadata,
+            metadata=meta,
             user_message=self._current_user_message,
             provider=self,
         )
+        self._last_forget_result = forget.last_forget_result()
+        if action in ("remove", "replace") and self._last_forget_result.get("ok"):
+            spoken = str(meta.get("old_text") or content or "that")
+            extra = str(self._last_forget_result.get("disclosure") or "")
+            forget.note_forget(self._session_id or "", forget.same_turn_notice(spoken, extra))
 
     def on_turn_start(self, turn_number: int, message: str, **kwargs) -> None:
         # P6-STORE: keep current user message in memory only for forget-intent — P6-D06
         with self._lock:
             self._current_user_message = message if isinstance(message, str) else ""
+            # P11-T5: sync_turn increments _turn_index later. The save link uses this number.
+            # The pending row is written later as _turn_index + 1. Use that, so the
+            # save link cannot disagree with the turn sync_turn records.
+            self._save_turn_index = int(self._turn_index) + 1
+            try:
+                int(turn_number)
+            except (TypeError, ValueError):
+                pass
             session_id = self._session_id or ""
             memlog.write_event(
                 memlog.LOG_EVENT_ON_TURN_START,
@@ -293,7 +318,11 @@ class ZolaMemoryProvider(MemoryProvider):
                 and decision == "keep"
             ):
                 sid = session_id or self._session_id or ""
-                self._turn_index += 1
+                if self._save_turn_index is not None:
+                    self._turn_index = int(self._save_turn_index)
+                    self._save_turn_index = None
+                else:
+                    self._turn_index += 1
                 user_time = pending.resolve_user_time(
                     messages, user_content or ""
                 )
@@ -363,6 +392,7 @@ class ZolaMemoryProvider(MemoryProvider):
             # P6-FORGET: E1 — disposition drops survive switch; E3 — hold ends — P6-D06
             forget.on_session_switch_forget_hooks(self)
             self._turn_index = 0
+            self._save_turn_index = None
         # P6-EPISODES: signal only — never inline consolidate (E5) — P6-D04
         consolidate.request_consolidate(self, "session_switch")
         memlog.write_event(

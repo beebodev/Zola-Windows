@@ -451,7 +451,7 @@ def _retrieve_episodes_locked_ex(
     suppressed = forget.is_suppressed(conn, list(candidates.keys()))
     qualified: List[Tuple[str, float]] = []
     for eid, score in candidates.items():
-        if eid in suppressed:
+        if eid in suppressed or forget.episode_archived(conn, eid):
             continue
         entity_hit = eid in entity_eps
         blob = _episode_blob(conn, eid)

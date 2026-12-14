@@ -119,7 +119,7 @@ TEXT_BODY_CHARS = int(_PHONE_PROTOCOL["size_limits"]["text_body_chars"])
 NOTIFICATION_TEXT_CHARS = int(_PHONE_PROTOCOL["size_limits"]["notification_text_chars"])
 INGEST_REJECT_REASONS = tuple(_PHONE_PROTOCOL["ingest_reject_reasons"])
 RCS_FLAGS = ("yes", "no", "unknown")
-PHONE_TOMBSTONE_KEEP_DAYS = 30
+PHONE_TOMBSTONE_KEEP_DAYS = 37
 INGEST_RESULTS = ("stored", "updated", "duplicate", "suppressed", "rejected", "ignored")
 
 MEMORY_DIRNAME = "zola_memory"
@@ -909,6 +909,15 @@ def _insert_item(conn: sqlite3.Connection, **kwargs: Any) -> Dict[str, Any]:
     item_id = _new_id()
     conn.execute("BEGIN IMMEDIATE")
     try:
+        # P11-T5: the same hash phone tombstones use. The message id is not stored on it.
+        if source == "gmail":
+            tomb = conn.execute(
+                "SELECT 1 FROM phone_tombstones WHERE identity_key_hash = ?",
+                (address_hash(key),),
+            ).fetchone()
+            if tomb is not None:
+                conn.execute("COMMIT")
+                return _ok(id=None, created=False, result="suppressed")
         conn.execute(
             """
             INSERT INTO items (
@@ -1102,6 +1111,52 @@ def _record_phone_tombstone(
     _write_tombstone_locked(conn, identity_key, stamp)
     conn.execute("COMMIT")
     return _ok()
+
+
+def forget_hashed_source(conn: sqlite3.Connection, digest: str, *, purge: bool, now: Optional[datetime] = None) -> None:
+    """Tombstone a hash, and when purge is set, delete or redact the matching item.
+
+    The caller already hashed the idempotency key. This function does not receive the message id.
+    """
+    if not digest:
+        raise ValueError("missing_digest")
+    stamp = _iso(_now(now))
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            """
+            INSERT INTO phone_tombstones (identity_key_hash, created_at)
+            VALUES (?, ?)
+            ON CONFLICT(identity_key_hash) DO NOTHING
+            """,
+            (digest, stamp),
+        )
+        if purge:
+            rows = conn.execute(
+                "SELECT id, idempotency_key, delivery FROM items"
+            ).fetchall()
+            for row in rows:
+                key = str(row["idempotency_key"] or "")
+                if not key or address_hash(key) != digest:
+                    continue
+                if str(row["delivery"] or "") in ("claimed", "open"):
+                    conn.execute(
+                        "UPDATE items SET subject = NULL, snippet = NULL, body = NULL, gist = NULL, "
+                        "sender_address = NULL, sender_display_name = NULL, sender_hint = NULL, "
+                        "content_state = 'forgotten' WHERE id = ?",
+                        (row["id"],),
+                    )
+                else:
+                    conn.execute("DELETE FROM item_attempts WHERE item_id = ?", (row["id"],))
+                    conn.execute("DELETE FROM deliveries WHERE item_id = ?", (row["id"],))
+                    conn.execute("DELETE FROM items WHERE id = ?", (row["id"],))
+        conn.execute("COMMIT")
+    except Exception:
+        try:
+            conn.execute("ROLLBACK")
+        except Exception:
+            pass
+        raise
 
 
 def ingest_phone_item(
@@ -3581,7 +3636,7 @@ def _forget_subject(
     forget_stamp = _iso(_now(None))
     for item_id in delete_ids:
         gone = conn.execute("SELECT source, idempotency_key FROM items WHERE id = ?", (item_id,)).fetchone()
-        if gone is not None and gone["source"] in PHONE_SOURCES:
+        if gone is not None and (gone["source"] in PHONE_SOURCES or gone["source"] == "gmail"):
             _write_tombstone_locked(conn, str(gone["idempotency_key"]), forget_stamp)
         conn.execute("DELETE FROM item_attempts WHERE item_id = ?", (item_id,))
         conn.execute("DELETE FROM deliveries WHERE item_id = ?", (item_id,))
@@ -3591,7 +3646,7 @@ def _forget_subject(
             "SELECT source, idempotency_key FROM items WHERE id = ?",
             (item_id,),
         ).fetchone()
-        if gone is not None and gone["source"] in PHONE_SOURCES:
+        if gone is not None and (gone["source"] in PHONE_SOURCES or gone["source"] == "gmail"):
             # P10-WATCH: an in-flight phone row is tombstoned as well as redacted — P10-D14
             _write_tombstone_locked(conn, str(gone["idempotency_key"]), forget_stamp)
         conn.execute(

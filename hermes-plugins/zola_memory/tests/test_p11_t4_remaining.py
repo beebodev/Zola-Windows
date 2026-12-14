@@ -236,7 +236,7 @@ class LimitTests(_Store):
                 "channel": "email",
                 "item_id": "m",
                 "party_id": self.person,
-                "observed_at": old,
+                "internalDate": old,
             }],
         )
         self.assertEqual(aged["reason"], "age_gate")
