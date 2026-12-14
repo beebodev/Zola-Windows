@@ -936,7 +936,13 @@ class CutoverTests(unittest.TestCase):
         self.assertNotEqual(row["subject_entity_id"], other)
 
 
+_LIVE_DECISIONS = None
+
+
 def _live_decisions() -> list:
+    global _LIVE_DECISIONS
+    if _LIVE_DECISIONS is not None:
+        return _LIVE_DECISIONS
     script = Path(__file__).resolve().parent / "p11_t4_capture_base.py"
     corpus = Path(__file__).resolve().parent / "p11_t4_corpus.py"
     completed = subprocess.run(
@@ -947,7 +953,8 @@ def _live_decisions() -> list:
     )
     if completed.returncode != 0:
         raise AssertionError(completed.stderr)
-    return json.loads(completed.stdout)["decisions"]
+    _LIVE_DECISIONS = json.loads(completed.stdout)["decisions"]
+    return _LIVE_DECISIONS
 
 
 if __name__ == "__main__":
