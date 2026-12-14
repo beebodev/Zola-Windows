@@ -22,7 +22,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 4 Review fixes | done | Claude's review: Phase 4 met. |
 | 5 Dev check | running | Restarted on `1d2e303`. Scripted checks 1–7 passed. Guided steps are next. |
 | 5b Dependency wait | done | Claude's review: accepted. Gate pass on `68f20fd`. |
-| 5b2 Suppressed Gmail insert | running | Watcher treats a tombstoned Gmail insert as terminal. |
+| 5b2 Suppressed Gmail insert | stopped for review | `80ad1b9`. G8 is not queued. |
 | 6 Commit, merge, tag and closeout | not started | only on "proceed to commit and merge" |
 
 ---
@@ -1250,6 +1250,16 @@ Phone today: `_ingest_phone_item` sees the tombstone and returns `result=suppres
 | A transport hold still blocks the cursor | `test_transport_hold_still_blocks_the_cursor` (211–218) | `held`; cursor stays; items 0; no reject row; no suppressed log; the next poll GETs it again | pass |
 
 Workspace floor 630.
+
+**Suites and gate.** Commit `80ad1b9`. Zola was closed. Workspace 630 passed in 91.668 s. Memory 459 ran in 114.751 s and was not killed; 2 failed. Phone 72 passed in 41.207 s. Gate `-Promote` on `80ad1b9`, dirty false, log `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261214-084036`, OVERALL FAIL exit 1. Memory in the gate: 457 passed, 2 failed, 110.524 s. The two failures are `test_snapshot_sections_match_base_fixture` for `recall` and `replay_turn2`. The memory tree is unchanged since `68f20fd`. The rendered age is 28 weeks; the fixture still says 27. No TimeoutSec change.
+
+**Dev, after the gate.** No new backup. Plugins synced from this tip (77 files). Client is the worktree Release exe, pid 1668, started `2026-12-14T08:54:43`. Data root `%LOCALAPPDATA%\ZolaClient-dev`. Serve `python -m hermes_cli.main -p zola-dev serve --isolated --host 127.0.0.1 --port 0`. Schema 7. G-PREFLIGHT: 68 production files, 0 mismatches. The Google account was not opened; it stays an unverified gap.
+
+**G7 message, again.** Through `hermes_plugins.zola_workspace.watcher` on the running dev store: first ingest `suppressed`, created 0; items stayed 15; the matching item stayed 0; tombstones stayed 1. The second call returned `ok` and did not fetch again (`gets` 1). The reject row is `suppressed` / `passed`. One log line, hash only; the message id is not in the log.
+
+**Checks 4, 6, and 7, again.** Check 4: stored, forgotten, complete, resend suppressed, claims 0, tombstones 1 then 0 after 40 days, age gate `age_gate`. Check 6: cold scratch serve completed the interrupted purge (`state` complete, `step` done, items 0, resend `suppressed`). Scratch profile removed. Check 7: adapter p50 0.000465 / p95 0.000961 / max 0.001072 s; prefetch p50 0.000044 / p95 0.000108 / max 0.000137 s; forget commit p50 0.000837 / p95 0.001046 / max 0.001391 s; source scan 400 claims, 0.075824 s, 399 left.
+
+**G1–G6 stand.** This fix touches the Gmail watcher path only: `watcher.py`, using the existing tombstone result and passed-row write in `proactive_store.py`. G8 is not queued.
 
 ---
 
