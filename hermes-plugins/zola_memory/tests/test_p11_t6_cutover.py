@@ -910,6 +910,55 @@ class CutoverTests(unittest.TestCase):
             3,
         )
 
+    def test_a_shared_stop_word_is_not_in_the_store(self) -> None:
+        _insert(self.conn, store.TARGET_USER, "The ladder stays in the shed.")
+        result = json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="fact", about="the", session_id="s-the",
+        ))
+        self.assertEqual(result["reason"], "not_in_store")
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'active'"
+            ).fetchone()[0],
+            1,
+        )
+
+    def test_one_of_three_content_words_asks_and_removes_nothing(self) -> None:
+        _insert(self.conn, store.TARGET_USER, "The cedar cup sits on the shelf.")
+        result = json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="fact", about="cedar latch winter", session_id="s-one",
+        ))
+        self.assertEqual(result["state"], "ask")
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'active'"
+            ).fetchone()[0],
+            1,
+        )
+
+    def test_g2_paraphrases_forget_only_the_latch(self) -> None:
+        door = _insert(self.conn, store.TARGET_USER, "The south door sticks.")
+        for about in ("north window latch sticks", "the latch sticks in winter"):
+            notebook.save_entry(
+                self.conn, self.home, "The north window latch sticks in winter.", "ordinary",
+                about="brian_or_people", session_id="s-clean", task_id="s-clean",
+            )
+            result = json.loads(phrase_scope.handle(
+                self.conn, self.home, scope="fact", about=about, session_id="s-g2",
+            ))
+            self.assertEqual(result["state"], "complete", about)
+            self.assertIsNone(self.conn.execute(
+                "SELECT import_key FROM notebook_entries WHERE record_state = 'active' "
+                "AND text = 'The north window latch sticks in winter.'"
+            ).fetchone())
+            self.assertEqual(
+                self.conn.execute(
+                    "SELECT record_state FROM notebook_entries WHERE import_key = ?",
+                    (door,),
+                ).fetchone()[0],
+                "active",
+            )
+
     def test_live_lines_accept_two_paraphrases(self) -> None:
         paraphrases = {
             "g2": ("north window latch sticks", "the latch sticks in winter"),

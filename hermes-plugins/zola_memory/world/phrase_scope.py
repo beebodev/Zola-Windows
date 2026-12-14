@@ -175,9 +175,28 @@ def _forget_channel(conn, home, session_id, channel, count) -> str:
     return json.dumps(forget.journaled_apply(conn, spec, home))
 
 
-def _overlap(about: str, text: str) -> int:
-    shared = set(notebook.word_runs(about)) & set(notebook.word_runs(text))
-    return sum(len(item.split()) for item in shared)
+# Fixed function words. A shared "the" or "is" is not a match.
+_STOP_WORDS = frozenset({
+    "a", "an", "the",
+    "i", "me", "my", "mine", "myself",
+    "you", "your", "yours", "yourself",
+    "he", "him", "his", "himself",
+    "she", "her", "hers", "herself",
+    "it", "its", "itself",
+    "we", "us", "our", "ours", "ourselves",
+    "they", "them", "their", "theirs", "themselves",
+    "that", "this", "these", "those",
+    "is", "are", "was", "were", "be", "been", "am",
+    "and", "or", "but", "of", "to", "in", "on", "for", "with", "at", "from", "by", "as",
+})
+
+
+def _words(text: str) -> List[str]:
+    return notebook._WORD.findall((text or "").casefold())
+
+
+def _content_words(text: str) -> List[str]:
+    return [word for word in _words(text) if word not in _STOP_WORDS]
 
 
 def _keep_nothing_new(conn, home, name, session_hash) -> str:
@@ -226,42 +245,54 @@ def _entity_id(conn, name: str) -> str:
 
 
 def _forget_fact(conn, home, about, session_hash) -> str:
-    ranked: List[tuple] = []
-    for row in conn.execute(
-        "SELECT import_key, text FROM notebook_entries WHERE record_state = 'active'"
-    ):
-        score = _overlap(about, str(row["text"] or ""))
-        if score:
-            ranked.append((score, "entry", str(row["import_key"])))
-    for row in forget.active_claim_texts(conn):
-        score = _overlap(about, str(row["value_text"] or ""))
-        if score:
-            ranked.append((score, "claim", str(row["id"])))
-    if not ranked:
+    # Forget without asking only when one entry or claim contains every content word.
+    wanted = set(_content_words(about))
+    candidates: List[tuple] = []
+    if wanted:
+        for row in conn.execute(
+            "SELECT import_key, text FROM notebook_entries WHERE record_state = 'active'"
+        ):
+            text = str(row["text"] or "")
+            words = set(_words(text))
+            if not (wanted & words):
+                continue
+            candidates.append((wanted <= words, "entry", str(row["import_key"]), text))
+        for row in forget.active_claim_texts(conn):
+            text = str(row["value_text"] or "")
+            words = set(_words(text))
+            if not (wanted & words):
+                continue
+            candidates.append((wanted <= words, "claim", str(row["id"]), text))
+    if not candidates:
         return _result("refused", "not_in_store", "Say you do not have that. Do not say it was forgotten.")
-    ranked.sort(key=lambda item: item[0], reverse=True)
-    best = ranked[0][0]
-    winners = [item for item in ranked if item[0] == best]
-    if len(winners) > 1:
-        _save_pending(
-            conn,
-            {
-                "scope_kind": "proposition",
-                "session_hash": session_hash,
-                "target_ids": [item[2] for item in winners],
-                "import_keys": [item[2] for item in winners if item[1] == "entry"],
-                "question_kind": "ask_which",
-                "name_hint": about,
-                "note_count": len(winners),
-            },
-        )
-        return _result("ask", "which", "Ask which one. Do not remove any of them until he chooses.", count=len(winners))
-    kind, ident = winners[0][1], winners[0][2]
-    if kind == "entry":
-        spec = {"scope_kind": "proposition", "import_keys": [ident]}
-    else:
-        spec = {"scope_kind": "proposition", "claim_id": ident}
-    return json.dumps(forget.journaled_apply(conn, spec, home))
+    full = [item for item in candidates if item[0]]
+    if len(full) == 1:
+        kind, ident = full[0][1], full[0][2]
+        if kind == "entry":
+            spec = {"scope_kind": "proposition", "import_keys": [ident]}
+        else:
+            spec = {"scope_kind": "proposition", "claim_id": ident}
+        return json.dumps(forget.journaled_apply(conn, spec, home))
+    candidates.sort(key=lambda item: item[2])
+    described = " ".join("%d. %s" % (index, item[3]) for index, item in enumerate(candidates, 1))
+    _save_pending(
+        conn,
+        {
+            "scope_kind": "proposition",
+            "session_hash": session_hash,
+            "target_ids": [item[2] for item in candidates],
+            "import_keys": [item[2] for item in candidates if item[1] == "entry"],
+            "question_kind": "ask_which",
+            "name_hint": about,
+            "note_count": len(candidates),
+        },
+    )
+    return _result(
+        "ask",
+        "which",
+        "Ask which one, in your own words. %s Do not remove any until he chooses." % described,
+        count=len(candidates),
+    )
 
 
 def _forget_named_scope(conn, home, about, kind) -> str:
