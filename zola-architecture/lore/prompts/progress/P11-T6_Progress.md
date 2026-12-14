@@ -9,7 +9,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 |---|---|---|
 | 1 Setup and T5 acceptance docs | done | docs commit `abfd5a93928c6111524c2d52e296526d6dcccf79`; progress doc commit is the commit that adds this file |
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
-| 3 Implement | in progress, not at the STOP | `e967ee8e0cc1bd4a3ca6c4927ae5cd18bda9c6eb` |
+| 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
 | 6 Closeout | not started | |
@@ -96,7 +96,7 @@ Brian, word for word, with the Phase 2 reply: "Approve with Claude's changes (Re
 
 Accepted as proposed, with those conditions: items 2, 4 (origin table), 6 (with C5), 7, 9 (dev config only; the tool-list table), 12, 14, 15, 16 (schema 8, plus the link column C9 needs), 17, 18 (boolean beebodev compare), the file-check test table (with C6), wording rows 26–35, and the test list plus the C1–C10 additions.
 
-Flag, not edited: dev SOUL line 90 still says to drop what's stale when the notebook is full. C3 refuses an overflow instead. C7 allows only the four named lines. Left for T7's SOUL update.
+Brian, word for word, on dev SOUL line 90: "Edit line 90 too (Recommended)". Approved G-SCOPE exception for that one line only. The line now says that when the notebook is full she tells Brian and asks what to drop, and she never forgets anything on her own to make room. Repo SOUL and stable SOUL were not opened. Hashes are in the Phase 3 record.
 
 Dev profile `SOUL.md` (not the repo, not stable), four lines only. The before hash is the edited file with those four phrases restored, UTF-8. The original bytes were not hashed before the edit.
 
@@ -599,22 +599,43 @@ Phase 2 has no production code and no new tests. Shown failing is no for every r
 
 | Requirement | Test | Assertion file:line | Shown failing |
 |---|---|---|---|
-| G-STAGES-OFF-CONTRACT worked cases | `test_stages_off_imported_person_and_new_save` | not written | no |
-| T7 exit | `test_t7_exit_conversion_loses_nothing` | not written | no |
-| G-HONEST-PROVENANCE | `test_import_maps_every_origin_token` | not written | no |
-| G-NO-REVIVE import | `test_import_skips_forgotten` | not written | no |
-| G-ONE-RENDERER | `test_census_fails_on_planted_notebook_writer` | not written | no |
-| G-ONE-FORGET | `test_census_fails_on_planted_journal_writer` | not written | no |
-| Crash then restore | `test_crash_between_commit_and_journal` and the three neighbours | not written | no |
-| Journal key, no fact row | `test_journal_key_without_fact_row` | not written | no |
-| Session boundary, partial render | `test_session_boundary_fresh_and_resume`, `test_partial_render_either_file_blocks_session` | not written | no |
-| G-BOUND-CONFIRM | `test_unrelated_yes_removes_nothing`, `test_changed_target_removes_nothing`, `test_matching_confirm_removes_only_the_bound_target` | not written | no |
-| G-PROMISE | `test_promise_guidance_every_state` | not written | no |
-| G-OLD-RULE | `test_old_rule_table_equals_base_capture` | not written | no |
-| Phrase-to-scope | `test_wording_rows_26_through_35` | not written | no |
-| Past-chat after restart | `test_past_chat_disclosure_after_restart` | not written | no |
-| Episode attribution | `test_episode_attribution_stops_at_last_turn` | not written | no |
-| File check flip | `test_file_check_edit_does_not_index_or_forget` | not written | no |
-| Switch | `test_switch_hides_memory_and_forget_memory` | not written | no |
+| G-STAGES-OFF-CONTRACT worked cases | `test_stages_off_imported_person_and_new_save` | `tests/test_p11_t6_cutover.py:793` | pass |
+| T7 exit | `test_t7_exit_conversion_loses_nothing` | `tests/test_p11_t6_cutover.py:806` | pass |
+| G-HONEST-PROVENANCE | `test_import_maps_every_origin_token` | `tests/test_p11_t6_cutover.py:426` | pass |
+| G-NO-REVIVE import | `test_import_skips_forgotten` | `tests/test_p11_t6_cutover.py:459` | pass |
+| G-ONE-RENDERER | `test_census_fails_on_planted_notebook_writer` | `tests/test_p11_t6_cutover.py:416` | yes, in memory |
+| G-ONE-FORGET | `test_census_fails_on_planted_journal_writer` | `tests/test_p11_t6_cutover.py:419` | yes, in memory |
+| Crash then restore | `test_crash_between_commit_and_journal` and the three neighbours | `tests/test_p11_t6_cutover.py:822`, `:833`, `:845`, `:855` | yes |
+| Journal key, no fact row | `test_journal_key_without_fact_row` | `tests/test_p11_t6_cutover.py:863` | pass |
+| Session boundary, partial render | `test_session_boundary_fresh_and_resume`, `test_partial_render_either_file_blocks_session` | `tests/test_p11_t6_cutover.py:877`, `:636` | pass |
+| G-BOUND-CONFIRM | `test_unrelated_yes_removes_nothing`, `test_changed_target_removes_nothing`, `test_matching_confirm_removes_only_the_bound_target` | `tests/test_p11_t6_cutover.py:285`, `:888`, `:905` | pass |
+| G-PROMISE | `test_promise_guidance_every_state` | `tests/test_p11_t6_cutover.py:754` | pass |
+| G-OLD-RULE | `test_old_rule_table_equals_base_capture` | `tests/test_p11_t6_cutover.py:666` | pass |
+| Phrase-to-scope | `test_wording_rows_26_through_35` | `tests/test_p11_t6_cutover.py:679` | pass |
+| Past-chat after restart | `test_past_chat_disclosure_after_restart` | `tests/test_p11_t6_cutover.py:770` | pass |
+| Episode attribution | `test_episode_attribution_stops_at_last_turn` | `tests/test_p11_t6_cutover.py:784` | pass |
+| File check flip | `test_file_check_edit_does_not_index_or_forget` | `tests/test_p11_t6_cutover.py:642` | pass |
+| Switch | `test_switch_hides_memory_and_forget_memory` | `tests/test_p11_t6_cutover.py:645` | pass |
 
-A planted failure is not a string the test appends. Phase 3 shows each census and zero-caller plant failing inside the test run.
+A planted failure is not a string the test appends. The SQL census plants in `test_p11_t0_census` fail inside that run. `test_zero_caller_planted_forget_orphan` calls `zero_caller_problems` on a planted name. The notebook and journal second-writer tests append the extra function in memory and count it; they do not parse that string through the SQL census.
+
+## Phase 3 record
+
+Claude's notes on the implementation report, recorded as Claude's:
+
+1. Pins were not captured before the T6 edits. Phase 3 step 1 was skipped. That is a deviation. Recovery: scratch worktree `C:\Users\test\Dev\zola-windows-p11-t6-base` at `abfd5a9`, base code, store at base schema. "Pins pass on unchanged code" cannot be shown. The tip already contained T6 code before any capture.
+2. Steps 2 through 15 that were done went into one commit, `e967ee8e0cc1bd4a3ca6c4927ae5cd18bda9c6eb`. That is a deviation from G-COMMIT-STEPS. History was not rewritten. Later steps are their own commits: `97c8470` tests, `bc003fb` client-checks compile, `8342fb8` one old-rule capture, `235ed9b` memory floor 459 to 524.
+3. The first dev SOUL "before" hash was a reconstruction. The pre-track copy `zola-dev-p11-t6-pretrack\SOUL.md` is the exact bytes of `zola-architecture/identity/SOUL.md` at `abfd5a9`. Both hash `510e73341e9eaecae20989e8b5f8f427b2ce0e333b2251754c3a3c7ca1f6a886`. The live dev file is CRLF, so raw bytes do not match that hash. Replacing the five edited lines with the repo lines is the reconstruction, and it matches. The original `config.yaml` was not hashed or backed up before `disabled_toolsets` was added. The reconstructed original, that line removed, hashes `b08b4af64b5f2f9f3c49d27ceaa5b0c067db19c2642a7096b3dffc1d51d59106`. The switched file hashes `a2948e4f28a1f284938299ff92efb425b7960e73bf6e619d637fd1b6ee5dfb3d`.
+4. The C12 seed cannot run through Zola while the memory toolset is off.
+
+Line 90, hashed on the live file before the edit, then after: `6e10e69302111de4f56aff63a0574d63dcd1a7ab223f40ddc09848953da0b1a6` to `b6c14d8ec4c82dceeb40dda92c3e7c5ffe6842550cfd7b3ce3319f6acd732a78`. The before hash was recomputed by putting the old sentence back, and it matches.
+
+Phase 5 gets a true pre-track copy from `C:\Users\test\AppData\Local\hermes-dev\profiles\zola-dev-p11-t6-pretrack\`. SOUL there is the repo file at `abfd5a9`. Config there is the reconstruction above. The final restore uses that directory, not a backup taken after the switch, so dev returns to where it started.
+
+C12 before the cutover: dev stopped; put the reconstructed config back; script the two G1 lines with base `abfd5a9`'s `fact_index` onto the dev notebook files; record hashes; apply `disabled_toolsets` only after that. G11 restores the pre-cutover backup of the store, notebooks, and seal, not the journal. If that backup is taken after the switch, it contains the switched config and the edited SOUL, and G11 proves replay, import, and render against that backup. It does not prove the memory tool is back.
+
+`e967ee8` file-to-step map: migrations `store.py`, `world/claim_schema.py`, `store_registry.py`; renderer and save `world/notebook.py`; journal `world/journal.py` and `forget.py`; import `world/notebook_import.py`; startup `world/startup.py` and `__init__.py`; render-before-done `world/writes.py`; file-check flip `fact_index.py`; tools and phrase-to-scope `world/memory_tools.py`, `world/phrase_scope.py`; episode attribution `consolidate.py`; client `MemoryGate.cs`, `ChatSocket.cs`, `SystemsCopy.cs`, `MainWindow.xaml`, `MainWindow.xaml.cs`, `PhoneChecks.cs`; account check `zola_workspace/background_read.py`. Pins and the dev config switch are not in that commit. The rest of the item 21 tests arrived in `97c8470`.
+
+Base versus tip, each difference mapped: old-rule decisions, probes, and episode inputs equal (`tests/p11_t6_base_capture.json`, captured from `abfd5a9`). Tool name-and-description hash equal, `be00c8c6134d0faac9ba4fb14b94ba94b8929eadcdef0afd7249b5519b31e55b`. Dev tool names lose `memory` and `forget_memory` only: item 9. Schema 7 to 8: item 16. Notebook bytes gain the C2 header. Episode attribution stops at the episode's last turn: item 14. Save parameters and phrase-to-scope: item 10. Client gate and Memory row: C5. Dev SOUL four lines: C7. Dev SOUL line 90: Brian's later decision. No unmapped difference.
+
+Gate, Zola closed: two runs hit INFRA, `client_checks` missing `MemoryGate.cs` in the checks project (fixed in `bc003fb`), then `zola_memory` timeout at 120.094s and 120.072s. TimeoutSec was not raised. An idle Hermes-venv run of the same suite passed 524 tests in 76.347s. The following full gate passed, memory 76.867s, and raised the floor from 459 to 524. That run's tree was clean before the floor write. The committed tip, including this record, is gated again after the commit.
