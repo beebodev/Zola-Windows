@@ -100,6 +100,23 @@ class CutoverTests(unittest.TestCase):
         self.pconn = proactive_store.connect(self.home / "proactive" / "proactive.db")
         self.conn = store.open_store(self.home)
         claim_writer.set_connection_for_tests(self.conn)
+        import turn_context
+
+        sys.modules["hermes_plugins.zola_workspace.turn_context"] = turn_context
+        self.turn_context = turn_context
+
+    def _say(self, session: str, message: str) -> None:
+        from tools.approval_context import _approval_turn_id
+
+        turn_id = "turn-" + session
+        self.turn_context.record_pre_llm_call(
+            turn_id=turn_id,
+            session_id=session,
+            task_id=session,
+            platform="tui",
+            user_message=message,
+        )
+        _approval_turn_id.set(turn_id)
 
     def tearDown(self) -> None:
         claim_writer.set_connection_for_tests(None)
@@ -306,6 +323,7 @@ class CutoverTests(unittest.TestCase):
             self.conn.execute("SELECT subject_entity_id FROM notebook_entries").fetchone()[0],
             None,
         )
+        self._say("s-ask", "yes")
         answered = json.loads(
             phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-ask")
         )
@@ -314,6 +332,40 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(linked, person)
         self.assertNotIn("Micah left", (self.home / "memories" / "USER.md").read_text(encoding="utf-8"))
         self.assertEqual(key, notebook.import_key(store.TARGET_USER, "Micah left the blue cup."))
+
+    def test_confirm_without_his_words_removes_nothing(self) -> None:
+        _insert(self.conn, store.TARGET_USER, "Sam left the blue cup on the step.")
+        asked = json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="person_or_thing", about="Sam", session_id="s-mis",
+        ))
+        self.assertEqual(asked["state"], "ask")
+        self._say("s-mis", "Tell me about the garden.")
+        answered = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-mis"))
+        self.assertEqual(answered["reason"], "not_bound")
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'active'"
+            ).fetchone()[0],
+            1,
+        )
+
+    def test_archived_target_while_pending_changes_the_binding(self) -> None:
+        person = identity.propose_entity(self.conn, "Micah", "person")
+        self.conn.commit()
+        asked = json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="erase_all", about="Micah", session_id="s-arch",
+        ))
+        self.assertEqual(asked["state"], "ask")
+        self.conn.execute(
+            "INSERT INTO suppression (id, entity_id, record_kind, created_at, name_key) "
+            "VALUES ('arch-1', ?, 'archive', '2026-06-01T00:00:00Z', NULL)",
+            (person,),
+        )
+        self.conn.commit()
+        self._say("s-arch", "yes erase")
+        answered = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-arch"))
+        self.assertEqual(answered["reason"], "binding_changed")
+        self.assertIsNotNone(self.conn.execute("SELECT id FROM entities WHERE id = ?", (person,)).fetchone())
 
     def test_unrelated_yes_removes_nothing(self) -> None:
         _insert(self.conn, store.TARGET_USER, "The ladder stays in the shed.")
@@ -771,6 +823,7 @@ class CutoverTests(unittest.TestCase):
             ).fetchone()[0],
             2,
         )
+        self._say("s-sam", "yes")
         answered = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-sam"))
         self.assertEqual(answered["state"], "complete")
         self.assertEqual(
@@ -853,6 +906,7 @@ class CutoverTests(unittest.TestCase):
         held = json.loads(phrase_scope.handle(self.conn, self.home, scope="fact", about="something else", session_id="s-ask"))
         self.assertEqual(held["reason"], "not_bound")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM tombstones").fetchone()[0], 0)
+        self._say("s-ask", "1")
         chosen = json.loads(phrase_scope.handle(self.conn, self.home, session_id="s-ask", choice=1))
         self.assertEqual(chosen["state"], "complete")
 
@@ -1003,6 +1057,7 @@ class CutoverTests(unittest.TestCase):
             (person,),
         )
         self.conn.commit()
+        self._say("s-ask", "yes erase")
         answered = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-ask"))
         self.assertEqual(answered["reason"], "binding_changed")
         self.assertIsNotNone(self.conn.execute("SELECT id FROM entities WHERE id = ?", (person,)).fetchone())
@@ -1012,6 +1067,7 @@ class CutoverTests(unittest.TestCase):
         other = identity.propose_entity(self.conn, "Nia", "person")
         self.conn.commit()
         phrase_scope.handle(self.conn, self.home, scope="erase_all", about="Micah", session_id="s-ask")
+        self._say("s-ask", "yes erase")
         done = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-ask"))
         self.assertEqual(done["state"], "complete")
         self.assertIsNone(self.conn.execute("SELECT id FROM entities WHERE id = ?", (person,)).fetchone())
@@ -1023,6 +1079,7 @@ class CutoverTests(unittest.TestCase):
         _insert(self.conn, store.TARGET_USER, "Micah left the blue cup.")
         asked = json.loads(phrase_scope.handle(self.conn, self.home, scope="person_or_thing", about="Micah", session_id="s-yes"))
         self.assertEqual(asked["reason"], "older_notes")
+        self._say("s-yes", "yes")
         yes = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-yes"))
         self.assertEqual(yes["state"], "complete")
         self.assertEqual(self.conn.execute("SELECT subject_entity_id FROM notebook_entries").fetchone()[0], person)
@@ -1031,6 +1088,7 @@ class CutoverTests(unittest.TestCase):
         kept = _insert(self.conn, store.TARGET_USER, "Nia left the spare hook.")
         asked_no = json.loads(phrase_scope.handle(self.conn, self.home, scope="person_or_thing", about="Nia", session_id="s-no"))
         self.assertEqual(asked_no["reason"], "older_notes")
+        self._say("s-no", "no")
         no = json.loads(phrase_scope.handle(self.conn, self.home, confirm=False, session_id="s-no"))
         self.assertEqual(no["state"], "complete")
         self.assertIn("stay", (no.get("guidance") or "").lower())

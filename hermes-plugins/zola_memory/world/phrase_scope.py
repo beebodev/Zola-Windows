@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -39,7 +40,7 @@ def _save_pending(conn: sqlite3.Connection, row: Dict[str, Any]) -> None:
             "id": forget.new_id(),
             "scope_kind": row["scope_kind"],
             "session_hash": row["session_hash"],
-            "generation": int(row.get("generation") or 0),
+            "generation": int(row.get("generation") if row.get("generation") is not None else forget.get_consolidation_generation(conn)),
             "target_ids_json": json.dumps(row.get("target_ids") or []),
             "source_key_hash": row.get("source_key_hash") or "",
             "import_keys_json": json.dumps(row.get("import_keys") or []),
@@ -103,7 +104,7 @@ def handle(
     session_hash = forget._plain_hash(session_id or "none")
     pending = _pending(conn, session_hash)
     if pending is not None:
-        return _answer_pending(conn, hermes_home, pending, choice, confirm)
+        return _answer_pending(conn, hermes_home, pending, choice, confirm, session_id)
     if confirm is not None or choice is not None:
         return _result("refused", "not_bound", "Say that nothing was removed. That yes was not an answer to a pending question.")
     kind = str(scope or "").strip()
@@ -141,6 +142,9 @@ def _forget_channel(conn, home, session_id, channel, count) -> str:
                 "target_ids": [str(row["item_id"]) for row in rows],
                 "import_keys": [],
                 "question_kind": "ask_which",
+                "source_key_hash": forget._plain_hash(
+                    "source:" + ",".join(str(row["item_id"]) for row in rows)
+                ),
                 "name_hint": channel,
                 "note_count": len(rows),
             },
@@ -369,17 +373,117 @@ def _lift_name(conn, home, name) -> str:
     return json.dumps(forget.journaled_apply(conn, {"scope_kind": "lift", "entity_id": entity}, home))
 
 
-def _answer_pending(conn, home, pending, choice, confirm) -> str:
+def _latest_user_text(session_id: str) -> str:
+    try:
+        from tools.approval_context import _approval_turn_id
+    except ImportError:
+        return ""
+    turn_id = str(_approval_turn_id.get() or "")
+    if not turn_id:
+        return ""
+    modules = [
+        mod
+        for name, mod in list(sys.modules.items())
+        if (name == "turn_context" or name.endswith(".turn_context")) and hasattr(mod, "get_record")
+    ]
+    if not modules:
+        try:
+            import turn_context
+        except ImportError:
+            return ""
+        modules = [turn_context]
+    for mod in modules:
+        record = mod.get_record(turn_id)
+        if record is None:
+            continue
+        recorded = str(getattr(record, "session_id", "") or "")
+        if session_id and recorded not in ("", session_id):
+            continue
+        return str(getattr(record, "user_message", "") or "")
+    return ""
+
+
+def _turn_backs(kind: str, choice, confirm, session_id: str) -> bool:
+    text = " ".join(_latest_user_text(session_id).casefold().split())
+    if kind == "ask_which":
+        return choice is not None and f" {int(choice)} " in f" {text} "
+    if kind == "erase":
+        return "yes erase" in text
+    if confirm is False:
+        return text == "no" or text.startswith("no ")
+    if confirm is True:
+        return text == "yes" or text.startswith("yes ")
+    return False
+
+
+def _binding_holds(conn, pending, session_id: str) -> bool:
+    if str(pending["session_hash"] or "") != forget._plain_hash(session_id or "none"):
+        return False
+    targets = json.loads(pending["target_ids_json"] or "[]")
+    keys = json.loads(pending["import_keys_json"] or "[]")
+    kind = str(pending["question_kind"] or "")
+    try:
+        from .. import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        generation = int(pending["generation"] or 0)
+        if forget.get_consolidation_generation(conn) != generation:
+            return False
+        for key in keys:
+            row = conn.execute(
+                "SELECT record_state FROM notebook_entries WHERE import_key = ?",
+                (str(key),),
+            ).fetchone()
+            if row is None or str(row["record_state"]) != "active":
+                return False
+        for ident in targets:
+            if kind in {"archive_notes", "erase", "mention_notes"}:
+                entity = conn.execute("SELECT id FROM entities WHERE id = ?", (str(ident),)).fetchone()
+                if kind != "mention_notes" and entity is None:
+                    return False
+                archived = conn.execute(
+                    "SELECT id FROM suppression WHERE entity_id = ? AND record_kind = 'archive' AND lifted_at IS NULL",
+                    (str(ident),),
+                ).fetchone()
+                if archived is not None:
+                    return False
+            elif kind == "ask_which":
+                seen = conn.execute(
+                    "SELECT item_id FROM fingerprint_seen WHERE item_id = ?",
+                    (str(ident),),
+                ).fetchone()
+                claim = None
+                try:
+                    claim = conn.execute(
+                        "SELECT record_state FROM claims WHERE id = ?",
+                        (str(ident),),
+                    ).fetchone()
+                except sqlite3.OperationalError:
+                    claim = None
+                entry = conn.execute(
+                    "SELECT record_state FROM notebook_entries WHERE import_key = ?",
+                    (str(ident),),
+                ).fetchone()
+                seen_ok = seen is not None
+                claim_ok = claim is not None and str(claim["record_state"]) == "active"
+                entry_ok = entry is not None and str(entry["record_state"]) == "active"
+                if not (seen_ok or claim_ok or entry_ok):
+                    return False
+        stored = str(pending["source_key_hash"] or "")
+        if stored and stored != forget._plain_hash("source:" + ",".join(str(item) for item in targets)):
+            return False
+    return True
+
+
+def _answer_pending(conn, home, pending, choice, confirm, session_id) -> str:
     kind = str(pending["question_kind"] or "")
     targets = json.loads(pending["target_ids_json"] or "[]")
     keys = json.loads(pending["import_keys_json"] or "[]")
     entity = str(targets[0]) if targets else ""
-    generation = int(pending["generation"] or 0)
-    current = conn.execute(
-        "SELECT generation FROM notebook_entries WHERE subject_entity_id = ? LIMIT 1",
-        (entity,),
-    ).fetchone()
-    if current is not None and int(current["generation"] or 0) != generation and generation:
+    if not _turn_backs(kind, choice, confirm, session_id):
+        return _result("refused", "not_bound", "Say that nothing was removed. That was not what he just said.")
+    if not _binding_holds(conn, pending, session_id):
         forget.delete_pending_confirm(conn, pending["id"])
         return _result("refused", "binding_changed", "Say what changed. Do not remove anything.")
     yes = confirm is True
