@@ -10,7 +10,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 1 Setup and T5 acceptance docs | done | docs commit `abfd5a93928c6111524c2d52e296526d6dcccf79`; progress doc commit is the commit that adds this file |
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
-| 4 Review fixes | at the STOP | gate PASS on `cd83ac2`; memory suite 534 in 93.579s |
+| 4 Review fixes | follow-ups P1–P7 | gate PASS on `cd83ac2`; memory suite 534 in 93.579s |
 | 5 Dev check | not started | |
 | 6 Closeout | not started | |
 
@@ -684,3 +684,9 @@ Phase 4 assertion lines:
 | F8 | pre-cutover schema-7 restore does not import the forgotten line | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:721` |
 | F9 | first import writes the marker | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:594` |
 | F9 | client ready, stale, missing, no marker, create, resume, submit | `windows-client/Zola.Client.Checks/Program.cs:1442` |
+
+## Phase 4 follow-ups
+
+Brian, word for word: "Send fixes P1–P7 (Recommended)".
+
+Claude's review is `Claude outputs/P11-T6_Phase4_Review_v1.0.md`, recorded as Claude's. Verdict: F1–F10 substantially done. The tools are offered, the save rule fails closed through the resolver, the scope is chosen by the model with the targets resolved in code, and the planted breaks were real. Not ready for Phase 5. `_forget_fact` can forget on a single shared common word (G-NARROW), and `_turn_backs` rejects natural spoken answers. Also recorded: the Phase 3 review file was committed, the memory floor was still 524, the suite had grown from 77 s to 93.6 s, and the running serve still has to show the guards module and Brian's turn before any guided step.
