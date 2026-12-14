@@ -758,6 +758,28 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(lifted["state"], "complete")
         self.assertIsNotNone(self.conn.execute("SELECT id FROM entities WHERE id = ?", (person,)).fetchone())
 
+    def test_notes_that_mention_a_name_wait_for_an_answer(self) -> None:
+        _insert(self.conn, store.TARGET_USER, "Sam left the blue cup on the step.")
+        _insert(self.conn, store.TARGET_USER, "The note about Sam stays in the book.")
+        asked = json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="person_or_thing", about="Sam", session_id="s-sam",
+        ))
+        self.assertEqual(asked["guidance"], "I have 2 notes that mention Sam. Forget those?")
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'active'"
+            ).fetchone()[0],
+            2,
+        )
+        answered = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-sam"))
+        self.assertEqual(answered["state"], "complete")
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'active'"
+            ).fetchone()[0],
+            0,
+        )
+
     def test_row_28_asks_when_more_than_two_emails(self) -> None:
         self._seen("mail-1", "email", "2026-06-01T12:00:00Z")
         self._seen("mail-2", "email", "2026-06-02T12:00:00Z")
