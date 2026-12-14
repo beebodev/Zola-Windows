@@ -22,7 +22,8 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 4 Review fixes | done | Claude's review: Phase 4 met. |
 | 5 Dev check | running | Restarted on `1d2e303`. Scripted checks 1–7 passed. Guided steps are next. |
 | 5b Dependency wait | done | Claude's review: accepted. Gate pass on `68f20fd`. |
-| 5b2 Suppressed Gmail insert | stopped for review | `80ad1b9`. G8 is not queued. |
+| 5b2 Suppressed Gmail insert | accepted | Claude's review: the watcher fix is accepted. |
+| 5b3 Snapshot clock | running | The snapshot age uses one fixed clock. |
 | 6 Commit, merge, tag and closeout | not started | only on "proceed to commit and merge" |
 
 ---
@@ -1260,6 +1261,16 @@ Workspace floor 630.
 **Checks 4, 6, and 7, again.** Check 4: stored, forgotten, complete, resend suppressed, claims 0, tombstones 1 then 0 after 40 days, age gate `age_gate`. Check 6: cold scratch serve completed the interrupted purge (`state` complete, `step` done, items 0, resend `suppressed`). Scratch profile removed. Check 7: adapter p50 0.000465 / p95 0.000961 / max 0.001072 s; prefetch p50 0.000044 / p95 0.000108 / max 0.000137 s; forget commit p50 0.000837 / p95 0.001046 / max 0.001391 s; source scan 400 claims, 0.075824 s, 399 left.
 
 **G1–G6 stand.** This fix touches the Gmail watcher path only: `watcher.py`, using the existing tombstone result and passed-row write in `proactive_store.py`. G8 is not queued.
+
+### Claude's review of Phase 5b2
+
+Recorded as Claude's: the watcher fix is accepted. The evidence is clear (no log on retry, cursor held), and the three tests prove suppressed-is-terminal, a newer message still stored, and a transport hold unchanged.
+
+**Reject row.** `note_watcher_passed` (`proactive_store.py` 4777–4782) writes `source`, `source_id_hash`, `error_class`, `disposition`, `attempts`, `first_seen`, `last_seen`, and `google_reason`. For this path the watcher passes `source="gmail"`, `source_id_hash=address_hash(message_id)` (`watcher.py` 680 and 814–818), and `error_class="suppressed"`. `address_hash` (`address_hash.py` 8–10) is SHA-256 of the stripped, casefolded id. The live row is `gmail`, a 64-hex hash, `suppressed`, `passed`, attempts 1, both stamps `2026-12-14T16:56:20Z`, `google_reason` null. The table has no subject, snippet, body, or gist column (`proactive_store.py` 508–517, plus `google_reason` at 756). The clear message id is not stored.
+
+Retention: `purge_retention` deletes `disposition='passed'` rows whose `last_seen` is older than 7 days (`proactive_store.py` 3880–3888, `WATCHER_GIVEN_UP_WINDOW_DAYS` at 90). Registry (`store_registry.py` 326): writers `proactive_store`, note "error class and hash". No forget key.
+
+**Snapshot clock.** `capture_tip_sections` pins `time_context` to `2026-12-07T12:00:00Z`. The base side was re-captured at `6b98519` in a scratch worktree with that same clock, using that tree's `store`, `provider.prefetch`, and `time_context`. All four scenario texts matched the stored fixture, so the fixture was not rewritten. Other tests that mention "weeks ago" or "days ago" pass an explicit instant (`test_episodes_phase4.py` 591–630, `test_zola_memory.py` 780–819 and 1040–1044). Tests that call `datetime.now()` use it as a cutoff for an age gate or a stamp, and their expected result is not a rendered age.
 
 ---
 
