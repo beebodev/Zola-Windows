@@ -125,6 +125,9 @@ class CutoverTests(unittest.TestCase):
             self.pconn.close()
         except Exception:
             pass
+        from tools.approval_context import _approval_turn_id
+
+        _approval_turn_id.set("")
         forget.set_journal_crash_for_tests("")
         self.conn.close()
         memlog.close_file_handler()

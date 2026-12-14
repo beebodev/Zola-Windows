@@ -233,9 +233,7 @@ def _forget_fact(conn, home, about, session_hash) -> str:
         score = _overlap(about, str(row["text"] or ""))
         if score:
             ranked.append((score, "entry", str(row["import_key"])))
-    for row in conn.execute(
-        "SELECT id, value_text FROM claims WHERE record_state = 'active'"
-    ):
+    for row in forget.active_claim_texts(conn):
         score = _overlap(about, str(row["value_text"] or ""))
         if score:
             ranked.append((score, "claim", str(row["id"])))
@@ -453,20 +451,12 @@ def _binding_holds(conn, pending, session_id: str) -> bool:
                     "SELECT item_id FROM fingerprint_seen WHERE item_id = ?",
                     (str(ident),),
                 ).fetchone()
-                claim = None
-                try:
-                    claim = conn.execute(
-                        "SELECT record_state FROM claims WHERE id = ?",
-                        (str(ident),),
-                    ).fetchone()
-                except sqlite3.OperationalError:
-                    claim = None
+                claim_ok = forget.claim_is_active(conn, str(ident))
                 entry = conn.execute(
                     "SELECT record_state FROM notebook_entries WHERE import_key = ?",
                     (str(ident),),
                 ).fetchone()
                 seen_ok = seen is not None
-                claim_ok = claim is not None and str(claim["record_state"]) == "active"
                 entry_ok = entry is not None and str(entry["record_state"]) == "active"
                 if not (seen_ok or claim_ok or entry_ok):
                     return False

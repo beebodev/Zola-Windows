@@ -4228,3 +4228,16 @@ def save_name_blocked(conn: sqlite3.Connection, text: str) -> bool:
         return False
     return any(key in blocked for key in _notebook.run_keys(text))
 
+
+def active_claim_texts(conn: sqlite3.Connection) -> list:
+    """Active claims as (id, value_text). The claim read stays in this module."""
+    return list(conn.execute("SELECT id, value_text FROM claims WHERE record_state = 'active'"))
+
+
+def claim_is_active(conn: sqlite3.Connection, claim_id: str) -> bool:
+    row = conn.execute(
+        "SELECT record_state FROM claims WHERE id = ?",
+        (str(claim_id),),
+    ).fetchone()
+    return row is not None and str(row["record_state"]) == "active"
+
