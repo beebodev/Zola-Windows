@@ -1,10 +1,14 @@
-"""P11-T6 Phase 4. Fresh-interpreter checks for the save rule."""
+"""P11-T6 Phase 4. Fresh-interpreter checks for the save rule, and the decision table."""
 
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 import sys
+import tempfile
 import textwrap
+import types
 import unittest
 from pathlib import Path
 
@@ -122,6 +126,131 @@ class SaveRuleTests(unittest.TestCase):
         self.assertEqual(reason, "save_rule_unavailable")
         self.assertEqual(rows, "0")
         self.assertEqual(events, "1")
+
+
+class DecisionTableTests(unittest.TestCase):
+    """C5b is corpus row C09: 'Remember that the puppy has a blue collar.'"""
+
+    def setUp(self) -> None:
+        self._old = os.environ.get("HERMES_HOME")
+        self._dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.home = Path(self._dir.name)
+        os.environ["HERMES_HOME"] = str(self.home)
+        for folder in (str(_HERMES), str(_WORKSPACE), str(_MEMORY)):
+            if folder in sys.path:
+                sys.path.remove(folder)
+            sys.path.insert(0, folder)
+        import importlib.util
+
+        import guards
+        log_spec = importlib.util.spec_from_file_location("zola_workspace_log", _WORKSPACE / "log.py")
+        workspace_log = importlib.util.module_from_spec(log_spec)
+        log_spec.loader.exec_module(workspace_log)
+        guards.wslog = workspace_log
+        import store
+        import taint
+        import turn_context
+        from world import claim_writer, memory_tools, notebook
+
+        self.guards = guards
+        self.taint = taint
+        self.turn_context = turn_context
+        self.store = store
+        self.tools = memory_tools
+        self.notebook = notebook
+        self.writer = claim_writer
+        if "hermes_plugins" not in sys.modules:
+            namespace = types.ModuleType("hermes_plugins")
+            namespace.__path__ = []
+            namespace.__package__ = "hermes_plugins"
+            sys.modules["hermes_plugins"] = namespace
+        if "hermes_plugins.zola_workspace" not in sys.modules:
+            package = types.ModuleType("hermes_plugins.zola_workspace")
+            package.__path__ = [str(_WORKSPACE)]
+            package.__package__ = "hermes_plugins.zola_workspace"
+            sys.modules["hermes_plugins.zola_workspace"] = package
+        sys.modules["hermes_plugins.zola_workspace.guards"] = guards
+        sys.modules["hermes_plugins.zola_workspace.turn_context"] = turn_context
+        sys.modules["hermes_plugins.zola_workspace.taint"] = taint
+        self.taint.set_store_path_for_tests(self.home / "taint.sqlite")
+        self.taint.set_lineage_root_fn_for_tests(lambda _key: None)
+        self.conn = store.open_store(self.home)
+        claim_writer.set_connection_for_tests(self.conn)
+        notebook.set_home_for_tests(self.home)
+        from tests.p11_t4_corpus import ROWS
+
+        self.rows = ROWS
+        self.expected = {
+            row["id"]: row for row in json.loads((_MEMORY / "tests" / "p11_t6_base_capture.json").read_text(encoding="utf-8"))["decisions"]
+        }
+
+    def tearDown(self) -> None:
+        self.writer.set_connection_for_tests(None)
+        self.notebook.set_home_for_tests(None)
+        self.conn.close()
+        import log as memlog
+        memlog.close_file_handler()
+        if self._old is None:
+            os.environ.pop("HERMES_HOME", None)
+        else:
+            os.environ["HERMES_HOME"] = self._old
+        self._dir.cleanup()
+
+    def _dev(self, line: str, index: int) -> dict:
+        (self.home / "config.yaml").write_text("agent:\n  disabled_toolsets: [memory]\n", encoding="utf-8")
+        self.turn_context.clear_all_for_tests()
+        self.taint.mark_tainted("sess-pin")
+        turn_id = f"turn-{index}"
+        self.turn_context.record_pre_llm_call(
+            turn_id=turn_id, task_id="sess-pin", session_id="sess-pin", platform="tui", user_message=line
+        )
+        from tools.approval_context import _approval_turn_id
+
+        token = _approval_turn_id.set(turn_id)
+        try:
+            result = json.loads(self.tools.handle("zola_save", {"text": line, "sensitivity": "ordinary"}))
+        finally:
+            _approval_turn_id.reset(token)
+        if result.get("reason") == "save_rule":
+            return {"action": "block", "reason": result["rule"]}
+        self.assertEqual(result.get("state"), "complete", result)
+        return {"action": "allow"}
+
+    def _stable(self, line: str, index: int) -> dict:
+        (self.home / "config.yaml").write_text("agent: {}\n", encoding="utf-8")
+        self.assertFalse(self.notebook.cutover_enabled(self.home))
+        self.turn_context.clear_all_for_tests()
+        self.taint.mark_tainted("sess-pin")
+        turn_id = f"stable-{index}"
+        self.turn_context.record_pre_llm_call(
+            turn_id=turn_id, task_id="sess-pin", session_id="sess-pin", platform="tui", user_message=line
+        )
+        result = self.guards.pre_tool_call_hook(
+            tool_name="memory",
+            args={"action": "add", "content": line},
+            session_id="sess-pin",
+            turn_id=turn_id,
+        )
+        if result is None:
+            return {"action": "allow"}
+        message = result.get("message") or ""
+        if "ask for it at the start" in message:
+            reason = "save_phrase"
+        elif "exact words" in message:
+            reason = "exact_words"
+        else:
+            reason = "block"
+        return {"action": "block", "reason": reason}
+
+    def test_decision_table_through_both_paths(self) -> None:
+        for index, (row_id, line, _follows, _label) in enumerate(self.rows):
+            dev = self._dev(line, index)
+            stable = self._stable(line, index)
+            want = {key: value for key, value in self.expected[row_id].items() if key != "id"}
+            self.assertEqual(dev, want, row_id)
+            self.assertEqual(stable, want, row_id)
+        # C5b is C09.
+        self.assertEqual(self.expected["C09"]["reason"], "exact_words")
 
 
 if __name__ == "__main__":

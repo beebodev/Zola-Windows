@@ -289,10 +289,18 @@ def save_entry(
         turn_id=turn_id,
     )
     if isinstance(decision, dict) and decision.get("action") == "block":
+        message = str(decision.get("message") or "")
+        if "ask for it at the start" in message:
+            rule = "save_phrase"
+        elif "exact words" in message:
+            rule = "exact_words"
+        else:
+            rule = "block"
         return {
             "ok": False,
             "state": "refused",
             "reason": "save_rule",
+            "rule": rule,
             "guidance": "Say you did not keep it. His words were not the save.",
         }
     try:
