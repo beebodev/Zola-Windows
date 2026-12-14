@@ -10,7 +10,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 1 Setup and T5 acceptance docs | done | docs commit `abfd5a93928c6111524c2d52e296526d6dcccf79`; progress doc commit is the commit that adds this file |
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
-| 4 Review fixes | in progress | F1 offers the three tools |
+| 4 Review fixes | at the STOP | gate PASS on `cd83ac2`; memory suite 534 in 93.579s |
 | 5 Dev check | not started | |
 | 6 Closeout | not started | |
 
@@ -653,3 +653,34 @@ G-PREFLIGHT approved description hashes, F1:
 - `zola_forget_scope` `a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13`
 
 C5b is corpus row C09, "Remember that the puppy has a blue collar." The decision table for every corpus row runs through `zola_save` on the dev setting and through `pre_tool_call_hook` on the memory tool when the setting is stable.
+
+Fixed paraphrases, written for this phase: G2 "north window latch sticks" and "the latch sticks in winter". G7 "the email" and "that message". G9 "the orchard map" and "that orchard map". G10 "Micah" and "that Micah".
+
+Planted breaks, then restored. Row 28 with the old "take the newest two" path: `AssertionError: 'complete' != 'ask'` in `test_row_28_asks_when_more_than_two_emails`. F8 with the census ignoring `world.journal`: the planted `pending_confirms` writer was not in the problem list. F9 with a missing status file treated as absent even when the marker exists: `FAIL memory marker with no status file refuses`.
+
+G-IDLE-GATE. Zola was not running. Processor load samples before the first gate were 9, 15, and 11. Before the passing gate the sample was 8. TimeoutSec was not changed.
+
+Gate on `cd83ac2`, dirty false, exit 0. client_checks 431 / 28.734s. stable_scripts 60 / 172.901s. dev_tools 16 / 3.988s. zola_workspace 630 / 96.856s. zola_memory 534 / 93.579s, floor 524. zola_tools 44 / 0.35s. zola_phone 72 / 27s. speech_owner 69 / 3.328s. kotlin_unit 98 / 27.855s. gate_self 34 / 49.712s. An earlier gate on `d903d34` failed two memory tests (a claim read in `phrase_scope`, and a turn id left set). `cd83ac2` fixes those. The journal-writer test now calls the same census scan; that one-line change is after the gate.
+
+Phase 4 assertion lines:
+
+| Fix | Test | File:line |
+| --- | --- | --- |
+| F1 | dev tool list drops memory and forget_memory and adds the three tools at the approved hashes | `hermes-plugins/zola_memory/tests/test_p11_t3_phase4.py:721` |
+| F1 | offered description hash | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:813` |
+| F2 | tainted save without Brian's words is refused | `hermes-plugins/zola_memory/tests/test_p11_t6_phase4.py:119` |
+| F2 | unreachable guard refuses | `hermes-plugins/zola_memory/tests/test_p11_t6_phase4.py:124` |
+| F3 | decision table through zola_save and the memory tool; C5b is C09 | `hermes-plugins/zola_memory/tests/test_p11_t6_phase4.py:245` |
+| F4 | about chooses the file; a forgotten line saves again | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:164` |
+| F5 | wording rows 26–35 through the handler | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:834` |
+| F5 | row 28 asks when more than two emails were seen | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:906` |
+| F5 | G2, G7, G9, G10 each in two paraphrases | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:917` |
+| F5 | T5 rows 1–22 still enter `zola_forget_scope` | `hermes-plugins/zola_memory/tests/test_p11_t5_scopes.py:315` |
+| F6 | notes that mention a name wait | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:883` |
+| F7 | confirm without his words removes nothing | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:339` |
+| F7 | archived target while pending | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:355` |
+| F8 | planted writers fail the real census | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:404` |
+| F8 | journal unmatched logs one event and startup is ready | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:1099` |
+| F8 | pre-cutover schema-7 restore does not import the forgotten line | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:725` |
+| F9 | first import writes the marker | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:598` |
+| F9 | client ready, stale, missing, no marker, create, resume, submit | `windows-client/Zola.Client.Checks/Program.cs:1442` |

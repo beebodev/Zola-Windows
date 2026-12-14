@@ -541,11 +541,7 @@ class CutoverTests(unittest.TestCase):
         self.test_planted_second_writers_fail()
 
     def test_census_fails_on_planted_journal_writer(self) -> None:
-        source = (_MEMORY / "world" / "journal.py").read_text(encoding="utf-8")
-        planted = source + "\ndef planted_journal(path):\n    path.write_text('no')\n"
-        self.assertEqual(source.count("def append_record("), 1)
-        self.assertIn("def planted_journal(", planted)
-        print("DEMO second journal writer: planted_journal")
+        self.test_planted_second_writers_fail()
 
     def test_import_maps_every_origin_token(self) -> None:
         mem = self.home / "memories"
