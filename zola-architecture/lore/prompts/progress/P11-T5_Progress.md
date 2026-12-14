@@ -23,7 +23,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 5 Dev check | running | Restarted on `1d2e303`. Scripted checks 1–7 passed. Guided steps are next. |
 | 5b Dependency wait | done | Claude's review: accepted. Gate pass on `68f20fd`. |
 | 5b2 Suppressed Gmail insert | accepted | Claude's review: the watcher fix is accepted. |
-| 5b3 Snapshot clock | running | The snapshot age uses one fixed clock. |
+| 5b3 Snapshot clock | stopped | Gate killed `zola_memory` at 120 s. G8 is not queued. |
 | 6 Commit, merge, tag and closeout | not started | only on "proceed to commit and merge" |
 
 ---
@@ -1271,6 +1271,8 @@ Recorded as Claude's: the watcher fix is accepted. The evidence is clear (no log
 Retention: `purge_retention` deletes `disposition='passed'` rows whose `last_seen` is older than 7 days (`proactive_store.py` 3880–3888, `WATCHER_GIVEN_UP_WINDOW_DAYS` at 90). Registry (`store_registry.py` 326): writers `proactive_store`, note "error class and hash". No forget key.
 
 **Snapshot clock.** `capture_tip_sections` pins `time_context` to `2026-12-07T12:00:00Z`. The base side was re-captured at `6b98519` in a scratch worktree with that same clock, using that tree's `store`, `provider.prefetch`, and `time_context`. All four scenario texts matched the stored fixture, so the fixture was not rewritten. Other tests that mention "weeks ago" or "days ago" pass an explicit instant (`test_episodes_phase4.py` 591–630, `test_zola_memory.py` 780–819 and 1040–1044). Tests that call `datetime.now()` use it as a cutoff for an age gate or a stamp, and their expected result is not a rendered age.
+
+**Suites.** Dev stopped, Zola closed, commit `17156fc`. Memory 459 passed in 69.098 s. Workspace 630 passed in 88.813 s. Phone 72 passed in 21.115 s. Gate `-Promote` log `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261214-092232`: OVERALL INFRA, exit 2. `zola_memory` was killed at 120.105 s (pass 0). The idle rerun above is 69 s, the same band as the 68.853 s gate on 2026-12-11. The 110–115 s runs were with dev already stopped, immediately after a long workspace or `stable_scripts` suite. TimeoutSec was not changed. **STOP. G8 is not queued.**
 
 ---
 
