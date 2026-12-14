@@ -667,20 +667,20 @@ Phase 4 assertion lines:
 | Fix | Test | File:line |
 | --- | --- | --- |
 | F1 | dev tool list drops memory and forget_memory and adds the three tools at the approved hashes | `hermes-plugins/zola_memory/tests/test_p11_t3_phase4.py:721` |
-| F1 | offered description hash | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:813` |
+| F1 | offered description hash | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:809` |
 | F2 | tainted save without Brian's words is refused | `hermes-plugins/zola_memory/tests/test_p11_t6_phase4.py:119` |
 | F2 | unreachable guard refuses | `hermes-plugins/zola_memory/tests/test_p11_t6_phase4.py:124` |
 | F3 | decision table through zola_save and the memory tool; C5b is C09 | `hermes-plugins/zola_memory/tests/test_p11_t6_phase4.py:245` |
 | F4 | about chooses the file; a forgotten line saves again | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:164` |
-| F5 | wording rows 26–35 through the handler | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:834` |
-| F5 | row 28 asks when more than two emails were seen | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:906` |
-| F5 | G2, G7, G9, G10 each in two paraphrases | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:917` |
+| F5 | wording rows 26–35 through the handler | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:830` |
+| F5 | row 28 asks when more than two emails were seen | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:902` |
+| F5 | G2, G7, G9, G10 each in two paraphrases | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:913` |
 | F5 | T5 rows 1–22 still enter `zola_forget_scope` | `hermes-plugins/zola_memory/tests/test_p11_t5_scopes.py:315` |
-| F6 | notes that mention a name wait | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:883` |
+| F6 | notes that mention a name wait | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:879` |
 | F7 | confirm without his words removes nothing | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:339` |
 | F7 | archived target while pending | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:355` |
 | F8 | planted writers fail the real census | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:404` |
-| F8 | journal unmatched logs one event and startup is ready | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:1099` |
-| F8 | pre-cutover schema-7 restore does not import the forgotten line | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:725` |
-| F9 | first import writes the marker | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:598` |
+| F8 | journal unmatched logs one event and startup is ready | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:1095` |
+| F8 | pre-cutover schema-7 restore does not import the forgotten line | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:721` |
+| F9 | first import writes the marker | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:594` |
 | F9 | client ready, stale, missing, no marker, create, resume, submit | `windows-client/Zola.Client.Checks/Program.cs:1442` |
