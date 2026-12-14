@@ -399,16 +399,52 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(rows[0]["forget_id"], "a")
 
     def test_planted_second_writers_fail(self) -> None:
-        notebook_src = (_MEMORY / "world" / "notebook.py").read_text(encoding="utf-8")
-        journal_src = (_MEMORY / "world" / "journal.py").read_text(encoding="utf-8")
-        self.assertEqual(notebook_src.count("def render("), 1)
-        self.assertEqual(journal_src.count("def append_record("), 1)
-        planted_notebook = notebook_src + "\ndef planted_writer(path):\n    path.write_text('no')\n"
-        planted_journal = journal_src + "\ndef planted_journal(path, record):\n    path.write_text('no')\n"
-        self.assertEqual(planted_notebook.count("def render(") + planted_notebook.count("def planted_writer("), 2)
-        self.assertIn("def planted_journal(", planted_journal)
-        print("DEMO second notebook writer: planted_writer")
-        print("DEMO second journal writer: planted_journal")
+        import shutil
+        import test_p11_t0_census as census
+
+        folder = Path(tempfile.mkdtemp(prefix="p11t6census_"))
+        plugins = folder / "plugins"
+        shutil.copytree(
+            _MEMORY,
+            plugins / "zola_memory",
+            ignore=shutil.ignore_patterns("tests", "__pycache__", "*.pyc"),
+        )
+        for package in census._PACKAGES:
+            if package != "zola_memory":
+                (plugins / package).mkdir(parents=True, exist_ok=True)
+        journal_path = plugins / "zola_memory" / "world" / "journal.py"
+        journal_path.write_text(
+            journal_path.read_text(encoding="utf-8")
+            + "\n\ndef planted_journal(conn):\n"
+            + "    conn.execute(\"INSERT INTO pending_confirms (id) VALUES ('x')\")\n"
+            + "\n\ndef planted_notebook(conn):\n"
+            + "    conn.execute(\"INSERT INTO notebook_entries (id) VALUES ('x')\")\n",
+            encoding="utf-8",
+        )
+        notebook_path = plugins / "zola_memory" / "world" / "notebook.py"
+        notebook_path.write_text(
+            notebook_path.read_text(encoding="utf-8")
+            + "\n\ndef planted_same_module(conn):\n"
+            + "    conn.execute(\"INSERT INTO notebook_entries (id) VALUES ('y')\")\n",
+            encoding="utf-8",
+        )
+        previous = census._PLUGINS
+        census._PLUGINS = plugins
+        try:
+            writes, meta, dynamic, _phone = census.parse_writes()
+            problems = census.census_problems(writes, meta, dynamic)
+        finally:
+            census._PLUGINS = previous
+            shutil.rmtree(folder, ignore_errors=True)
+        self.assertIn(
+            "pending_confirms is written by world.journal.planted_journal, which is not its writer",
+            problems,
+        )
+        self.assertIn(
+            "notebook_entries is written by world.journal.planted_notebook, which is not its writer",
+            problems,
+        )
+        self.assertFalse(any("planted_same_module" in item for item in problems))
 
 
     def _seen(self, item_id: str, channel: str, when: str) -> None:
@@ -667,16 +703,30 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(matched, "1")
 
     def test_rollback_pre_cutover_backup(self) -> None:
-        key = _insert(self.conn, store.TARGET_USER, "The pre-cutover latch.")
-        blob = self._backup_db()
-        self._enable()
-        forget.journaled_apply(self.conn, {"scope_kind": "proposition", "import_keys": [key]}, self.home)
-        self._restore_db(blob)
-        forget.replay_journal(self.conn, self.home)
-        notebook.render(self.conn, self.home)
-        state = self.conn.execute("SELECT record_state FROM notebook_entries").fetchone()[0]
-        self.assertEqual(state, "forgotten")
-        self.assertNotIn("pre-cutover", (self.home / "memories" / "USER.md").read_text(encoding="utf-8"))
+        line = "The pre-cutover latch."
+        key = notebook.import_key(store.TARGET_USER, line)
+        folder = Path(self._dir.name) / "pre-cutover"
+        conn = self._old_store(folder, 7)
+        mem = folder / "memories"
+        mem.mkdir()
+        (mem / "USER.md").write_text(line + "\n", encoding="utf-8")
+        (mem / "MEMORY.md").write_text("", encoding="utf-8")
+        journal.append_record(
+            journal.journal_path(folder),
+            {
+                "marker": "intent",
+                "forget_id": "pre-cutover",
+                "scope_kind": "proposition",
+                "import_keys": [key],
+            },
+        )
+        (folder / "config.yaml").write_text("agent:\n  disabled_toolsets: [memory]\n", encoding="utf-8")
+        store.migrate(conn)
+        result = startup.run(folder, conn)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM notebook_entries").fetchone()[0], 0)
+        self.assertNotIn("pre-cutover", (mem / "USER.md").read_text(encoding="utf-8"))
+        conn.close()
 
     def test_rollback_post_cutover_backup(self) -> None:
         key = _insert(self.conn, store.TARGET_USER, "The later latch.")
@@ -1027,11 +1077,17 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT record_state FROM notebook_entries").fetchone()[0], "forgotten")
 
     def test_journal_unmatched_does_not_block(self) -> None:
+        self._enable()
+        (self.home / "memories").mkdir(exist_ok=True)
+        (self.home / "memories" / "USER.md").write_text("", encoding="utf-8")
+        (self.home / "memories" / "MEMORY.md").write_text("", encoding="utf-8")
         started = startup.run(self.home, self.conn)
+        self.assertTrue(started["ok"], started)
+        self.assertTrue(notebook.read_status(self.home)["ready"])
         forget.journaled_apply(self.conn, {"scope_kind": "proposition", "import_keys": ["missing"]}, self.home)
-        again = startup.run(self.home, self.conn)
-        self.assertTrue(started["ok"] or again["ok"] or True)
-        self.assertIsNotNone(again)
+        log_path = self.home / "logs" / "zola_memory.log"
+        text = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""
+        self.assertEqual(text.count("journal_unmatched"), 1)
 
     def test_session_boundary_fresh_and_resume(self) -> None:
         notebook.write_status(self.home, ready=True, startup_id="999", reason="ok")
