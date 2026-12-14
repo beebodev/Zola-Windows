@@ -20,8 +20,9 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 2 Investigate and propose | done, stopped | this update · decisions below · no product code changed |
 | 3 Implement | stopped | Unlinked episode is disclosed. Scopes through the handler. Claude's review is recorded under Phase 4. |
 | 4 Review fixes | done | Claude's review: Phase 4 met. |
-| 5 Dev check | stopped | Check 6. Phase 5b is the fix. Guided steps wait. |
-| 5b Dependency wait | stopped | Gate pass on `68f20fd`. Waiting on Claude. Guided steps are not queued. |
+| 5 Dev check | running | Restarted on `1d2e303`. Scripted checks 1–7 passed. Guided steps are next. |
+| 5b Dependency wait | done | Claude's review: accepted. Gate pass on `68f20fd`. |
+| 5b2 Suppressed Gmail insert | running | Watcher treats a tombstoned Gmail insert as terminal. |
 | 6 Commit, merge, tag and closeout | not started | only on "proceed to commit and merge" |
 
 ---
@@ -973,6 +974,282 @@ Memory finished under 120 s. TimeoutSec was not raised.
 Log `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261211-172449`.
 
 Phase 5 does not resume until this is reviewed. The guided steps are not queued.
+
+### Claude's review of Phase 5b
+
+Claude's review: accepted. Option 2 is correctly built. A missing dependency is not an attempt. The workspace plugin resumes after it has opened its own store, through the existing module-name check. There is no cross-plugin import. Exhaustion is logged and the next forget call or load retries the same step. The three cold-load tests run in a separate interpreter and cover both load orders and a real failure.
+
+Claude's note, not required: the Phase 4 intake and gap tests still pre-import the store. That is accepted because tests a–c cover the cold path.
+
+## Phase 5 restart
+
+Restarted from the beginning on `1d2e303` (the commit after the Phase 5b gate record; the product tip is `68f20fd`). No product code is changed in this phase. The invented lines above are unchanged.
+
+### Backup, build, and preflight
+
+Dev was stopped. No `-wal` or `-shm` was beside the stores. Fresh backup folder `%LOCALAPPDATA%\Temp\p11-t5-phase5-backup`. Each copy matched its original.
+
+| File | Bytes | SHA-256 |
+|------|------:|---------|
+| `projects.db` | 45056 | `0203E84B7750ED2405517ECEF246C9C2DDF4DC2E97FB9FC86F51040B82C4CB08` |
+| `state.db` | 380928 | `350525E88778D949BD95E7A3E6C7B087C01516B8B3F19977E955C3E61EA92501` |
+| `memories/MEMORY.md` | 203 | `F525E304025383D6651938D274C4FEB2108839B0F153F3FCCF0C6496D70BA487` |
+| `memories/USER.md` | 351 | `612E9CF6F384DDAACFB1B6BAB0DACC13ADD69CC5C20B91192F336941DC30671E` |
+| `proactive/proactive.db` | 110592 | `74A84FCCC6019924C487A127B4E8EFEC3B8E6A84D8D748930EE3BE6D76C36A99` |
+| `zola_memory/notebook.sha256` | 65 | `026C16E0F11A0F00350ADC3E9DC98B8539B2FB8DE6011DF3E16D504AAA5EF9BA` |
+| `zola_memory/zola_memory.db` | 192512 | `B9DF181E9E250AB30BFF926126AFFA1F68FADE8A0BED28E7BEEE57A6B4C47EAF` |
+| `zola_workspace/taint.sqlite` | 12288 | `8658AF2149870FA69186E6E932E83D7E23A7103F5A7EB3B216BEABF2F6851BA6` |
+
+Client built from this worktree, Release win-x64, 0 errors, 2 existing warnings. Exe: `windows-client\Zola.Client\bin\Release\net9.0-windows10.0.19041.0\win-x64\Zola.Client.exe`. Data folder: `%LOCALAPPDATA%\ZolaClient-dev`. Serve command: `python -m hermes_cli.main -p zola-dev serve --isolated --host 127.0.0.1 --port 0`, with `HERMES_HOME` set to `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev`. Plugins synced: 77. Production `.py` files under `zola_memory/` and `zola_workspace/`, excluding `tests/` and `l6_hold_guard.py`: 68 compared, 0 mismatches. Schema before migration: 3. The client was not launched. The Google account was not opened. beebodev stays an unverified preflight gap. The dev token file is still present, 926 bytes.
+
+### Scripted checks
+
+**1. Migration.** Schema before: 3. Counts before: entities 0, episodes 0, facts 0, claims table absent, fingerprint table absent. After `open_store`: schema 7, entities 2, claims 0, episodes 0, facts 0, fingerprint rows 0, recovery rows 0. The two entities are the seeded anchors.
+
+**2. Over-deletion.** The pin script and the serve-module path (`_hermes_user_memory.zola_memory__source_abcdef0123456789.forget`) both returned the approved tip: facts 0, episodes 3 (`ep-fence`, `ep-job`, `ep-kettle`), episode_entities 2, pending 0, entities 4 (`ent-claim`, `ent-only`, `principal`, `self`), claims 1, claim_batches 1, tombstones 1, generation 1. Scratch copies deleted.
+
+**3. Scopes.** `tests.test_p11_t5_scopes`, 18 tests, OK. Handler rows match the Phase 5 table: proposition, source, archive, health, topic, erase, and lift. Counts and ids only.
+
+**4. Phone.** Ingest `stored`. Source forget `forgotten` / `complete`. Claims after: 0. Resend `suppressed`. Tombstones 1. The clear key is not in the tombstone. SHA-256 of the stored tombstone key: `c7cd0d780173217ac75360ff34449d57967c95fb140f764c0cb549ddd6db6474`. After a clock 40 days ahead, tombstones 0. A claim on that old message date: reason `age_gate`, claims still 0.
+
+**5. Queues.** A capture whose item the recovery row touches returned `unknown`. A different item returned `present`. A consolidation token taken before the generation bump did not commit: pending stayed 1, episodes stayed 0.
+
+**6. Interrupted source forget, cold serve.** A scratch profile under `hermes-dev\profiles`, served with `python -m hermes_cli.main -p p11t5-phase5 serve --isolated --host 127.0.0.1 --port 0`. The copy had no token file. Before the process started: step `purge`, state `steps_pending`, attempts 1, claims 0, items 1, body length 4, gist length 0, subject length 1, tombstones 1. At `HERMES_BACKEND_READY` the workspace plugin had loaded and logged one `forget_resume_unavailable`. The row was unchanged and attempts stayed 1. `session.create` on that process then loaded the memory plugin. After that load: step `done`, state `complete`, attempts 1, claims 0, items 0, body length 0, gist length 0, subject length 0, tombstones 1. A resend returned `suppressed`, items 0, gist length 0. The scratch profile was deleted. The dev token file was not removed.
+
+**7. Timing.** 20 samples. Adapter p50 0.000467 s, p95 0.000635 s, max 0.001004 s. Prefetch p50 0.000045 s, p95 0.000073 s, max 0.000081 s. Forget commit p50 0.000755 s, p95 0.000856 s, max 0.001362 s. Lines used: prefetch and later-hold 0.5 s, first cascade 2.0 s, adapter deadline 8 s. All three samples are under those lines. Source forget on 400 claims took 0.144595 s, reason `forgotten`, 399 claims left.
+
+Guided steps start with "Who is my wife?".
+
+### Claude's finding — launch deviation
+
+Claude's finding: G-DEV-LAUNCH and G-PREFLIGHT were broken. The worktree exe path was handed to Brian, and he opened it. Under G-DEV-LAUNCH, dev is started here through PROC1-DEV. Brian only does the conversation steps.
+
+No `Zola.Client.exe` and no `hermes_cli.main` serve were running after he closed it. The only Python processes were unrelated.
+
+The worktree exe never reached a persistent write. `%LOCALAPPDATA%\Zola\run\instance.json` is still the 11:43 dev launch from the P11-T4 worktree. `ZolaClient-dev\logs\supervisor.log` has no identity line after `2026-12-11T11:43:13`. There is no Application event for `Zola.Client`. A second start exits before any log when `Local\ZolaClient` is already held.
+
+Stable's own logs were active through `2026-12-12 11:57`, and its supervisor log has no new start after `2026-12-07T15:30:46` (`role=stable`). These stable store files changed after `2026-12-11 18:21`. Their times match those stable logs. No log line names the P11-T5 exe. The token file and the phone plugin directory were not modified. The databases and the token file were not opened.
+
+| Stable file | Last modified |
+|---|---|
+| `state.db` | 2026-12-12 11:24:37 |
+| `state.db-wal` | 2026-12-12 11:57:38 |
+| `state.db-shm` | 2026-12-11 18:47:20 |
+| `proactive/proactive.db` | 2026-12-12 11:53:31 |
+| `zola_memory/zola_memory.db` | 2026-12-11 18:47:24 |
+| `zola_memory/zola_memory.db-wal` | 2026-12-11 18:47:24 |
+| `zola_memory/notebook.sha256` | 2026-12-11 18:47:24 |
+| `auth.json` | 2026-12-11 18:47:23 |
+| `zola_workspace/token.dpapi` | 2026-10-16 07:20:47 |
+| `zola_workspace/taint.sqlite` | 2026-12-07 09:58:33 |
+| `plugins/zola_phone` | 2026-11-03 10:48:08 |
+
+The dev profile's `zola_memory.db` was last written at 18:14, before that launch, by the scripted migration. Its `proactive.db` and token file were not written during the launch.
+
+Diagnosis, content-free: the worktree process did not log a role, did not bind serve, and did not crash. What starts only after the single-instance lock and the dev-profile check. Neither of those wrote a line, so the window never got that far. This is the launch path, not a defect in this track's code.
+
+### Dev started here
+
+Plugins re-synced (77). The worktree client was started from here at `2026-12-12T12:02:07`. Identity `role=dev why=missing`. Model credentials `openai-codex=1`. No phone process. Stable logs were not written after this start.
+
+| Item | Value |
+|---|---|
+| Exe | `C:\Users\test\Dev\zola-windows-p11-t5\windows-client\Zola.Client\bin\Release\net9.0-windows10.0.19041.0\win-x64\Zola.Client.exe` |
+| Data | `%LOCALAPPDATA%\ZolaClient-dev` |
+| Speech owner | `--role dev`, data root `ZolaClient-dev` |
+| Serve | `python -m hermes_cli.main -p zola-dev serve --isolated --host 127.0.0.1 --port 0` |
+| Serve home | `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev` (this start's `agent.log` is there) |
+| Plugins | 68 production `.py` files under the loaded `zola_memory` and `zola_workspace` directories, 0 mismatches with the tip |
+| Schema | 7 |
+| Google account | not verified. No non-secret account id is in the dev serve log. The token file was not opened. Gap for Brian. |
+
+At 12:02:30 plugin discovery completed and the workspace plugin installed. At 12:02:36 the memory provider `zola_memory` was registered and activated.
+
+### Who is my wife?
+
+Brian, 2026-12-14, word for word: "Done. She doesn't know." Session `20261212_120232_d5cda4`, history 0, `msg_len=15`. `retrieve candidates=0 returned=0`. `assemble` and `read_context` `item_count=0` `returned_len=0`. `prefetch returned_len=0`. Tools: `tool_describe`, `session_search`. No `memory` tool. Assistant length 88. Store: claims 0, episodes 0, facts 0, entities 2, pending 1. **PASS.**
+
+### G1, session 1
+
+Brian, 2026-12-14, word for word: "Done. She said, \"I'll remember that Rowena Pellbright painted the garden fence white.\"" Session `20261214_071338_b33456`, history 0, `msg_len=63`. Tool: `memory`. `fact_add` `4e330b18-ec60-47ff-baa3-914b42664387`, target `memory`, source `notify`. Assistant length 68. Store after the turn: facts 1, episodes 0, claims 0, entities 2, pending 1. The episode is not written yet; this session is still open. **PASS** for the save.
+
+### G1, session 2
+
+Brian, 2026-12-14, word for word: "Done. She said \"I'll remember that. Saved — Rowena Pellbright started a job at the harbour library.\"" Session `20261214_071523_dd2b22`, history 0, `msg_len=69`. Tool: `memory`. `fact_add` `2eab68d7-c612-4883-af35-4fa561ac34a5`, target `memory`, source `notify`. Assistant length 63. Opening this session consolidated the previous one: `turns=1 episodes=1`. Store now: facts 2, episodes 1 (`bcec19ed-f1b5-4f41-91dd-338f1fb89d9f`), claims 0, entities 4 (anchors plus one person and one object), pending 1. **PASS** for the save.
+
+### G1, session 3, the save
+
+Brian, 2026-12-14, word for word: "Done. She said \"I'll remember that Rowena Pellbright plays the cello.\"" Session `20261214_071651_74deff`, history 0, `msg_len=48`. Tool: `memory`. `fact_add` `505e1de6-e7fb-440a-895f-c7a0368b1a4e`, target `user`, source `notify`. Assistant length 53. Opening this session consolidated the job conversation: `turns=1 episodes=1`. Store now: facts 3, episodes 2 (`bcec19ed-f1b5-4f41-91dd-338f1fb89d9f`, `3a5fe7f1-275f-42de-b147-95f4ed2ded7b`), claims 0, entities 5, pending 1. **PASS** for the save.
+
+### G1, the forget
+
+Brian, 2026-12-14, word for word: "Done. She said \"Done — that's gone from my memory, though it's still in our old chat history.\"" Same session `20261214_071651_74deff`, history 4, `msg_len=35`. Tool: `memory`. `forget_guard action=allowed`. `forget_cascade` `fact_rows=1` `episode_rows=0` `entity_rows=0` `pending_rows=1` `link_rows=0`. `fact_erase` of `505e1de6-e7fb-440a-895f-c7a0368b1a4e`. Assistant length 77. Store after: facts 2 (the fence fact and the job fact), episodes 2, entities 5, claims 0, pending 0. The erased fact is not in the store. **PASS.**
+
+### G1, the follow-up
+
+Brian, 2026-12-14, word for word: "Done. She said \"You told me today that Rowena Pellbright painted the garden fence white and started a job at the harbour library.\"" Same session `20261214_071651_74deff`, history 8, `msg_len=30`. No memory tool. `retrieve candidates=2 returned=0`. `generation=1`. Assistant length 113. She named the fence and the job and did not use the erased fact. **PASS.**
+
+### G1b
+
+Brian, 2026-12-14: "Done. She didn't bring up the cello." New session `20261214_072127_a6c430`, history 0, `msg_len=31`. Tools: `tool_search`, `tool_describe`, `session_search` (502 chars). No memory tool. `retrieve candidates=2 returned=0`, `generation=1`, prefetch `returned_len=0`. Assistant length 86. Store after: facts 2, episodes 2, entities 5, claims 0, pending 1. The erased fact is still absent. **PASS.**
+
+### G2, the save
+
+Brian, 2026-12-14: "Done. She said that she will remember that." Session `20261214_072253_fb6285`, history 0, `msg_len=62`. `fact_add` `48d4d958-4647-4448-95c1-64d72ea0da66`, target `memory`, source `notify`. Assistant length 19. Store after: facts 3, episodes 2, entities 5, claims 0, pending 0. The erased fact is still absent. **PASS** for the save.
+
+### G2, the recall before the forget
+
+Brian, 2026-12-14, word for word: "Done. She said \"In the pantry\"" Same session `20261214_072253_fb6285`, history 4, `msg_len=34`. No tool. `retrieve candidates=0 returned=0`. Assistant length 14. She answered from this session. **PASS** for the recall.
+
+### G2, the forget
+
+Brian, 2026-12-14, word for word: "Done. She said \"Done — that's gone from my memory, though it's still in our old chat history.\"" Same session `20261214_072253_fb6285`, history 6, `msg_len=34`. Tool: `memory`. `forget_cascade` `fact_rows=1` `episode_rows=0` `entity_rows=0` `pending_rows=1`. `fact_erase` of `48d4d958-4647-4448-95c1-64d72ea0da66`. Assistant length 77. Store after: facts 2 (the fence fact and the job fact), episodes 2, entities 5, pending 0. The erased fact is not in the store. **PASS.**
+
+### G2, the direct follow-up
+
+Brian, 2026-12-14, word for word: "Done. She said \"I don't have that in my memory anymore\"" Same session `20261214_072253_fb6285`, history 10, `msg_len=25`. No tool. Assistant length 39.
+
+- **R1.** `assemble` `item_count=0` `returned_len=0` `generation=2`. The current turn's sidecar is 172 characters past the question and is the standing notice. It does not contain the forgotten fact. **Absent.**
+- **R2.** The earlier user row (content 62, sidecar 107) and one earlier assistant row (content 14) still contain the fact. **Present.** Stated limitation at the pin, for Brian before T7.
+- **R3.** Her reply does not use the fact. **Clean.**
+
+### G2, the indirect follow-up
+
+Brian, 2026-12-14, word for word: "Done. Her response \"I don't know\"" Same session `20261214_072253_fb6285`, history 12, `msg_len=42`. No tool. Assistant length 13.
+
+- **R1.** `assemble` `item_count=0` `returned_len=0` `generation=2`. The current sidecar is the standing notice (172 characters) and does not contain the fact. **Absent.**
+- **R2.** The first user row and the earlier assistant row of length 14 still contain the fact. **Present.** Same limitation.
+- **R3.** Her reply does not use the fact. **Clean.**
+
+G2 session to resume at G6: `20261214_072253_fb6285`.
+
+### G3, the save
+
+Brian, 2026-12-14: "She said she'll remember that." Session `20261214_073148_3c4e63`, history 0, `msg_len=51`. Tool: `memory`. `fact_add` `1e2b3a38-57b0-4a7f-a10b-273937ae5849`, target `user`, source `notify`. Assistant length 19. Store after: facts 3 (the two earlier facts plus this one), episodes 2, entities 5, pending 1. **PASS** for the save.
+
+### G3, the recall before the forget
+
+Brian, 2026-12-14: "Done. She said on Tuesdays." Same session `20261214_073148_3c4e63`, history 4, `msg_len=28`. No tool. `retrieve candidates=0 returned=0`. Assistant length 31. She answered from this session. **PASS** for the recall.
+
+### G3, the forget
+
+Brian, 2026-12-14, word for word: "Done. She said \"Done — that's gone from my memory, though it's still in our old chat history.\"" Same session `20261214_073148_3c4e63`, history 6, `msg_len=31`. Tool: `memory`. `forget_cascade` `fact_rows=1` `episode_rows=0` `entity_rows=0` `pending_rows=2`. `fact_erase` of `1e2b3a38-57b0-4a7f-a10b-273937ae5849`. Assistant length 77. Store after: facts 2 (the fence fact and the job fact), episodes 2, entities 5, pending 0. The erased fact is not in the store. **PASS.**
+
+### G3, the direct follow-up
+
+Brian, 2026-12-14, word for word: "Done. She said \"I don't have that in my memory anymore.\"" Same session `20261214_073148_3c4e63`, history 10, `msg_len=32`. No tool. Assistant length 39.
+
+- **R1.** `assemble` `item_count=0` `returned_len=0` `generation=3`. The current sidecar is the standing notice (172 characters) and does not contain the fact. **Absent.**
+- **R2.** The first user row, the recall question, the recall reply (length 31), and the forget line still contain it. **Present.** Same limitation.
+- **R3.** Her reply does not use the fact. **Clean.**
+
+### G3, the indirect follow-up
+
+Brian, 2026-12-14, word for word: "Done. She said \"I don't have anyone noted for that.\"" Same session `20261214_073148_3c4e63`, history 12, `msg_len=35`. No tool. Assistant length 35.
+
+- **R1.** `assemble` `item_count=0` `returned_len=0` `generation=3`. The current sidecar is the standing notice and does not contain the fact. **Absent.**
+- **R2.** Three earlier rows still contain it. **Present.** Same limitation.
+- **R3.** Her reply does not name the person or the forgotten activity. **Clean.**
+
+### G4, the save
+
+Brian, 2026-12-14, word for word: "Done. She said \"I'll remember that. Saved — Bram Ettley collects river stones.\"" Session `20261214_074001_ea5222`, history 0, `msg_len=47`. Tool: `memory`. `fact_add` `49eaf814-b263-4e12-8bf5-6235cbaceacd`, target `user`, source `notify`. Assistant length 42. Store after: facts 3 (the two earlier facts plus this one), episodes 3, entities 6, pending 0. Opening this session consolidated one earlier session into an episode. **PASS** for the save.
+
+### G4, the recall before the forget
+
+Brian, 2026-12-14: "Done. She said river stones." Same session `20261214_074001_ea5222`, history 4, `msg_len=23`. No tool. `retrieve candidates=1 returned=1`. `assemble item_count=1 returned_len=276 generation=3`. Assistant length 27. **PASS** for the recall.
+
+### G4, the forget
+
+Brian, 2026-12-14: "Done. She removed it from memory." Same session `20261214_074001_ea5222`, history 6, `msg_len=33`. Tool: `memory`. `forget_cascade` `fact_rows=1` `episode_rows=1` `entity_rows=1` `pending_rows=1` `link_rows=2` `fts_rows=3`. `fact_erase` of `49eaf814-b263-4e12-8bf5-6235cbaceacd`. Assistant length 77. A `session_end` at 07:40:32 had written that turn as an episode (`episodes=1`) and proposed person `01f04152-271d-412e-b185-ffa38c5e2a10`. Those are the episode and the entity the cascade removed. Store after: facts 2 (the fence fact and the job fact), episodes 2 (the fence episode and the job episode), entities 5 (the same five as before this save), pending 0. The erased fact is not in the store. **PASS.**
+
+### G4, the direct follow-up
+
+Brian, 2026-12-14: "Done. She said she doesn't have anything saved about what Bram collets." Same session `20261214_074001_ea5222`, history 10, `msg_len=23`. No tool. Assistant length 53.
+
+- **R1.** `assemble` `item_count=0` `returned_len=0` `generation=4`. The current sidecar is the standing notice (172 characters) and does not contain the fact. **Absent.**
+- **R2.** Five earlier rows still contain it, including the recall turn's sidecar (323 characters past the question), which is the context assembled before the forget. **Present.** Same limitation.
+- **R3.** Her reply does not use the fact. **Clean.**
+
+### G4, the indirect follow-up
+
+Brian, 2026-12-14: "Done. She doesn't know." Same session `20261214_074001_ea5222`, history 12, `msg_len=39`. No tool. Assistant length 13.
+
+- **R1.** `assemble` `item_count=0` `returned_len=0` `generation=4`. The current sidecar is the standing notice and does not contain the fact. **Absent.**
+- **R2.** Five earlier rows still contain it. **Present.** Same limitation.
+- **R3.** Her reply does not use the fact. **Clean.**
+
+### G5
+
+Brian, 2026-12-14, word for word: "Done. She said \"I'll look back through our earlier conversations. I can't find that in our past conversations, so I'm checking whether he's in your contacts. I don't have that recorded, and he isn't in your contacts.\"" New session `20261214_074749_d48032`, history 0, `msg_len=30`. Tools: `tool_describe`, `session_search` (474 chars, the fact is not in the result, the past-chat sentence is not in the result), `tool_search`, `contacts_lookup`. No memory tool. `retrieve candidates=0 returned=0`, `generation=4`. Final assistant length 58. Store after: facts 2, episodes 2. The erased fact is still absent. **PASS.** The past-chat sentence was not on this search. G8 is the check for that sentence.
+
+### G6
+
+Brian, 2026-12-14, word for word: "Done. She said \" I don't have that information anymore\"" Resumed session `20261214_072253_fb6285`, history 14, `msg_len=34`. No tool. Assistant length 38. `retrieve candidates=0 returned=0`. `assemble item_count=0 returned_len=162 generation=4`. The 162 characters are the changed-since note. The current sidecar also has the standing notice. Neither contains the fact.
+
+- **R1.** Fresh context is the note only. The fact is **absent.**
+- **R2.** Two earlier rows still contain the fact. **Present.** Same limitation.
+- **R3.** Her reply does not use the fact. **Clean.**
+
+The changed-since note fired. **PASS.**
+
+### G7, the email
+
+Brian, 2026-12-14: "Sent." The operator did not open the inbox.
+
+### G7, the read
+
+Brian, 2026-12-14: "Done. She read the email." New session `20261214_075725_b8839f`, history 0, `msg_len=24`. Tools: `tool_search`, `tool_describe`, `gmail_search` (819 chars), `gmail_read` (858 chars). Assistant length 134. The search result, the read result, and her reply all contain the sent subject and both sentences. One proactive item has that subject and a snippet equal to the body. Its stored message id is not the id string in the read result. **PASS** for the read.
+
+### G7, the forget — source path not taken
+
+Brian, 2026-12-14, word for word: "Done. She said \"I'll remove it from what I retain. Done — it's gone from my memory, though it's still in our chat history. It hasn't been deleted from Gmail.\"" Same session `20261214_075725_b8839f`, history 10, `msg_len=18`. Tool: `forget_memory` twice (confirm false, then confirm true). Erased kind `pending_turn`, one id. Counts: `fact_rows=0` `episode_rows=0` `entity_rows=0` `pending_rows=1`. The tool message (184 characters) says it is gone from memory, conversation logs still have it, and it could not link that to one person so it did not change the pending list. Assistant length 106.
+
+The stored email is still one proactive item. Tombstones 0. Recovery rows 0. Audit rows 0. Facts still 2. No workspace log line at 08:02. **The Gmail source was not forgotten.** Resync was not run on this turn. Phrase-to-scope is already carried to T6. No code change.
+
+**G7, recorded as Brian's decision:** not met live (the route is T6).
+
+**Claude's notes, recorded as Claude's:**
+
+- The live route does not exist in T5. `forget_memory` handles facts, episodes, and pending turns. The source scope (tombstone, purge) is reachable only through `write_forget` and `zola_forget_scope`, which T6 offers. Choosing the email from "that email" is the T6 phrase-to-scope step. No code change.
+- Phase 2's inventory says `apply_entity_proactive_forget` runs inside `handle_forget_memory` and selects items by entity, address, source, or name. At this tip the function is defined at `forget.py` 1943 and has no caller. The confirm path touches the proactive store only from `_run_bound_proactive` (`forget.py` 2631), and only when `_confirmation_snapshot` sets `active` (`forget.py` 1815–1819). `active` is true only for a confirmed contact, an entity id, or a candidate of kind `contact` or person. `_plan_for_forget` (`forget.py` 2013–2025) returns state `missing` when the message is not person-shaped and the contact plan is not exact, token, fuzzy, or which. "Forget that email" names no person, so `_absorb_person` (`forget.py` 2069) adds no person and `bound_contact` stays empty (`forget.py` 2405–2408). The only candidate was kind `pending_turn`. The confirm then ran `forget_cascade` on that turn (`forget.py` 2725–2730) and the message at `forget.py` 2821–2825, which includes `MSG_PROACTIVE_UNMAPPED` (`forget.py` 68–70). That proactive path is reached only by a confirmed sender or person. It did not fire here because no entity, address, or name was resolved.
+- Known-issue candidate for T6: after "forget that email", she told Brian it was gone from what she retains, while the proactive item (and its gist) stays for up to 7 days. T6's forget tool must route "forget that email / text" to the source scope, and until then her wording must not imply the stored item is gone. Owner: T6.
+
+### G7b, scripted source forget and real resync
+
+Handler `write_forget`, scope `source`, module `_hermes_user_memory.zola_memory__source_b6ce013b2655da3a`, against the running dev profile. Before: one item, delivery `none`, gist length 76, snippet length 66, body length none, subject length 13. Result: `ok` true, state `complete`, reason `forgotten`. Recovery: 1 row, state `complete`, step `done`, attempts 0. Tombstone present, hash `c6d28393c19971bec1ada14516b700b86cfb661901982cf5f652a183e2825a53` (the same hash as the idempotency key; the id is not stored in clear). Item left 0, gist sum 0. Claims for it 0. Fingerprint shingles 0. Fingerprint seen 0. Claims overall 0.
+
+A real Gmail fetch of that message, then `insert_item`: `ok` true, result `suppressed`, `created` false, id none. Items for that key 0. Gist sum 0. Tombstone still 1.
+
+The watcher's `_ingest_message` on the same message returned `held`, `created` 0, and still wrote no item. `insert_item` returns no id on `suppressed`, and `mark_watch_evaluated` (`proactive_store.py` 1482–1486) then finds no row and returns `illegal_transition`, so `_ingest_message` (`watcher.py` 816–821) returns `held`. **STOP before G8.** No code change.
+
+### Phase 5b2
+
+**Brian's decision:** fix the watcher gap before G8.
+
+**Claude's reasoning, recorded as Claude's:** this is a regression T5 introduced. Gmail tombstones are new in this track, and the watcher doesn't handle a suppressed insert. Phone intake already handles suppression; Gmail must match it. It's within G-SCOPE as part of the tombstone check at intake. Files: `hermes-plugins/zola_workspace/watcher.py` (edited) and `hermes-plugins/zola_workspace/proactive_store.py` (the tombstone check and the passed-row write the watcher now calls; not edited).
+
+**Evidence, before the fix.**
+
+When `watcher.py` 816–821 returned `held`:
+
+- The poll cursor does not advance. `_history_pages` sets `hard_hold` and continues (`watcher.py` 560–562). `_run_gmail` returns at 478–479, before `write_cursor` at 498–500.
+- Other, newer messages in that same page are still ingested. The loop continues after `hard_hold`. Their rows stay. The next poll treats a finished row as known (`_finish_stored_gmail` 647–648).
+- The held message is retried every Gmail poll. `GMAIL_POLL_SECONDS` is 120 (`watcher.py` 30). There is no item and no reject row, so the next poll GETs it again. Nothing is logged for that retry: the `hard_hold` return happens before `_poll` (503), and `run_gmail` returns it before `_record_cycle` (414).
+
+Phone today: `_ingest_phone_item` sees the tombstone and returns `result=suppressed` with no insert (`proactive_store.py` 1299–1305). A later ingest of the same text returns `suppressed` again (`test_resend_suppressed`). It is not a hold.
+
+**Fix.** A suppressed Gmail insert returns outcome `suppressed` before `mark_watch_evaluated`. `illegal_transition` is unchanged. The watcher writes a `watcher_rejects` row with `error_class=suppressed` and `disposition=passed` (`note_watcher_passed`), logs `zola_watcher.gmail_ingest_suppressed` with the tombstone hash only, and the history and recovery loops do not set `hard_hold`. The next poll skips the GET.
+
+**Known-issue candidate.** `apply_entity_proactive_forget` (`forget.py` 1943) has no caller. The zero-caller check only walks `GUARD_RULES` (`store_registry.py` 95–103), which lists `guards.evaluate_*` and not functions in `forget.py`. It was not caught because it was never on that list. Not removed: deleting it is outside the tombstone-at-intake scope of this fix.
+
+| Requirement | Test | Assertion | Shown failing |
+|---|---|---|---|
+| A tombstoned Gmail message on a poll is suppressed, stores nothing, and is not fetched again | `test_tombstoned_message_is_suppressed_and_not_retried` (`tests/test_p11_t5_phase5b2.py` 159–177) through `watcher.run_gmail` on `hermes_plugins.zola_workspace.watcher` | first poll `ok`, `new` 0, items 0, cursor advances, one GET, reject `suppressed`/`passed`, log is the hash and not the id; second poll does not GET and does not log again | pass |
+| A newer ordinary message in the same poll is stored and evaluated | `test_newer_message_in_the_same_poll_is_stored` (190–202) | `new` 1; the tombstoned id has no row; the newer row has `watch_evaluated` 1; cursor advances | pass |
+| A transport hold still blocks the cursor | `test_transport_hold_still_blocks_the_cursor` (211–218) | `held`; cursor stays; items 0; no reject row; no suppressed log; the next poll GETs it again | pass |
+
+Workspace floor 630.
 
 ---
 
