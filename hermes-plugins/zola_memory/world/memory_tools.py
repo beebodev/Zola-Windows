@@ -46,6 +46,11 @@ _SCHEMAS = (
                 "claim_kind": {"type": "string"},
                 "value_text": {"type": "string"},
                 "subject_id": {"type": "string"},
+                "text": {"type": "string"},
+                "sensitivity": {
+                    "type": "string",
+                    "enum": ["ordinary", "personal", "sensitive"],
+                },
             },
         },
     },
@@ -70,6 +75,8 @@ _SCHEMAS = (
                 "predicate_group": {"type": "string"},
                 "sensitivity_class": {"type": "string"},
                 "confirmed": {"type": "boolean"},
+                "phrase": {"type": "string"},
+                "choice": {"type": "integer"},
             },
         },
     },
@@ -95,6 +102,27 @@ def handle(name: str, args: dict | None = None, **kwargs: Any) -> str:
     ):
         kwargs.pop(banned, None)
     payload = args or {}
+    if name == "zola_save" and (payload.get("text") or payload.get("sensitivity")):
+        try:
+            from . import claim_writer
+            from . import notebook
+        except ImportError:
+            from world import claim_writer, notebook
+        ctx = claim_writer.live_context()
+        conn = ctx.get("conn")
+        if conn is None:
+            return json.dumps({"ok": False, "state": "refused", "reason": "missing_store"})
+        return json.dumps(
+            notebook.save_entry(
+                conn,
+                notebook.profile_home(),
+                str(payload.get("text") or ""),
+                str(payload.get("sensitivity") or ""),
+                session_id=str(ctx.get("session_id") or ""),
+                task_id=str(ctx.get("session_id") or ""),
+                turn_id=str(ctx.get("turn_id") or ""),
+            )
+        )
     if name == "zola_save":
         op = str(payload.get("op") or "propose")
         spec = {
@@ -127,6 +155,31 @@ def handle(name: str, args: dict | None = None, **kwargs: Any) -> str:
         return json.dumps({"ok": False, "status": "not_saved", "reason": "unknown_op"})
     if name == "zola_undo":
         return writes.write_undo()
+    if name == "zola_forget_scope" and payload.get("phrase"):
+        try:
+            from . import claim_writer
+            from . import notebook
+            from . import phrase_scope
+        except ImportError:
+            from world import claim_writer, notebook, phrase_scope
+        ctx = claim_writer.live_context()
+        conn = ctx.get("conn")
+        if conn is None:
+            return json.dumps({"ok": False, "state": "refused", "reason": "missing_store"})
+        choice = payload.get("choice")
+        confirm = None
+        if "confirm" in payload:
+            confirm = payload.get("confirm")
+        elif "confirmed" in payload:
+            confirm = bool(payload.get("confirmed"))
+        return phrase_scope.handle(
+            conn,
+            notebook.profile_home(),
+            phrase=str(payload.get("phrase") or ""),
+            session_id=str(ctx.get("session_id") or ""),
+            choice=int(choice) if choice not in (None, "") else None,
+            confirm=confirm,
+        )
     if name == "zola_forget_scope":
         return writes.write_forget(
             scope_kind=payload.get("scope_kind") or "",

@@ -1,0 +1,506 @@
+"""Renderer for USER.md and MEMORY.md. Temporary notebook entries until T7."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+try:
+    from .. import log as memlog
+    from .. import store
+except ImportError:
+    import log as memlog
+    import store
+
+# P11-T6: one header for imported lines. The token notify is not shown.
+HEADER = "Kept before 2026-12-14; who said these wasn't recorded."
+_WORD = re.compile(r"[a-z0-9']+")
+_SENSITIVITY = frozenset({"ordinary", "personal", "sensitive"})
+_STATUS_NAME = "memory_status.json"
+
+
+def cutover_enabled(hermes_home: Path) -> bool:
+    """True when this profile's config disables the memory toolset."""
+    path = Path(hermes_home) / "config.yaml"
+    if not path.is_file():
+        return False
+    in_agent = False
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        if line.startswith("agent:"):
+            in_agent = True
+            continue
+        if in_agent and line and not line.startswith((" ", "\t", "#")):
+            in_agent = False
+        if not in_agent:
+            continue
+        stripped = line.strip()
+        if stripped.startswith("disabled_toolsets:") and "memory" in stripped:
+            return True
+        if stripped in ("- memory", "- 'memory'", '- "memory"'):
+            return True
+    return False
+
+
+def char_limits(hermes_home: Path) -> Tuple[int, int]:
+    """Hermes defaults, replaced by the profile's memory limits when present."""
+    user_limit, memory_limit = 1375, 2200
+    path = Path(hermes_home) / "config.yaml"
+    if not path.is_file():
+        return user_limit, memory_limit
+    in_memory = False
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return user_limit, memory_limit
+    for line in lines:
+        if line.startswith("memory:"):
+            in_memory = True
+            continue
+        if in_memory and line and not line.startswith((" ", "\t", "#")):
+            break
+        if not in_memory or ":" not in line:
+            continue
+        key, _, raw = line.strip().partition(":")
+        try:
+            value = int(raw.strip().strip("'\""))
+        except ValueError:
+            continue
+        if key == "user_char_limit":
+            user_limit = value
+        elif key == "memory_char_limit":
+            memory_limit = value
+    return user_limit, memory_limit
+
+
+def normalize_text(text: str) -> str:
+    return " ".join((text or "").split())
+
+
+def import_key(target: str, text: str) -> str:
+    # P11-T6: hash of the file and the normalized line, not a fact-row id.
+    norm = normalize_text(text).casefold()
+    raw = f"notebook-entry:v1:{target}:{norm}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def name_key(phrase: str) -> str:
+    words = _WORD.findall((phrase or "").casefold())
+    raw = f"name-key:v1:{' '.join(words)}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def word_runs(text: str) -> List[str]:
+    """Every normalized run of one to four words."""
+    words = _WORD.findall((text or "").casefold())
+    runs: List[str] = []
+    for size in range(1, 5):
+        for index in range(0, len(words) - size + 1):
+            runs.append(" ".join(words[index : index + size]))
+    return runs
+
+
+def run_keys(text: str) -> List[str]:
+    return [name_key(run) for run in word_runs(text)]
+
+
+def status_path(hermes_home: Path) -> Path:
+    return store.db_path(hermes_home).parent / _STATUS_NAME
+
+
+def write_status(hermes_home: Path, *, ready: bool, startup_id: str, reason: str) -> None:
+    # P11-T6: content-free. The client accepts ready only for this serve process.
+    path = status_path(hermes_home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = (
+        '{"ready":%s,"startup_id":"%s","reason":"%s"}\n'
+        % ("true" if ready else "false", startup_id, reason)
+    )
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(body, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def read_status(hermes_home: Path) -> Dict[str, Any]:
+    path = status_path(hermes_home)
+    if not path.is_file():
+        return {"ready": False, "startup_id": "", "reason": "missing"}
+    try:
+        import json
+
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"ready": False, "startup_id": "", "reason": "unreadable"}
+    if not isinstance(payload, dict):
+        return {"ready": False, "startup_id": "", "reason": "unreadable"}
+    return {
+        "ready": bool(payload.get("ready")),
+        "startup_id": str(payload.get("startup_id") or ""),
+        "reason": str(payload.get("reason") or ""),
+    }
+
+
+def _archived_ids(conn: sqlite3.Connection) -> set:
+    try:
+        rows = conn.execute(
+            "SELECT entity_id FROM suppression WHERE record_kind = 'archive' "
+            "AND lifted_at IS NULL AND entity_id IS NOT NULL"
+        ).fetchall()
+    except sqlite3.Error:
+        return set()
+    return {str(row["entity_id"]) for row in rows if row["entity_id"]}
+
+
+def _blocked_name_keys(conn: sqlite3.Connection) -> set:
+    try:
+        rows = conn.execute(
+            "SELECT name_key FROM suppression WHERE lifted_at IS NULL "
+            "AND name_key IS NOT NULL AND name_key != ''"
+        ).fetchall()
+    except sqlite3.Error:
+        return set()
+    return {str(row["name_key"]) for row in rows}
+
+
+def active_entries(conn: sqlite3.Connection) -> List[sqlite3.Row]:
+    return list(
+        conn.execute(
+            "SELECT * FROM notebook_entries WHERE record_state = 'active' "
+            "ORDER BY indexed_at, import_key"
+        ).fetchall()
+    )
+
+
+def rendered_rows(conn: sqlite3.Connection) -> List[sqlite3.Row]:
+    """Active, not sensitive, not archived, not name-suppressed."""
+    archived = _archived_ids(conn)
+    blocked = _blocked_name_keys(conn)
+    chosen = []
+    for row in active_entries(conn):
+        if str(row["sensitivity"] or "") == "sensitive":
+            continue
+        subject = str(row["subject_entity_id"] or "")
+        if subject and subject in archived:
+            continue
+        if str(row["name_key"] or "") in blocked:
+            continue
+        chosen.append(row)
+    return chosen
+
+
+def _age_suffix(about_time: str, clock: datetime) -> str:
+    if not about_time:
+        return ""
+    try:
+        stamp = datetime.fromisoformat(about_time.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    days = (clock.astimezone(timezone.utc) - stamp.astimezone(timezone.utc)).days
+    if days < 0:
+        days = 0
+    unit = "day" if days == 1 else "days"
+    return f" · {days} {unit}"
+
+
+def line_for(row: sqlite3.Row, clock: datetime) -> str:
+    # P11-T6: no origin token on the line. Age only when the row has an about-time.
+    return str(row["text"] or "") + _age_suffix(str(row["about_time"] or ""), clock)
+
+
+def body_for(rows: Sequence[sqlite3.Row], target: str, clock: datetime) -> str:
+    imported = [row for row in rows if row["target"] == target and row["origin_class"] != "save"]
+    saved = [row for row in rows if row["target"] == target and row["origin_class"] == "save"]
+    parts: List[str] = []
+    if imported:
+        parts.append(HEADER)
+        parts.extend(line_for(row, clock) for row in imported)
+    parts.extend(line_for(row, clock) for row in saved)
+    return store.ENTRY_DELIMITER.join(parts)
+
+
+_TEST_HOME: Optional[Path] = None
+
+
+def set_home_for_tests(home: Optional[Path]) -> None:
+    """Tests name the profile. Production uses Hermes' home."""
+    global _TEST_HOME
+    _TEST_HOME = Path(home) if home is not None else None
+
+
+def profile_home() -> Path:
+    if _TEST_HOME is not None:
+        return _TEST_HOME
+    from hermes_constants import get_hermes_home
+
+    return Path(get_hermes_home())
+
+
+def save_entry(
+    conn: sqlite3.Connection,
+    hermes_home: Path,
+    text: str,
+    sensitivity: str,
+    *,
+    session_id: str = "",
+    task_id: str = "",
+    turn_id: str = "",
+) -> Dict[str, Any]:
+    """One notebook save. Sensitivity is required. A full notebook is refused."""
+    # P11-T6: the old save rule runs on this text, then the store, then the renderer.
+    cleaned = normalize_text(text)
+    if not cleaned:
+        return {"ok": False, "state": "refused", "reason": "empty", "guidance": "Say you did not keep it."}
+    if sensitivity not in _SENSITIVITY:
+        return {
+            "ok": False,
+            "state": "refused",
+            "reason": "missing_sensitivity",
+            "guidance": "Say you did not keep it. Sensitivity was not one of the three values.",
+        }
+    try:
+        from hermes_plugins.zola_workspace.guards import evaluate_memory_taint
+    except ImportError:
+        try:
+            from guards import evaluate_memory_taint
+        except ImportError:
+            evaluate_memory_taint = None
+    if evaluate_memory_taint is not None:
+        decision = evaluate_memory_taint(
+            "memory",
+            {"action": "add", "content": cleaned},
+            session_id=session_id,
+            task_id=task_id or session_id,
+            turn_id=turn_id,
+        )
+        if isinstance(decision, dict) and decision.get("action") == "block":
+            return {
+                "ok": False,
+                "state": "refused",
+                "reason": "save_rule",
+                "guidance": "Say you did not keep it. His words were not the save.",
+            }
+    try:
+        from .. import forget as _forget
+    except ImportError:
+        import forget as _forget
+    if _forget.save_name_blocked(conn, cleaned):
+        return {
+            "ok": False,
+            "state": "refused",
+            "reason": "name_suppressed",
+            "guidance": "Say you did not keep it. That name is set aside.",
+        }
+    target = store.TARGET_USER if sensitivity == "ordinary" else store.TARGET_MEMORY
+    key = import_key(target, cleaned)
+    if conn.execute("SELECT id FROM notebook_entries WHERE import_key = ?", (key,)).fetchone():
+        return {"ok": True, "state": "complete", "reason": "already", "guidance": "Say you already have it."}
+    extra = {
+        "target": target,
+        "origin_class": "save",
+        "text": cleaned,
+        "about_time": "",
+        "sensitivity": sensitivity,
+        "subject_entity_id": "",
+        "name_key": "",
+    }
+    if sensitivity != "sensitive" and not fits(conn, hermes_home, extra=extra):
+        return {
+            "ok": False,
+            "state": "refused",
+            "reason": "notebook_full",
+            "guidance": "Say the notebook is full and you did not keep it.",
+        }
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn.execute(
+        "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
+        "subject_entity_id, name_key, source_item_hash, record_state, supersedes_id, batch_id, "
+        "indexed_at, about_time, save_session_id, save_turn_index, generation) "
+        "VALUES (?, ?, ?, ?, 'save', ?, NULL, NULL, NULL, 'active', NULL, NULL, ?, NULL, ?, NULL, 0)",
+        (str(uuid.uuid4()), target, cleaned, key, sensitivity, now, session_id or None),
+    )
+    conn.commit()
+    rendered = render(conn, hermes_home)
+    if not rendered.get("ok") and sensitivity != "sensitive":
+        return {
+            "ok": False,
+            "state": "steps_pending",
+            "step": "render",
+            "reason": rendered.get("status") or "render",
+            "guidance": "Do not say the notebook is updated. Memory is not ready.",
+        }
+    return {
+        "ok": True,
+        "state": "complete",
+        "reason": "saved",
+        "guidance": "You may say you kept it.",
+        "import_key": key,
+    }
+
+
+def fits(conn: sqlite3.Connection, hermes_home: Path, *, extra: Optional[Any] = None, limits: Optional[Tuple[int, int]] = None, clock: Optional[datetime] = None) -> bool:
+    user_limit, memory_limit = limits or char_limits(hermes_home)
+    moment = clock or datetime.now(timezone.utc)
+    rows = list(rendered_rows(conn))
+    if extra is not None:
+        rows.append(extra)
+    user_body = body_for(rows, store.TARGET_USER, moment)
+    memory_body = body_for(rows, store.TARGET_MEMORY, moment)
+    return len(user_body) <= user_limit and len(memory_body) <= memory_limit
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(text, encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
+
+
+def _try_clear(path: Path) -> bool:
+    try:
+        _atomic_write(path, "")
+        return True
+    except OSError:
+        return False
+
+
+def render(
+    conn: sqlite3.Connection,
+    hermes_home: Path,
+    *,
+    clock: Optional[datetime] = None,
+    limits: Optional[Tuple[int, int]] = None,
+    startup_id: str = "",
+    block_target: str = "",
+) -> Dict[str, Any]:
+    """Write both notebook files from the store. Never drops a stored entry."""
+    # P11-T6: the renderer is the only production writer of the two files.
+    home = Path(hermes_home)
+    moment = clock or datetime.now(timezone.utc)
+    user_limit, memory_limit = limits or char_limits(home)
+    rows = rendered_rows(conn)
+    user_body = body_for(rows, store.TARGET_USER, moment)
+    memory_body = body_for(rows, store.TARGET_MEMORY, moment)
+    if len(user_body) > user_limit or len(memory_body) > memory_limit:
+        write_status(home, ready=False, startup_id=startup_id or str(os.getpid()), reason="import_overflow")
+        memlog.write_event("zola_memory.render_failed", reason="import_overflow")
+        return {"ok": False, "status": "import_overflow", "ready": False}
+    mem_dir = store.memories_dir(home)
+    user_path = mem_dir / "USER.md"
+    memory_path = mem_dir / "MEMORY.md"
+    if block_target == "user":
+        cleared = _try_clear(user_path)
+        write_status(home, ready=not cleared and False or False, startup_id=startup_id or str(os.getpid()), reason="render_blocked" if not cleared else "partial_render")
+        if cleared:
+            try:
+                _atomic_write(memory_path, memory_body)
+            except OSError:
+                pass
+        memlog.write_event("zola_memory.render_failed", reason="render_blocked")
+        return {"ok": False, "status": "render_blocked" if not cleared else "partial_render", "ready": False}
+    if block_target == "memory":
+        try:
+            _atomic_write(user_path, user_body)
+        except OSError:
+            write_status(home, ready=False, startup_id=startup_id or str(os.getpid()), reason="render_blocked")
+            return {"ok": False, "status": "render_blocked", "ready": False}
+        cleared = _try_clear(memory_path)
+        reason = "partial_render" if not cleared else "reduced"
+        ready = False if not cleared else True
+        if cleared:
+            reason = "reduced"
+        write_status(
+            home,
+            ready=cleared,
+            startup_id=startup_id or str(os.getpid()),
+            reason="partial_render" if not cleared else "reduced",
+        )
+        memlog.write_event("zola_memory.render_failed", reason=reason)
+        return {"ok": cleared, "status": reason, "ready": ready, "reduced": cleared}
+    try:
+        _atomic_write(user_path, user_body)
+    except OSError:
+        cleared = _try_clear(memory_path)
+        reason = "partial_render" if not cleared else "render_blocked"
+        write_status(home, ready=False, startup_id=startup_id or str(os.getpid()), reason=reason)
+        memlog.write_event("zola_memory.render_failed", reason=reason)
+        return {"ok": False, "status": reason, "ready": False}
+    try:
+        _atomic_write(memory_path, memory_body)
+    except OSError:
+        cleared = _try_clear(memory_path)
+        reason = "partial_render" if not cleared else "reduced"
+        write_status(home, ready=False, startup_id=startup_id or str(os.getpid()), reason="partial_render" if not cleared else "reduced")
+        memlog.write_event("zola_memory.render_failed", reason=reason)
+        return {"ok": False, "status": reason, "ready": False}
+    digest = store.combined_files_sha256(home)
+    store.meta_set(conn, store.META_FILES_SHA256, digest)
+    pair = str(uuid.uuid4())
+    user_hash = hashlib.sha256(user_body.encode("utf-8")).hexdigest()
+    memory_hash = hashlib.sha256(memory_body.encode("utf-8")).hexdigest()
+    conn.execute(
+        "INSERT INTO render_records (id, pair_id, user_sha256, memory_sha256, clock, generation, status, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            str(uuid.uuid4()),
+            pair,
+            user_hash,
+            memory_hash,
+            moment.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            0,
+            "matched",
+            moment.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        ),
+    )
+    conn.commit()
+    try:
+        store.write_notebook_seal(home, digest)
+    except OSError:
+        write_status(home, ready=False, startup_id=startup_id or str(os.getpid()), reason="seal")
+        memlog.write_event("zola_memory.render_failed", reason="seal")
+        return {"ok": False, "status": "seal", "ready": False}
+    write_status(home, ready=True, startup_id=startup_id or str(os.getpid()), reason="ok")
+    memlog.write_event("zola_memory.render", ok=True, reason="matched")
+    return {
+        "ok": True,
+        "status": "matched",
+        "ready": True,
+        "user_chars": len(user_body),
+        "memory_chars": len(memory_body),
+        "pair_id": pair,
+    }
+
+
+def seal_matches(conn: sqlite3.Connection, hermes_home: Path) -> bool:
+    row = conn.execute(
+        "SELECT user_sha256, memory_sha256 FROM render_records ORDER BY created_at DESC LIMIT 1"
+    ).fetchone()
+    if row is None:
+        return False
+    mem_dir = store.memories_dir(hermes_home)
+    try:
+        user_raw = (mem_dir / "USER.md").read_bytes()
+        memory_raw = (mem_dir / "MEMORY.md").read_bytes()
+    except OSError:
+        return False
+    return (
+        hashlib.sha256(user_raw).hexdigest() == row["user_sha256"]
+        and hashlib.sha256(memory_raw).hexdigest() == row["memory_sha256"]
+    )
+
+
+def entry_matches_query(text: str, query: str) -> bool:
+    if not query or not str(query).strip():
+        return False
+    keys = set(run_keys(text))
+    return any(key in keys for key in run_keys(query))

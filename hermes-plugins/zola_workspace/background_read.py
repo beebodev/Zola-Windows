@@ -104,6 +104,15 @@ def gmail_profile() -> Dict[str, str]:
     return {"history_id": history_id}
 
 
+def dev_account_is_beebodev() -> bool:
+    """True when the live Gmail local-part is beebodev. The address is not returned or logged."""
+    # P11-T6: one boolean. The profile payload's address is dropped after the compare.
+    body = _get(GMAIL_PROFILE_URL, route=google_http.ROUTE_GMAIL_PROFILE)
+    address = str(body.get("emailAddress") or "")
+    local = address.split("@", 1)[0]
+    return local.casefold() == "beebodev"
+
+
 def gmail_history(start_history_id: str, page_token: str = "") -> Dict[str, Any]:
     params: Dict[str, Any] = {
         "startHistoryId": start_history_id,

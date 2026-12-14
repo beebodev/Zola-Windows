@@ -56,7 +56,7 @@ internal sealed partial class CheckRunner
             var missed = SystemsCopy.Rows(Facts(now, WatcherProcessLatch.Running, "not_responding", false));
             var offline = SystemsCopy.Rows(Facts(now, WatcherProcessLatch.Running, "offline", false));
             var tailnet = SystemsCopy.Rows(Facts(now, WatcherProcessLatch.Running, "no_tailnet", false));
-            return hidden.Length == 6
+            return hidden.Length == 7
                 && hidden[1].Label == SystemsCopy.WorkspaceWatcher
                 && hidden[2].Label == SystemsCopy.GoogleAccount
                 && !hidden[5].Visible

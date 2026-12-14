@@ -10,6 +10,8 @@ public static class SystemsCopy
     public const string Ranking = "RANKING";
     public const string Voice = "VOICE";
     public const string Companion = "COMPANION WATCHER";
+    public const string Memory = "MEMORY";
+    public const string Error = "ERROR";
     public const string PairPhone = "PAIR PHONE";
     public const string RepairPhone = "RE-PAIR PHONE";
     public const string NotPaired = "NOT PAIRED";
@@ -43,6 +45,7 @@ public static class SystemsCopy
         Ranking,
         Voice,
         Companion,
+        Memory,
     }
 
     public enum Level
@@ -82,6 +85,7 @@ public static class SystemsCopy
         { (Row.Companion, Offline), Level.Down },
         { (Row.Companion, NoTailnet), Level.Attention },
         { (Row.Companion, Degraded), Level.Attention },
+        { (Row.Memory, Error), Level.Down },
     };
 
     public static Level LevelFor(Row row, string state)
@@ -99,6 +103,7 @@ public static class SystemsCopy
             RankerRow(facts),
             VoiceRow(facts),
             CompanionRow(facts),
+            MemoryRow(facts),
         ];
     }
 
@@ -204,6 +209,22 @@ public static class SystemsCopy
         return ViewOf(Row.Voice, Voice, state, visible: true);
     }
 
+    private static View MemoryRow(SystemsFacts facts)
+    {
+        // P11-T6: absent status file hides the row. A stale or unready file is an error.
+        if (facts.MemoryReady is null)
+        {
+            return ViewOf(Row.Memory, Memory, null, visible: false);
+        }
+
+        if (facts.MemoryReady == false)
+        {
+            return ViewOf(Row.Memory, Memory, Error, visible: true);
+        }
+
+        return ViewOf(Row.Memory, Memory, null, visible: true);
+    }
+
     private static View CompanionRow(SystemsFacts facts)
     {
         // P10-INTAKE: the process latch wins. The link is a separate fact — P10-D12
@@ -302,4 +323,5 @@ public readonly record struct SystemsFacts(
     int ListenerBound = 1,
     WatcherProcessLatch OwnerLatch = WatcherProcessLatch.Running,
     bool OwnerKeepsFailing = false,
-    bool ListeningDown = false);
+    bool ListeningDown = false,
+    bool? MemoryReady = null);

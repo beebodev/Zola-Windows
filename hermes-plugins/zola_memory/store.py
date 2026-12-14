@@ -44,7 +44,7 @@ _MARKER_WAIT_HOOK = None
 _META_CONSOLIDATION_GENERATION = "consolidation_generation"
 
 # P6-STORE: schema and path constants — P6-D03
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 DB_DIRNAME = "zola_memory"
 DB_FILENAME = "zola_memory.db"
 META_SCHEMA_VERSION = "schema_version"
@@ -457,6 +457,15 @@ def migrate(conn: sqlite3.Connection) -> None:
                 "INSERT INTO meta (key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (META_SCHEMA_VERSION, "7"),
+            )
+            current = 7
+        if current < 8:
+            # P11-T6: notebook entries are a temporary store until T7 converts them.
+            claim_schema.apply_v8(conn)
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (META_SCHEMA_VERSION, "8"),
             )
         conn.execute("COMMIT")
     except Exception:

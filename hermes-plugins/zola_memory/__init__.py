@@ -81,7 +81,17 @@ def _reconcile_before_sessions() -> None:
             return
         home = Path(get_hermes_home())
         conn = store.open_store(home)
-        fact_index.run_file_check(conn, home, force=False)
+        try:
+            from .world import notebook as _notebook
+            from .world import startup as _startup
+        except ImportError:
+            from world import notebook as _notebook
+            from world import startup as _startup
+        if _notebook.cutover_enabled(home):
+            # P11-T6: ready is false before replay, import, render and the seal check.
+            _startup.run(home, conn)
+        else:
+            fact_index.run_file_check(conn, home, force=False)
         try:
             from . import forget
         except ImportError:
@@ -207,6 +217,12 @@ def register(ctx) -> None:
     _probe_llm(provider)
     ctx.register_memory_provider(provider)
     install_approval_seal()
+    try:
+        from .world import writes as _writes
+    except ImportError:
+        from world import writes as _writes
+    # P11-T6: the renderer is the production hook. It no-ops until the cutover is on.
+    forget.register_render_hook(_writes.render_before_done)
     _reconcile_before_sessions()
 
     try:

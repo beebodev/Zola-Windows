@@ -148,9 +148,18 @@ class EpisodeTests(_Store):
 
     def test_tainted_episode_uses_seen_items_not_principal(self) -> None:
         taint.mark_tainted("s-tainted")
-        now = datetime.now(timezone.utc)
+        pinned = datetime.fromisoformat(NOW.replace("Z", "+00:00"))
         fingerprints.capture(
-            self.conn, "s-tainted", "email", "m1", "hash", "The puppy has a blue collar.", now
+            self.conn, "s-tainted", "email", "m1", "hash", "The puppy has a blue collar.", pinned
+        )
+        fingerprints.capture(
+            self.conn,
+            "s-tainted",
+            "email",
+            "m-later",
+            "hash",
+            "A later note.",
+            pinned + timedelta(days=1),
         )
         episode_id = self._commit_episode(self._pending("s-tainted"))
         rows = self.conn.execute(

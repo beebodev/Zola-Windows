@@ -227,8 +227,23 @@ sealed class ChatSocket : IDisposable
     }
 #endif
 
+    private void RequireMemoryReady()
+    {
+        // P11-T6: no session.create, session.resume, or prompt.submit while memory is not this process.
+        if (_backend is null)
+        {
+            return;
+        }
+
+        if (!MemoryGate.Allows(_backend.ProfileDirectory, _backend.ServeProcessId))
+        {
+            throw new InvalidOperationException("memory is not ready");
+        }
+    }
+
     private async Task OpenAsync(string method, Dictionary<string, string?> parameters)
     {
+        RequireMemoryReady();
         // P1-SESSION: replace the previous socket so create and resume do not share one runtime session — P1-D04
         if (_backend.Port is not int port || port <= 0 || string.IsNullOrEmpty(_backend.SessionToken))
         {
@@ -362,6 +377,7 @@ sealed class ChatSocket : IDisposable
 
     public async Task SubmitAsync(string text)
     {
+        RequireMemoryReady();
         // P1-CLIENT: prompt.submit returns status immediately; the reply arrives later as events — P1-D01
         if (string.IsNullOrEmpty(SessionId))
         {

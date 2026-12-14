@@ -180,8 +180,23 @@ def write_undo(**_forged: Any) -> str:
 
 
 def render_before_done(_record: Any = None) -> None:
-    """T6 owns the notebook renderer. T5 does not call this."""
-    return None
+    """Render after a committed forget when this profile's cutover is on."""
+    # P11-T6: registered. A profile that still uses the memory tool is left alone.
+    try:
+        from . import notebook
+    except ImportError:
+        from world import notebook
+    try:
+        home = notebook.profile_home()
+    except Exception:
+        return None
+    if not notebook.cutover_enabled(home):
+        return None
+    ctx = claim_writer.live_context()
+    conn = ctx.get("conn")
+    if conn is None:
+        return None
+    notebook.render(conn, home)
 
 
 def write_forget(**kwargs: Any) -> str:

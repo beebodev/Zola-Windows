@@ -1026,7 +1026,8 @@ public sealed partial class MainWindow : Window
             _listenerBound,
             _speechOwner?.Latch ?? WatcherProcessLatch.Stopped,
             _speechOwner?.KeepsFailing == true,
-            _speechEngine.IsListeningDown);
+            _speechEngine.IsListeningDown,
+            MemoryGate.Readiness(_backend.ProfileDirectory, _backend.ServeProcessId));
         var rows = SystemsCopy.Rows(facts);
         ApplySystemRow(SystemsBackend, SystemsBackendLabel, SystemsBackendState, SystemsBackendDot, rows[0]);
         ApplySystemRow(SystemsWatcher, SystemsWatcherLabel, SystemsWatcherState, SystemsWatcherDot, rows[1]);
@@ -1034,6 +1035,7 @@ public sealed partial class MainWindow : Window
         ApplySystemRow(SystemsRanking, SystemsRankingLabel, SystemsRankingState, SystemsRankingDot, rows[3]);
         ApplySystemRow(SystemsVoice, SystemsVoiceLabel, SystemsVoiceState, SystemsVoiceDot, rows[4]);
         ApplySystemRow(SystemsCompanion, SystemsCompanionLabel, SystemsCompanionState, SystemsCompanionDot, rows[5]);
+        ApplySystemRow(SystemsMemory, SystemsMemoryLabel, SystemsMemoryState, SystemsMemoryDot, rows[6]);
         var pair = SystemsCopy.PairAction(facts);
         PairPhoneButton.Visibility = string.IsNullOrEmpty(pair) ? Visibility.Collapsed : Visibility.Visible;
         PairPhoneButtonLabel.Text = pair ?? "";

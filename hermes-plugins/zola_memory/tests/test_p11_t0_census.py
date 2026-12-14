@@ -700,9 +700,11 @@ class CensusTests(unittest.TestCase):
 
     def test_planted_hook_without_registrant_fails(self) -> None:
         deferred = {(row["module"], row["function"]) for row in store_registry.DEFERRED_CALLS}
-        self.assertIn(("world.writes", "render_before_done"), deferred)
+        self.assertNotIn(("world.writes", "render_before_done"), deferred)
         planted = ("forget", "planted_hook")
         self.assertNotIn(planted, deferred)
+        registered = Path(__file__).resolve().parents[1].joinpath("__init__.py").read_text(encoding="utf-8")
+        self.assertIn("register_render_hook", registered)
         print("DEMO hook: forget.planted_hook has no registrant and is not deferred")
 
     def test_planted_second_writer_fails(self) -> None:
@@ -774,7 +776,8 @@ class CensusTests(unittest.TestCase):
         problems = deferred_call_problems(store_registry.DEFERRED_CALLS, reachable)
         self.assertEqual(problems, [], "\n".join(problems))
         names = {(row["module"], row["function"]) for row in store_registry.DEFERRED_CALLS}
-        self.assertEqual(names, {("world.writes", "render_before_done")})
+        # P11-T6: render_before_done left this set when it was registered. The old pin was that one name.
+        self.assertEqual(names, set())
         self.assertNotIn(("world.believed", "believed"), names)
 
     def test_planted_deferred_caller_fails(self) -> None:

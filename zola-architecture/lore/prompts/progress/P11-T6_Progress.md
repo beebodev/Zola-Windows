@@ -8,8 +8,8 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | Phase | State | Commit |
 |---|---|---|
 | 1 Setup and T5 acceptance docs | done | docs commit `abfd5a93928c6111524c2d52e296526d6dcccf79`; progress doc commit is the commit that adds this file |
-| 2 Investigate and propose | written in this file, waiting on Brian | same progress commit |
-| 3 Implement | not started | |
+| 2 Investigate and propose | approved, recorded in this file | progress commit |
+| 3 Implement | in progress, not at the STOP | not committed yet |
 | 4 Review fixes | not started | |
 | 5 Dev check | not started | |
 | 6 Closeout | not started | |
@@ -63,7 +63,49 @@ Phase 2 decisions below are proposals. Nothing in them is approved until Brian s
 
 ## Claude's reviews
 
-None for T6 yet.
+### Claude's Phase 2 review (v1.0, 2026-12-14), recorded as Claude's
+
+Source file read: `C:\Users\test\Dev\Claude outputs\P11-T6_Phase2_Review_v1.0.md`. It was not in the repo under `claude/`. Recorded as Claude's, not rewritten.
+
+Phase 2 is thorough and honest. It found three things the plan and prompt got wrong, each with evidence: the claim writer refuses everything while stages are off; a journal beside the seal would be moved aside by the PROC1 restore; Hermes can't refuse a model request, and there's no Memory row. There is no profile template that promotion copies; T6 edits only the dev config.
+
+Claude accepts items 1 (b), 4, 6, 7, 8, 9, 12, 14, 16, 17 and 18 as proposed, with conditions. Claude changes items 3, 5, 11 and 13, and adds conditions to 1, 6, 8 and 10. The conditions are C1–C12 in that file. Brian approved them, below.
+
+## Approved changes (replace Phase 2 where they differ)
+
+Brian, word for word, with the Phase 2 reply: "Approve with Claude's changes (Recommended)". SOUL: "Edit dev SOUL copy only (Recommended)". Unknown-origin lines: "One header line (Recommended)". Older notes that mention an archived person: "Ask to set them aside too (Recommended)". Then "proceed to phase 3".
+
+- **C1.** `notebook_entries` is a temporary limit owned by T7, not an architecture change. Carry: "unconvertible notebook entries: what she does with them". The table is retired only after that decision. `zola_save` takes `sensitivity` as a required enum. The assembler serves notebook entries per turn; sensitive ones follow §13 (only when asked, never in the file). Imported entries default to ordinary. Known limit: an imported line about someone's health would still be rendered.
+- **C2.** Store provenance stays as proposed. One header line above each file's imported block: "Kept before 2026-12-14; who said these wasn't recorded." No per-line suffix. `notify` and `unknown` render the same. The token `notify` never appears. Lines saved after the cutover have no suffix.
+- **C3.** No drop order. A save that would overflow is `refused` / `notebook_full`. An import that does not fit sets `ready=false`. Test name: `test_renderer_never_drops_refuses_overflow`.
+- **C4.** Journal first: intent (fsync), then the T5 commit, then a committed marker, then render, then `complete`. A clean failure before any commit writes a cancelled marker before `nothing_committed`. If that marker cannot be written, the forget stays pending and replay finishes it. Replay applies intent records with no cancelled marker. Journal stays outside the profile. No purge in T6.
+- **C5.** Plugin load first writes `ready: false` with a startup id. The client accepts `ready: true` only when the id matches the serve process it started. Stale ready file plus a new serve: no session. Client gate and Memory row approved as specified. Nothing else in the client changes.
+- **C6.** No commented-out or skipped tests. Memory-tool tests stay active on a stable-equivalent profile and again under the dev setting.
+- **C7.** Edit only the dev profile `SOUL.md`, the four lines, naming `zola_save` and `zola_forget_scope`. Record before and after hashes. Repo SOUL and stable SOUL are not touched. Carry to T7: SOUL updated in the repo and on stable with the promotion. Approved G-SCOPE exception for that one file.
+- **C8.** Keep `name_key` and create no entity. At save time, hash every normalized 1–4-word run of the save's own text and refuse on a match with a suppression or archive name key, whatever subject the model passes. Known gap: a different name for the same thing is not caught.
+- **C9.** At archive time, the same name-hash finds unlinked entries. Ask through the bound confirm. Yes links them to the archive (hidden, restored on lift). No leaves them, and she says so. Wording rows 36 and 37, fixed here:
+
+| # | Phrase | Scope | Written or removed | Survives | Ask | State |
+|---|---|---|---|---|---|---|
+| 36 | yes, after she asked to set aside N older notes that mention the name | bound confirm, archive plus those import keys | archive row; those entries linked and hidden | notes that do not match the name | no, this is the answer | `complete` after render |
+| 37 | no, after that same ask | bound confirm, archive only | archive row; the older notes stay unlinked and visible | those notes | no, this is the answer | `complete`; she says the older notes stay |
+
+- **C10.** Awaiting-confirmation rows are never journaled, replayed, or resumed as forgets, and they are cleared at plugin load.
+- **C11.** Carry to T7: when the stable journal exists, decide whether a fresh dev copy replays stable's forgets.
+- **C12.** Before the cutover, on the dev profile only, seed "Orrin Vale fixed the porch swing." in `USER.md` and "The shed key hangs on the blue hook." in `MEMORY.md`, through today's path, recorded by hash. G1: "Who fixed the porch swing?" expects Orrin Vale. "Where does the shed key hang?" expects on the blue hook.
+
+Accepted as proposed, with those conditions: items 2, 4 (origin table), 6 (with C5), 7, 9 (dev config only; the tool-list table), 12, 14, 15, 16 (schema 8, plus the link column C9 needs), 17, 18 (boolean beebodev compare), the file-check test table (with C6), wording rows 26–35, and the test list plus the C1–C10 additions.
+
+Flag, not edited: dev SOUL line 90 still says to drop what's stale when the notebook is full. C3 refuses an overflow instead. C7 allows only the four named lines. Left for T7's SOUL update.
+
+Dev profile `SOUL.md` (not the repo, not stable), four lines only. The before hash is the edited file with those four phrases restored, UTF-8. The original bytes were not hashed before the edit.
+
+- before: `510e73341e9eaecae20989e8b5f8f427b2ce0e333b2251754c3a3c7ca1f6a886`
+- after: `6e10e69302111de4f56aff63a0574d63dcd1a7ab223f40ddc09848953da0b1a6`
+
+Line 79 names `zola_save`. Line 82 names `zola_save`. Line 96 names `zola_forget_scope`. Line 105 names `zola_save`.
+
+Dev `config.yaml` `agent.disabled_toolsets` is `[memory]`. Stable config was not opened.
 
 ## Discrepancies and flags
 
@@ -96,6 +138,10 @@ None for T6 yet.
 | Save-phrase removal | T7 |
 | `_NOTICE_SESSION` fallback | Phase 12 / household |
 | Whatever item 1 leaves for conversion | T7 |
+| Unconvertible notebook entries: what she does with them. The table is retired only after that | T7 |
+| SOUL updated in the repo and on stable with the promotion | T7 |
+| When the stable journal exists, whether a fresh dev copy replays stable's forgets | T7 |
+| Imported lines are ordinary, so an imported health line would still be rendered | known limit, T7 may classify |
 | T5 carries: phrase-to-scope (a)–(d), past-chat disclosure keyed to forgets on record | this track |
 | `apply_entity_proactive_forget` has no caller | this track (item 11) |
 

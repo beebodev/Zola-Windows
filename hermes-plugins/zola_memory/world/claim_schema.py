@@ -369,6 +369,64 @@ def apply_v7(conn: sqlite3.Connection) -> None:
         )
 
 
+_V8_DDL = """
+CREATE TABLE IF NOT EXISTS notebook_entries (
+    id TEXT PRIMARY KEY,
+    target TEXT NOT NULL,
+    text TEXT NOT NULL,
+    import_key TEXT NOT NULL UNIQUE,
+    origin_class TEXT NOT NULL,
+    sensitivity TEXT NOT NULL,
+    subject_entity_id TEXT,
+    name_key TEXT,
+    source_item_hash TEXT,
+    record_state TEXT NOT NULL,
+    supersedes_id TEXT,
+    batch_id TEXT,
+    indexed_at TEXT NOT NULL,
+    about_time TEXT,
+    save_session_id TEXT,
+    save_turn_index INTEGER,
+    generation INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS render_records (
+    id TEXT PRIMARY KEY,
+    pair_id TEXT NOT NULL,
+    user_sha256 TEXT NOT NULL,
+    memory_sha256 TEXT NOT NULL,
+    clock TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pending_confirms (
+    id TEXT PRIMARY KEY,
+    scope_kind TEXT NOT NULL,
+    session_hash TEXT,
+    generation INTEGER NOT NULL,
+    target_ids_json TEXT NOT NULL,
+    source_key_hash TEXT,
+    import_keys_json TEXT,
+    question_kind TEXT NOT NULL,
+    name_hint TEXT,
+    note_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+"""
+
+
+def apply_v8(conn: sqlite3.Connection) -> None:
+    """Notebook entries, render pairs, and bound confirms. Temporary until T7."""
+    # P11-T6: notebook text stays in the store until T7 decides the leftovers.
+    store_mod = _store_module()
+    store_mod.execute_statements(conn, _V8_DDL)
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(suppression)")}
+    if "name_key" not in cols:
+        conn.execute("ALTER TABLE suppression ADD COLUMN name_key TEXT")
+
+
 def apply_v6(conn: sqlite3.Connection) -> None:
     """Fingerprint tables. Hashes only. Does not copy message text."""
     # P11-T4: seen row and shingle hashes. Text is not a column.

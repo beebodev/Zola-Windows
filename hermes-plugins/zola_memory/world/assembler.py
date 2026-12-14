@@ -122,6 +122,11 @@ def assemble(
     )
     withheld += claim_withheld
     items.extend(claim_items)
+    note_items, note_withheld = _notebook_items(
+        conn, caller=caller, purpose=purpose, query=query or "", policy_ok=policy_ok
+    )
+    withheld += note_withheld
+    items.extend(note_items)
 
     read_gen.invoke_assemble_mid_hook(conn)
     if read_gen.is_stale(conn, gen):
@@ -300,6 +305,44 @@ def _render_claim(row: dict, predicate: str) -> str:
     if state == "ended":
         return f"{core} (ended — {reason})"
     return f"{core} (unknown — {reason})"
+
+
+def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: bool):
+    """Notebook lines are recalled when the question matches. Sensitive stays off the file."""
+    # P11-T6: a sensitive save is served only on a matching question, under the disclosure policy.
+    try:
+        from . import notebook
+    except ImportError:
+        from world import notebook
+    items: List[AssembledItem] = []
+    withheld = 0
+    try:
+        rows = notebook.active_entries(conn)
+        archived = notebook._archived_ids(conn)
+    except sqlite3.Error:
+        return items, withheld
+    for row in rows:
+        subject = str(row["subject_entity_id"] or "")
+        if subject and subject in archived:
+            continue
+        text = str(row["text"] or "")
+        if not notebook.entry_matches_query(text, query):
+            continue
+        sens = str(row["sensitivity"] or "ordinary")
+        if sens == "sensitive" and not policy_ok:
+            withheld += 1
+            continue
+        items.append(
+            AssembledItem(
+                kind="notebook",
+                text=text,
+                state="recalled",
+                reason="notebook",
+                sensitivity_class=sens,
+                provenance_id=str(row["import_key"] or ""),
+            )
+        )
+    return items, withheld
 
 
 def _candidate_mention_count(conn: sqlite3.Connection) -> int:
