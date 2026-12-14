@@ -109,6 +109,17 @@ Design change, recorded for the lore closeout. Brian's "Set aside, not erase" ch
 
 C14, for the lore closeout. v1.1's "one claim's revision chain" is approved through the wording table. Design §14.2 still says the whole revision chain for that subject and predicate.
 
+### Accepted after the merge (2026-12-14)
+
+Brian, 2026-12-14, word for word, after the merge of `dfe8e48`: "Accept, carry to T6 (Recommended)"
+
+The three exit-criteria exceptions he accepted, each carried to T6:
+- N3 live via G7. A forgotten email staying gone is proven by tests and by a real Gmail resync, but not yet by
+  conversation.
+- Suppression live via G9. Proven by tests and by the scripted G10, but not yet by conversation.
+- The past-chat product sentence after a restart (G8). She spoke the disclosure herself, but the sentence on
+  `session_search` is lost when the process restarts.
+
 ## Claude's reviews
 
 Claude, Phase 2 review, sent 2026-12-11 with the proceed. Recorded as Claude's. Brian approved it word for word: "I approve Claude's review."
@@ -177,6 +188,13 @@ Accepted as proposed: the over-deletion fix (with C1), the replay lever (b)+(d) 
 At the Phase 3 STOP, the assertion table must have a row for each of C1–C13.
 
 C1 and C7 can each stop the track before or during Phase 3. If either does, report BLOCKED with options and wait.
+
+### Claude's note on the Phase 6 acceptance (2026-12-14), recorded as Claude's
+
+Phase 6 merged with three ⚠️ exit criteria before Brian had accepted them in his own words. The prompt required STOP
+BLOCKED in that case. He has since accepted them, so nothing is reverted. Each exception is a T6 carry:
+phrase-to-scope (a)–(d), with Brian's G7 and G9 lines as T6 exit criteria, and the past-chat disclosure keyed to
+forgets on record.
 
 ## Assertion table (G-ASSERT)
 
