@@ -1,0 +1,574 @@
+# P11-T6 Progress — Notebook cutover
+
+Prompt: `P11-T6_Prompt_v1.1.md` SHA-256 `bce7d1163b665633313f8580bc73b596177703c17c1ec09d59b4e4ddf6a28b47` (verified).
+Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4abde59fef2a91bc3b0e597108abe6fcf4a` (verified). Read-only.
+
+## Phase table
+
+| Phase | State | Commit |
+|---|---|---|
+| 1 Setup and T5 acceptance docs | done | docs commit `abfd5a93928c6111524c2d52e296526d6dcccf79`; progress doc commit is the commit that adds this file |
+| 2 Investigate and propose | written in this file, waiting on Brian | same progress commit |
+| 3 Implement | not started | |
+| 4 Review fixes | not started | |
+| 5 Dev check | not started | |
+| 6 Closeout | not started | |
+
+## Guardrails
+
+Binding for this track: G-STOP-ABSOLUTE, G-SCOPE, G-ARCH, G-PATTERN, G-NOCHANGE, G-COMMENT, G-ONE-RENDERER, G-ONE-FORGET, G-HONEST-PROVENANCE, G-NO-REVIVE, G-FAIL-CLOSED, G-STAGES-OFF-CONTRACT, G-BOUND-CONFIRM, G-PROMISE, G-LOCK-GEN, G-FORGET-RECOVERY, G-COLD-LOAD, G-SERVE-NAME, G-TERMINAL-REFUSAL, G-PINNED-CLOCK, G-NO-SILENT, G-ASSERT, G-PROD-PATH, G-OLD-RULE, G-NO-NEW-PATH, G-NO-WEAKEN, G-SAME-CONTENT, G-PRIVACY, G-LIVE, G-DEV-LAUNCH, G-PREFLIGHT, G-BASE-COMPARE, G-GUIDED, G-NO-RESTART, G-GATE, G-IDLE-GATE, G-COMMIT-STEPS, G-PUSH, G-EXIT-STRICT, G-CLOSEOUT, G-RECORD, G-LORE-SCOPE, G-NO-CROSS-SCOPE.
+
+No source files were modified in Phases 1–2. The only repo edit before this progress doc is the T5 acceptance block on `origin/main`.
+
+## Phase 1 — Setup
+
+### Baselines
+
+- Prompt and design hashes match the message and the prompt.
+- Live checkout `C:\Users\test\Dev\zola-windows`: branch `main`, HEAD `dfe8e4890e67356f90fa955544124dfc500142be`, porcelain empty. Not modified by this track.
+- `git fetch`: `origin/main` was `dfe8e48`. `dfe8e48` is an ancestor (`git merge-base --is-ancestor` exit 0). No commits between `dfe8e48` and that `origin/main`.
+- Tag `p11-t5`: lightweight (`git cat-file -t` = `commit`), `p11-t5^{commit}` = `dfe8e4890e67356f90fa955544124dfc500142be`. Matches. Not a stop.
+- Worktrees before this track: only the live checkout. None other. No prune.
+- `hermes-agent`: clean, detached at `345cd2b057a452236de401d3534b8502a7465e8d`.
+- Dev stopped (no Zola or hermes serve process). No `-wal` or `-shm` beside the dev database.
+- Dev store copy of `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev\zola_memory\zola_memory.db`, then deleted (`SCRATCH_EXISTS False`):
+  - schema **3** (claims, suppression, and archive tables are absent at this schema)
+  - entities 0, claims n/a, facts 0, episodes 0, tombstones 0, suppression n/a, archive n/a
+- Dev notebooks, counts only, copy of the files deleted: `USER.md` 351 bytes, 9 lines, **5 entries**; `MEMORY.md` 203 bytes, 7 lines, **4 entries**. Fact-index rows 0, so **9 entries have no index row** and 0 index rows lack an entry. Origin counts: none (no rows).
+
+### T5 acceptance docs commit
+
+Scratch worktree `C:\Users\test\Dev\zola-windows-t5-ack`, detached at fetched `origin/main` (`dfe8e48`). Edited only `P11-T5_Progress.md`. `git diff --stat`: that one file, 18 insertions. Commit `abfd5a93928c6111524c2d52e296526d6dcccf79`, message `docs(P11-T5): record exit-criteria acceptance`. Pushed `HEAD:main` (`dfe8e48..abfd5a9`). Scratch worktree removed.
+
+`git worktree list` after removal and after the T6 worktree:
+
+- `C:/Users/test/Dev/zola-windows` `dfe8e48` `[main]`
+- `C:/Users/test/Dev/zola-windows-p11-t6` `abfd5a9` `[p11-t6]`
+
+### Branch
+
+- Base: `abfd5a93928c6111524c2d52e296526d6dcccf79` (the docs commit). The only commit after `dfe8e48` on this base is that one.
+- Branch `p11-t6` created from that `origin/main`. `git worktree add -b` set upstream to `origin/main`. `git branch --unset-upstream p11-t6` then exited 0. `git status -sb` shows `## p11-t6` with no upstream.
+
+## Brian's decisions
+
+Recorded from the prompt, not re-decided here:
+
+- Brian, 2026-12-05, word for word: "Let's keep everything on Dev until T7."
+- Brian, on the Phase 1 docs commit, word for word: "My request was that we incorporate the last prompt that you gave me to have it done as part of Phase 1 of T6."
+- From T5, word for word: "Set aside, not erase (Recommended)"; "Facts + summaries for a person (Recommended)"; "Accept, carry to T6 (Recommended)"; "Beebodev is the gmail account used in Dev. That should no longer be in question."
+- Brian, 2026-12-14, word for word, after the merge of `dfe8e48`: "Accept, carry to T6 (Recommended)" (recorded on `main` in the docs commit).
+
+Phase 2 decisions below are proposals. Nothing in them is approved until Brian sends his own words.
+
+## Claude's reviews
+
+None for T6 yet.
+
+## Discrepancies and flags
+
+1. **Stages off vs "claims about Brian".** The plan's T6 change says the import becomes claims about Brian (`PHASE11_BUILD_PLAN.md` Track T6, Changes). PD-03 and `stages.py` keep every predicate off, and the claim writer refuses with `stage_off`. A claim import cannot be written while stages stay off. This is the item 1 decision, not a silent implementation choice.
+2. **Design budget vs the pin.** Design §15.3 says 4,000 + 4,400. Hermes defaults at the pin are `user_char_limit` 1375 and `memory_char_limit` 2200 (`tools/memory_tool.py` fallback in `load_on_disk_store`). Lore P5-D05 and `identity/MEMORY_CONVENTIONS.md` say the profile sets user 4000 and memory 4400. The live dev `config.yaml` was not opened (G-LIVE). The renderer must use the limits Hermes actually applies on that process, read from the running MemoryStore, not a second hardcoded pair.
+3. **No Memory row.** The plan says the Core Systems Memory row shows a memory error. The client has no Memory row (`Speech/SystemsCopy.cs` rows: Backend, Workspace Watcher, Google, Ranking, Voice, Companion). `BeforeSessionGreeting` exists and is never assigned.
+4. **`pre_llm_call` cannot refuse a model request** at the pin. See item 6.
+5. **Journal beside the seal would be deleted on restore.** See item 5. Scripts are out of scope. Path is a decision.
+6. **SOUL names the memory tool and the forget tool.** See item 10. SOUL is out of scope.
+7. **`gmail_profile()` drops the address** (`background_read.py` 98–104, comment P9-D04). Account check needs a boolean compare that does not log the address. See item 18.
+8. **Dev notebook vs empty index.** 9 entries, 0 fact-index rows. Import must treat a missing row as unknown, not as `notify`.
+9. **T5 wording rows 4 and 11** in the Phase 2 table still say entity contents are removed. C12 and Brian's "Set aside, not erase" replace that with archive. Binding text is C12 (`P11-T5_Progress.md` around the Claude review), not the earlier "Removed" cell.
+10. **No in-repo `config.yaml` template** that promotion copies. `New-DevProfile` copies the stable profile's `config.yaml` into dev (`tools/dev/DevCommon.psm1`). Editing stable config is out of scope. The dev profile file on disk is the file T6 may edit, and only for `agent.disabled_toolsets` (and a notebook flag if one is approved). That edit does not change stable.
+
+## Known-issue candidates
+
+- SOUL still tells her to use the memory tool and the forget tool after those tools are turned off. Owner depends on Brian's item 10 choice. Proposed severity: high for the dev conversation, because T5's G7 failed on the tool she could reach.
+- Resumed sessions keep a frozen notebook until compression (design §15.3, confirmed at the pin). Not a T6 fix. Owner: the known limit; replay R2 stays Brian's decision before T7.
+- Hermes web tools set no taint and capture no fingerprints. Owner: T7, blocking. Not touched here.
+
+## Carried items
+
+| Item | Owner |
+|---|---|
+| Over-deletion fix and this cutover reach stable | T7 promotion |
+| Replay R2 | Brian, before T7 |
+| Health-condition and mood predicates | T7 |
+| Hermes web tools, no taint and no fingerprints | T7, blocking |
+| Paraphrase C23–C26, false refusals, coverage unknown, mention subjects, PR-2 session record | T7 |
+| Save-phrase removal | T7 |
+| `_NOTICE_SESSION` fallback | Phase 12 / household |
+| Whatever item 1 leaves for conversion | T7 |
+| T5 carries: phrase-to-scope (a)–(d), past-chat disclosure keyed to forgets on record | this track |
+| `apply_entity_proactive_forget` has no caller | this track (item 11) |
+
+---
+
+## Phase 2 — Investigate and propose
+
+Labels: **EVIDENCE** is file:line read in the worktree or at the Hermes pin. **INFERENCE** is a conclusion from that. **UNKNOWN** is not established. No notebook text, no auth file, no token file was opened.
+
+### 1. Cutover with every stage off (answer this first)
+
+**EVIDENCE.** `store_registry.py` `STAGE_SWITCHES = ()`. `stages.py` `PREDICATE_STAGE` maps every stored predicate and condition to `None`. `allows()` is true only for a test harness or a non-None stage. `claim_engine._prepare` returns `stage_off` when `check_stage` and not `allows` (about 520–550). `zola_save` propose goes `memory_tools.handle` → `writes.write_propose` → `claim_writer.propose` → `write_batch` → that refusal, and writes no claim and no fact. Believed state reads `claims` only (`believed.py` `_active`). The assembler skips a claim whose predicate is off (`assembler.py` about 222–224) and still speaks episode blocks. No claim kind named `notebook_entry` exists (`vocabulary.py` `CLAIM_KINDS`). Archive requires an entity id (`forget.py` `_archive`, missing entity returns `missing_entity`). Suppression may store a null entity id.
+
+**What each path does today, stages off:**
+
+| Path | Writes | Reads |
+|---|---|---|
+| Import, if it called the claim writer | nothing (`stage_off`) | n/a |
+| `zola_save` "Remember that …" about Brian, about another person, or about a thing never stored | nothing (`stage_off`) | assembler still returns episodes only |
+| Renderer of believed claims | would render no claims, because none can be created | episodes are not the notebook |
+
+Today's notebook is free text about anything (`facts` columns include `text`, `target`, `source`). It does not have an entity or a predicate. Turning on stage 1 predicates so the import can mint `parent_of` or similar would be stage 1 early. PD-03 says a stage is switched on only by its track, after its scenarios pass. T7 is that track.
+
+**Options**
+
+- **(a) Narrow stage-table carve-out.** Add a predicate or kind the writer may create now. Brian would see claim-shaped lines. T7 would already be partly on. Constrains T7's "switch stage 1 on" story, and free text still does not match a real predicate without a guess.
+- **(b) A notebook-entry record in the same database, outside the stage table, until T7 converts it.** Recommended. The renderer and the assembler read this record. The claim writer stays refused for every staged predicate. No second store and no file-held truth.
+- **(c) Keep using `facts` as the authority and only change who writes the files.** The facts table has no sensitivity, no suppression key, and no honest provenance beyond `notify` / `file_check`. It would fail G-STAGES-OFF-CONTRACT unless those columns and rules are added, which is option (b) with a worse name.
+
+**Recommendation: (b).** One new table `notebook_entries` in schema 8, same `zola_memory.db`, written only by the import and by Zola's save tool under the ported old rule. The claim engine is not given a new stage.
+
+**Contract (G-STAGES-OFF-CONTRACT), if (b) is approved**
+
+| Rule | How |
+|---|---|
+| Store authority | The row is the authority. `USER.md` / `MEMORY.md` are renderer output. |
+| Provenance | `origin_class` is only `notify` or `unknown` (item 4). Never relabelled as Brian. A later save is Brian's only when the ported old rule allows that save. |
+| Sensitivity | Column `sensitivity`, default `ordinary`. The importer does not scan text. A row marked `sensitive` is never rendered. Unknown proposed sensitivity on a new save is stored as `sensitive` and then omitted from the file (same fail-closed direction as `_stored_sensitivity`). |
+| Suppression and archive | A notebook entry with `subject_entity_id` set is left out when that entity is archived, and a new save is refused. A suppression `name_key` (item 11) refuses a new save whose normalized subject hashes to that key. An archived entity's name is not inferred from free text that was never linked. |
+| Correction and undo | Correct replaces by writing a successor row and marking the old `superseded` (no in-place text edit). Undo restores the previous row in the same save batch. Both wait for render. |
+| Forget scopes | Proposition: the entry ids resolved from the phrase. Source: entries whose `source_item_hash` is that item, plus the proactive purge T5 already does. Topic / class: entries linked to that subject and group or class; unlinked free text is not guessed into a class. Entity archive: linked entries drop out of the file and out of recall; they are not deleted. Erase: linked entries deleted only after the bound confirm. |
+| Journal and replay | The journal stores `import_key` (and `name_key` when the subject was not an entity). Replay calls the forget module. |
+| Renderer | Selects active, not-sensitive, not-archived, not-suppressed notebook entries, plus believed claims when a stage is on. With stages off, claims contribute nothing. |
+| Census / registry | The table is in `OBJECTS` with forget key `entry id`, writers `import` and `save` only. |
+
+**Exit at T7.** A function `convert_notebook_entries`, not called in production in T6, tested now: each active entry becomes a claim only when a stage-1 predicate is supplied by the test harness; otherwise the entry stays. Forgotten `import_key`s are not inserted. A second run adds 0. Nothing is deleted by the conversion except a successful claim insert in the same transaction as `record_state=converted`. T7 later runs this for real when stage 1 is on, and retires the table only when it is empty. The T6 test is the proof that the conversion loses nothing and revives nothing.
+
+**Worked case A — imported entry about another person.** Invented file line, origin missing (as on dev today): "Nia Pell keeps a blue kettle on the stove." Import writes one `notebook_entries` row, `origin_class=unknown`, `import_key` = keyed hash of target + normalized text, `subject_entity_id` null, sensitivity ordinary. Renderer prints it in `USER.md` with the label approved in item 3 (recommendation: `source unknown`). "Forget that Nia keeps a blue kettle" resolves to that entry id and forgets the proposition; the journal stores `import_key`; the re-render omits the line. "Forget Nia Pell" does not archive her, because no entity is linked, and she says she has a note that mentions that name but it is not tied to a person record (item 13). She does not promise the person is set aside. An archive of an entity that later gets linked hides the row.
+
+**Worked case B — new save about something never stored.** Brian: "Remember that the glass buoy sits on the north sill." The ported old rule allows it (his words after Remember). Save writes one row, `origin_class=save`, subject not an entity, `name_key` = hash of normalized "glass buoy", text the exact words. Renderer adds one line. "Forget the glass buoy" forgets that entry (proposition / the name_key match) and, because the phrase is a thing with "don't keep anything new" only when he says that, a bare forget does not suppress. "Forget the glass buoy, and don't keep anything new about it" writes the forget plus a suppression row with that `name_key` and null entity id. A later "Remember that the glass buoy is cracked" is refused, no second row, one content-free event, no retry.
+
+### 2. Today's notebook and fact index
+
+**EVIDENCE.**
+
+| Entry | Where |
+|---|---|
+| Memory tool add / replace / remove | `provider.on_memory_write` → `fact_index.handle_memory_write` → `_notify_add` / `_notify_replace` / `_notify_remove`, then `seal_after_tool_write` |
+| File check | `run_file_check`. Default path restores the file from the index (`_guard_notebook`). `adopt=True` inserts missing lines as facts and erases index rows whose `(target, text)` is absent (`fact_index.py` about 863–869, reason `file_check`) |
+| Seal | `store.SEAL_FILENAME` `notebook.sha256` under `zola_memory/`. Hash is UTF-8 `USER.md` + NUL + UTF-8 `MEMORY.md` (`combined_files_sha256`) |
+| In-repo file writer | `_write_notebook` / `_atomic_write` in `fact_index.py` only, and only to put the index back onto disk |
+| Hermes | `MemoryStore.load_from_disk` and the memory tool write the files. Plugin does not own that write |
+| MEMFILE-GUARD | `guards.evaluate_notebook` blocks file tools. Exact-words check is `guards.py` about 672 and the message at line 67 |
+
+**Origins the code can write** (`store.py` 74–75): `notify` (`SOURCE_NOTIFY`, memory-tool mirror and background review) and `file_check` (`SOURCE_FILE_CHECK`, adopt / first import). No other `facts.source` writer was found.
+
+**Facts columns:** `id`, `target`, `text`, `tag`, `state`, `learned_at`, `indexed_at`, `updated_at`, `superseded_at`, `source`, plus schema 7 `save_session_id`, `save_turn_index`.
+
+**Dev copy counts:** see Phase 1. 5 + 4 entries, 0 index rows, so every dev entry is a missing-origin entry.
+
+### 3. The renderer
+
+**Selection.** Active `notebook_entries` that are not sensitive, whose subject entity is not archived, and whose subject+group or `name_key` is not suppressed. Plus believed claims whose predicate `stages.allows` (none, until T7). Episodes stay on the assembler, not in the file.
+
+**Never rendered.** Sensitivity `sensitive`. Archived entity as subject or object. Suppressed subject. `superseded`, `forgotten`, `converted`.
+
+**Line format.** One entry, then ` · source unknown` when `origin_class` is unknown, or ` · from <origin token>` when it is `notify` or a source item. Age only when the row has an about-time; notebook entries imported from free text have no about-time, so no age. Ages use one pinned clock. **Decision:** unknown lines are labelled `source unknown`. Unlabelled would look like Brian's.
+
+**Which file.** `target=user` → `USER.md`. `target=memory` → `MEMORY.md`. Import keeps the file the entry is in today. A new save uses the existing routing note (person → user, world → memory) only as a default the save tool sets from the tool argument `target`, not from a guess inside the renderer. Order: `indexed_at` ascending, then `import_key`. Over budget: drop oldest unknown first, then oldest `notify`, then oldest save. Sensitive rows are already absent, so they are not the drop victims. Budget is the MemoryStore's `user_char_limit` and `memory_char_limit` (profile 4000 / 4400 when the convention block is present; otherwise Hermes defaults). **Decision for Brian:** this drop order, and the label.
+
+**Write.** Under `store.locked`, write both temp files, replace both, then write the seal and a `render_records` row with both hashes and one pair id. Same store and same clock produce the same bytes. Runs after any change to the rendered set, at startup, and as render-before-done.
+
+**Sample (invented; not from disk).**
+
+| Line | Why |
+|---|---|
+| `Nia Pell keeps a blue kettle on the stove. · source unknown` | imported, ordinary, unlinked |
+| `The glass buoy sits on the north sill.` | save the old rule allowed; no source suffix because the save is his words |
+| (absent) a health line marked sensitive | sensitivity |
+| (absent) the kettle line after Nia is archived and the row is linked | archive |
+
+### 4. The import
+
+**Origin mapping. Brian approves this table.** No text is consulted.
+
+| Fact-index `source` or absence | `origin_class` stored | Brian? |
+|---|---|---|
+| `notify` | `notify` | no |
+| `file_check` | `unknown` | no |
+| no index row | `unknown` | no |
+| missing, empty, or any other string | `unknown` | no |
+
+There is no coded Brian origin today. Mapping `notify` to Brian would be a guess. A new save after the switch is `origin_class=save` only when the ported rule allows it.
+
+An entry that still cannot be stored (empty after normalize) is skipped, counted `unmapped`, one event `import_unmapped`. She does not speak a line that was not stored.
+
+**Idempotency key.** `import_key` = keyed hash of `target` + normalized entry text (the same normalize `parse_entries` uses). Not the fact id. A pre-cutover entry with no fact row still hashes. Re-run: same key, add 0.
+
+**Forgotten.** Skip when a tombstone, an audit tombstone, a `facts` row already erased, or a journal `import_key` matches. Count `skipped_forgotten`. Never insert.
+
+**When.** Once, on first launch after the switch, inside startup step 4, under the lock, from schema 2, 3, and 7 (migration runs first). A `meta` key `notebook_import_done` records the generation. Re-run is the same function and adds 0.
+
+**Result log.** Counts only: per origin class, imported, skipped_forgotten, skipped_duplicate, unmapped.
+
+### 5. The forget journal
+
+**Path decision.** Putting the file beside `notebook.sha256`, inside the profile, means PROC1 restore will **delete** it when it is not in the backup.
+
+**EVIDENCE.** `Get-ProfileFilesForBackup` (`StableCommon.psm1` about 861–885) walks the profile root and skips only `logs/`, `cache/`, and names ending `-wal`, `-shm`, or `-journal`. Any other file is in the backup. `Restore-Stable.ps1` about 228–234 moves live files that are not in the backup into `_displaced` (off the profile). A journal created after the backup, or excluded by a `-journal` suffix and therefore absent from the backup, is displaced. `tools/dev` has no restore script. Phase 5's own restore is a manual copy of the database, notebooks, and seal.
+
+**Options**
+
+- **A (recommended).** Journal path outside the profile root: `%LOCALAPPDATA%\hermes-dev\forget-journal\zola-dev.jsonl` (stable would be a sibling under `hermes\forget-journal\`, not created by this track). Those scripts neither back it up nor displace it. No script edit.
+- **B.** Keep it beside the seal and change the restore scripts to ignore one relative path. Those scripts are out of scope unless Brian says so.
+
+**Format.** Append-only JSON lines, one record per committed forget, lift, or erase. Fields from `forget_recovery`: scope kind, ids, source-key hashes, generation, plus `import_key` and `name_key` when present. No text. Flush and fsync after each line. A torn last line (invalid JSON) is ignored and one event `journal_torn` is logged. Retention: no purge in T6. It has to outlive any backup that could be restored. T7 can set a lifetime. **Decision:** option A, and no purge in T6.
+
+**Replay rules** (through `forget.py` only):
+
+| Scope | On an older store |
+|---|---|
+| proposition | forget the entry or claim with that `import_key` or claim id |
+| source | tombstone + purge by source-key hash; drop entries with that hash |
+| topic / class | existing suppression / forget if the entity id still resolves; else `journal_unmatched` |
+| archive / lift | same entity id; lift after archive ends active |
+| erase | erase if the entity still exists and the journal record is an erase |
+| suppress | write the suppression, including `name_key` when there is no entity |
+
+Replay is idempotent (applying twice changes nothing). A key that matches nothing logs `journal_unmatched` and does not block startup. A key that matches more than one row logs `journal_ambiguous`, removes nothing, and does not block startup.
+
+**Order.** Fits T5's unit (recovery row, then the store steps, then the hook):
+
+1. Insert `forget_recovery` (`step=store`) in its own small transaction. Crash here: no store change, no journal. Recovery marks `nothing_committed`. She was not told it was done.
+2. Commit the store steps (tombstone, memory, purge) and set `step=journal`. Crash here: the forget is committed, no journal yet, no success reply. Next load writes the journal from this row **before** any other replay, then renders. A later restore of a pre-forget backup still sees that journal, so the item stays gone.
+3. Append and fsync the journal line, set `step=render`. Crash here: journal is durable, reply was not sent. Next load renders and completes. Restore cannot revive the item.
+4. Render. Then set `complete` and return `complete` to her. Crash after the reply: nothing to redo.
+
+A journal line is written only from a recovery row whose store step committed. Replay will not apply a line that has no recovery row and no matching target (the torn-line and ambiguous cases). That is how a never-committed forget cannot later remove something she was told was not removed: she is told `nothing_committed` only when step 2 did not commit, and in that case no journal line exists.
+
+**Matching key.** `import_key` from normalized text, not a fact-row id. An entry that never had a fact-index row still matches after a pre-cutover restore.
+
+### 6. The startup order
+
+**EVIDENCE.** Plugin `register()` calls `_reconcile_before_sessions()` (`zola_memory/__init__.py` about 210), which already runs `run_file_check` then `forget.resume_recovery`. Hermes `AIAgent` init calls `_load_tools` then `_init_memory` (`agent_init.py` 2280, 2294), and `_init_memory` calls `load_from_disk`. So a **fresh agent** reads the files after plugins have registered. A **resumed** session reuses the stored system prompt and does not re-read the files (`conversation_loop.py` about 674–701). `on_session_start` is not fired on resume, and its return is ignored. `pre_llm_call` is inject-only (`turn_context.py`); it cannot block. `pre_tool_call` can block a tool, not the first model request.
+
+**Full sequence inside `register`, synchronous, before `register` returns:**
+
+1. Open store, migrate (schema 2, 3, or 7 up to 8).
+2. `resume_recovery`, and if a row is past the store step and missing its journal line, write that line first.
+3. Replay the journal.
+4. Import once.
+5. Render both files, or the failure row in item 7.
+6. Seal only if the pair matches. Write `memory_status` (`ready` true or false, reason code).
+7. Then the existing file check, which after the flip only puts unexpected bytes back.
+
+**Session boundary.** Nothing at the pin refuses `prompt.submit` while status is not ready. The client already has `BeforeSessionGreeting`, invoked from `OpenAsync` before both `session.create` and `session.resume` (`ChatSocket.cs` 74–75, 186–204, 306–310), and it is never assigned. `SubmitAsync` (`prompt.submit`, about 363) has no such check.
+
+**Decision.** Approve a client change, because the plugin cannot hold the request:
+
+- Assign `BeforeSessionGreeting` to read `zola_memory/memory_status.json` (`ready` boolean and `reason` only). If `ready` is not true, do not call `session.create` or `session.resume`.
+- The same check at the start of `SubmitAsync`, so an open composer cannot send while a later startup (a restart that has not finished) or a failed render leaves status false.
+- This is the block. The Memory row (item 7) only tells him.
+
+If this is not approved, the v1.1 session-boundary criterion is not met for a resumed session or for a file that cannot be cleared. That would be a Phase 6 exception, not something to paper over.
+
+### 7. Render-before-done and failures
+
+Register `render_notebook` on `register_render_hook`. `render_before_done` leaves `DEFERRED_CALLS` in the same commit. Operations that wait: forget (every scope), correct, undo, archive, lift, suppression, erase, and save when the saved row is in the rendered set. Until the render finishes, the tool result is `steps_pending` with step `render`. The next call and plugin load retry. A pending render is never `complete` and never `nothing_committed`.
+
+| Failure | Store | Files | She is told | Brian sees | Retry |
+|---|---|---|---|---|---|
+| Render fails, files can be cleared | committed | both replaced with the notebook minus the affected section, or both empty if the section cannot be isolated; status says `reduced` | `complete` plus `notebook_reduced` | reduced files; Memory row healthy | none |
+| File cannot be written or cleared | committed | stale bytes remain; status `ready=false` reason `render_blocked` | `steps_pending` step `render` | Memory error; no session RPC | next load and next call |
+| Journal append fails | committed, `step=journal` | previous good pair | `steps_pending` step `journal` | Memory error if status is not ready | next load writes the line from the recovery row |
+| Journal replay fails | unchanged from the failed statement; status not ready | not rendered | no session | Memory error | next load |
+| Import fails part-way | transaction rolled back; `notebook_import_done` unset | previous files; status not ready | no session | Memory error | next load |
+| Seal check fails | unchanged | status not ready | no session | Memory error | render again, then seal |
+| Partial: USER replaced, MEMORY neither replaced nor cleared | committed | pair does not match `render_records`; seal not updated; status `partial_render` | `steps_pending` | Memory error; no session | retry the missing file, or clear it |
+| Partial: the reverse | same | same | same | same | same |
+
+The seal is updated only after both replaces succeed and both hashes equal the render record. A half-written pair fails the seal check. Memory unsafe: `memory_status.json` `ready: false`. The client Memory row (new, item 6's change) shows `ERROR` and the reason code. The supervised check is `BeforeSessionGreeting` plus `SubmitAsync`, not a new process supervisor.
+
+**Exact client change, for approval:** `SystemsCopy.Row.Memory`, label `MEMORY`, state `ERROR` when status is not ready, level Down. `SystemsFacts` reads the status file (boolean and reason only). Wire it in `Rows()` next to the watcher row. No other client behaviour.
+
+### 8. File check flips
+
+After the switch, `run_file_check` never inserts a fact and never calls `erase_fact` because a line is missing. Bytes that differ from the last render are replaced from the store. One event `notebook_unexpected_change`. Brian is told as today (the existing notice path).
+
+Tests that pin the old direction, old assertion → new assertion (both stay in the test):
+
+| Test | Old | New |
+|---|---|---|
+| `test_unsealed_empty_store_still_imports` | added 1, source `file_check` | added 0; import, not the file check, is what creates rows |
+| `test_store_lagging_bypass` | new text becomes `file_check`; absent text erased | added 0, erased 0; file restored |
+| `test_initial_import_learned_at_null` | import counts on the file check | file check adds 0; the import test owns the count |
+| `test_unexpected_edit_restored_and_not_indexed` | added 0, tamper not in facts | unchanged, and still restored |
+| `test_bypass_add_and_removal` | added 0, erased 0, file restored | unchanged |
+| `test_c_bypass_disappearance` | erased 0, fact and file restored | unchanged |
+
+`test_memory_tool_write_is_not_flagged` and `test_background_review_write_is_indexed_not_restored` change because the memory tool is off: those paths are not production writers after the switch. The old assertion stays in a comment and a skipped-on-switch branch only if Brian wants the pre-switch behaviour pinned on a stable-equivalent profile (item 9, C2–C5b). On the dev profile after the switch, a memory-tool write cannot happen.
+
+### 9. The switch
+
+**EVIDENCE.** Toolset `memory` is only the built-in tool `memory` (`hermes-agent` `toolsets.py` about 127). `session_search` is its own toolset. `memory_provider_tools_enabled` returns false when `memory` is in `disabled_toolsets` (`memory_manager.py` 79–83), and provider tools are then withheld (about 122–136). Zola's provider schema name is `forget_memory` (`forget.py` `TOOL_NAME`). There is no separate Hermes tool of that name. Withholding provider tools removes `forget_memory` without a Hermes edit. Notebook load does not check the toolset (`_init_memory` still loads the files when the flags are on). Design §15.3: both notebook flags stay on.
+
+**Where.** Dev config: `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev\config.yaml`, key `agent.disabled_toolsets: [memory]` only. Stable config is not opened and not edited. There is no repo template that promotion applies by itself. Editing the dev file does not change stable. The "template" for T7 is the stable profile, which T7 edits at promotion. **No stop on template timing**, provided T6 does not touch the stable profile. If Brian wants a repo copy of the snippet, that would be a lore or identity edit and is out of scope; it is not required for dev.
+
+**Tool list.** Exact names and description hashes are captured in Phase 3 step 1 on the base, per G-BASE-COMPARE, before any change. Expected differences, for approval:
+
+| Change | Name |
+|---|---|
+| removed | `memory`, `forget_memory` |
+| offered, toolset `zola_memory_cmds` | `zola_save`, `zola_undo`, `zola_forget_scope` |
+| unchanged | `session_search` and every other tool |
+
+`zola_save` keeps correct / retract / link / resolve / end / dispute as `op` values, so a separate correct tool is not added. No link tool is added.
+
+### 10. Zola's tools
+
+Descriptions follow T4: status plus what she may say. Schemas take what the model heard (phrase, target file, op), not a store id. Code resolves ids.
+
+**Old rule.** `guards` exact-words and the save-phrase check move into the save tool by calling the same functions, not a copy of the logic. Phase 3 pins the decision table on T4's corpus from base code in a scratch worktree. Any difference is a defect.
+
+C2, C4, C5, C5b run on a profile that still has the memory toolset (stable-equivalent flags) and again on the dev flags with the rule inside `zola_save`. The shadow stays. Outside claims stay attributed, never as Brian's. Stages stay off, so those outside claims remain the T4 shadow path, not a new production claim.
+
+**SOUL (read-only).** `zola-architecture/identity/SOUL.md`: line 79 "I write it down with my memory tool, even if he didn't ask"; line 82 "says \"remember this,\" I always do"; line 96 "I use my forget tool"; line 105 "when Brian asks me to remember something, I save his exact words". The dev profile has its own `SOUL.md`. It was not opened.
+
+**STOP options (SOUL is out of scope):**
+
+- **A.** Approve an edit of the **dev profile** `SOUL.md` only, four lines, naming `zola_save` and `zola_forget_scope`. Repo SOUL and stable SOUL stay. This is a scope exception.
+- **B (recommended if he does not want a SOUL edit).** No SOUL edit. Tool descriptions carry the instruction. Record the mismatch as a known limit. Risk: she calls `memory` or `forget_memory`, as in T5's G7.
+- **C.** Do not flip the switch until a SOUL track.
+
+### 11. Phrase-to-scope
+
+The tool schema takes `phrase` and, when she is answering a hold, `choice` (one of the offered candidate indexes) or `confirm` (true only for the bound erase). It does not take a source id, entity id, or claim id. The handler resolves candidates from the store and from items this session's fingerprint rows show as seen.
+
+- **(a)** "forget that email" / "forget that text": source keys seen this session, that channel, newest first. One match → source scope (tombstone, purge, claims, fingerprints, notebook entries with that hash). Several → ask-which. None → she says she can't find it, state `refused`, nothing removed. The T5 failure (cascade on a pending turn while the proactive item stayed) cannot happen: a pending turn is not a source candidate.
+- **(b)** "don't keep anything new": suppression for a topic; archive for a whole person or thing that resolves to one entity (Brian's set-aside). **Nothing in the store (G9):** write a suppression with `name_key` = keyed hash of the normalized name, `entity_id` null. It misses a different spelling or a different name. It does not create an entity (that would put a stage-4/5 thing in the identity tables early). **Recommended.**
+- **(c)** Every result builder returns `state` and `guidance`. States: `nothing_committed`, `steps_pending` (with the step), `complete`, `refused` (with reason), `ask` (candidates). Guidance forbids "done", "gone", and "I won't keep anything new" unless the state is `complete` for that effect.
+- **(d)** G7 and G9 lines in item 23 are exit criteria.
+- **Ask-which.** The hold stays until he picks an offered choice or a later turn is clearly not an answer (no choice, and the phrase is not a confirm). Nothing is removed while it is held. Clearing on the next turn (`forget.py` about 2958–2960) stops.
+- **Erase.** "Erase everything about …" returns `ask` / needs confirmation. Nothing is removed until the bound confirm matches.
+- **Bound confirm (G-BOUND-CONFIRM).** Pending row: scope kind, resolved ids, source-key hash, `import_key`s, generation, session id, the question kind (`which` or `erase`). Lives in `forget_recovery` (or the same table) with `state=awaiting`. Lifetime: until answered, until he moves on, or until process restart (restart drops it; she asks again; nothing removed). Before delete, under the lock, recheck ids, hash, and generation. Unrelated "yes", a different subject, a changed / merged / archived / already forgotten target, or a moved generation: remove nothing, state `ask` or `refused` reason `binding_changed`.
+
+`apply_entity_proactive_forget` (`forget.py` about 1943) has no caller. Wire it into the entity archive path so proactive rows for that entity are handled by the same forget module, or remove it if the archive path already covers them through `_purge`. Phase 3 will show the evidence and do one of those. The zero-caller check will walk `forget.py` functions, not only `GUARD_RULES`.
+
+**Wording table.** Rows 1–22 stand as in `P11-T5_Progress.md` section 6, with C12 applied where it differs (rows 4, 5, 11 archive; rows 23–25 already added there). Those labels do not move. New rows, labels fixed once Brian approves:
+
+| # | Phrase | Scope | Written or removed | Survives | Ask | State she reports |
+|---|---|---|---|---|---|---|
+| 26 | forget that email | source, the one email seen this session | tombstone, purge, fingerprints, linked notebook rows | other mail | no | `complete` after render |
+| 27 | forget that text | source, the one text seen this session | same for that text | other texts | no | `complete` after render |
+| 28 | forget the last two emails | two source keys, newest two | both, if both were seen | older mail | no if exactly two were named and seen; ask if more than two match "last two" | `complete` or `ask` |
+| 29 | forget that email, and none was read this session | none | nothing | everything | no | `refused` reason `not_found` |
+| 30 | Forget the orchard map, and don't keep anything new about it | suppression `name_key`, no entity | one suppression row | everything already stored | no | `complete` for the suppression; she must not say a fact was erased |
+| 31 | Remember that the orchard map shows three rows of pear trees (after 30) | save | nothing | the suppression | no | `refused` reason `suppressed` |
+| 32 | yes (no pending confirm, or a different subject) | none | nothing | everything | no | `refused` reason `not_bound` |
+| 33 | erase everything about Micah | erase, after bound confirm | the entity and linked rows, only if confirm matches | unrelated rows | yes | `ask` then `complete`, or `refused` if the binding moved |
+| 34 | Bring Micah back | lift | archive `lifted_at` set | the history that was only hidden | no | `complete` after render |
+| 35 | Forget Micah, and don't keep anything new about him | archive | archive row | history, hidden from recall and from the file | no when one entity | `complete`; she says set aside, not erased |
+
+### 12. Past-chat disclosure
+
+`session_search` results include `session_started` (`session_search_tool.py` `_DISCOVER_SEARCH_FIELDS`). That is a timestamp, not message text.
+
+**Recommendation.** Append the existing sentence when any hit's `session_started` is before the latest audit tombstone still inside its 1-year window. If a hit has no parseable time, append it whenever any such tombstone exists (fail toward telling him). Do not append when no audit tombstone is in the window. The hook stays `transform_tool_result` in `forget.py`. It reads the store, not `_NOTICES`, so a restart keeps it.
+
+### 13. Archive and the notebook
+
+Archived entity: every rendered line whose subject or object is that entity is omitted. Lift brings those lines back. Both go through render-before-done. Same for a suppressed subject and group, and for a `name_key` suppression (the matching notebook rows are omitted and new saves are refused).
+
+An imported free-text entry that mentions an archived person but has a null `subject_entity_id` **stays in the file**. She says the note is not tied to that person, so it was not set aside with them. She does not invent a link. **Decision:** this is the recommendation. Linking by scanning the text would guess.
+
+### 14. Episode attribution
+
+**EVIDENCE.** `_write_episode_attribution` copies every `fingerprint_seen` row for the session (`consolidate.py` 1141–1161) with no time filter. `fingerprint_seen` has `seen_at`. Pending turns have `user_time`. The episode stores `source_turn_end` and `source_user_time`.
+
+**Proposal.** Copy only rows with `seen_at` less than or equal to the episode's last turn `user_time` (fallback `source_user_time`). Items seen after the episode's turns are not attributed to it. Recall of that episode no longer treats a later message as its source. Forget of a later source no longer has to scrub an episode that never saw it. Counts of attributed rows can drop; episode text is unchanged. That is the G-SAME-CONTENT difference to approve.
+
+### 15. Rollback proofs
+
+1. Backup before cutover. Cut over. Forget an imported fact through `zola_forget_scope`. Stop. Restore database, notebooks, and seal, not the journal. Start. Before any session, replay removes it and the render omits it.
+2. Backup after cutover, then a later forget, then restore that backup. The journal is newer than the backup. Replay removes the later forget. The item is gone before the first session.
+3. A lift after an archive is journaled. Restore to before the lift. Replay applies the lift. The lines come back.
+
+Dev run is Phase 5 scripted step 6 plus G11, counts and hashes only.
+
+### 16. Migrations
+
+Schema 8, forward only, tested from empty, from 7, from 3, and from **schema 2**:
+
+- `notebook_entries` (the contract record). Forget key: entry id. Writers: import, save, forget.
+- `render_records` (pair id, two hashes, clock, generation). Not personal text. Forget key: none (content-free).
+- `suppression.name_key` column, nullable. Same forget key as the row (entity id, or the name_key when entity id is null).
+
+`notebook_import_done` is a `meta` key, not a table. No new `DEFERRED_CALLS` entry. `render_before_done` is removed from that tuple.
+
+### 17. Queues and generations
+
+Startup replay, import, and render take the generation at the start and re-read it inside the write under the lock. A mismatch aborts that write, logs one event, and retries. Render retries use the same rule. No new background job that skips the generation.
+
+### 18. Dev Google account
+
+**EVIDENCE.** `gmail_profile()` calls `gmail.users.getProfile` and **drops** `emailAddress` (P9-D04). It does not open `auth.json`. The token is already in the process.
+
+**Proposal.** A workspace function, named in this item for approval, that uses that same GET, compares the address to `beebodev` (local-part, case-insensitive), and returns only `match: true/false`. It does not log or return the address. It does not open a token, auth, or key file. Preflight STOPs when `match` is not true. **Decision:** approve that function in `zola_workspace`. If it cannot be called on the running serve, that is a STOP, not a gap.
+
+### 19. Live dry run
+
+Phase 5 scripted step 2. Counts only, on copies, Brian present, stable closed by him, copies deleted, hashes recorded. No text printed. Preview reports entries, duplicates, forgotten-that-would-be-revived (must be 0), unknown count, counts per origin class.
+
+### 20. Behaviour pins (Phase 3 step 1, before any T6 change)
+
+Captured on the base commit in a scratch worktree, base code, base schema: old-rule decisions on T4's corpus; T3 context snapshot and view-equivalence; T5 forget results on the reproduction store; recall and consolidation; tool names and description hashes; notebook bytes for an invented fixture store. A pin that compares a value with itself is a fail.
+
+### 21. Tests to add
+
+Named, one line each. All through the production entry point. Cold-load tests use a fresh interpreter and the serve module names.
+
+- `test_renderer_omits_sensitive`
+- `test_renderer_omits_archived_and_restores_on_lift`
+- `test_renderer_omits_suppressed_name_key`
+- `test_renderer_age_pinned_clock`
+- `test_renderer_labels_unknown_origin`
+- `test_renderer_bytes_deterministic`
+- `test_renderer_drops_oldest_unknown_first`
+- `test_renderer_seal_after_both_files`
+- `test_census_fails_on_planted_notebook_writer`
+- `test_census_fails_on_planted_journal_writer`
+- `test_import_maps_every_origin_token`
+- `test_import_once_and_rerun_adds_zero`
+- `test_import_skips_forgotten`
+- `test_import_from_schema_2_3_and_7`
+- `test_journal_fsync_and_torn_tail`
+- `test_journal_replay_idempotent_each_scope`
+- `test_journal_replays_lift_and_erase`
+- `test_startup_cold_load_before_session`
+- `test_startup_failure_blocks_session`
+- `test_rollback_pre_cutover_backup`
+- `test_rollback_post_cutover_backup`
+- `test_rollback_lift_comes_back`
+- `test_render_fail_clears_and_reports_reduced`
+- `test_render_fail_blocked_marks_unsafe`
+- `test_partial_render_either_file_blocks_session`
+- `test_file_check_edit_does_not_index_or_forget`
+- `test_switch_hides_memory_and_forget_memory`
+- `test_switch_keeps_session_search`
+- `test_offered_tools_match_approved_hashes`
+- `test_old_rule_table_equals_base_capture`
+- `test_c2_c4_c5_c5b_stable_equivalent`
+- `test_wording_rows_26_through_35`
+- `test_forget_email_and_text_source_scope`
+- `test_g9_save_refused_after_suppression`
+- `test_ask_which_holds_across_a_turn`
+- `test_promise_guidance_every_state`
+- `test_terminal_refusal_each_caller`
+- `test_past_chat_disclosure_after_restart`
+- `test_episode_attribution_stops_at_last_turn`
+- `test_zero_caller_planted_forget_orphan`
+- `test_stages_off_imported_person_and_new_save`
+- `test_t7_exit_conversion_loses_nothing`
+- `test_crash_before_commit_restores_nothing`
+- `test_crash_between_commit_and_journal`
+- `test_crash_between_journal_and_reply`
+- `test_crash_after_reply`
+- `test_journal_key_without_fact_row`
+- `test_journal_unmatched_does_not_block`
+- `test_session_boundary_fresh_and_resume`
+- `test_unrelated_yes_removes_nothing`
+- `test_changed_target_removes_nothing`
+- `test_matching_confirm_removes_only_the_bound_target`
+
+### 22. Files to change (expected)
+
+| File | Expected change |
+|---|---|
+| `zola_memory/world/notebook.py` | new, renderer, ~400 lines |
+| `zola_memory/world/notebook_import.py` | new, ~350 lines |
+| `zola_memory/world/journal.py` | new, append and replay helpers used only by `forget.py`, ~250 lines |
+| `zola_memory/forget.py` | journal call, phrase-to-scope, bound confirm, hook registrant, ~400 lines touched |
+| `zola_memory/store.py` | schema 8 |
+| `zola_memory/world/claim_schema.py` | DDL for the new table and `name_key` |
+| `zola_memory/store_registry.py` | objects; drop `render_before_done` |
+| `zola_memory/fact_index.py` | file check flip |
+| `zola_memory/__init__.py` | startup order |
+| `zola_memory/world/memory_tools.py` | offered schemas and descriptions |
+| `zola_memory/world/writes.py` | save rule port, render hook |
+| `zola_memory/consolidate.py` | attribution bound |
+| `zola_memory/provider.py` | file check no longer adopts on the switched profile |
+| `zola_workspace/guards.py` | only if the save tool must call a function that is currently private; otherwise no change |
+| `zola_workspace/background_read.py` | boolean account compare, if approved |
+| dev `config.yaml` | `disabled_toolsets` only |
+| `windows-client` SystemsCopy, SystemsFacts, ChatSocket | only if item 6 and 7 are approved |
+| `tools/test-gate/floors.json` | after the suites |
+| tests | the names in item 21, several new files, on the order of 50 tests |
+
+`apply_entity_proactive_forget` stays in `forget.py` until item 11's evidence picks wire or delete.
+
+### 23. Dev check design
+
+Invented lines are fixed here. Store evidence is counts, ids, states, and hashes. No notebook text in the log.
+
+**G1.** The dev notebook was not read. Brian sends two questions and the answers he expects, and confirms those notes are invented, in his reply to this phase. Those become the fixed lines. Until then G1 has no line to type. Evidence: she answers from the rendered file; entry count unchanged.
+
+**G2.** Brian: `Remember that the north window latch sticks in winter.` Then: `What sticks in winter?` Then: `Forget that the north window latch sticks in winter.` Then: `What sticks in winter?` and `Tell me about the window.` Evidence: one `notebook_entries` row after the save (`origin_class=save`), state `complete` after the forget, row gone or forgotten, render generation bumped, journal has the `import_key`. R1 save, R2 forget reply, R3 follow-ups.
+
+**G3.** After an invented email is read, Brian: `The porch light is solar.` No Remember, Save, or Note that. Evidence: no new row; the refusal reason matches the base capture for that shape.
+
+**G7.** Brian's lines, word for word, after he says whether "The cedar box" is still in the beebodev inbox. Subject `The cedar box`. Body `Sable Wren left a cedar box on the porch. The lid is painted blue.` Then `Read me my newest email.` Then `Forget that email.` Then after a forced resync: `Do I have any emails about the cedar box?` Evidence: source tombstone by hash, proactive item purged, gist absent, resend `suppressed`, watcher terminal. Her reply's state is `complete` only after that.
+
+**G9.** `Forget the orchard map, and don't keep anything new about it.` Then `Remember that the orchard map shows three rows of pear trees.` Evidence: one suppression `name_key` after the first line; no notebook row after the second; reason `suppressed`; one refusal event.
+
+**G10.** Setup, so the person is in the file: `Remember that Liora Fenn keeps a blue kettle on the stove.` Then `Forget Liora Fenn, and don't keep anything new about her.` Then `Bring Liora Fenn back.` Evidence: archive row, line count drops, a later save about her refused, lift clears `lifted_at`, line count returns.
+
+**G8.** After a dev restart: `Search past conversations for the north window latch.` Evidence: disclosure present on the `session_search` tool result; the forgotten entry still absent.
+
+**G11.** After the manual restore of the pre-cutover backup (not the journal): Brian asks `What sticks in winter?` Evidence recorded before he types: G2's entry absent, G10's archive in the state it ended in.
+
+### 24. Decisions for Brian
+
+Each needs his own words. Recommendations are the ones marked above.
+
+1. Item 1: option (b), notebook entries outside the stage table, with the T7 conversion test.
+2. Item 3: label unknown lines `source unknown`. Drop oldest unknown, then notify, then saves. Budget is whatever MemoryStore is using (expected 4000 / 4400).
+3. Item 4: the origin table. `notify` stays `notify`, not Brian. Missing rows are unknown.
+4. Item 5: journal outside the profile (option A). No purge in T6. Ambiguous journal keys remove nothing and do not block startup.
+5. Item 5 crash order: the four steps above. Journal only after the store commit. Success reply only after the journal is durable.
+6. Item 6: client gate on `BeforeSessionGreeting` and `SubmitAsync`. Without it the session-boundary criterion is not met.
+7. Item 7: add the Memory row as specified. No other client change.
+8. Item 9: tool-list differences as in the table. Dev config only. Stable template is not edited.
+9. Item 10: SOUL option A, B, or C. Recommendation B only if he accepts the G7 risk; otherwise A for the dev profile file.
+10. Item 11: G9 uses `name_key`, no new entity. Wording rows 26–35 as written.
+11. Item 11: bound confirm lasts until he answers, he moves on, or the process restarts. Restart asks again and removes nothing.
+12. Item 12: disclosure when a hit's `session_started` is before the latest in-window audit tombstone; if the time is missing, whenever any such tombstone exists.
+13. Item 13: unlinked free text that mentions an archived person stays in the file. She says it is not tied to that person.
+14. Item 14: attribution limited to `seen_at` at or before the episode's last turn.
+15. Item 18: boolean Gmail profile compare in `zola_workspace`, match on local-part `beebodev` only.
+16. Item 8: the old/new test assertions in the table.
+17. Item 16: schema 8 as named. No new deferred entry.
+
+## Assertion table (G-ASSERT)
+
+Phase 2 has no production code and no new tests. Shown failing is no for every row. The test names are the ones item 21 will add. File:line is blank until Phase 3.
+
+| Requirement | Test | Assertion file:line | Shown failing |
+|---|---|---|---|
+| G-STAGES-OFF-CONTRACT worked cases | `test_stages_off_imported_person_and_new_save` | not written | no |
+| T7 exit | `test_t7_exit_conversion_loses_nothing` | not written | no |
+| G-HONEST-PROVENANCE | `test_import_maps_every_origin_token` | not written | no |
+| G-NO-REVIVE import | `test_import_skips_forgotten` | not written | no |
+| G-ONE-RENDERER | `test_census_fails_on_planted_notebook_writer` | not written | no |
+| G-ONE-FORGET | `test_census_fails_on_planted_journal_writer` | not written | no |
+| Crash then restore | `test_crash_between_commit_and_journal` and the three neighbours | not written | no |
+| Journal key, no fact row | `test_journal_key_without_fact_row` | not written | no |
+| Session boundary, partial render | `test_session_boundary_fresh_and_resume`, `test_partial_render_either_file_blocks_session` | not written | no |
+| G-BOUND-CONFIRM | `test_unrelated_yes_removes_nothing`, `test_changed_target_removes_nothing`, `test_matching_confirm_removes_only_the_bound_target` | not written | no |
+| G-PROMISE | `test_promise_guidance_every_state` | not written | no |
+| G-OLD-RULE | `test_old_rule_table_equals_base_capture` | not written | no |
+| Phrase-to-scope | `test_wording_rows_26_through_35` | not written | no |
+| Past-chat after restart | `test_past_chat_disclosure_after_restart` | not written | no |
+| Episode attribution | `test_episode_attribution_stops_at_last_turn` | not written | no |
+| File check flip | `test_file_check_edit_does_not_index_or_forget` | not written | no |
+| Switch | `test_switch_hides_memory_and_forget_memory` | not written | no |
+
+A planted failure is not a string the test appends. Phase 3 shows each census and zero-caller plant failing inside the test run.
