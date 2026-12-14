@@ -1240,6 +1240,66 @@ class CutoverTests(unittest.TestCase):
         notebook.write_status(self.home, ready=False, startup_id=str(os.getpid()), reason="startup")
         self.assertFalse(notebook.read_status(self.home)["ready"])
 
+    def test_save_and_episode_consolidation_keep_the_answer(self) -> None:
+        import consolidate
+
+        person = identity.propose_entity(self.conn, "Micah", "person")
+        self.conn.commit()
+        asked = json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="erase_all", about="Micah", session_id="s-ask",
+        ))
+        self.assertEqual(asked["state"], "ask")
+        before = forget.get_consolidation_generation(self.conn)
+        saved = notebook.save_entry(
+            self.conn, self.home, "A note about the shed.", "ordinary",
+            about="world", session_id="s-save", task_id="s-save",
+        )
+        self.assertEqual(saved["state"], "complete")
+        self.assertGreater(forget.get_consolidation_generation(self.conn), before)
+        pending_id = "pend-bind"
+        stamp = "2026-06-01T12:00:00Z"
+        self.conn.execute(
+            "INSERT INTO pending_turns (id, session_id, turn_index, user_text, assistant_text, "
+            "user_time, assistant_time, consolidation_generation, forget_hold, created_at, turn_fingerprint) "
+            "VALUES (?, 's-ask', 1, 'the shed', 'noted', ?, ?, 0, 0, ?, 'fp')",
+            (pending_id, stamp, stamp, stamp),
+        )
+        self.conn.commit()
+        row = self.conn.execute("SELECT * FROM pending_turns").fetchone()
+        token = forget.begin_consolidation(self.conn)
+        payload = {
+            "episodes": [
+                {
+                    "summary": "A shed note was kept.",
+                    "significance": "event",
+                    "entities": [],
+                    "fact_refs": [],
+                    "source_turn_range": {
+                        "start_pending_id": pending_id,
+                        "end_pending_id": pending_id,
+                    },
+                    "event_time": None,
+                    "event_time_basis": "unknown",
+                    "event_time_evidence": None,
+                    "open_items": [],
+                }
+            ]
+        }
+        ok, episodes = consolidate.validate_episodes(payload, [row], self.conn)
+        self.assertTrue(ok, episodes)
+
+        class _Provider:
+            def __init__(self, conn):
+                self._conn = conn
+                self._shutting_down = False
+
+        self.assertTrue(consolidate._commit(_Provider(self.conn), token, [row], episodes, [pending_id]))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM episodes").fetchone()[0], 1)
+        self._say("s-ask", "Yes, erase it.")
+        done = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-ask"))
+        self.assertEqual(done["state"], "complete")
+        self.assertIsNone(self.conn.execute("SELECT id FROM entities WHERE id = ?", (person,)).fetchone())
+
     def test_changed_target_removes_nothing(self) -> None:
         person = identity.propose_entity(self.conn, "Micah", "person")
         self.conn.commit()

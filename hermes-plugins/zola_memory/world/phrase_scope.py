@@ -529,9 +529,8 @@ def _binding_holds(conn, pending, session_id: str) -> bool:
     except ImportError:
         import store as _store
     with _store.locked(conn):
-        generation = int(pending["generation"] or 0)
-        if forget.get_consolidation_generation(conn) != generation:
-            return False
+        # Saves, claim commits, and identity confirmations bump the global
+        # generation. The binding is the targets, not that counter.
         for key in keys:
             row = conn.execute(
                 "SELECT record_state FROM notebook_entries WHERE import_key = ?",
@@ -550,6 +549,17 @@ def _binding_holds(conn, pending, session_id: str) -> bool:
                 ).fetchone()
                 if archived is not None:
                     return False
+                if kind == "erase":
+                    linked = [
+                        str(row["import_key"])
+                        for row in conn.execute(
+                            "SELECT import_key FROM notebook_entries "
+                            "WHERE subject_entity_id = ? AND record_state = 'active'",
+                            (str(ident),),
+                        )
+                    ]
+                    if sorted(linked) != sorted(str(key) for key in keys):
+                        return False
             elif kind == "ask_which":
                 seen = conn.execute(
                     "SELECT item_id FROM fingerprint_seen WHERE item_id = ?",
