@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -273,7 +274,7 @@ def _forget_fact(conn, home, about, session_hash) -> str:
         else:
             spec = {"scope_kind": "proposition", "claim_id": ident}
         return json.dumps(forget.journaled_apply(conn, spec, home))
-    candidates.sort(key=lambda item: item[2])
+    candidates.sort(key=lambda item: (item[3].casefold(), item[2]))
     described = " ".join("%d. %s" % (index, item[3]) for index, item in enumerate(candidates, 1))
     _save_pending(
         conn,
@@ -432,16 +433,88 @@ def _latest_user_text(session_id: str) -> str:
     return ""
 
 
-def _turn_backs(kind: str, choice, confirm, session_id: str) -> bool:
-    text = " ".join(_latest_user_text(session_id).casefold().split())
+_YES_PHRASES = ("please do", "go ahead", "do it", "yeah", "yep", "yes", "sure", "okay", "ok")
+_NO_PHRASES = ("keep them", "leave it", "nope", "dont", "no")
+_ORDINALS = {
+    "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5,
+    "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10,
+}
+_NUMBER_WORDS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+}
+
+
+def _normalize_turn(text: str) -> str:
+    cleaned = re.sub(r"[^a-z0-9']+", " ", (text or "").casefold()).replace("'", "")
+    return " ".join(cleaned.split())
+
+
+def _has_phrase(tokens: List[str], phrase: str) -> bool:
+    parts = phrase.split()
+    width = len(parts)
+    return any(tokens[index : index + width] == parts for index in range(len(tokens) - width + 1))
+
+
+def _is_yes(tokens: List[str]) -> bool:
+    return any(_has_phrase(tokens, phrase) for phrase in _YES_PHRASES)
+
+
+def _is_no(tokens: List[str]) -> bool:
+    return any(_has_phrase(tokens, phrase) for phrase in _NO_PHRASES)
+
+
+def _candidate_texts(conn, targets: List[str]) -> List[str]:
+    claims = {str(row["id"]): str(row["value_text"] or "") for row in forget.active_claim_texts(conn)}
+    texts = []
+    for ident in targets:
+        row = conn.execute(
+            "SELECT text FROM notebook_entries WHERE import_key = ?",
+            (str(ident),),
+        ).fetchone()
+        if row is not None:
+            texts.append(str(row["text"] or ""))
+        else:
+            texts.append(claims.get(str(ident), ""))
+    return texts
+
+
+def _choice_from_turn(tokens: List[str], candidates: List[str]) -> Optional[int]:
+    content = [
+        token for token in tokens
+        if token not in _STOP_WORDS and token not in _ORDINALS and token not in _NUMBER_WORDS and not token.isdigit()
+    ]
+    owners = []
+    for word in content:
+        hits = [index + 1 for index, text in enumerate(candidates) if word in set(_words(text))]
+        if len(hits) == 1:
+            owners.append(hits[0])
+    content_pick = owners[0] if owners and len(set(owners)) == 1 else None
+    ordinals = [_ORDINALS[token] for token in tokens if token in _ORDINALS]
+    ordinal_pick = ordinals[0] if len(set(ordinals)) == 1 else None
+    digits = [int(token) for token in tokens if token.isdigit()]
+    digit_pick = digits[0] if len(digits) == 1 else None
+    numbers = [_NUMBER_WORDS[token] for token in tokens if token in _NUMBER_WORDS]
+    number_pick = numbers[0] if len(numbers) == 1 else None
+    if ordinal_pick is not None or content_pick is not None:
+        number_pick = None
+    picks = [pick for pick in (content_pick, ordinal_pick, digit_pick, number_pick) if pick is not None]
+    if len(set(picks)) == 1:
+        return picks[0]
+    return None
+
+
+def _turn_backs(kind: str, choice, confirm, session_id: str, candidates: Optional[List[str]] = None) -> bool:
+    tokens = _normalize_turn(_latest_user_text(session_id)).split()
     if kind == "ask_which":
-        return choice is not None and f" {int(choice)} " in f" {text} "
+        picked = _choice_from_turn(tokens, candidates or [])
+        return picked is not None and choice is not None and int(choice) == picked
     if kind == "erase":
-        return "yes erase" in text
+        return (_is_yes(tokens) and ("erase" in tokens or "delete" in tokens)) or _is_no(tokens)
     if confirm is False:
-        return text == "no" or text.startswith("no ")
+        return _is_no(tokens)
     if confirm is True:
-        return text == "yes" or text.startswith("yes ")
+        return _is_yes(tokens)
     return False
 
 
@@ -502,7 +575,7 @@ def _answer_pending(conn, home, pending, choice, confirm, session_id) -> str:
     targets = json.loads(pending["target_ids_json"] or "[]")
     keys = json.loads(pending["import_keys_json"] or "[]")
     entity = str(targets[0]) if targets else ""
-    if not _turn_backs(kind, choice, confirm, session_id):
+    if not _turn_backs(kind, choice, confirm, session_id, _candidate_texts(conn, targets)):
         return _result("refused", "not_bound", "Say that nothing was removed. That was not what he just said.")
     if not _binding_holds(conn, pending, session_id):
         forget.delete_pending_confirm(conn, pending["id"])
@@ -519,8 +592,17 @@ def _answer_pending(conn, home, pending, choice, confirm, session_id) -> str:
             return _result("refused", "not_bound", "Say that nothing was removed. That was not one of the choices.")
         item_id = str(targets[choice - 1])
         forget.delete_pending_confirm(conn, pending["id"])
-        return json.dumps(forget.journaled_apply(conn, {"scope_kind": "source", "item_id": item_id}, home))
+        if item_id in {str(key) for key in keys}:
+            spec = {"scope_kind": "proposition", "import_keys": [item_id]}
+        elif forget.claim_is_active(conn, item_id):
+            spec = {"scope_kind": "proposition", "claim_id": item_id}
+        else:
+            spec = {"scope_kind": "source", "item_id": item_id}
+        return json.dumps(forget.journaled_apply(conn, spec, home))
     if kind == "erase":
+        if _is_no(_normalize_turn(_latest_user_text(session_id)).split()):
+            forget.delete_pending_confirm(conn, pending["id"])
+            return _result("refused", "kept", "Say that nothing was removed.")
         if confirm is not True:
             return _result("refused", "not_bound", "Say that nothing was removed.")
         forget.delete_pending_confirm(conn, pending["id"])

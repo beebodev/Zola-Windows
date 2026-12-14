@@ -959,6 +959,81 @@ class CutoverTests(unittest.TestCase):
                 "active",
             )
 
+    def test_spoken_answers_match(self) -> None:
+        identity.propose_entity(self.conn, "Micah", "person")
+        self.conn.commit()
+        asked = json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="erase_all", about="Micah", session_id="s-say",
+        ))
+        self.assertEqual(asked["state"], "ask")
+        self._say("s-say", "Yes, erase it.")
+        erased = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-say"))
+        self.assertEqual(erased["state"], "complete")
+
+        identity.propose_entity(self.conn, "Nia", "person")
+        self.conn.commit()
+        json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="erase_all", about="Nia", session_id="s-no",
+        ))
+        self._say("s-no", "Nope, keep them.")
+        kept = json.loads(phrase_scope.handle(self.conn, self.home, confirm=False, session_id="s-no"))
+        self.assertEqual(kept["reason"], "kept")
+        self.assertIsNotNone(
+            self.conn.execute("SELECT id FROM entities WHERE name = 'Nia'").fetchone()
+        )
+
+        json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="erase_all", about="Nia", session_id="s-weather",
+        ))
+        self._say("s-weather", "what's the weather")
+        weather = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-weather"))
+        self.assertEqual(weather["reason"], "not_bound")
+        self.assertIsNotNone(
+            self.conn.execute("SELECT id FROM entities WHERE name = 'Nia'").fetchone()
+        )
+
+        _insert(self.conn, store.TARGET_USER, "Sam left the blue cup on the step.")
+        json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="person_or_thing", about="Sam", session_id="s-yeah",
+        ))
+        self._say("s-yeah", "Yeah.")
+        yeah = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-yeah"))
+        self.assertEqual(yeah["state"], "complete")
+
+        self._seen("mail-early", "email", "2026-06-01T12:00:00Z")
+        self._seen("mail-late", "email", "2026-06-02T12:00:00Z")
+        asked = json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="email", count=1, session_id="s-ask",
+        ))
+        self.assertEqual(asked["state"], "ask")
+        self._say("s-ask", "the second one")
+        chosen = json.loads(phrase_scope.handle(self.conn, self.home, session_id="s-ask", choice=2))
+        self.assertEqual(chosen["state"], "complete")
+        self.assertIsNone(self.conn.execute(
+            "SELECT item_id FROM fingerprint_seen WHERE item_id = 'mail-early'"
+        ).fetchone())
+        self.assertIsNotNone(self.conn.execute(
+            "SELECT item_id FROM fingerprint_seen WHERE item_id = 'mail-late'"
+        ).fetchone())
+
+        _insert(self.conn, store.TARGET_USER, "The cedar box holds the letters.")
+        _insert(self.conn, store.TARGET_USER, "The shop mail is unpaid.")
+        asked = json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="fact", about="letters unpaid", session_id="s-box",
+        ))
+        self.assertEqual(asked["state"], "ask")
+        self._say("s-box", "the cedar box one")
+        picked = json.loads(phrase_scope.handle(self.conn, self.home, session_id="s-box", choice=1))
+        self.assertEqual(picked["state"], "complete")
+        self.assertIsNone(self.conn.execute(
+            "SELECT import_key FROM notebook_entries WHERE record_state = 'active' "
+            "AND text = 'The cedar box holds the letters.'"
+        ).fetchone())
+        self.assertIsNotNone(self.conn.execute(
+            "SELECT import_key FROM notebook_entries WHERE record_state = 'active' "
+            "AND text = 'The shop mail is unpaid.'"
+        ).fetchone())
+
     def test_live_lines_accept_two_paraphrases(self) -> None:
         paraphrases = {
             "g2": ("north window latch sticks", "the latch sticks in winter"),
