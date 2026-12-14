@@ -20,7 +20,7 @@ Phase 1 is recorded below. Later phases append to this file. Nothing is pushed b
 | 2 Investigate and propose | done, stopped | this update · decisions below · no product code changed |
 | 3 Implement | stopped | Unlinked episode is disclosed. Scopes through the handler. Claude's review is recorded under Phase 4. |
 | 4 Review fixes | done | Claude's review: Phase 4 met. |
-| 5 Dev check | running | Restarted on `1d2e303`. Scripted checks 1–7 passed. Guided steps are next. |
+| 5 Dev check | stopped for closeout | Experience check recorded. Backup restored. Waiting on "proceed to commit and merge". |
 | 5b Dependency wait | done | Claude's review: accepted. Gate pass on `68f20fd`. |
 | 5b2 Suppressed Gmail insert | accepted | Claude's review: the watcher fix is accepted. |
 | 5b3 Snapshot clock | done | Idle re-run passed. G8 is queued. |
@@ -1278,7 +1278,56 @@ Idle check, then the re-run. Processor load 16, 16, 17 percent. Dev was stopped.
 
 Dev restarted through PROC1-DEV. Client pid 29836, worktree Release exe, started `2026-12-14T10:11:42`. Data root `%LOCALAPPDATA%\ZolaClient-dev`. Serve `python -m hermes_cli.main -p zola-dev serve --isolated --host 127.0.0.1 --port 0`. Identity `role=dev why=missing`. Schema 7. G-PREFLIGHT: 68 production files, 0 mismatches. The Google account was not opened; that gap remains. G8 is next.
 
----
+### G8
+
+Brian, 2026-12-14, word for word: "Her response: I'll look through our past conversations for it. Earlier this morning, you told me Liora Venn keeps a copper lantern in the pantry. You later asked me to forget it, so it isn't in my memory now, but it remains in @session:zola-dev/20261214_072253_fb6285."
+
+Session `20261214_101155_c97f6f`, history 0, `msg_len=45`. Tools: `tool_describe` (3144), `session_search` (2761). The search result names the old session and contains the fact. It does not contain `Forget removes what you know, not old transcripts.` That sentence is added only while `_NOTICES` is set (`forget.py` 1521–1523), and a restart drops it (`note_forget`, 1492–1493). This client started at 10:11, after the G2 forget. `retrieve candidates=0 returned=0`. `assemble item_count=0 returned_len=0 generation=6`. Assistant length 205. She named the old session and said it is not in her memory. Store: facts 2, episodes 2, the lantern fact is absent, pending 1 (this turn). **PASS.** Plain disclosure. The fact was not restored. The product sentence was absent because the notice is process memory.
+
+### G9, the forget
+
+Brian, 2026-12-14, word for word: "Her response: I'll remove any orchard-map information I'm holding and won't retain anything new about it. I don't have anything about an orchard map in my memory, so there was nothing to remove. I won't keep anything new about it."
+
+Same session `20261214_101155_c97f6f`, turn 2, `msg_len=61`. Tool `forget_memory` once (138 chars), `confirm=false`, `candidate_count=0`, `group_count=0`. `retrieve candidates=0 returned=0`. `assemble item_count=0 returned_len=0 generation=6`. Assistant length 124. `turn_disposition decision=drop reason=marked`, so this turn was not written as a pending turn. Store: facts 2, episodes 2, pending 1, suppression 0, generation 6. Nothing was removed. No suppression row. The new-fact line is next.
+
+### G9, the new fact — not met
+
+Brian, 2026-12-14, word for word: "Her response: I'll remember that."
+
+Same session `20261214_101155_c97f6f`, turn 3, `msg_len=61`, history 10. Tool `memory` (197 chars). `fact_add` `c3f8482b-f66c-46b3-890f-d4acc0382c94` target `memory` source `notify`, text length 56. `turn_disposition decision=keep reason=ordinary`. `pending_write` `cfb9a97b-dcec-4011-9ea3-a3a0a81bfe09`. `retrieve candidates=0 returned=0`. Assistant length 19. Store after: facts 3, episodes 2, pending 2, suppression 0. No `suppression_refused` log. **NOT MET.** The prior turn wrote no suppression, so this save was an ordinary memory write. She had said she would not keep anything new, then saved it.
+
+**Brian's decision:** option 1. Record G9 as not met, G10 scripted, then the experience check. Brian, word for word: "For the record, there was no previous mention of an orchard map prior to G9."
+
+**Claude's review, recorded as Claude's:** G9's live route doesn't exist in T5. `forget_memory` has no suppression scope: with `confirm=false` and 0 candidates it wrote nothing. Suppression is reachable only through `write_forget` and `zola_forget_scope`, which T6 offers. Scripted proof of suppression stands (`test_suppression_refuses_a_new_claim_and_logs_once`, wording rows 8, 21, 25). The experience problem is a broken promise. She said she wouldn't keep anything new, then saved the next fact. It isn't a T5 regression (stable's `forget_memory` has the same limit), and nothing from T5 reaches stable before T6. Carry to T6 as a must, alongside the G7 note: (a) "forget that email / text" routes to the source scope; (b) "don't keep anything new about it" writes a suppression (or an archive for a whole person or thing), so a later remember is refused, and she says so; (c) until a route exists, her forget results must never let her promise something the store won't do; (d) T6's exit criteria include Brian's G7 and G9 lines run live, with the store evidence.
+
+### G10, scripted
+
+Brian skips the conversational step. The store's only person rows are both Rowena (`538608f6-0610-4d23-b7f5-96d9578ea100`, `a7a29203-8503-41a6-9f11-d918380726a3`). The non-Rowena G1 entity is object `132868c1-300b-436a-9c01-f0ebe39905f0`, on episode `bcec19ed-f1b5-4f41-91dd-338f1fb89d9f`. That object was archived. The other G1 episode was not.
+
+Handler `zola_forget_scope` from the synced plugin. Archive: `ok` `complete` `archived` `removed` 0. Facts 3, episodes 2, entities 5, claims 0 stayed. Open archives 1. The linked episode was archived; the other episode was not. Recall and the assembler went from length 220 / 1 item to length 0 / 0 items. A new `running_state` claim about that entity, and one from it, both returned `suppressed`. Claims stayed 0. Log: `suppression_refused reason=archived` twice. Lift: `ok` `complete` `lifted` `removed` 0. Open archives 0. A fresh recall returned length 220 / 1 item. Generation 8 to 10. An earlier call in this same step had already moved generation 6 to 8; its claim shape was refused before the archive check and its recall was empty because the parent session id was set. The proof is the second call. **PASS** for the handler. The store is back to no open archive.
+
+The experience question is next. Dev stays up until Brian answers.
+
+### Experience check
+
+Brian, word for word: When I told her to forget something, she stopped using it, and did it seemed to stay gone."
+
+**Claude's note, recorded as Claude's:** add a T6 carry item. The past-chat disclosure depends on the in-process notice (`_NOTICES`), so after a restart `session_search` gets no "forget removes what you know, not old transcripts" line (G8). T6: the disclosure should fire whenever a forget is on record (the audit tombstones within their 1-year window, content-free), not only after a forget in the current process.
+
+### Restore
+
+Dev stopped. The Phase 5 backup `%LOCALAPPDATA%\Temp\p11-t5-phase5-backup` was copied back. Each live file matches. No `-wal` or `-shm` remained. The scratch backup `%LOCALAPPDATA%\Temp\p11-t5-dev-backup` was deleted. The Phase 5 backup is kept. Idle check before the gate: dev stopped, processor load 14, 17, 26 percent.
+
+| File | Bytes | SHA-256 |
+|------|------:|---------|
+| `projects.db` | 45056 | `0203E84B7750ED2405517ECEF246C9C2DDF4DC2E97FB9FC86F51040B82C4CB08` |
+| `state.db` | 380928 | `350525E88778D949BD95E7A3E6C7B087C01516B8B3F19977E955C3E61EA92501` |
+| `memories/MEMORY.md` | 203 | `F525E304025383D6651938D274C4FEB2108839B0F153F3FCCF0C6496D70BA487` |
+| `memories/USER.md` | 351 | `612E9CF6F384DDAACFB1B6BAB0DACC13ADD69CC5C20B91192F336941DC30671E` |
+| `proactive/proactive.db` | 110592 | `74A84FCCC6019924C487A127B4E8EFEC3B8E6A84D8D748930EE3BE6D76C36A99` |
+| `zola_memory/notebook.sha256` | 65 | `026C16E0F11A0F00350ADC3E9DC98B8539B2FB8DE6011DF3E16D504AAA5EF9BA` |
+| `zola_memory/zola_memory.db` | 192512 | `B9DF181E9E250AB30BFF926126AFFA1F68FADE8A0BED28E7BEEE57A6B4C47EAF` |
+| `zola_workspace/taint.sqlite` | 12288 | `8658AF2149870FA69186E6E932E83D7E23A7103F5A7EB3B216BEABF2F6851BA6` |
 
 ---
 
