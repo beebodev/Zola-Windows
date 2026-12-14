@@ -592,6 +592,23 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(counted["skipped_forgotten"], 1)
         self.assertEqual(counted["imported"], 0)
 
+    def test_first_import_writes_the_cutover_marker(self) -> None:
+        folder = Path(self._dir.name) / "marker"
+        conn = self._old_store(folder, 7)
+        mem = folder / "memories"
+        mem.mkdir()
+        (mem / "USER.md").write_text("A line from before the marker.\n", encoding="utf-8")
+        (mem / "MEMORY.md").write_text("", encoding="utf-8")
+        store.migrate(conn)
+        marker = folder / "zola_memory" / "cutover.marker"
+        self.assertFalse(marker.exists())
+        notebook_import.run_import(conn, folder)
+        first = marker.read_bytes()
+        self.assertTrue(first)
+        notebook_import.run_import(conn, folder)
+        self.assertEqual(marker.read_bytes(), first)
+        conn.close()
+
     def test_import_from_schema_2_3_and_7(self) -> None:
         for version in (2, 3, 7):
             with self.subTest(version=version):

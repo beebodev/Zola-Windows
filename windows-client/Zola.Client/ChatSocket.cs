@@ -230,14 +230,16 @@ sealed class ChatSocket : IDisposable
     private void RequireMemoryReady()
     {
         // P11-T6: no session.create, session.resume, or prompt.submit while memory is not this process.
-        if (_backend is null)
+        var profile = MemoryGate.ProfileForChecks ?? _backend?.ProfileDirectory;
+        var pid = MemoryGate.PidForChecks ?? _backend?.ServeProcessId;
+        if (_backend is null && MemoryGate.ProfileForChecks is null)
         {
             return;
         }
 
-        if (!MemoryGate.Allows(_backend.ProfileDirectory, _backend.ServeProcessId))
+        if (!MemoryGate.Allows(profile, pid))
         {
-            throw new InvalidOperationException("memory is not ready");
+            throw new MemoryNotReadyException();
         }
     }
 

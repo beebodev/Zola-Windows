@@ -31,9 +31,17 @@ def _origin(source: str) -> str:
     return "unknown"
 
 
+def _write_cutover_marker(home: Path) -> None:
+    path = store.db_path(home).parent / "cutover.marker"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        path.write_text("cutover\n", encoding="utf-8")
+
+
 def run_import(conn: sqlite3.Connection, hermes_home: Path) -> Dict[str, int]:
     home = Path(hermes_home)
     if store.meta_get(conn, _META):
+        _write_cutover_marker(home)
         memlog.write_event("zola_memory.import", ok=True, reason="already", imported=0)
         return {"imported": 0, "skipped_duplicate": 0, "skipped_forgotten": 0, "unmapped": 0}
     skipped_forgotten = 0
@@ -96,6 +104,7 @@ def run_import(conn: sqlite3.Connection, hermes_home: Path) -> Dict[str, int]:
         notify=counts.get("notify", 0),
         unknown=counts.get("unknown", 0),
     )
+    _write_cutover_marker(home)
     return {
         "imported": imported,
         "skipped_duplicate": skipped_duplicate,

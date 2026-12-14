@@ -3,8 +3,33 @@ using System.Text.Json;
 namespace Zola.Client;
 
 // P11-T6: a ready file is accepted only for the serve process this client started.
+public sealed class MemoryNotReadyException : InvalidOperationException
+{
+    public const string Sentence = "My memory isn't ready yet, so I can't start a conversation.";
+
+    public MemoryNotReadyException()
+        : base(Sentence)
+    {
+    }
+}
+
 public static class MemoryGate
 {
+    // Checks set these so create, resume, and submit run the real gate without a live socket.
+    public static string? ProfileForChecks { get; set; }
+
+    public static int? PidForChecks { get; set; }
+
+    public static bool MarkerPresent(string? profileDirectory)
+    {
+        if (string.IsNullOrEmpty(profileDirectory))
+        {
+            return false;
+        }
+
+        return File.Exists(Path.Combine(profileDirectory, "zola_memory", "cutover.marker"));
+    }
+
     public static bool? Readiness(string? profileDirectory, int? serveProcessId)
     {
         if (string.IsNullOrEmpty(profileDirectory))
@@ -15,7 +40,7 @@ public static class MemoryGate
         var path = Path.Combine(profileDirectory, "zola_memory", "memory_status.json");
         if (!File.Exists(path))
         {
-            return null;
+            return MarkerPresent(profileDirectory) ? false : null;
         }
 
         try
@@ -35,7 +60,13 @@ public static class MemoryGate
 
     public static bool Allows(string? profileDirectory, int? serveProcessId)
     {
-        // Absent file: stable and tests keep working. Present file: this process only.
-        return Readiness(profileDirectory, serveProcessId) is null or true;
+        var readiness = Readiness(profileDirectory, serveProcessId);
+        if (!MarkerPresent(profileDirectory))
+        {
+            // Absent file: stable and tests keep working. Present file: this process only.
+            return readiness is null or true;
+        }
+
+        return readiness == true;
     }
 }

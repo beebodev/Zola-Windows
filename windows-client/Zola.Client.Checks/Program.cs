@@ -70,6 +70,7 @@ internal sealed partial class CheckRunner
         RunPhoneRows();
         RunCodeRows();
         RunIdentityRows();
+        RunMemoryRows();
     }
 
     public string CoverageLine()
@@ -1436,6 +1437,75 @@ internal sealed partial class CheckRunner
                 _timingPassed++;
             }
         });
+    }
+
+    private void RunMemoryRows()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "p11t6-gate-" + Guid.NewGuid().ToString("N"));
+        var memory = Path.Combine(root, "zola_memory");
+        Directory.CreateDirectory(memory);
+        void WriteStatus(bool ready, string pid)
+        {
+            File.WriteAllText(
+                Path.Combine(memory, "memory_status.json"),
+                "{\"ready\":" + (ready ? "true" : "false") + ",\"startup_id\":\"" + pid + "\",\"reason\":\"ok\"}\n");
+        }
+
+        void Tally(bool pass)
+        {
+        }
+
+        Run("memory ready for the current pid", () =>
+        {
+            WriteStatus(true, "4242");
+            return Zola.Client.MemoryGate.Readiness(root, 4242) == true && Zola.Client.MemoryGate.Allows(root, 4242);
+        }, Tally);
+        Run("memory stale pid is not ready", () =>
+        {
+            WriteStatus(true, "1");
+            return Zola.Client.MemoryGate.Readiness(root, 4242) == false && !Zola.Client.MemoryGate.Allows(root, 4242);
+        }, Tally);
+        Run("memory no marker stays open when the status file is missing", () =>
+        {
+            File.Delete(Path.Combine(memory, "memory_status.json"));
+            return Zola.Client.MemoryGate.Readiness(root, 4242) is null && Zola.Client.MemoryGate.Allows(root, 4242);
+        }, Tally);
+        Run("memory marker with no status file refuses", () =>
+        {
+            File.WriteAllText(Path.Combine(memory, "cutover.marker"), "cutover\n");
+            return Zola.Client.MemoryGate.Readiness(root, 4242) == false && !Zola.Client.MemoryGate.Allows(root, 4242);
+        }, Tally);
+        bool Refused(Action call)
+        {
+            Zola.Client.MemoryGate.ProfileForChecks = root;
+            Zola.Client.MemoryGate.PidForChecks = 4242;
+            try
+            {
+                call();
+                return false;
+            }
+            catch (Zola.Client.MemoryNotReadyException ex)
+            {
+                return ex.Message == Zola.Client.MemoryNotReadyException.Sentence;
+            }
+            finally
+            {
+                Zola.Client.MemoryGate.ProfileForChecks = null;
+                Zola.Client.MemoryGate.PidForChecks = null;
+            }
+        }
+
+        var chat = new Zola.Client.ChatSocket(new Zola.Client.Supervision.ServeGenerations());
+        Run("memory create is refused when not ready", () => Refused(() => chat.StartAsync().GetAwaiter().GetResult()), Tally);
+        Run("memory resume is refused when not ready", () => Refused(() => chat.ResumeStoredAsync("stored").GetAwaiter().GetResult()), Tally);
+        Run("memory submit is refused when not ready", () => Refused(() => chat.SubmitAsync("hello").GetAwaiter().GetResult()), Tally);
+        try
+        {
+            Directory.Delete(root, true);
+        }
+        catch (IOException)
+        {
+        }
     }
 
     private void Run(string name, Func<bool> body, Action<bool> tally)

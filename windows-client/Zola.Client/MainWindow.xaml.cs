@@ -392,6 +392,10 @@ public sealed partial class MainWindow : Window
             // P1-CLIENT: session.create runs inside start; the composer stays disabled until it returns — P1-D01
             await _chat.StartAsync().ConfigureAwait(false);
         }
+        catch (MemoryNotReadyException ex)
+        {
+            Dispatch(() => ShowMemoryNotReady(ex.Message));
+        }
         catch (ChatUnreachableException ex)
         {
             Dispatch(() => ShowUnreachable(ex.Message));
@@ -607,6 +611,10 @@ public sealed partial class MainWindow : Window
             await _chat.SubmitAsync(text).ConfigureAwait(false);
             // P7-LATENCY: submit clock for turn_timing (typed vs voice) — P7-D10
             _voice.NoteTurnSubmit(turnKind, DateTimeOffset.Now);
+        }
+        catch (MemoryNotReadyException ex)
+        {
+            Dispatch(() => ShowMemoryNotReady(ex.Message));
         }
         catch (ChatUnreachableException ex)
         {
@@ -1456,6 +1464,14 @@ public sealed partial class MainWindow : Window
         // P1-CLIENT: keep the stored session ids visible when a non-chat frame is routed here — P1-D01
         _routedNote = note;
         DetailText.Text = _sessionDetail.Length == 0 ? note : note + Environment.NewLine + _sessionDetail;
+    }
+
+    private void ShowMemoryNotReady(string reason)
+    {
+        _sessionReady = false;
+        _streaming = false;
+        AddBubble("Zola", reason, mine: false);
+        UpdateChrome();
     }
 
     private void ShowUnreachable(string reason)
