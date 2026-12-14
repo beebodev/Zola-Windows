@@ -269,27 +269,32 @@ def save_entry(
             "guidance": "Say you did not keep it. Sensitivity was not one of the three values.",
         }
     try:
-        from hermes_plugins.zola_workspace.guards import evaluate_memory_taint
+        from . import cross_plugin
     except ImportError:
-        try:
-            from guards import evaluate_memory_taint
-        except ImportError:
-            evaluate_memory_taint = None
-    if evaluate_memory_taint is not None:
-        decision = evaluate_memory_taint(
-            "memory",
-            {"action": "add", "content": cleaned},
-            session_id=session_id,
-            task_id=task_id or session_id,
-            turn_id=turn_id,
-        )
-        if isinstance(decision, dict) and decision.get("action") == "block":
-            return {
-                "ok": False,
-                "state": "refused",
-                "reason": "save_rule",
-                "guidance": "Say you did not keep it. His words were not the save.",
-            }
+        from world import cross_plugin
+    guard = cross_plugin.resolve_memory_guard()
+    if guard is None:
+        memlog.write_event("zola_memory.save_rule_unavailable", reason="resolver")
+        return {
+            "ok": False,
+            "state": "refused",
+            "reason": "save_rule_unavailable",
+            "guidance": "Say you did not keep it.",
+        }
+    decision = guard.evaluate_memory_taint(
+        "memory",
+        {"action": "add", "content": cleaned},
+        session_id=session_id,
+        task_id=task_id or session_id,
+        turn_id=turn_id,
+    )
+    if isinstance(decision, dict) and decision.get("action") == "block":
+        return {
+            "ok": False,
+            "state": "refused",
+            "reason": "save_rule",
+            "guidance": "Say you did not keep it. His words were not the save.",
+        }
     try:
         from .. import forget as _forget
     except ImportError:

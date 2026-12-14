@@ -94,6 +94,9 @@ class CutoverTests(unittest.TestCase):
         memlog.reset_log_handler_for_tests()
         notebook.set_home_for_tests(self.home)
         import proactive_store
+        import guards as workspace_guards
+
+        sys.modules["hermes_plugins.zola_workspace.guards"] = workspace_guards
         self.pconn = proactive_store.connect(self.home / "proactive" / "proactive.db")
         self.conn = store.open_store(self.home)
         claim_writer.set_connection_for_tests(self.conn)
