@@ -278,7 +278,7 @@ class CutoverTests(unittest.TestCase):
         phrase_scope.handle(
             self.conn,
             self.home,
-            phrase="Forget the orchard map, and don't keep anything new about it.",
+            scope="person_or_thing", about="orchard map", keep_nothing_new=True,
             session_id="s-clean",
         )
         refused = notebook.save_entry(
@@ -299,7 +299,7 @@ class CutoverTests(unittest.TestCase):
         self.conn.commit()
         key = _insert(self.conn, store.TARGET_USER, "Micah left the blue cup.")
         asked = json.loads(
-            phrase_scope.handle(self.conn, self.home, phrase="Forget Micah", session_id="s-ask")
+            phrase_scope.handle(self.conn, self.home, scope="person_or_thing", about="Micah", session_id="s-ask")
         )
         self.assertEqual(asked["state"], "ask")
         self.assertEqual(
@@ -307,7 +307,7 @@ class CutoverTests(unittest.TestCase):
             None,
         )
         answered = json.loads(
-            phrase_scope.handle(self.conn, self.home, phrase="yes", session_id="s-ask")
+            phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-ask")
         )
         self.assertEqual(answered["state"], "complete")
         linked = self.conn.execute("SELECT subject_entity_id FROM notebook_entries").fetchone()[0]
@@ -317,7 +317,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_unrelated_yes_removes_nothing(self) -> None:
         _insert(self.conn, store.TARGET_USER, "The ladder stays in the shed.")
-        result = json.loads(phrase_scope.handle(self.conn, self.home, phrase="yes", session_id="s-none"))
+        result = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-none"))
         self.assertEqual(result["reason"], "not_bound")
         self.assertEqual(
             self.conn.execute("SELECT record_state FROM notebook_entries").fetchone()[0],
@@ -400,7 +400,7 @@ class CutoverTests(unittest.TestCase):
         _insert(self.conn, store.TARGET_USER, "The ladder stays in the shed.")
         phrase_scope.handle(
             self.conn, self.home,
-            phrase="Forget the orchard map, and don't keep anything new about it.",
+            scope="person_or_thing", about="orchard map", keep_nothing_new=True,
             session_id="s-ask",
         )
         refused = notebook.save_entry(
@@ -711,20 +711,20 @@ class CutoverTests(unittest.TestCase):
 
     def test_wording_rows_26_through_35(self) -> None:
         self._seen("mail-1", "email", "2026-06-01T12:00:00Z")
-        email = json.loads(phrase_scope.handle(self.conn, self.home, phrase="forget that email", session_id="s-ask"))
+        email = json.loads(phrase_scope.handle(self.conn, self.home, scope="email", count=1, session_id="s-ask"))
         self.assertEqual(email["state"], "complete")
         self._seen("text-1", "text", "2026-06-01T12:01:00Z")
-        text = json.loads(phrase_scope.handle(self.conn, self.home, phrase="forget that text", session_id="s-ask"))
+        text = json.loads(phrase_scope.handle(self.conn, self.home, scope="text", count=1, session_id="s-ask"))
         self.assertEqual(text["state"], "complete")
         self._seen("mail-2", "email", "2026-06-02T12:00:00Z")
         self._seen("mail-3", "email", "2026-06-03T12:00:00Z")
-        two = json.loads(phrase_scope.handle(self.conn, self.home, phrase="forget the last two emails", session_id="s-ask"))
-        self.assertIn(two["state"], {"complete", "ask"})
-        none = json.loads(phrase_scope.handle(self.conn, self.home, phrase="forget that email", session_id="s-empty"))
+        two = json.loads(phrase_scope.handle(self.conn, self.home, scope="email", count=2, session_id="s-ask"))
+        self.assertEqual(two["state"], "complete")
+        none = json.loads(phrase_scope.handle(self.conn, self.home, scope="email", count=1, session_id="s-empty"))
         self.assertEqual(none["reason"], "not_found")
         g9 = json.loads(phrase_scope.handle(
             self.conn, self.home,
-            phrase="Forget the orchard map, and don't keep anything new about it.",
+            scope="person_or_thing", about="orchard map", keep_nothing_new=True,
             session_id="s-g9",
         ))
         self.assertEqual(g9["state"], "complete")
@@ -735,32 +735,82 @@ class CutoverTests(unittest.TestCase):
         )
         self.assertEqual(refused["state"], "refused")
         self.assertEqual(refused["reason"], "suppressed")
-        stray = json.loads(phrase_scope.handle(self.conn, self.home, phrase="yes", session_id="s-none"))
+        stray = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-none"))
         self.assertEqual(stray["reason"], "not_bound")
         person = identity.propose_entity(self.conn, "Micah", "person")
         self.conn.commit()
         asked = json.loads(phrase_scope.handle(
-            self.conn, self.home, phrase="erase everything about Micah", session_id="s-erase",
+            self.conn, self.home, scope="erase_all", about="Micah", session_id="s-erase",
         ))
         self.assertEqual(asked["state"], "ask")
         self.conn.execute("DELETE FROM pending_confirms")
         self.conn.commit()
         archived = json.loads(phrase_scope.handle(
             self.conn, self.home,
-            phrase="Forget Micah, and don't keep anything new about him",
+            scope="person_or_thing", about="Micah", keep_nothing_new=True,
             session_id="s-arch",
         ))
         self.assertEqual(archived["state"], "complete")
         self.assertNotIn("erased", (archived.get("guidance") or "").lower())
         lifted = json.loads(phrase_scope.handle(
-            self.conn, self.home, phrase="Bring Micah back", session_id="s-lift",
+            self.conn, self.home, scope="bring_back", about="Micah", session_id="s-lift",
         ))
         self.assertEqual(lifted["state"], "complete")
         self.assertIsNotNone(self.conn.execute("SELECT id FROM entities WHERE id = ?", (person,)).fetchone())
 
+    def test_row_28_asks_when_more_than_two_emails(self) -> None:
+        self._seen("mail-1", "email", "2026-06-01T12:00:00Z")
+        self._seen("mail-2", "email", "2026-06-02T12:00:00Z")
+        self._seen("mail-3", "email", "2026-06-03T12:00:00Z")
+        asked = json.loads(phrase_scope.handle(self.conn, self.home, scope="email", count=2, session_id="s-ask"))
+        self.assertEqual(asked["state"], "ask")
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM fingerprint_seen WHERE channel = 'email'").fetchone()[0],
+            3,
+        )
+
+    def test_live_lines_accept_two_paraphrases(self) -> None:
+        paraphrases = {
+            "g2": ("north window latch sticks", "the latch sticks in winter"),
+            "g7": ("the email", "that message"),
+            "g9": ("the orchard map", "that orchard map"),
+            "g10": ("Micah", "that Micah"),
+        }
+        for about in paraphrases["g2"]:
+            notebook.save_entry(
+                self.conn, self.home, "The north window latch sticks in winter.", "ordinary",
+                about="brian_or_people", session_id="s-clean", task_id="s-clean",
+            )
+            result = json.loads(phrase_scope.handle(
+                self.conn, self.home, scope="fact", about=about, session_id="s-g2",
+            ))
+            self.assertEqual(result["state"], "complete", about)
+            self.conn.execute("DELETE FROM pending_confirms")
+            self.conn.commit()
+        for about in paraphrases["g7"]:
+            self._seen("mail-" + about[:4], "email", "2026-06-01T12:00:00Z")
+            result = json.loads(phrase_scope.handle(
+                self.conn, self.home, scope="email", about=about, count=1, session_id="s-ask",
+            ))
+            self.assertEqual(result["state"], "complete", about)
+        for about in paraphrases["g9"]:
+            result = json.loads(phrase_scope.handle(
+                self.conn, self.home, scope="person_or_thing", about=about,
+                keep_nothing_new=True, session_id="s-g9",
+            ))
+            self.assertEqual(result["state"], "complete", about)
+        identity.propose_entity(self.conn, "Micah", "person")
+        self.conn.commit()
+        for about in paraphrases["g10"]:
+            result = json.loads(phrase_scope.handle(
+                self.conn, self.home, scope="person_or_thing", about=about,
+                keep_nothing_new=True, session_id="s-g10",
+            ))
+            self.assertIn(result["state"], {"complete", "ask"}, about)
+
     def test_forget_email_and_text_source_scope(self) -> None:
         self._seen("mail-src", "email", "2026-06-01T12:00:00Z")
-        result = json.loads(phrase_scope.handle(self.conn, self.home, phrase="forget that email", session_id="s-ask"))
+        result = json.loads(phrase_scope.handle(self.conn, self.home, scope="email", count=1, session_id="s-ask"))
         self.assertEqual(result["state"], "complete")
         tombs = self.pconn.execute("SELECT COUNT(*) FROM phone_tombstones").fetchone()[0]
         self.assertGreaterEqual(tombs, 1)
@@ -775,22 +825,22 @@ class CutoverTests(unittest.TestCase):
     def test_ask_which_holds_across_a_turn(self) -> None:
         self._seen("mail-a", "email", "2026-06-01T12:00:00Z")
         self._seen("mail-b", "email", "2026-06-02T12:00:00Z")
-        asked = json.loads(phrase_scope.handle(self.conn, self.home, phrase="forget that email", session_id="s-ask"))
+        asked = json.loads(phrase_scope.handle(self.conn, self.home, scope="email", count=1, session_id="s-ask"))
         self.assertEqual(asked["state"], "ask")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM pending_confirms").fetchone()[0], 1)
-        held = json.loads(phrase_scope.handle(self.conn, self.home, phrase="something else", session_id="s-ask"))
+        held = json.loads(phrase_scope.handle(self.conn, self.home, scope="fact", about="something else", session_id="s-ask"))
         self.assertEqual(held["reason"], "not_bound")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM tombstones").fetchone()[0], 0)
-        chosen = json.loads(phrase_scope.handle(self.conn, self.home, phrase="the first one", session_id="s-ask", choice=1))
+        chosen = json.loads(phrase_scope.handle(self.conn, self.home, session_id="s-ask", choice=1))
         self.assertEqual(chosen["state"], "complete")
 
     def test_promise_guidance_every_state(self) -> None:
-        missing = json.loads(phrase_scope.handle(self.conn, self.home, phrase="forget that email", session_id="s-none"))
+        missing = json.loads(phrase_scope.handle(self.conn, self.home, scope="email", count=1, session_id="s-none"))
         self.assertIn("guidance", missing)
         self.assertIn("cannot find", missing["guidance"].lower())
         person = identity.propose_entity(self.conn, "Micah", "person")
         self.conn.commit()
-        asked = json.loads(phrase_scope.handle(self.conn, self.home, phrase="erase everything about Micah", session_id="s-ask"))
+        asked = json.loads(phrase_scope.handle(self.conn, self.home, scope="erase_all", about="Micah", session_id="s-ask"))
         self.assertEqual(asked["state"], "ask")
         self.assertIn("confirm", asked["guidance"].lower())
 
@@ -921,7 +971,7 @@ class CutoverTests(unittest.TestCase):
     def test_changed_target_removes_nothing(self) -> None:
         person = identity.propose_entity(self.conn, "Micah", "person")
         self.conn.commit()
-        asked = json.loads(phrase_scope.handle(self.conn, self.home, phrase="erase everything about Micah", session_id="s-ask"))
+        asked = json.loads(phrase_scope.handle(self.conn, self.home, scope="erase_all", about="Micah", session_id="s-ask"))
         self.assertEqual(asked["state"], "ask")
         self.conn.execute("UPDATE pending_confirms SET generation = 2")
         self.conn.execute(
@@ -931,7 +981,7 @@ class CutoverTests(unittest.TestCase):
             (person,),
         )
         self.conn.commit()
-        answered = json.loads(phrase_scope.handle(self.conn, self.home, phrase="yes erase", session_id="s-ask"))
+        answered = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-ask"))
         self.assertEqual(answered["reason"], "binding_changed")
         self.assertIsNotNone(self.conn.execute("SELECT id FROM entities WHERE id = ?", (person,)).fetchone())
 
@@ -939,8 +989,8 @@ class CutoverTests(unittest.TestCase):
         person = identity.propose_entity(self.conn, "Micah", "person")
         other = identity.propose_entity(self.conn, "Nia", "person")
         self.conn.commit()
-        phrase_scope.handle(self.conn, self.home, phrase="erase everything about Micah", session_id="s-ask")
-        done = json.loads(phrase_scope.handle(self.conn, self.home, phrase="yes erase", session_id="s-ask"))
+        phrase_scope.handle(self.conn, self.home, scope="erase_all", about="Micah", session_id="s-ask")
+        done = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-ask"))
         self.assertEqual(done["state"], "complete")
         self.assertIsNone(self.conn.execute("SELECT id FROM entities WHERE id = ?", (person,)).fetchone())
         self.assertIsNotNone(self.conn.execute("SELECT id FROM entities WHERE id = ?", (other,)).fetchone())
@@ -949,17 +999,17 @@ class CutoverTests(unittest.TestCase):
         person = identity.propose_entity(self.conn, "Micah", "person")
         self.conn.commit()
         _insert(self.conn, store.TARGET_USER, "Micah left the blue cup.")
-        asked = json.loads(phrase_scope.handle(self.conn, self.home, phrase="Forget Micah", session_id="s-yes"))
+        asked = json.loads(phrase_scope.handle(self.conn, self.home, scope="person_or_thing", about="Micah", session_id="s-yes"))
         self.assertEqual(asked["reason"], "older_notes")
-        yes = json.loads(phrase_scope.handle(self.conn, self.home, phrase="yes", session_id="s-yes"))
+        yes = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-yes"))
         self.assertEqual(yes["state"], "complete")
         self.assertEqual(self.conn.execute("SELECT subject_entity_id FROM notebook_entries").fetchone()[0], person)
         other = identity.propose_entity(self.conn, "Nia", "person")
         self.conn.commit()
         kept = _insert(self.conn, store.TARGET_USER, "Nia left the spare hook.")
-        asked_no = json.loads(phrase_scope.handle(self.conn, self.home, phrase="Forget Nia", session_id="s-no"))
+        asked_no = json.loads(phrase_scope.handle(self.conn, self.home, scope="person_or_thing", about="Nia", session_id="s-no"))
         self.assertEqual(asked_no["reason"], "older_notes")
-        no = json.loads(phrase_scope.handle(self.conn, self.home, phrase="no", session_id="s-no"))
+        no = json.loads(phrase_scope.handle(self.conn, self.home, confirm=False, session_id="s-no"))
         self.assertEqual(no["state"], "complete")
         self.assertIn("stay", (no.get("guidance") or "").lower())
         row = self.conn.execute(

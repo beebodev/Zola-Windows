@@ -83,16 +83,22 @@ _SCHEMAS = (
             "type": "object",
             "additionalProperties": False,
             "properties": {
-                "scope_kind": {"type": "string"},
-                "claim_id": {"type": "string"},
-                "claim_ids": {"type": "array", "items": {"type": "string"}},
-                "entity_id": {"type": "string"},
-                "item_id": {"type": "string"},
-                "subject_id": {"type": "string"},
-                "predicate_group": {"type": "string"},
-                "sensitivity_class": {"type": "string"},
-                "confirmed": {"type": "boolean"},
-                "phrase": {"type": "string"},
+                "scope": {
+                    "type": "string",
+                    "enum": [
+                        "fact",
+                        "email",
+                        "text",
+                        "person_or_thing",
+                        "topic",
+                        "health",
+                        "bring_back",
+                        "erase_all",
+                    ],
+                },
+                "about": {"type": "string"},
+                "count": {"type": "integer"},
+                "keep_nothing_new": {"type": "boolean"},
                 "choice": {"type": "integer"},
             },
         },
@@ -173,7 +179,7 @@ def handle(name: str, args: dict | None = None, **kwargs: Any) -> str:
         return json.dumps({"ok": False, "status": "not_saved", "reason": "unknown_op"})
     if name == "zola_undo":
         return writes.write_undo()
-    if name == "zola_forget_scope" and payload.get("phrase"):
+    if name == "zola_forget_scope" and payload.get("scope"):
         try:
             from . import claim_writer
             from . import notebook
@@ -185,18 +191,20 @@ def handle(name: str, args: dict | None = None, **kwargs: Any) -> str:
         if conn is None:
             return json.dumps({"ok": False, "state": "refused", "reason": "missing_store"})
         choice = payload.get("choice")
-        confirm = None
-        if "confirm" in payload:
-            confirm = payload.get("confirm")
-        elif "confirmed" in payload:
+        confirm = payload.get("confirm")
+        if confirm is None and "confirmed" in payload:
             confirm = bool(payload.get("confirmed"))
+        count = payload.get("count")
         return phrase_scope.handle(
             conn,
             notebook.profile_home(),
-            phrase=str(payload.get("phrase") or ""),
+            scope=str(payload.get("scope") or ""),
+            about=str(payload.get("about") or ""),
+            count=int(count) if count not in (None, "") else None,
+            keep_nothing_new=bool(payload.get("keep_nothing_new")),
             session_id=str(ctx.get("session_id") or ""),
             choice=int(choice) if choice not in (None, "") else None,
-            confirm=confirm,
+            confirm=confirm if isinstance(confirm, bool) else None,
         )
     if name == "zola_forget_scope":
         return writes.write_forget(

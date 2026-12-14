@@ -74,47 +74,64 @@ def _entries_mentioning(conn: sqlite3.Connection, name: str) -> List[str]:
     return found
 
 
+_SCOPES = (
+    "fact",
+    "email",
+    "text",
+    "person_or_thing",
+    "topic",
+    "health",
+    "bring_back",
+    "erase_all",
+)
+
+
 def handle(
     conn: sqlite3.Connection,
     hermes_home: Path,
     *,
-    phrase: str,
-    session_id: str,
+    scope: str = "",
+    about: str = "",
+    count: Optional[int] = None,
+    keep_nothing_new: bool = False,
+    session_id: str = "",
     choice: Optional[int] = None,
     confirm: Optional[bool] = None,
+    phrase: str = "",
 ) -> str:
-    text = (phrase or "").strip()
-    folded = " ".join(text.casefold().split())
+    del phrase
     session_hash = forget._plain_hash(session_id or "none")
     pending = _pending(conn, session_hash)
     if pending is not None:
-        return _answer_pending(conn, hermes_home, pending, folded, choice, confirm)
-    if folded in {"yes", "no"}:
+        return _answer_pending(conn, hermes_home, pending, choice, confirm)
+    if confirm is not None or choice is not None:
         return _result("refused", "not_bound", "Say that nothing was removed. That yes was not an answer to a pending question.")
-    if folded == "forget that email":
-        return _forget_channel(conn, hermes_home, session_id, "email", 1)
-    if folded == "forget that text":
-        return _forget_channel(conn, hermes_home, session_id, "text", 1)
-    if folded == "forget the last two emails":
-        return _forget_channel(conn, hermes_home, session_id, "email", 2)
-    if folded.startswith("erase everything about "):
-        name = text[len("erase everything about ") :].strip(" .")
-        return _ask_erase(conn, session_hash, name)
-    if folded.startswith("bring ") and folded.endswith(" back"):
-        name = text[len("bring ") : -len(" back")].strip()
-        return _lift_name(conn, hermes_home, name)
-    if "don't keep anything new" in folded or "do not keep anything new" in folded:
-        return _suppress_phrase(conn, hermes_home, text, session_hash)
-    if folded.startswith("forget "):
-        return _forget_name(conn, hermes_home, text[7:].strip(" ."), session_hash)
-    return _result("refused", "unparsed", "Say you could not tell what to forget. Do not say anything was removed.")
+    kind = str(scope or "").strip()
+    if kind not in _SCOPES:
+        return _result("refused", "unparsed", "Say you could not tell what to forget. Do not say anything was removed.")
+    target = str(about or "").strip()
+    if keep_nothing_new:
+        return _keep_nothing_new(conn, hermes_home, target, session_hash)
+    if kind == "fact":
+        return _forget_fact(conn, hermes_home, target, session_hash)
+    if kind in {"email", "text"}:
+        return _forget_channel(conn, hermes_home, session_id, kind, int(count or 1))
+    if kind == "person_or_thing":
+        return _forget_person(conn, hermes_home, target, session_hash)
+    if kind == "topic":
+        return _forget_named_scope(conn, hermes_home, target, "topic")
+    if kind == "health":
+        return _forget_named_scope(conn, hermes_home, target, "health")
+    if kind == "bring_back":
+        return _lift_name(conn, hermes_home, target)
+    return _ask_erase(conn, session_hash, target)
 
 
 def _forget_channel(conn, home, session_id, channel, count) -> str:
     rows = _seen(conn, session_id, channel)
     if len(rows) < count:
         return _result("refused", "not_found", "Say you cannot find it in what was read this session. Do not say it is gone.")
-    if count == 1 and len(rows) > 1:
+    if len(rows) > count:
         session_hash = forget._plain_hash(session_id or "none")
         _save_pending(
             conn,
@@ -154,13 +171,12 @@ def _forget_channel(conn, home, session_id, channel, count) -> str:
     return json.dumps(forget.journaled_apply(conn, spec, home))
 
 
-def _suppress_phrase(conn, home, text, session_hash) -> str:
-    # The name is the words before the comma, without the leading Forget.
-    head = text.split(",")[0]
-    name = head
-    if name.lower().startswith("forget "):
-        name = name[7:]
-    name = name.strip(" .")
+def _overlap(about: str, text: str) -> int:
+    shared = set(notebook.word_runs(about)) & set(notebook.word_runs(text))
+    return sum(len(item.split()) for item in shared)
+
+
+def _keep_nothing_new(conn, home, name, session_hash) -> str:
     key = notebook.name_key(name)
     notes = _entries_mentioning(conn, name)
     entity = _entity_id(conn, name)
@@ -194,12 +210,106 @@ def _entity_id(conn, name: str) -> str:
         "SELECT id FROM entities WHERE lower(name) = ?",
         (name.casefold(),),
     ).fetchone()
-    return str(row["id"]) if row else ""
+    if row:
+        return str(row["id"])
+    found = []
+    for candidate in conn.execute("SELECT id, name FROM entities"):
+        if notebook.name_key(str(candidate["name"] or "")) in notebook.run_keys(name):
+            found.append(str(candidate["id"]))
+    if len(found) == 1:
+        return found[0]
+    return ""
 
 
-def _forget_name(conn, home, name, session_hash) -> str:
+def _forget_fact(conn, home, about, session_hash) -> str:
+    ranked: List[tuple] = []
+    for row in conn.execute(
+        "SELECT import_key, text FROM notebook_entries WHERE record_state = 'active'"
+    ):
+        score = _overlap(about, str(row["text"] or ""))
+        if score:
+            ranked.append((score, "entry", str(row["import_key"])))
+    for row in conn.execute(
+        "SELECT id, value_text FROM claims WHERE record_state = 'active'"
+    ):
+        score = _overlap(about, str(row["value_text"] or ""))
+        if score:
+            ranked.append((score, "claim", str(row["id"])))
+    if not ranked:
+        return _result("refused", "not_in_store", "Say you do not have that. Do not say it was forgotten.")
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    best = ranked[0][0]
+    winners = [item for item in ranked if item[0] == best]
+    if len(winners) > 1:
+        _save_pending(
+            conn,
+            {
+                "scope_kind": "proposition",
+                "session_hash": session_hash,
+                "target_ids": [item[2] for item in winners],
+                "import_keys": [item[2] for item in winners if item[1] == "entry"],
+                "question_kind": "ask_which",
+                "name_hint": about,
+                "note_count": len(winners),
+            },
+        )
+        return _result("ask", "which", "Ask which one. Do not remove any of them until he chooses.", count=len(winners))
+    kind, ident = winners[0][1], winners[0][2]
+    if kind == "entry":
+        spec = {"scope_kind": "proposition", "import_keys": [ident]}
+    else:
+        spec = {"scope_kind": "proposition", "claim_id": ident}
+    return json.dumps(forget.journaled_apply(conn, spec, home))
+
+
+def _forget_named_scope(conn, home, about, kind) -> str:
+    entity = ""
+    for row in conn.execute("SELECT id, name FROM entities"):
+        if notebook.name_key(str(row["name"] or "")) in notebook.run_keys(about):
+            entity = str(row["id"])
+            break
+    if not entity:
+        return _result("refused", "not_in_store", "Say you do not have that. Do not say it was forgotten.")
+    if kind == "health":
+        spec = {"scope_kind": "class", "subject_id": entity, "sensitivity_class": "health"}
+    else:
+        group = ""
+        try:
+            from . import contracts
+        except ImportError:
+            from world import contracts
+        for name in contracts.PREDICATE_GROUPS:
+            if name.replace("_", " ") in about.casefold() or name in about.casefold():
+                group = name
+                break
+        if not group:
+            return _result("refused", "not_in_store", "Say you do not have that. Do not say it was forgotten.")
+        spec = {"scope_kind": "topic", "subject_id": entity, "predicate_group": group}
+    return json.dumps(forget.journaled_apply(conn, spec, home))
+
+
+def _forget_person(conn, home, name, session_hash) -> str:
     entity = _entity_id(conn, name)
     notes = _entries_mentioning(conn, name)
+    if not entity and notes:
+        _save_pending(
+            conn,
+            {
+                "scope_kind": "proposition",
+                "session_hash": session_hash,
+                "target_ids": [],
+                "import_keys": notes,
+                "question_kind": "mention_notes",
+                "name_hint": name,
+                "note_count": len(notes),
+            },
+        )
+        return _result(
+            "ask",
+            "mention_notes",
+            "I have %d notes that mention %s. Forget those?" % (len(notes), name),
+            note_count=len(notes),
+        )
     if entity and notes:
         _save_pending(
             conn,
@@ -259,7 +369,7 @@ def _lift_name(conn, home, name) -> str:
     return json.dumps(forget.journaled_apply(conn, {"scope_kind": "lift", "entity_id": entity}, home))
 
 
-def _answer_pending(conn, home, pending, folded, choice, confirm) -> str:
+def _answer_pending(conn, home, pending, choice, confirm) -> str:
     kind = str(pending["question_kind"] or "")
     targets = json.loads(pending["target_ids_json"] or "[]")
     keys = json.loads(pending["import_keys_json"] or "[]")
@@ -272,8 +382,13 @@ def _answer_pending(conn, home, pending, folded, choice, confirm) -> str:
     if current is not None and int(current["generation"] or 0) != generation and generation:
         forget.delete_pending_confirm(conn, pending["id"])
         return _result("refused", "binding_changed", "Say what changed. Do not remove anything.")
-    yes = folded in {"yes", "yes set those aside", "yes set them aside"} or confirm is True
-    no = folded in {"no", "no leave them"} or confirm is False and kind == "archive_notes"
+    yes = confirm is True
+    no = confirm is False
+    if kind == "mention_notes":
+        if not yes:
+            return _result("refused", "not_bound", "Say that nothing was removed. That was not an answer to the question.")
+        forget.delete_pending_confirm(conn, pending["id"])
+        return json.dumps(forget.journaled_apply(conn, {"scope_kind": "proposition", "import_keys": keys}, home))
     if kind == "ask_which":
         if choice is None or choice < 1 or choice > len(targets):
             return _result("refused", "not_bound", "Say that nothing was removed. That was not one of the choices.")
@@ -281,7 +396,7 @@ def _answer_pending(conn, home, pending, folded, choice, confirm) -> str:
         forget.delete_pending_confirm(conn, pending["id"])
         return json.dumps(forget.journaled_apply(conn, {"scope_kind": "source", "item_id": item_id}, home))
     if kind == "erase":
-        if confirm is not True and folded not in {"yes", "yes erase"}:
+        if confirm is not True:
             return _result("refused", "not_bound", "Say that nothing was removed.")
         forget.delete_pending_confirm(conn, pending["id"])
         return json.dumps(
