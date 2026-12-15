@@ -266,6 +266,43 @@ def set_connection_for_tests(conn) -> None:
     _TEST_CONN = conn
 
 
+def _dispatch_session_id() -> str:
+    """Hermes's dispatch context. Tool arguments are not read.
+
+    ``model_tools.handle_function_call`` sets this from the agent's session id
+    (``model_tools.py`` observability block, fed by ``agent/tool_executor.py``).
+    """
+    try:
+        from tools.approval_context import _approval_session_id
+    except ImportError:
+        return ""
+    return str(_approval_session_id.get() or "")
+
+
+def _session_conn():
+    """The open store on the session's provider. None when that row is missing."""
+    sid = _dispatch_session_id()
+    if not sid:
+        return None
+    try:
+        from .. import registry as session_registry
+    except ImportError:
+        import registry as session_registry
+    provider = session_registry.get(sid)
+    if provider is None:
+        return None
+    return getattr(provider, "_conn", None)
+
+
+def note_tool_unavailable() -> None:
+    """One content-free line. The tool result carries the reason."""
+    try:
+        from .. import log as memlog
+    except ImportError:
+        import log as memlog
+    memlog.write_event("zola_memory.tool_unavailable", reason="memory_unavailable")
+
+
 def _source_package(name: str) -> bool:
     prefix = "_hermes_user_memory.zola_memory__source_"
     if not isinstance(name, str) or not name.startswith(prefix):
@@ -414,7 +451,7 @@ def _sources_from_store(conn, session_id: str, turn_id: str, now: datetime) -> l
 
 def live_context() -> dict:
     """Session, turn, message and seen items. Built here. Caller kwargs are not read."""
-    conn = _TEST_CONN if _TEST_CONN is not None else _provider_conn()
+    conn = _TEST_CONN if _TEST_CONN is not None else _session_conn()
     turn_id = _turn_id_from_context()
     record = _turn_record(turn_id)
     message = ""

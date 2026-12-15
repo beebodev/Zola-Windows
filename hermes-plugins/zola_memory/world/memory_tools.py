@@ -11,6 +11,23 @@ except ImportError:
     from world import writes
 
 TOOLSET = "zola_memory_cmds"
+_UNAVAILABLE = "Say you can't do that right now; nothing was saved or removed."
+
+
+def _refused_unavailable() -> str:
+    try:
+        from . import claim_writer
+    except ImportError:
+        from world import claim_writer
+    claim_writer.note_tool_unavailable()
+    return json.dumps(
+        {
+            "ok": False,
+            "state": "refused",
+            "reason": "memory_unavailable",
+            "guidance": _UNAVAILABLE,
+        }
+    )
 
 _CLAIM = {
     "type": "object",
@@ -134,7 +151,7 @@ def handle(name: str, args: dict | None = None, **kwargs: Any) -> str:
         ctx = claim_writer.live_context()
         conn = ctx.get("conn")
         if conn is None:
-            return json.dumps({"ok": False, "state": "refused", "reason": "missing_store"})
+            return _refused_unavailable()
         return json.dumps(
             notebook.save_entry(
                 conn,
@@ -189,7 +206,7 @@ def handle(name: str, args: dict | None = None, **kwargs: Any) -> str:
         ctx = claim_writer.live_context()
         conn = ctx.get("conn")
         if conn is None:
-            return json.dumps({"ok": False, "state": "refused", "reason": "missing_store"})
+            return _refused_unavailable()
         choice = payload.get("choice")
         confirm = payload.get("confirm")
         if confirm is None and "confirmed" in payload:

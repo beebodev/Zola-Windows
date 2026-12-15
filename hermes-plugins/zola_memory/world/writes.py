@@ -15,11 +15,24 @@ def _dump(payload: dict) -> str:
     return json.dumps(payload)
 
 
+def _unavailable(status: str) -> str:
+    claim_writer.note_tool_unavailable()
+    return _dump(
+        {
+            "ok": False,
+            "status": status,
+            "state": "refused",
+            "reason": "memory_unavailable",
+            "guidance": "Say you can't do that right now; nothing was saved or removed.",
+        }
+    )
+
+
 def write_propose(claims=(), **_forged: Any) -> str:
     # P11-T4: session, message and sources come from the turn and the store.
     ctx = claim_writer.live_context()
     if ctx["conn"] is None:
-        return _dump({"ok": False, "status": "not_saved", "reason": "missing_store"})
+        return _unavailable("not_saved")
     result = claim_writer.propose(
         ctx["conn"],
         session_id=ctx["session_id"],
@@ -39,7 +52,7 @@ def write_propose(claims=(), **_forged: Any) -> str:
 def _bound_spec(spec: dict) -> dict | str:
     ctx = claim_writer.live_context()
     if ctx["conn"] is None:
-        return "missing_store"
+        return "memory_unavailable"
     value = str((spec or {}).get("value_text") or "")
     texts = [row.get("text", "") for row in ctx["sources"] if row.get("text")]
     if texts:
@@ -91,7 +104,7 @@ def _bound_spec(spec: dict) -> dict | str:
 def write_confirm(link_id: str = "", by_whom: str = "", **_forged: Any) -> str:
     ctx = claim_writer.live_context()
     if ctx["conn"] is None or not link_id:
-        return _dump({"ok": False, "status": "not_saved", "reason": "missing_store"})
+        return _unavailable("not_saved")
     return _dump(claim_writer.confirm_link(ctx["conn"], link_id, by_whom or "brian"))
 
 
@@ -101,7 +114,7 @@ def write_correct(target_id: str = "", spec: dict | None = None, **_forged: Any)
     if isinstance(bound, str):
         return _dump({"ok": False, "status": "not_saved", "reason": bound})
     if ctx["conn"] is None or not target_id:
-        return _dump({"ok": False, "status": "not_saved", "reason": "missing_store"})
+        return _unavailable("not_saved")
     return _dump(claim_writer.correct_claim(ctx["conn"], "claim_writer", target_id, bound))
 
 
@@ -111,7 +124,7 @@ def write_retract(target_id: str = "", spec: dict | None = None, **_forged: Any)
     if isinstance(bound, str):
         return _dump({"ok": False, "status": "not_saved", "reason": bound})
     if not target_id:
-        return _dump({"ok": False, "status": "not_saved", "reason": "missing_store"})
+        return _unavailable("not_saved")
     return _dump(claim_writer.retract_claim(ctx["conn"], "claim_writer", target_id, bound))
 
 
@@ -122,7 +135,7 @@ def write_link(target_id: str = "", spec: dict | None = None, **_forged: Any) ->
     if isinstance(bound, str):
         return _dump({"ok": False, "status": "not_saved", "reason": bound})
     if not target_id:
-        return _dump({"ok": False, "status": "not_saved", "reason": "missing_store"})
+        return _unavailable("not_saved")
     return _dump(claim_writer.correct_claim(ctx["conn"], "claim_writer", target_id, bound))
 
 
@@ -135,7 +148,7 @@ def write_resolve(
 ) -> str:
     ctx = claim_writer.live_context()
     if ctx["conn"] is None or not mention_id or not entity_id:
-        return _dump({"ok": False, "status": "not_saved", "reason": "missing_store"})
+        return _unavailable("not_saved")
     return _dump(
         claim_writer.resolve_mention(ctx["conn"], mention_id, entity_id, reason or "said", by_whom or "brian")
     )
@@ -147,7 +160,7 @@ def write_end(target_id: str = "", events=(), revision: dict | None = None, **_f
     if isinstance(bound, str):
         return _dump({"ok": False, "status": "not_saved", "reason": bound})
     if not target_id:
-        return _dump({"ok": False, "status": "not_saved", "reason": "missing_store"})
+        return _unavailable("not_saved")
     return _dump(claim_writer.end_relationship(ctx["conn"], "claim_writer", target_id, events, bound))
 
 
@@ -157,14 +170,14 @@ def write_dispute(target_id: str = "", spec: dict | None = None, **_forged: Any)
     if isinstance(bound, str):
         return _dump({"ok": False, "status": "not_saved", "reason": bound})
     if not target_id:
-        return _dump({"ok": False, "status": "not_saved", "reason": "missing_store"})
+        return _unavailable("not_saved")
     return _dump(claim_writer.record_dispute(ctx["conn"], "claim_writer", target_id, bound))
 
 
 def write_undo(**_forged: Any) -> str:
     ctx = claim_writer.live_context()
     if ctx["conn"] is None:
-        return _dump({"ok": False, "status": "not_undone", "reason": "missing_store"})
+        return _unavailable("not_undone")
     bound = _bound_spec({
         "value_text": claim_writer.latest_turn_value(ctx["conn"], ctx["session_id"], ctx["turn_id"])
     })
@@ -209,8 +222,15 @@ def write_forget(**kwargs: Any) -> str:
     ctx = claim_writer.live_context()
     conn = ctx.get("conn")
     if conn is None:
+        claim_writer.note_tool_unavailable()
         return json.dumps(
-            {"ok": False, "state": "nothing_committed", "reason": "missing_store", "disclosure": ""}
+            {
+                "ok": False,
+                "state": "refused",
+                "reason": "memory_unavailable",
+                "disclosure": "",
+                "guidance": "Say you can't do that right now; nothing was saved or removed.",
+            }
         )
     try:
         from .. import forget

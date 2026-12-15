@@ -192,7 +192,12 @@ _SCRIPT = textwrap.dedent(
         )
         if isinstance(bridged, tuple) and bridged[1]:
             tool_name, tool_args = bridged[1]
-            result = registry.dispatch(tool_name, tool_args)
+            from model_tools import handle_function_call
+            result = handle_function_call(
+                tool_name,
+                tool_args,
+                session_id=getattr(agent, "session_id", "") or "",
+            )
             if isinstance(result, str):
                 try:
                     parsed = json.loads(result)
