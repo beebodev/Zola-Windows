@@ -462,6 +462,114 @@ class FailureTests(unittest.TestCase):
         self.assertFalse(payload["agent"])
 
 
+class LogHandlerTests(unittest.TestCase):
+    def test_one_handler_and_one_line_with_both_copies(self) -> None:
+        script = textwrap.dedent(
+            r"""
+            import importlib
+            import importlib.util
+            import json
+            import logging
+            import os
+            import sys
+            import types
+            from pathlib import Path
+
+            home, memory, workspace, hermes, boot_name, provider_name = sys.argv[1:7]
+            os.environ["HERMES_HOME"] = home
+            sys.path[:0] = [hermes, workspace]
+
+            def load(name, directory):
+                parent_name, _, _leaf = name.rpartition(".")
+                if parent_name and parent_name not in sys.modules:
+                    parent = types.ModuleType(parent_name)
+                    parent.__path__ = []
+                    parent.__package__ = parent_name
+                    sys.modules[parent_name] = parent
+                spec = importlib.util.spec_from_file_location(
+                    name, str(Path(directory) / "__init__.py"), submodule_search_locations=[directory],
+                )
+                module = importlib.util.module_from_spec(spec)
+                module.__package__ = name
+                module.__path__ = [directory]
+                sys.modules[name] = module
+                spec.loader.exec_module(module)
+                return module
+
+            def file_handlers():
+                logger = logging.getLogger("zola_memory")
+                return [h for h in logger.handlers if isinstance(h, logging.FileHandler)]
+
+            def flush():
+                for handler in logging.getLogger("zola_memory").handlers:
+                    handler.flush()
+
+            def count(token):
+                path = Path(home) / "logs" / "zola_memory.log"
+                if not path.is_file():
+                    return 0
+                return path.read_text(encoding="utf-8").count(token)
+
+            boot = load(boot_name, memory)
+            boot.register(None)
+            provider = load(provider_name, memory)
+            provider_log = importlib.import_module(provider_name + ".log")
+            boot_log = importlib.import_module(boot_name + ".log")
+            provider_log.write_event("zola_memory.single_probe")
+            flush()
+            attached = len(file_handlers())
+            lines = count("zola_memory.single_probe")
+            boot_log.close_file_handler()
+            boot_log.write_event("zola_memory.retired_probe")
+            flush()
+            retired_handlers = len(file_handlers())
+            retired_lines = count("zola_memory.retired_probe")
+            provider_log.write_event("zola_memory.provider_probe")
+            flush()
+            print(json.dumps({
+                "handlers": attached,
+                "lines": lines,
+                "retired_handlers": retired_handlers,
+                "retired_lines": retired_lines,
+                "provider_handlers": len(file_handlers()),
+                "provider_lines": count("zola_memory.provider_probe"),
+            }))
+            """
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "memories").mkdir()
+            (home / "memories" / "USER.md").write_text("", encoding="utf-8")
+            (home / "memories" / "MEMORY.md").write_text("", encoding="utf-8")
+            (home / "config.yaml").write_text(
+                "agent:\n  disabled_toolsets: [memory]\n",
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["HERMES_HOME"] = str(home)
+            completed = subprocess.run(
+                [
+                    str(_PYTHON), "-c", script,
+                    str(home), str(_MEMORY), str(_MEMORY.parent / "zola_workspace"), str(_HERMES),
+                    _BOOT, _PROVIDER,
+                ],
+                cwd=str(_MEMORY),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr[-2500:] + completed.stdout[-1500:])
+        payload = json.loads(completed.stdout.strip().splitlines()[-1])
+        self.assertEqual(payload["handlers"], 1, payload)
+        self.assertEqual(payload["lines"], 1, payload)
+        self.assertEqual(payload["retired_handlers"], 0, payload)
+        self.assertEqual(payload["retired_lines"], 0, payload)
+        self.assertEqual(payload["provider_handlers"], 1, payload)
+        self.assertEqual(payload["provider_lines"], 1, payload)
+
+
 class BootCopyTests(unittest.TestCase):
     def test_boot_register_retires_before_the_provider_copy(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

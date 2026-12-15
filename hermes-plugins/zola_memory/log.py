@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import sys
 from pathlib import Path
 from typing import Any, Optional
 
@@ -52,7 +54,6 @@ LOG_EVENT_SANITIZE_RETRY = "zola_memory.sanitize_retry"
 LOG_EVENT_FACT_EPISODE_UNLINKED = "zola_memory.fact_episode_unlinked"
 
 _logger = logging.getLogger("zola_memory")
-_file_handler_ready = False
 
 
 def _log_path() -> Path:
@@ -61,20 +62,40 @@ def _log_path() -> Path:
     return get_hermes_home() / "logs" / LOG_FILENAME
 
 
+def _copy_is_retired() -> bool:
+    """The discovery copy must not attach a handler after it is spent."""
+    package = sys.modules.get(__package__ or "")
+    return bool(getattr(package, "_BOOT_SPENT", False))
+
+
+def _same_log_file(handler: logging.Handler, path: Path) -> bool:
+    wanted = os.path.normcase(os.path.abspath(str(path)))
+    tagged = getattr(handler, "_zola_memory_log_path", None)
+    if tagged is not None and os.path.normcase(os.path.abspath(str(tagged))) == wanted:
+        return True
+    base = getattr(handler, "baseFilename", None)
+    if not base:
+        return False
+    return os.path.normcase(os.path.abspath(str(base))) == wanted
+
+
 def _ensure_file_handler() -> None:
-    global _file_handler_ready
-    if _file_handler_ready:
+    # The logger is process-wide. Each loaded copy of this module must see the
+    # handler the other copy already attached, and a retired copy adds none.
+    if _copy_is_retired():
         return
     try:
         path = _log_path()
+        if any(_same_log_file(handler, path) for handler in _logger.handlers):
+            return
         path.parent.mkdir(parents=True, exist_ok=True)
         # P6-STORE: FileHandler avoids a bare open() in production source — P6-D03
         handler = logging.FileHandler(str(path), encoding="utf-8")
+        handler._zola_memory_log_path = os.path.abspath(str(path))  # type: ignore[attr-defined]
         handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
         _logger.addHandler(handler)
         _logger.setLevel(logging.INFO)
         _logger.propagate = False
-        _file_handler_ready = True
     except Exception:
         _logger.debug("zola_memory log handler setup failed", exc_info=True)
 
@@ -99,14 +120,12 @@ def write_event(event: str, *, level: int = logging.INFO, **fields: Any) -> None
 
 def close_file_handler() -> None:
     """Close the log file this process opened. The next write opens it again."""
-    global _file_handler_ready
     for handler in list(_logger.handlers):
         _logger.removeHandler(handler)
         try:
             handler.close()
         except Exception:
             pass
-    _file_handler_ready = False
 
 
 def reset_log_handler_for_tests() -> None:
