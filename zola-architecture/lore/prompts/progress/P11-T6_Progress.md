@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5i landed; G7 redo next | 95e4dbf |
+| 5 Dev check | Phase 5j landed; G7 redo next | 816b3a7 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -1063,3 +1063,5 @@ J4. Guidance matches the result. A name suppression says she won't keep anything
 J5. With the flag handled before the email channel, both live-order cases fail: `('complete', 'suppressed', 0, 'complete', 'suppressed', 0, 1)` against `('complete', 'forgotten', 1, 'complete', 'forgotten', 1, 0)`. The first triple is "Forget that email." with the model setting the flag. The second is "Forget that email and don't keep anything new about it." With email and text handled first, the same run tombstones both messages, writes no suppression, and logs the content-free note.
 
 J6. Memory suite the way the gate runs it: 512 tests in 76.044s. Slow suite: 42 tests in 37.133s. Both under 120s. Floor is 512. TimeoutSec was not changed.
+
+Idle gate on `816b3a7`, dirty false, exit 0. Load samples just before were 17, 22, and 25. The dev client was closed for the gate. Stable was not touched. Gate times: client_checks 438/28.037, stable_scripts 60/148.373, dev_tools 16/3.988, zola_workspace 630/89.352, zola_memory 512/75.999, zola_memory_slow 42/36.871, zola_tools 44/0.317, zola_phone 72/21.521, speech_owner 69/3.534, kotlin_unit 98/25.266, gate_self 34/43.950. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261215-150653\result.json`.
