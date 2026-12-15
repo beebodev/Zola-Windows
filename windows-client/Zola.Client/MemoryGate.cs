@@ -101,4 +101,55 @@ public static class MemoryGate
             throw new MemoryNotReadyException();
         }
     }
+
+    // P11-T6: the first session waits while discovery's startup writes this interpreter's pid.
+    public static TimeSpan WaitBeforeFirstCreate { get; set; } = TimeSpan.FromSeconds(30);
+
+    public static TimeSpan WaitPoll { get; set; } = TimeSpan.FromMilliseconds(500);
+
+    public static bool Starting { get; private set; }
+
+    public static event Action? StartingChanged;
+
+    public static Func<DateTimeOffset>? ClockForChecks { get; set; }
+
+    public static Action<TimeSpan>? AdvanceForChecks { get; set; }
+
+    public static async Task WaitBeforeCreateAsync(string? profileDirectory, int? interpreterPid, CancellationToken cancel)
+    {
+        if (WaitBeforeFirstCreate <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        Starting = true;
+        StartingChanged?.Invoke();
+        try
+        {
+            var start = Now();
+            while (Now() - start < WaitBeforeFirstCreate)
+            {
+                if (Readiness(profileDirectory, interpreterPid) == true)
+                {
+                    return;
+                }
+
+                if (AdvanceForChecks is not null)
+                {
+                    AdvanceForChecks(WaitPoll);
+                }
+                else
+                {
+                    await Task.Delay(WaitPoll, cancel).ConfigureAwait(false);
+                }
+            }
+        }
+        finally
+        {
+            Starting = false;
+            StartingChanged?.Invoke();
+        }
+    }
+
+    private static DateTimeOffset Now() => ClockForChecks?.Invoke() ?? DateTimeOffset.UtcNow;
 }

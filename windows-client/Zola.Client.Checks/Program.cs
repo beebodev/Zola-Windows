@@ -1444,6 +1444,8 @@ internal sealed partial class CheckRunner
         var root = Path.Combine(Path.GetTempPath(), "p11t6-gate-" + Guid.NewGuid().ToString("N"));
         var memory = Path.Combine(root, "zola_memory");
         Directory.CreateDirectory(memory);
+        var previousWait = Zola.Client.MemoryGate.WaitBeforeFirstCreate;
+        Zola.Client.MemoryGate.WaitBeforeFirstCreate = TimeSpan.Zero;
         void WriteStatus(bool ready, string pid)
         {
             File.WriteAllText(
@@ -1581,9 +1583,142 @@ internal sealed partial class CheckRunner
                         && view.Level == SystemsCopy.Level.Down;
                 }
             }, Tally);
+
+            bool PastTheGate(Zola.Client.ChatSocket socket)
+            {
+                try
+                {
+                    socket.StartAsync().GetAwaiter().GetResult();
+                    return false;
+                }
+                catch (Zola.Client.MemoryNotReadyException)
+                {
+                    return false;
+                }
+                catch (Exception)
+                {
+                    return true;
+                }
+            }
+
+            Run("memory ready within the wait opens a session", () =>
+            {
+                Zola.Client.MemoryGate.WaitBeforeFirstCreate = TimeSpan.FromSeconds(30);
+                Zola.Client.MemoryGate.WaitPoll = TimeSpan.FromMilliseconds(500);
+                var now = DateTimeOffset.UnixEpoch;
+                var polls = 0;
+                Zola.Client.MemoryGate.ClockForChecks = () => now;
+                Zola.Client.MemoryGate.AdvanceForChecks = span =>
+                {
+                    polls++;
+                    now = now.Add(span);
+                    if (polls == 2)
+                    {
+                        WriteStatus(true, "4242");
+                    }
+                };
+                WriteStatus(true, "1");
+                Zola.Client.MemoryGate.ProfileForChecks = root;
+                Zola.Client.MemoryGate.PidForChecks = 4242;
+                var sawStarting = false;
+                void OnStarting()
+                {
+                    if (Zola.Client.MemoryGate.Starting)
+                    {
+                        sawStarting = true;
+                    }
+                }
+                Zola.Client.MemoryGate.StartingChanged += OnStarting;
+                try
+                {
+                    var view = SystemsCopy.Rows(new SystemsFacts(
+                        true, false, false, WatcherProcessLatch.Running, null, false,
+                        null, null, null, DateTimeOffset.UnixEpoch, true, false,
+                        MemoryStarting: true))[6];
+                    return PastTheGate(new Zola.Client.ChatSocket(new Zola.Client.Supervision.ServeGenerations()))
+                        && polls >= 2
+                        && sawStarting
+                        && view.State == SystemsCopy.MemoryStarting
+                        && view.Level == SystemsCopy.Level.Attention;
+                }
+                finally
+                {
+                    Zola.Client.MemoryGate.StartingChanged -= OnStarting;
+                    Zola.Client.MemoryGate.ClockForChecks = null;
+                    Zola.Client.MemoryGate.AdvanceForChecks = null;
+                    Zola.Client.MemoryGate.WaitBeforeFirstCreate = TimeSpan.Zero;
+                }
+            }, Tally);
+
+            Run("memory never ready is the refusal", () =>
+            {
+                File.Delete(Path.Combine(memory, "memory_status.json"));
+                Zola.Client.MemoryGate.WaitBeforeFirstCreate = TimeSpan.FromSeconds(30);
+                var now = DateTimeOffset.UnixEpoch;
+                Zola.Client.MemoryGate.ClockForChecks = () => now;
+                Zola.Client.MemoryGate.AdvanceForChecks = span => now = now.Add(span);
+                Zola.Client.MemoryGate.ProfileForChecks = root;
+                Zola.Client.MemoryGate.PidForChecks = 4242;
+                try
+                {
+                    new Zola.Client.ChatSocket(new Zola.Client.Supervision.ServeGenerations()).StartAsync().GetAwaiter().GetResult();
+                    return false;
+                }
+                catch (Zola.Client.MemoryNotReadyException ex)
+                {
+                    return ex.Message == Zola.Client.MemoryNotReadyException.Sentence;
+                }
+                finally
+                {
+                    Zola.Client.MemoryGate.ClockForChecks = null;
+                    Zola.Client.MemoryGate.AdvanceForChecks = null;
+                    Zola.Client.MemoryGate.WaitBeforeFirstCreate = TimeSpan.Zero;
+                }
+            }, Tally);
+
+            Run("memory stale pid during the wait then refuses", () =>
+            {
+                WriteStatus(true, "1");
+                Zola.Client.MemoryGate.WaitBeforeFirstCreate = TimeSpan.FromSeconds(30);
+                var now = DateTimeOffset.UnixEpoch;
+                var polls = 0;
+                var waitedWhileStale = false;
+                Zola.Client.MemoryGate.ClockForChecks = () => now;
+                Zola.Client.MemoryGate.AdvanceForChecks = span =>
+                {
+                    polls++;
+                    if (Zola.Client.MemoryGate.Readiness(root, 4242) == false && now - DateTimeOffset.UnixEpoch < TimeSpan.FromSeconds(30))
+                    {
+                        waitedWhileStale = true;
+                    }
+                    now = now.Add(span);
+                };
+                Zola.Client.MemoryGate.ProfileForChecks = root;
+                Zola.Client.MemoryGate.PidForChecks = 4242;
+                try
+                {
+                    new Zola.Client.ChatSocket(new Zola.Client.Supervision.ServeGenerations()).StartAsync().GetAwaiter().GetResult();
+                    return false;
+                }
+                catch (Zola.Client.MemoryNotReadyException ex)
+                {
+                    return polls > 1
+                        && waitedWhileStale
+                        && ex.Message == Zola.Client.MemoryNotReadyException.Sentence;
+                }
+                finally
+                {
+                    Zola.Client.MemoryGate.ClockForChecks = null;
+                    Zola.Client.MemoryGate.AdvanceForChecks = null;
+                    Zola.Client.MemoryGate.WaitBeforeFirstCreate = TimeSpan.Zero;
+                }
+            }, Tally);
         }
         finally
         {
+            Zola.Client.MemoryGate.WaitBeforeFirstCreate = previousWait;
+            Zola.Client.MemoryGate.ClockForChecks = null;
+            Zola.Client.MemoryGate.AdvanceForChecks = null;
             Zola.Client.MemoryGate.ProfileForChecks = null;
             Zola.Client.MemoryGate.PidForChecks = null;
             manager.Dispose();
