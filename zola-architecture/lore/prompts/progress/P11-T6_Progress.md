@@ -1007,3 +1007,11 @@ H5 `3b96a29`. Floor for `zola_memory` is 506. Direct runs: 506 tests in 66.606s,
 | speech_owner | PASS | 69 | 3.467 |
 | kotlin_unit | PASS | 98 | 26.712 |
 | gate_self | PASS | 34 | 43.106 |
+
+Plugins re-synced, 89 files, probe before false. Dev restarted. Interpreter startup_id 14340 matches the serve child. Stable was not running.
+
+G-PREFLIGHT on session `e3b5b312`: `zola_memory_cmds` enabled, 18 toolsets, skip-assembly catalog is the three names, beebodev true, one guards module and the resolver returns it, latest user text length 0.
+
+"Who is my wife?": prompt 12:32, tools `tool_search` then `tool_describe` then `session_search`, no `zola_save`, duration 15.5s. She does not have it. Not the memory-not-ready sentence.
+
+G2 save, same session: prompt 12:32:54 area, `tool_describe` at 12:32:57 then `zola_save` at 12:33:00 (0.11s, 174 chars). No `tool_search` on this turn. Duration 7.6s. One `notebook_entries` row with `origin_class=save`, `record_state=active`. Next line, not sent: `What sticks in winter?`
