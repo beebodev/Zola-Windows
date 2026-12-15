@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5i in progress | c018e50 |
+| 5 Dev check | Phase 5i landed; G7 redo next | 95e4dbf |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -1037,3 +1037,5 @@ I1 maps each channel to the tool name capture stores. On the lookup from before 
 I2 is the live-order test and the wording rows, which now go through capture. The seen query stays a literal statement, one tool name at a time.
 
 Memory suites before the idle gate: `zola_memory` 507 in 80.208s, `zola_memory_slow` 42 in 37.794s. Floor is 507.
+
+Idle gate on `95e4dbf`, dirty false, exit 0. Load samples just before were 28 and 30; the third read 76 as the gate started. Gate times: client_checks 438/35.932, stable_scripts 60/152.480, dev_tools 16/4.977, zola_workspace 630/90.842, zola_memory 507/75.569, zola_memory_slow 42/36.775, zola_tools 44/0.300, zola_phone 72/21.403, speech_owner 69/7.131, kotlin_unit 98/25.351, gate_self 34/44.233. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261215-134729\result.json`. The dev client was closed for the gate. Stable was not touched.
