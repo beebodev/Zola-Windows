@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5d live; G2 save not offered | 7b5f6a2 |
+| 5 Dev check | Phase 5d done; snapshot investigation, no code change | ee7c928 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -847,3 +847,13 @@ G1's second line. Brian reports her reply: "It hangs on the blue hook." The turn
 G2's save line. Brian reports she said she would remember it and that she cannot save because the memory tool is not available in this session. The turn at 09:57:32 finished complete in 7.8s. `msg_len=54`, `assistant_len=149`. The only tool call was `tool_search` (550 chars). No `zola_save` call. Notebook rows are unchanged. No save row.
 
 Inside pid 24076, session `2ee61754` offers 23 tools. `zola_save`, `zola_undo`, and `zola_forget_scope` are absent from that set, and so is `memory`. The process registry has all four. The session snapshot generation is 117. The registry generation is 123. `agent/agent_init.py:2280` snapshots tools in `_load_tools`. `_init_memory` at `:2294` loads the provider, and that `register()` is what calls `ctx.register_tool` for the three commands (`zola_memory/__init__.py:328`). The log order matches: `tool_search activated` at 09:44:04.594, then `Memory provider 'zola_memory' registered` at 09:44:04.707. No code change applied. Dev left running.
+
+## Snapshot investigation
+
+Claude's review, recorded as Claude's: correct stop. The three tools are registered after the agent's tool snapshot (`agent_init.py:2280` snapshot vs `:2294` provider registration), so the first session never offers them. Record as a lesson: F1's tool-list test resolved the process registry, not the tool list a live agent receives, so it wasn't a production-path proof (G-PROD-PATH).
+
+Phase 5d D1–D3 are done. `170493a` is the log fix. The two-copy test failed on the old code (2 handlers, 2 lines) and passed after. The idle gate on `170493a` passed. This start's 09:43:58 boot lines are one each. `l6_hold_guard.py` is the test helper and was not synced. That is not this defect.
+
+Lesson, G-PROD-PATH. F1's tool-list test resolved the process registry. The live agent in session `2ee61754` does not receive those names. A future G-PREFLIGHT must read the tool names of the session Brian is about to use, from that agent's snapshot, and the tool_search catalog for that same enabled set. The registry is not the proof.
+
+Hermes pin `345cd2b057a452236de401d3534b8502a7465e8d`. A second session was opened inside pid 24076 with no model turn, read, and closed. Its snapshot also has 23 tools and does not name the three commands. Its enabled set includes `zola_memory_cmds`. The fresh tool_search catalog for that enabled set contains `zola_save`, `zola_undo`, and `zola_forget_scope`. The first session's enabled set does not include `zola_memory_cmds`, and its catalog contains `zola_loops` only among the `zola_` names. `forget_memory` is the provider schema, injected after the snapshot and withheld with the memory toolset. Recommendation is discovery registration of `zola_memory_cmds`, with the handler forwarding to the provider copy. Brian's session was left as it was. Dev left running. No code change. The options are not implemented. Nothing further is asked of Brian until reviewed.
