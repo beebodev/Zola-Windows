@@ -1,0 +1,5 @@
+name: zola_memory
+version: 0.1.0
+description: "Zola memory. Discovery runs startup only; the provider still loads with the agent."
+author: Zola
+kind: standalone
