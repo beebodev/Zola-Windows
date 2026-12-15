@@ -27,7 +27,8 @@ import forget
 import identity
 import log as memlog
 import store
-from world import assembler, journal, memory_tools, notebook, notebook_import, phrase_scope, startup
+import time_context
+from world import assembler, fingerprints, journal, memory_tools, notebook, notebook_import, phrase_scope, startup
 from world import claim_writer
 
 NOW = datetime(2026, 6, 1, tzinfo=timezone.utc)
@@ -450,13 +451,18 @@ class CutoverTests(unittest.TestCase):
         self.assertFalse(any("planted_same_module" in item for item in problems))
 
 
-    def _seen(self, item_id: str, channel: str, when: str) -> None:
-        self.conn.execute(
-            "INSERT INTO fingerprint_seen (session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at) "
-            "VALUES ('s-ask', ?, ?, 'h', '', 'seen', ?, '2027-01-01T00:00:00Z')",
-            (item_id, channel, when),
-        )
-        self.conn.commit()
+    def _capture(self, session: str, tool: str, body: dict, when: str) -> None:
+        fingerprints.set_capture_connection_for_tests(self.conn)
+        from tools.approval_context import _approval_turn_id
+
+        _approval_turn_id.set("turn-" + session)
+        stamp = datetime.fromisoformat(when.replace("Z", "+00:00"))
+        time_context.set_clock_for_tests(lambda stamp=stamp: stamp)
+        try:
+            fingerprints.capture_payload(session, tool, body)
+        finally:
+            time_context.set_clock_for_tests(None)
+            fingerprints.set_capture_connection_for_tests(None)
 
     def _backup_db(self) -> bytes:
         self.conn.execute("PRAGMA wal_checkpoint(FULL)")
@@ -828,14 +834,18 @@ class CutoverTests(unittest.TestCase):
         self.assertFalse(notebook.cutover_enabled(self.home))
 
     def test_wording_rows_26_through_35(self) -> None:
-        self._seen("mail-1", "email", "2026-06-01T12:00:00Z")
+        self._capture("s-ask", "gmail_read", {"id": "mail-1", "text": "one"}, "2026-06-01T12:00:00Z")
         email = json.loads(phrase_scope.handle(self.conn, self.home, scope="email", count=1, session_id="s-ask"))
         self.assertEqual(email["state"], "complete")
-        self._seen("text-1", "text", "2026-06-01T12:01:00Z")
+        self._capture(
+            "s-ask", "phone_read_texts",
+            {"id": "v1\x1fdev\x1fsms\x1ftext-1", "body": "one"},
+            "2026-06-01T12:01:00Z",
+        )
         text = json.loads(phrase_scope.handle(self.conn, self.home, scope="text", count=1, session_id="s-ask"))
         self.assertEqual(text["state"], "complete")
-        self._seen("mail-2", "email", "2026-06-02T12:00:00Z")
-        self._seen("mail-3", "email", "2026-06-03T12:00:00Z")
+        self._capture("s-ask", "gmail_read", {"id": "mail-2", "text": "two"}, "2026-06-02T12:00:00Z")
+        self._capture("s-ask", "gmail_read", {"id": "mail-3", "text": "three"}, "2026-06-03T12:00:00Z")
         two = json.loads(phrase_scope.handle(self.conn, self.home, scope="email", count=2, session_id="s-ask"))
         self.assertEqual(two["state"], "complete")
         none = json.loads(phrase_scope.handle(self.conn, self.home, scope="email", count=1, session_id="s-empty"))
@@ -900,13 +910,13 @@ class CutoverTests(unittest.TestCase):
         )
 
     def test_row_28_asks_when_more_than_two_emails(self) -> None:
-        self._seen("mail-1", "email", "2026-06-01T12:00:00Z")
-        self._seen("mail-2", "email", "2026-06-02T12:00:00Z")
-        self._seen("mail-3", "email", "2026-06-03T12:00:00Z")
+        self._capture("s-ask", "gmail_search", {"id": "mail-1", "subject": "one"}, "2026-06-01T12:00:00Z")
+        self._capture("s-ask", "gmail_search", {"id": "mail-2", "subject": "two"}, "2026-06-02T12:00:00Z")
+        self._capture("s-ask", "gmail_search", {"id": "mail-3", "subject": "three"}, "2026-06-03T12:00:00Z")
         asked = json.loads(phrase_scope.handle(self.conn, self.home, scope="email", count=2, session_id="s-ask"))
         self.assertEqual(asked["state"], "ask")
         self.assertEqual(
-            self.conn.execute("SELECT COUNT(*) FROM fingerprint_seen WHERE channel = 'email'").fetchone()[0],
+            self.conn.execute("SELECT COUNT(*) FROM fingerprint_seen WHERE channel = 'gmail_search'").fetchone()[0],
             3,
         )
 
@@ -1000,8 +1010,8 @@ class CutoverTests(unittest.TestCase):
         yeah = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-yeah"))
         self.assertEqual(yeah["state"], "complete")
 
-        self._seen("mail-early", "email", "2026-06-01T12:00:00Z")
-        self._seen("mail-late", "email", "2026-06-02T12:00:00Z")
+        self._capture("s-ask", "gmail_search", {"id": "mail-early", "subject": "early"}, "2026-06-01T12:00:00Z")
+        self._capture("s-ask", "gmail_search", {"id": "mail-late", "subject": "late"}, "2026-06-02T12:00:00Z")
         asked = json.loads(phrase_scope.handle(
             self.conn, self.home, scope="email", count=1, session_id="s-ask",
         ))
@@ -1053,7 +1063,11 @@ class CutoverTests(unittest.TestCase):
             self.conn.execute("DELETE FROM pending_confirms")
             self.conn.commit()
         for about in paraphrases["g7"]:
-            self._seen("mail-" + about[:4], "email", "2026-06-01T12:00:00Z")
+            self._capture(
+                "s-ask", "gmail_read",
+                {"id": "mail-" + about[:4], "text": about},
+                "2026-06-01T12:00:00Z",
+            )
             result = json.loads(phrase_scope.handle(
                 self.conn, self.home, scope="email", about=about, count=1, session_id="s-ask",
             ))
@@ -1074,7 +1088,7 @@ class CutoverTests(unittest.TestCase):
             self.assertIn(result["state"], {"complete", "ask"}, about)
 
     def test_forget_email_and_text_source_scope(self) -> None:
-        self._seen("mail-src", "email", "2026-06-01T12:00:00Z")
+        self._capture("s-ask", "gmail_read", {"id": "mail-src", "text": "source"}, "2026-06-01T12:00:00Z")
         result = json.loads(phrase_scope.handle(self.conn, self.home, scope="email", count=1, session_id="s-ask"))
         self.assertEqual(result["state"], "complete")
         tombs = self.pconn.execute("SELECT COUNT(*) FROM phone_tombstones").fetchone()[0]
@@ -1088,8 +1102,8 @@ class CutoverTests(unittest.TestCase):
         self.test_name_suppress_refuses_a_later_save()
 
     def test_ask_which_holds_across_a_turn(self) -> None:
-        self._seen("mail-a", "email", "2026-06-01T12:00:00Z")
-        self._seen("mail-b", "email", "2026-06-02T12:00:00Z")
+        self._capture("s-ask", "gmail_search", {"id": "mail-a", "subject": "a"}, "2026-06-01T12:00:00Z")
+        self._capture("s-ask", "gmail_search", {"id": "mail-b", "subject": "b"}, "2026-06-02T12:00:00Z")
         asked = json.loads(phrase_scope.handle(self.conn, self.home, scope="email", count=1, session_id="s-ask"))
         self.assertEqual(asked["state"], "ask")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM pending_confirms").fetchone()[0], 1)

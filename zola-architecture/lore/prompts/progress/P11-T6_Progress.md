@@ -1031,3 +1031,5 @@ G3 evidence. The read set taint (`decision=set`, `reason=content_seen`). Line 2 
 Brian's decision, word for word: "Fix it and redo G7 (Recommended)".
 
 ## Phase 5i
+
+I1 maps each channel to the tool name capture stores. On the lookup from before that mapping, the live-order read then forget returns `not_found`. With the mapping, the same order tombstones the proactive key.

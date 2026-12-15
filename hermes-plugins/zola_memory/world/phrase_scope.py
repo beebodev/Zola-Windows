@@ -679,7 +679,7 @@ def _answer_pending(conn, home, pending, choice, confirm, session_id) -> str:
             spec = {"scope_kind": "proposition", "claim_id": item_id}
         else:
             spec = {"scope_kind": "source", "item_id": item_id}
-            hint = str(pending.get("name_hint") or "")
+            hint = str(pending["name_hint"] or "")
             if "\x1f" in item_id:
                 spec["source_key"] = item_id
             elif hint == "email" and not _content_hash_id(item_id):
