@@ -1036,7 +1036,7 @@ public sealed partial class MainWindow : Window
             _speechOwner?.KeepsFailing == true,
             _speechEngine.IsListeningDown,
             MemoryGate.Readiness(_backend.ProfileDirectory, _backend.ServeInterpreterPid),
-            MemoryGate.MarkerPresent(_backend.ProfileDirectory) && _backend.ServeInterpreterPid is null));
+            MemoryGate.MarkerPresent(_backend.ProfileDirectory) && _backend.ServeInterpreterPid is null);
         var rows = SystemsCopy.Rows(facts);
         ApplySystemRow(SystemsBackend, SystemsBackendLabel, SystemsBackendState, SystemsBackendDot, rows[0]);
         ApplySystemRow(SystemsWatcher, SystemsWatcherLabel, SystemsWatcherState, SystemsWatcherDot, rows[1]);
