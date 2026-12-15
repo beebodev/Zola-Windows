@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5e committed; memory gate timeout | 9a99f15 |
+| 5 Dev check | Phase 5f committed; memory suite above 95s | 82fa76f |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -875,3 +875,43 @@ Memory suite, idle, without the gate's verbose flag: 547 tests in 113.682s. The 
 Full gate on `9a99f15`, dirty false, exit 2. client_checks 438 / 28.109s, floor 424. stable_scripts 60 / 182.5s. dev_tools 16 / 4.744s. zola_workspace 630 / 105.267s. zola_memory INFRA, timeout after 120s, floor 534. zola_tools 44 / 0.386s. zola_phone 72 / 25.073s. speech_owner 69 / 4.008s. kotlin_unit 98 / 28.46s. gate_self 34 / 49.065s. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261215-103708\result.json`. A memory-only gate rerun also timed out at 120.206s. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261215-104917\result.json`. TimeoutSec was not changed. Plugins were not re-synced. Dev was not restarted.
 
 STOP. The memory suite does not finish inside the gate's 120s. Nothing further is asked of Brian until reviewed.
+
+## Phase 5f
+
+Claude's review, recorded as Claude's: Phase 5e's code is accepted. `a6f6945`, `7dbab91`, and `9a99f15` are what F1 should have been. `eeedc68` fixed a latent defect: under the serve package name, the tool's store lookup couldn't find the provider's connection. The gate failure is a timing problem, not a code defect. TimeoutSec stays at 120 unless Brian decides otherwise.
+
+Defect, found by the real-agent test in `9a99f15`, fixed in `eeedc68`. Registry-level tests called `memory_tools.handle` on a copy whose modules were already bound as `store`. The serve provider is named `_hermes_user_memory.zola_memory__source_<digest>`. Its store lookup did `import store`, and its connection did not live on a module named `zola_memory`. Those tests never opened the provider's connection, so they passed while a real `AIAgent` save could not. Lesson: a registry dispatch is not a production-path proof of the provider copy (G-PROD-PATH).
+
+T1, one idle memory-only run, before the consolidation. Zola was not running. Load samples 17, 16, 22. 547 tests, 0 failures, 100.926s.
+
+| seconds | test |
+| --- | --- |
+| 12.019 | `test_s51m_shutdown` bounded stress |
+| 9.215 | `test_p11_t3_phase4` large-store read |
+| 8.037 | `test_p11_t3_core` adapter deadline |
+| 7.102 | `test_p11_t6_agent_catalog` real agent |
+| 4.205 | `test_p11_t3_phase4` dev tool names |
+| 3.140 | `test_p11_t6_boot` forget races |
+| 2.456 | `test_p11_t5_scopes` wording rows |
+| 2.148 | `test_p11_t0_races` read during forget |
+| 1.123 | `test_p11_t6_boot` register once |
+| 1.086 | `test_p11_t0_census` stage harness |
+| 0.949 | `test_p11_t0_census` claim readers |
+| 0.920 | `test_p11_t6_cutover` planted second writers |
+| 0.883 | `test_p11_t6_cutover` planted notebook writer |
+| 0.881 | `test_p11_t6_cutover` planted journal writer |
+| 0.848 | `test_p11_t6_cutover` planted forget orphan |
+
+The eight tests added in Phase 5c–5e took 13.744s of that run. The real-agent test is 7.102s: one interpreter. A boot check that only loads the plugin is about 0.6s, and the dev-tool-name check, which is `discover_plugins` and no `AIAgent`, is 4.205s. The rest of the 7.102s is constructing the agent and running the catalog, the three searches, and the save. The forget-race check is 3.140s. The same race in this process is 2.148s, so about a second is the interpreter and the imports, and the rest is the race. The other boot checks, 3.500s together, are interpreter starts and plugin imports. They do not construct an agent.
+
+`82fa76f` runs those boot checks in one interpreter. Each job wipes the plugin modules and closes the log file and the store connection before the next job. The real-agent checks were already one interpreter and one `AIAgent`: enabled set, catalog, the three searches, the provider-copy save, and both refusals. The assertions are unchanged. With discovery registration removed, the agent test fails because `enabled` is false. With the forwarder calling the boot copy, it fails because the ambiguous call is not `refused`. With the provider load registering the tools again, the once-test fails because the provider-only list is the three names instead of empty. After those plants were restored, the boot file's six tests passed in 3.754s.
+
+T3. Memory-only, Zola not running, load 2, 9, 3: 547 tests, 0 failures, 116.741s. The boot checks other than the race dropped from 3.500s to 1.764s. The race stayed 3.142s. The agent test was 7.522s. Full gate on `82fa76f`, dirty false, exit 0. Load samples before it were 19, 16, 14. client_checks 438 / 28.314s, floor 424. stable_scripts 60 / 151.085s. dev_tools 16 / 4.033s. zola_workspace 630 / 90.367s. zola_memory 547 / 98.084s, floor 534. zola_tools 44 / 0.375s. zola_phone 72 / 23.798s. speech_owner 69 / 4.045s. kotlin_unit 98 / 28.917s. gate_self 34 / 45.267s. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261215-111353\result.json`. TimeoutSec was not changed. The gate passed. Both memory times are above 95s. Plugins were not re-synced. Dev was not restarted.
+
+STOP. Nothing further is asked of Brian until he chooses.
+
+(a) Split the three slow files out of `tests/`, because discovery walks every file under that directory. Move `test_s51m_shutdown.py` (12 tests, 13.396s), `test_p11_t3_phase4.py` (22 tests, 15.493s), and `test_p11_t3_core.py` (8 tests, 8.226s) to `hermes-plugins/zola_memory/slowtests/`. New suite `zola_memory_slow`, discover `slowtests`, floor 42, TimeoutSec 120. `zola_memory` floor becomes 505. Those floors sum to 547. The old floor 534 cannot stay on the reduced suite. On the T1 times the reduced suite is 63.811s and the new suite is 37.115s.
+
+(b) Raise `zola_memory` TimeoutSec from 120 to 160. The slowest finish measured is 132.989s, and the same suite then varied by about 16s (100.926s, then 116.741s). 160 covers both.
+
+Recommendation is (a). Raising the timeout does not bring the idle run to 95s. The split does, and it leaves TimeoutSec at 120.
