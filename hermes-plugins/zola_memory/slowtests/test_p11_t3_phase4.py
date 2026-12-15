@@ -18,7 +18,7 @@ from unittest import mock
 _PDT = timezone(timedelta(hours=-7), name="PDT")
 
 _MEMORY = Path(__file__).resolve().parents[1]
-_FIXTURES = Path(__file__).resolve().parent / "fixtures"
+_FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
 _HERMES = Path(r"C:\Users\test\Dev\hermes-agent")
 _WORKSPACE = _MEMORY.parent / "zola_workspace"
 for _entry in (str(_HERMES), str(_WORKSPACE), str(_MEMORY)):
