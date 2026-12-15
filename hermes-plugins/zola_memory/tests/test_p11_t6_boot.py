@@ -26,6 +26,133 @@ _PYTHON = _HERMES / ".venv" / "Scripts" / "python.exe"
 _BOOT = "hermes_plugins.zola_memory"
 _PROVIDER = "_hermes_user_memory.zola_memory__source_abcdef0123456789"
 
+# One interpreter for every boot-copy check. Each job wipes the plugin modules
+# and the process-wide log handlers first, so the assertions still see a fresh
+# copy. The forget-race job aliases the bare module names only after that wipe.
+_WORKER = {"proc": None}
+_DRIVER = r"""
+import gc, io, json, logging, os, sqlite3, sys, traceback
+from contextlib import redirect_stderr, redirect_stdout
+
+prefixes = (
+    "hermes_plugins", "_hermes_user_memory", "read_common", "zola_memory",
+    "store", "forget", "consolidate", "fact_index", "pending", "retrieve",
+    "provider", "log", "world", "identity", "command_forward", "guards",
+    "notebook", "journal",
+)
+
+def wipe():
+    for name in list(sys.modules):
+        if name in prefixes or any(name.startswith(p + ".") for p in prefixes):
+            del sys.modules[name]
+    for logger_name in ("zola_memory", "zola_workspace"):
+        logger = logging.getLogger(logger_name)
+        for handler in list(logger.handlers):
+            logger.removeHandler(handler)
+            try:
+                handler.close()
+            except Exception:
+                pass
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    job = json.loads(raw)
+    wipe()
+    if job.get("home"):
+        os.environ["HERMES_HOME"] = job["home"]
+    elif "HERMES_HOME" in os.environ:
+        del os.environ["HERMES_HOME"]
+    sys.argv = ["job", *job["argv"]]
+    out = io.StringIO()
+    err = io.StringIO()
+    code = 0
+    try:
+        with redirect_stdout(out), redirect_stderr(err):
+            ns = {"__name__": "__main__", "__builtins__": __builtins__}
+            exec(compile(job["script"], job["name"], "exec"), ns)
+    except SystemExit as exc:
+        code = int(exc.code or 0)
+    except Exception:
+        code = 1
+        err.write(traceback.format_exc())
+    for logger_name in ("zola_memory", "zola_workspace"):
+        logger = logging.getLogger(logger_name)
+        for handler in list(logger.handlers):
+            logger.removeHandler(handler)
+            try:
+                handler.close()
+            except Exception:
+                pass
+    home = job.get("home") or ""
+    if home:
+        root = os.path.normcase(os.path.abspath(home))
+        try:
+            found = [obj for obj in gc.get_objects() if type(obj) is sqlite3.Connection]
+        except Exception:
+            found = []
+        for obj in found:
+            try:
+                rows = obj.execute("PRAGMA database_list").fetchall()
+            except Exception:
+                continue
+            if any(
+                str(row[2] or "") and os.path.normcase(os.path.abspath(str(row[2]))).startswith(root)
+                for row in rows
+            ):
+                try:
+                    obj.close()
+                except Exception:
+                    pass
+    sys.stdout.write("@@P11@@" + json.dumps({
+        "code": code,
+        "stdout": out.getvalue()[-4000:],
+        "stderr": err.getvalue()[-4000:],
+    }) + "\n")
+    sys.stdout.flush()
+"""
+
+
+def _worker():
+    proc = _WORKER["proc"]
+    if proc is not None and proc.poll() is None:
+        return proc
+    proc = subprocess.Popen(
+        [str(_PYTHON), "-u", "-c", _DRIVER],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        cwd=str(_MEMORY),
+    )
+    _WORKER["proc"] = proc
+    return proc
+
+
+def _run_job(name: str, script: str, argv: list, home: Path | None):
+    proc = _worker()
+    assert proc.stdin is not None and proc.stdout is not None
+    proc.stdin.write(json.dumps({
+        "name": name,
+        "script": script,
+        "argv": [str(item) for item in argv],
+        "home": str(home) if home is not None else "",
+    }) + "\n")
+    proc.stdin.flush()
+    while True:
+        line = proc.stdout.readline()
+        if not line:
+            err = ""
+            if proc.stderr is not None:
+                err = proc.stderr.read()
+            raise AssertionError(f"worker died during {name}\n{err[-2000:]}")
+        if line.startswith("@@P11@@"):
+            payload = json.loads(line[len("@@P11@@"):])
+            return subprocess.CompletedProcess(
+                [name], payload["code"], payload["stdout"], payload["stderr"],
+            )
+
 _SCRIPT = textwrap.dedent(
     r"""
     import gc
@@ -214,20 +341,11 @@ class OnceTests(unittest.TestCase):
                 "agent:\n  disabled_toolsets: [memory]\n",
                 encoding="utf-8",
             )
-            env = os.environ.copy()
-            env["HERMES_HOME"] = str(home)
-            completed = subprocess.run(
-                [
-                    str(_PYTHON), "-c", script,
-                    str(home), str(_MEMORY), str(_MEMORY.parent / "zola_workspace"), str(_HERMES),
-                    mode, _BOOT, _PROVIDER,
-                ],
-                cwd=str(_MEMORY),
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=120,
-                check=False,
+            completed = _run_job(
+                "once-" + mode,
+                script,
+                [str(home), str(_MEMORY), str(_MEMORY.parent / "zola_workspace"), str(_HERMES), mode, _BOOT, _PROVIDER],
+                home,
             )
             self.assertEqual(completed.returncode, 0, completed.stderr[-2000:])
             return json.loads(completed.stdout.strip().splitlines()[-1])
@@ -349,20 +467,11 @@ class ResolverTests(unittest.TestCase):
                 "agent:\n  disabled_toolsets: [memory]\n",
                 encoding="utf-8",
             )
-            env = os.environ.copy()
-            env["HERMES_HOME"] = str(home)
-            completed = subprocess.run(
-                [
-                    str(_PYTHON), "-c", script,
-                    str(home), str(_MEMORY), str(_MEMORY.parent / "zola_workspace"), str(_HERMES),
-                    _BOOT, _PROVIDER,
-                ],
-                cwd=str(_MEMORY),
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=120,
-                check=False,
+            completed = _run_job(
+                "resolver",
+                script,
+                [str(home), str(_MEMORY), str(_MEMORY.parent / "zola_workspace"), str(_HERMES), _BOOT, _PROVIDER],
+                home,
             )
         self.assertEqual(completed.returncode, 0, completed.stderr[-2500:] + completed.stdout[-1500:])
         payload = json.loads(completed.stdout.strip().splitlines()[-1])
@@ -455,20 +564,11 @@ class FailureTests(unittest.TestCase):
                 "agent:\n  disabled_toolsets: [memory]\n",
                 encoding="utf-8",
             )
-            env = os.environ.copy()
-            env["HERMES_HOME"] = str(home)
-            completed = subprocess.run(
-                [
-                    str(_PYTHON), "-c", script,
-                    str(home), str(_MEMORY), str(_MEMORY.parent / "zola_workspace"), str(_HERMES),
-                    _BOOT, _PROVIDER,
-                ],
-                cwd=str(_MEMORY),
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=120,
-                check=False,
+            completed = _run_job(
+                "failure",
+                script,
+                [str(home), str(_MEMORY), str(_MEMORY.parent / "zola_workspace"), str(_HERMES), _BOOT, _PROVIDER],
+                home,
             )
         self.assertEqual(completed.returncode, 0, completed.stderr[-2500:] + completed.stdout[-1500:])
         payload = json.loads(completed.stdout.strip().splitlines()[-1])
@@ -564,20 +664,11 @@ class LogHandlerTests(unittest.TestCase):
                 "agent:\n  disabled_toolsets: [memory]\n",
                 encoding="utf-8",
             )
-            env = os.environ.copy()
-            env["HERMES_HOME"] = str(home)
-            completed = subprocess.run(
-                [
-                    str(_PYTHON), "-c", script,
-                    str(home), str(_MEMORY), str(_MEMORY.parent / "zola_workspace"), str(_HERMES),
-                    _BOOT, _PROVIDER,
-                ],
-                cwd=str(_MEMORY),
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=120,
-                check=False,
+            completed = _run_job(
+                "log",
+                script,
+                [str(home), str(_MEMORY), str(_MEMORY.parent / "zola_workspace"), str(_HERMES), _BOOT, _PROVIDER],
+                home,
             )
         self.assertEqual(completed.returncode, 0, completed.stderr[-2500:] + completed.stdout[-1500:])
         payload = json.loads(completed.stdout.strip().splitlines()[-1])
@@ -600,13 +691,10 @@ class BootCopyTests(unittest.TestCase):
                 "agent:\n  disabled_toolsets: [memory]\n",
                 encoding="utf-8",
             )
-            env = os.environ.copy()
-            env["HERMES_HOME"] = str(home)
-            completed = subprocess.run(
+            completed = _run_job(
+                "boot",
+                _SCRIPT,
                 [
-                    str(_PYTHON),
-                    "-c",
-                    _SCRIPT,
                     str(home),
                     str(_MEMORY),
                     str(_MEMORY.parent / "zola_workspace"),
@@ -614,12 +702,7 @@ class BootCopyTests(unittest.TestCase):
                     _BOOT,
                     _PROVIDER,
                 ],
-                cwd=str(_MEMORY),
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=120,
-                check=False,
+                home,
             )
             self.assertEqual(completed.returncode, 0, completed.stderr[-2000:] + completed.stdout[-2000:])
             payload = json.loads(completed.stdout.strip().splitlines()[-1])
@@ -688,14 +771,7 @@ class BootCopyTests(unittest.TestCase):
         )
         # The race module puts the plugin directory on sys.path. Seed the provider
         # names before that import so ``import forget`` is the provider copy.
-        completed = subprocess.run(
-            [str(_PYTHON), "-c", script],
-            cwd=str(_MEMORY),
-            capture_output=True,
-            text=True,
-            timeout=180,
-            check=False,
-        )
+        completed = _run_job("races", script, [], None)
         self.assertEqual(completed.returncode, 0, completed.stderr[-3000:] + completed.stdout[-2000:])
 
 
