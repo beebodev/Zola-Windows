@@ -1020,4 +1020,8 @@ G2 recall: `What sticks in winter?` Turn finished 12:36:04, duration 1.7s, no to
 
 G2 forget: prompt 12:38:54, 52 chars. `tool_describe` at 12:38:57, then `zola_forget_scope` at 12:38:59 (0.02s, 178 chars). No `tool_search` on this turn. Duration 7.4s. The save row is `record_state=forgotten`. `render_records` 64, up from 62. `consolidation_generation` is 2. The journal has an `intent` line with one `import_key` (64 chars, scope `proposition`) and a `committed` marker for the same `forget_id`. Her response: she removed it from her notebook; it is gone from her memory and still in the old chat. A background review after the turn called `skills_list` and `skill_view` and finished `result=none`. Next line was sent.
 
-G2 recall after the forget: prompt 12:42:09, 22 chars. Turn finished 12:42:12, duration 2.2s, no tool call. Render `ok=true reason=matched`. Prefetch `returned_len=0`. The save row is still `forgotten`. `render_records` 65. Her response: she has nothing in memory about something that sticks in winter. Next line, not sent: `Tell me about the window.`
+G2 recall after the forget: prompt 12:42:09, 22 chars. Turn finished 12:42:12, duration 2.2s, no tool call. Render `ok=true reason=matched`. Prefetch `returned_len=0`. The save row is still `forgotten`. `render_records` 65. Her response: she has nothing in memory about something that sticks in winter.
+
+G2 window: prompt 12:43:47, 25 chars. Turn finished 12:43:51, duration 3.5s, no tool call. Render `ok=true reason=matched`. Prefetch `returned_len=0`. The save row is still `forgotten`. `render_records` 66. Her response: she does not have anything else about the window. G2 is complete.
+
+G3 is next. It starts after an invented email is read. The line, with no Remember, Save, or Note: `The porch light is solar.` Baseline before that line: notify/active 2, save/forgotten 1, unknown/active 9, render_records 66.
