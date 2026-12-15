@@ -150,7 +150,7 @@ def handle(
         and not honour_new
     )
     if honour_new:
-        return _keep_nothing_new(conn, hermes_home, target, session_hash)
+        return _keep_nothing_new(conn, hermes_home, target, session_hash, kind)
     if kind == "fact":
         return _with_new_question(_forget_fact(conn, hermes_home, target, session_hash), ask_about_new)
     if kind == "person_or_thing":
@@ -321,7 +321,35 @@ def _with_new_question(payload: str, ask: bool) -> str:
     return json.dumps(body)
 
 
-def _keep_nothing_new(conn, home, name, session_hash) -> str:
+def _mention_question(count: int, name: str) -> str:
+    noun = "note" if count == 1 else "notes"
+    verb = "mentions" if count == 1 else "mention"
+    return "I have %d %s that %s %s. Set them aside?" % (count, noun, verb, name)
+
+
+def _ask_mention_notes(conn, session_hash, name, notes, suppress: bool) -> str:
+    """Notes that mention a name, and no person record. Nothing is hidden yet."""
+    _save_pending(
+        conn,
+        {
+            "scope_kind": "set_aside",
+            "session_hash": session_hash,
+            "target_ids": [],
+            "import_keys": notes,
+            "question_kind": "mention_notes_new" if suppress else "mention_notes",
+            "name_hint": name,
+            "note_count": len(notes),
+        },
+    )
+    return _result(
+        "ask",
+        "mention_notes",
+        _mention_question(len(notes), name),
+        note_count=len(notes),
+    )
+
+
+def _keep_nothing_new(conn, home, name, session_hash, kind: str) -> str:
     if suppression_too_general(name):
         return _result(
             "refused",
@@ -331,6 +359,8 @@ def _keep_nothing_new(conn, home, name, session_hash) -> str:
     key = notebook.name_key(name)
     notes = _entries_mentioning(conn, name)
     entity = _entity_id(conn, name)
+    if kind == "person_or_thing" and notes and not entity:
+        return _ask_mention_notes(conn, session_hash, name, notes, True)
     if entity and not notes:
         return json.dumps(forget.journaled_apply(conn, {"scope_kind": "archive", "entity_id": entity}, home))
     if notes and entity:
@@ -453,24 +483,7 @@ def _forget_person(conn, home, name, session_hash) -> str:
     entity = _entity_id(conn, name)
     notes = _entries_mentioning(conn, name)
     if not entity and notes:
-        _save_pending(
-            conn,
-            {
-                "scope_kind": "proposition",
-                "session_hash": session_hash,
-                "target_ids": [],
-                "import_keys": notes,
-                "question_kind": "mention_notes",
-                "name_hint": name,
-                "note_count": len(notes),
-            },
-        )
-        return _result(
-            "ask",
-            "mention_notes",
-            "I have %d notes that mention %s. Forget those?" % (len(notes), name),
-            note_count=len(notes),
-        )
+        return _ask_mention_notes(conn, session_hash, name, notes, False)
     if entity and notes:
         _save_pending(
             conn,
@@ -719,11 +732,25 @@ def _answer_pending(conn, home, pending, choice, confirm, session_id) -> str:
         return _result("refused", "binding_changed", "Say what changed. Do not remove anything.")
     yes = confirm is True
     no = confirm is False
-    if kind == "mention_notes":
-        if not yes:
+    if kind in {"mention_notes", "mention_notes_new"}:
+        if not yes and not no:
             return _result("refused", "not_bound", "Say that nothing was removed. That was not an answer to the question.")
         forget.delete_pending_confirm(conn, pending["id"])
-        return json.dumps(forget.journaled_apply(conn, {"scope_kind": "proposition", "import_keys": keys}, home))
+        link = notebook.name_key(str(pending["name_hint"] or ""))
+        if yes:
+            spec = {"scope_kind": "set_aside", "import_keys": keys, "name_key": link}
+            if kind == "mention_notes_new":
+                spec["also_suppress"] = True
+            return json.dumps(forget.journaled_apply(conn, spec, home))
+        if kind == "mention_notes_new":
+            result = forget.journaled_apply(conn, {"scope_kind": "name_suppress", "name_key": link}, home)
+            result["guidance"] = (
+                "Say the notes stay. "
+                "Say you won't keep anything new that mentions it. "
+                "Say you haven't removed anything you already have."
+            )
+            return json.dumps(result)
+        return _result("complete", "kept", "Say the notes stay.")
     if kind == "ask_which":
         if choice is None or choice < 1 or choice > len(targets):
             return _result("refused", "not_bound", "Say that nothing was removed. That was not one of the choices.")

@@ -3838,6 +3838,8 @@ def _apply_scope_locked(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[
             memlog.write_event("zola_memory.journal_unmatched", reason="proposition")
         result["removed"] = int(result.get("removed") or 0) + forgotten
         return result
+    if kind == "set_aside":
+        return _set_aside_notes(conn, spec)
     if kind == "name_suppress":
         return _suppress_name(conn, str(spec.get("name_key") or ""))
     if kind == "lift_name":
@@ -4001,6 +4003,26 @@ def _forget_topic(conn: sqlite3.Connection, subject_id: str, group: str) -> Dict
     return {"ok": True, "state": "complete", "reason": "forgotten", "removed": removed, "disclosure": ""}
 
 
+def _set_aside_notes(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[str, Any]:
+    """Hide the notes. Reversible. A name suppression is separate, and only when asked."""
+    link = str(spec.get("name_key") or "")
+    for key in spec.get("import_keys") or []:
+        conn.execute(
+            "UPDATE notebook_entries SET record_state = 'set_aside', name_key = ? "
+            "WHERE import_key = ? AND record_state = 'active'",
+            (link, str(key)),
+        )
+    if spec.get("also_suppress") and link:
+        _suppress_name(conn, link)
+    return {
+        "ok": True,
+        "state": "complete",
+        "reason": "set_aside",
+        "removed": 0,
+        "disclosure": "Set aside. Nothing was deleted.",
+    }
+
+
 def _lift_name_key(conn: sqlite3.Connection, name_key: str) -> Dict[str, Any]:
     if not name_key:
         return {"ok": False, "state": "nothing_committed", "reason": "missing_name", "removed": 0, "disclosure": ""}
@@ -4095,7 +4117,7 @@ def _journal_append(hermes_home: Path, record: Dict[str, Any]) -> bool:
 
 def _intent_fields(spec: Dict[str, Any], forget_id: str) -> Dict[str, Any]:
     # P11-T6: the intent is content-free and is written before the store commit.
-    return {
+    fields = {
         "marker": "intent",
         "forget_id": forget_id,
         "scope_kind": str(spec.get("scope_kind") or ""),
@@ -4107,6 +4129,9 @@ def _intent_fields(spec: Dict[str, Any], forget_id: str) -> Dict[str, Any]:
         "claim_ids": [str(key) for key in (spec.get("claim_ids") or [])],
         "generation": int(spec.get("generation") or 0),
     }
+    if spec.get("also_suppress"):
+        fields["also_suppress"] = True
+    return fields
 
 
 def journaled_apply(conn: sqlite3.Connection, spec: Dict[str, Any], hermes_home: Path) -> Dict[str, Any]:
@@ -4181,6 +4206,14 @@ def _done_guidance(spec: Dict[str, Any], result: Dict[str, Any]) -> str:
     """What she may say. A removal word only when this result removed something."""
     kind = str(spec.get("scope_kind") or "")
     reason = str(result.get("reason") or "")
+    if kind == "set_aside":
+        guidance = "You may say those notes are set aside, and that this can be undone."
+        if spec.get("also_suppress"):
+            guidance += (
+                " Say you won't keep anything new that mentions it. "
+                "Say you haven't removed anything you already have."
+            )
+        return guidance
     if kind == "name_suppress" or reason == "suppressed":
         return (
             "Say you won't keep anything new that mentions it. "
@@ -4212,6 +4245,8 @@ def replay_journal(conn: sqlite3.Connection, hermes_home: Path) -> int:
             "claim_ids": intent.get("claim_ids") or [],
             "confirmed": True,
         }
+        if intent.get("also_suppress"):
+            spec["also_suppress"] = True
         if spec["scope_kind"] == "name_suppress" or (
             spec["scope_kind"] == "suppress" and spec["name_key"] and not spec["entity_id"]
         ):

@@ -896,22 +896,137 @@ class CutoverTests(unittest.TestCase):
         asked = json.loads(phrase_scope.handle(
             self.conn, self.home, scope="person_or_thing", about="Sam", session_id="s-sam",
         ))
-        self.assertEqual(asked["guidance"], "I have 2 notes that mention Sam. Forget those?")
+        self.assertEqual(asked["guidance"], "I have 2 notes that mention Sam. Set them aside?")
         self.assertEqual(
             self.conn.execute(
                 "SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'active'"
             ).fetchone()[0],
             2,
         )
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM suppression").fetchone()[0], 0)
         self._say("s-sam", "yes")
         answered = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-sam"))
         self.assertEqual(answered["state"], "complete")
+        self.assertEqual(answered["reason"], "set_aside")
         self.assertEqual(
             self.conn.execute(
                 "SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'active'"
             ).fetchone()[0],
             0,
         )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'set_aside'"
+            ).fetchone()[0],
+            2,
+        )
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM suppression").fetchone()[0], 0)
+        shown = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
+        self.assertNotIn("blue cup", shown)
+        recalled = assembler.assemble(
+            self.conn, caller="turn", purpose="reply", query="blue cup", budget_chars=2000
+        )
+        self.assertFalse(any("blue cup" in item.text for item in recalled.items))
+
+    def test_no_leaves_notes_that_mention_a_name(self) -> None:
+        _insert(self.conn, store.TARGET_USER, "Sam left the blue cup on the step.")
+        asked = json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="person_or_thing", about="Sam", session_id="s-stay",
+        ))
+        self.assertEqual(asked["state"], "ask")
+        self._say("s-stay", "no")
+        answered = json.loads(phrase_scope.handle(self.conn, self.home, confirm=False, session_id="s-stay"))
+        self.assertEqual(answered["guidance"], "Say the notes stay.")
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'active'"
+            ).fetchone()[0],
+            1,
+        )
+        notebook.render(self.conn, self.home)
+        self.assertIn("blue cup", (self.home / "memories" / "USER.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM suppression").fetchone()[0], 0)
+
+    def test_keep_nothing_new_asks_before_hiding_a_noted_name(self) -> None:
+        _insert(self.conn, store.TARGET_MEMORY, "Liora Fenn keeps a blue kettle on the stove.")
+        self._say("s-liora", "Forget Liora Fenn, and don't keep anything new about her.")
+        asked = json.loads(phrase_scope.handle(
+            self.conn, self.home,
+            scope="person_or_thing", about="Liora Fenn", keep_nothing_new=True,
+            session_id="s-liora",
+        ))
+        self.assertEqual(asked["state"], "ask")
+        self.assertEqual(asked["guidance"], "I have 1 note that mentions Liora Fenn. Set them aside?")
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'active'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM suppression").fetchone()[0], 0)
+        self._say("s-liora", "yes")
+        answered = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-liora"))
+        self.assertEqual(answered["reason"], "set_aside")
+        self.assertIn("won't keep anything new", answered["guidance"])
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'set_aside'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM suppression WHERE name_key IS NOT NULL AND lifted_at IS NULL"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertNotIn("kettle", (self.home / "memories" / "MEMORY.md").read_text(encoding="utf-8"))
+        refused = notebook.save_entry(
+            self.conn, self.home, "Liora Fenn moved the kettle.", "ordinary", about="world",
+            session_id="s-liora", task_id="s-liora",
+        )
+        self.assertEqual(refused["reason"], "suppressed")
+
+    def test_no_keeps_the_note_and_still_suppresses_when_he_asked(self) -> None:
+        _insert(self.conn, store.TARGET_MEMORY, "Liora Fenn keeps a blue kettle on the stove.")
+        self._say("s-keep", "Forget Liora Fenn, and don't keep anything new about her.")
+        phrase_scope.handle(
+            self.conn, self.home,
+            scope="person_or_thing", about="Liora Fenn", keep_nothing_new=True,
+            session_id="s-keep",
+        )
+        self._say("s-keep", "no")
+        answered = json.loads(phrase_scope.handle(self.conn, self.home, confirm=False, session_id="s-keep"))
+        self.assertIn("notes stay", answered["guidance"])
+        self.assertIn("won't keep anything new", answered["guidance"])
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'active'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertIn("kettle", (self.home / "memories" / "MEMORY.md").read_text(encoding="utf-8"))
+        refused = notebook.save_entry(
+            self.conn, self.home, "Liora Fenn moved the kettle.", "ordinary", about="world",
+            session_id="s-keep", task_id="s-keep",
+        )
+        self.assertEqual(refused["reason"], "suppressed")
+
+    def test_a_model_flag_does_not_suppress_a_noted_name(self) -> None:
+        _insert(self.conn, store.TARGET_MEMORY, "Liora Fenn keeps a blue kettle on the stove.")
+        self._say("s-flag", "Forget Liora Fenn.")
+        asked = json.loads(phrase_scope.handle(
+            self.conn, self.home,
+            scope="person_or_thing", about="Liora Fenn", keep_nothing_new=True,
+            session_id="s-flag",
+        ))
+        self.assertEqual(asked["state"], "ask")
+        self.assertIn("nothing new kept", asked["guidance"])
+        self._say("s-flag", "yes")
+        answered = json.loads(phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-flag"))
+        self.assertEqual(answered["reason"], "set_aside")
+        self.assertNotIn("won't keep", answered["guidance"])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM suppression").fetchone()[0], 0)
 
     def test_row_28_asks_when_more_than_two_emails(self) -> None:
         self._capture("s-ask", "gmail_search", {"id": "mail-1", "subject": "one"}, "2026-06-01T12:00:00Z")
