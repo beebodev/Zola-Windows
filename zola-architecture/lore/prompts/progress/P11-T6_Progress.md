@@ -690,3 +690,35 @@ Phase 4 assertion lines:
 Brian, word for word: "Send fixes P1–P7 (Recommended)".
 
 Claude's review is `Claude outputs/P11-T6_Phase4_Review_v1.0.md`, recorded as Claude's. Verdict: F1–F10 substantially done. The tools are offered, the save rule fails closed through the resolver, the scope is chosen by the model with the targets resolved in code, and the planted breaks were real. Not ready for Phase 5. `_forget_fact` can forget on a single shared common word (G-NARROW), and `_turn_backs` rejects natural spoken answers. Also recorded: the Phase 3 review file was committed, the memory floor was still 524, the suite had grown from 77 s to 93.6 s, and the running serve still has to show the guards module and Brian's turn before any guided step.
+
+P5. Zola was not running. Processor load before the timed run was 19. The memory suite passed 539 tests in 85.256s. TimeoutSec stays 120. The ten slowest tests:
+
+| Seconds | Test |
+| --- | --- |
+| 10.928 | `tests.test_s51m_shutdown.S51MShutdownTests.test_bounded_stress_no_access_violation` |
+| 9.219 | `tests.test_p11_t3_phase4.LargeStoreTimingTests.test_read_context_p95_on_large_scratch_store` |
+| 8.051 | `tests.test_p11_t3_core.AdapterDeadlineTests.test_adapter_returns_before_deadline_when_stalled` |
+| 3.504 | `tests.test_p11_t3_phase4.SnapshotCompareTests.test_dev_tool_names_unchanged_base_vs_tip` |
+| 2.438 | `tests.test_p11_t5_scopes.ScopeTests.test_wording_rows` |
+| 2.123 | `tests.test_p11_t0_races.ForgetToolRaceTests.test_read_during_forget_network_step_returns_nothing` |
+| 1.046 | `tests.test_p11_t0_census.CensusTests.test_stage_harness_has_no_production_caller` |
+| 0.938 | `tests.test_p11_t6_cutover.CutoverTests.test_census_fails_on_planted_journal_writer` |
+| 0.924 | `tests.test_p11_t0_census.CensusTests.test_claim_readers_are_only_the_view_and_helpers` |
+| 0.897 | `tests.test_p11_t6_cutover.CutoverTests.test_census_fails_on_planted_notebook_writer` |
+
+The fresh-interpreter checks are not in that list. Timed on their own: tainted save 0.551s, unreachable guard 0.534s, decision table 0.788s, 1.874s together. They do not account for the rise from 77s to 93.6s, so the checks still each start their own interpreter.
+
+P6. What bumps `get_consolidation_generation`:
+
+| File:line | What |
+| --- | --- |
+| `forget.py:1027` | a completed erase |
+| `forget.py:1072` | a failed erase, through `bump_consolidation_generation_best_effort` at `forget.py:669` |
+| `forget.py:3530` | source-forget recovery |
+| `forget.py:3759` | a scope forget |
+| `world/notebook.py:367` | `save_entry` |
+| `world/claim_engine.py:777` | a claim commit |
+| `identity.py:658` | called from `confirm_link` (`identity.py:523`) and `resolve_mention` (`identity.py:584`) |
+| `world/generation.py:101` | the test harness only |
+
+Episode consolidation writes the episode in `consolidate.py` `_commit` and does not bump this counter. A save does. The confirmation binding no longer compares the global counter. It checks the targets: the rows still active, not archived, and an erase still sees the same subject-linked notes.
