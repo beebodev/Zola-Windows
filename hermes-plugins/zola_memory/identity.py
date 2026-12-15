@@ -37,6 +37,18 @@ def _store_module():
     mod = sys.modules.get("zola_memory.store") or sys.modules.get("store")
     if mod is not None:
         return mod
+    # P11-T6: the provider copy's store is named under its package, not ``store``.
+    found = []
+    for name, candidate in list(sys.modules.items()):
+        parent_name, dot, leaf = name.rpartition(".")
+        if dot != "." or leaf != "store" or "zola_memory" not in parent_name:
+            continue
+        parent = sys.modules.get(parent_name)
+        if parent is None or getattr(parent, "_BOOT_SPENT", False):
+            continue
+        found.append(candidate)
+    if len(found) == 1:
+        return found[0]
     try:
         from zola_memory import store as store_mod
     except ImportError:
