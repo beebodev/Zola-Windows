@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5f committed; memory suite above 95s | 82fa76f |
+| 5 Dev check | Phase 5g committed; G2 save refused missing_store | 96e8543 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -915,3 +915,23 @@ STOP. Nothing further is asked of Brian until he chooses.
 (b) Raise `zola_memory` TimeoutSec from 120 to 160. The slowest finish measured is 132.989s, and the same suite then varied by about 16s (100.926s, then 116.741s). 160 covers both.
 
 Recommendation is (a). Raising the timeout does not bring the idle run to 95s. The split does, and it leaves TimeoutSec at 120.
+
+## Phase 5g
+
+Brian's decision, word for word: "Split into two suites (Recommended)". Approved G-SCOPE exception for the test-gate suite definition and `floors.json`, for this split only.
+
+Claude's review, recorded as Claude's: T1–T3 accepted. `82fa76f` keeps every assertion, and the planted failures were re-shown. `eeedc68` is recorded as a defect the real-agent test found. The three slow files are slow by design (a deadline stall, a shutdown stress, a large store), not by regression.
+
+`fd4dbaf` is the `git mv` of `test_s51m_shutdown.py`, `test_p11_t3_phase4.py`, and `test_p11_t3_core.py` from `hermes-plugins/zola_memory/tests/` to `hermes-plugins/zola_memory/slowtests/`. History kept. Zero line changes. `96e8543` registers suite `zola_memory_slow` (discover `slowtests`, TimeoutSec 120, PromoteOnly false, floor 42), sets `zola_memory` floor to 505, points the moved phase4 fixtures at `tests/fixtures`, and adds `slowtests/__init__.py` so discover can import the directory. No assertion changes. Both suites run in every gate, including `-Promote`. `gate_self` checks suite names by set equality between `Suites.psd1` and `floors.json`. It stayed 34 tests, floor 34.
+
+The pre-move idle run (`C:\Users\test\AppData\Local\Temp\p11-t6-times.json`) has 547 ids. Sorted, joined by newlines, SHA-256 `727e7172aa21e0ee2f563a6d0472763e4f512943111c99d0217d57e3b4918de4`. Of those, 42 are the three moved files and 505 stay in `tests/`. After the move the raw ids use the `slowtests.` prefix. Rewriting that prefix back to `tests.` reproduces the same hash. Union 547, missing 0, extra 0.
+
+Full gate on `96e8543`, dirty false, exit 0, overall PASS. Load samples before it were 20, 16, 15. Zola was not running. client_checks 438 / 28.184s, floor 424. stable_scripts 60 / 144.068s. dev_tools 16 / 3.818s. zola_workspace 630 / 90.367s. zola_memory 505 / 58.4s, floor 505. zola_memory_slow 42 / 36.676s, floor 42. zola_tools 44 / 0.338s. zola_phone 72 / 30.876s. speech_owner 69 / 3.751s. kotlin_unit 98 / 27.366s. gate_self 34 / 45.068s. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261215-113504\result.json`. Both memory suites finished under 120s.
+
+Plugins re-synced, 89 files. Dev restarted as `zola-dev`. Client pid 11880. Serve pid 18920. Interpreter pid 8248, which is `memory_status.json` `startup_id`. No stable profile. G-PREFLIGHT on session `1b393e85`: `zola_memory_cmds` is in the enabled set (18 toolsets), the skip-assembly catalog is the three names, `dev_account_is_beebodev` is true, one guards module and the resolver returns that name, `_latest_user_text` length 0.
+
+"Who is my wife?" Prompt accepted 11:45:54, 15 characters. Tools, in order: `tool_search`, `tool_describe`, `session_search`. No `zola_save`. Turn finished status complete, duration 14.7s. She said she does not have it in her notes and earlier conversations do not identify a wife. That is not the memory-not-ready sentence. The mic was listening and a following turn, "Yeah.", finished in 2.2s. It is not a guided line.
+
+G2 save line, same session. Prompt accepted 11:47:10, 54 characters. Tools, in order: `tool_search` at 11:47:13, `tool_describe` at 11:47:15, `zola_save` at 11:47:19 (0.02s, 60 characters). Turn finished status complete, duration 11.8s. She called `tool_search` before `zola_save`. Her reply said she could not save it because the memory store is not available in this session. `notebook_entries` after the turn: `notify`/`active` 2, `unknown`/`active` 9, no `origin_class=save` row. The only save-path return of length 60 is `{"ok": false, "state": "refused", "reason": "missing_store"}`. `live_context` takes the connection from `_provider_conn()`, which found none. The provider hooks did run on that turn (`on_turn_start`, render matched, `pending_write` ok). No code change applied. The recall line was not sent. Dev left running.
+
+STOP. The live save does not see the provider connection. Nothing further is asked of Brian until reviewed.
