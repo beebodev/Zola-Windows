@@ -129,6 +129,119 @@ _SCRIPT = textwrap.dedent(
 )
 
 
+class OnceTests(unittest.TestCase):
+    def test_provider_registers_once_and_second_startup_is_identical(self) -> None:
+        script = textwrap.dedent(
+            r"""
+            import hashlib, importlib.util, json, os, sys, types
+            from pathlib import Path
+            home, memory, workspace, hermes, mode, boot_name, provider_name = sys.argv[1:8]
+            os.environ["HERMES_HOME"] = home
+            sys.path[:0] = [hermes, workspace]
+
+            def load(name, directory):
+                parent_name, _, _leaf = name.rpartition(".")
+                if parent_name and parent_name not in sys.modules:
+                    parent = types.ModuleType(parent_name)
+                    parent.__path__ = []
+                    parent.__package__ = parent_name
+                    sys.modules[parent_name] = parent
+                spec = importlib.util.spec_from_file_location(
+                    name, str(Path(directory) / "__init__.py"), submodule_search_locations=[directory],
+                )
+                module = importlib.util.module_from_spec(spec)
+                module.__package__ = name
+                module.__path__ = [directory]
+                sys.modules[name] = module
+                spec.loader.exec_module(module)
+                return module
+
+            class Ctx:
+                def __init__(self):
+                    self.hooks, self.tools, self.providers = [], [], []
+                def register_memory_provider(self, provider):
+                    self.providers.append(type(provider).__name__)
+                def register_hook(self, name, fn):
+                    self.hooks.append(name)
+                def register_tool(self, **kwargs):
+                    self.tools.append(kwargs.get("name"))
+                def _plugin_context(self):
+                    class _PC:
+                        llm = None
+                    return _PC()
+
+            ctx = Ctx()
+            if mode == "both":
+                boot = load(boot_name, memory)
+                boot.register(None)
+                before = {
+                    name: hashlib.sha256((Path(home) / "memories" / name).read_bytes()).hexdigest()
+                    for name in ("USER.md", "MEMORY.md")
+                }
+                provider = load(provider_name, memory)
+                provider.register(ctx)
+                after = {
+                    name: hashlib.sha256((Path(home) / "memories" / name).read_bytes()).hexdigest()
+                    for name in ("USER.md", "MEMORY.md")
+                }
+                log_text = (Path(home) / "logs" / "zola_memory.log").read_text(encoding="utf-8")
+                imports = [line for line in log_text.splitlines() if "zola_memory.import " in line]
+                print(json.dumps({
+                    "hooks": ctx.hooks,
+                    "tools": ctx.tools,
+                    "providers": len(ctx.providers),
+                    "same": before == after,
+                    "second_import": imports[-1] if imports else "",
+                    "agent": "run_agent" in sys.modules,
+                }))
+            else:
+                provider = load(provider_name, memory)
+                provider.register(ctx)
+                print(json.dumps({"hooks": ctx.hooks, "tools": ctx.tools, "providers": len(ctx.providers)}))
+            """
+        )
+
+        def run(mode: str, home: Path) -> dict:
+            (home / "memories").mkdir(parents=True, exist_ok=True)
+            (home / "memories" / "USER.md").write_text("alpha\n", encoding="utf-8")
+            (home / "memories" / "MEMORY.md").write_text("beta\n", encoding="utf-8")
+            (home / "config.yaml").write_text(
+                "agent:\n  disabled_toolsets: [memory]\n",
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["HERMES_HOME"] = str(home)
+            completed = subprocess.run(
+                [
+                    str(_PYTHON), "-c", script,
+                    str(home), str(_MEMORY), str(_MEMORY.parent / "zola_workspace"), str(_HERMES),
+                    mode, _BOOT, _PROVIDER,
+                ],
+                cwd=str(_MEMORY),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr[-2000:])
+            return json.loads(completed.stdout.strip().splitlines()[-1])
+
+        with tempfile.TemporaryDirectory() as base_tmp, tempfile.TemporaryDirectory() as both_tmp:
+            base = run("provider", Path(base_tmp))
+            both = run("both", Path(both_tmp))
+        self.assertEqual(both["hooks"], base["hooks"])
+        self.assertEqual(both["tools"], base["tools"])
+        self.assertGreater(len(base["hooks"]), 0)
+        self.assertGreater(len(base["tools"]), 0)
+        self.assertEqual(both["providers"], 1)
+        self.assertEqual(base["providers"], 1)
+        self.assertTrue(both["same"])
+        self.assertIn("imported=0", both["second_import"])
+        self.assertIn("reason=already", both["second_import"])
+        self.assertFalse(both["agent"])
+
+
 class BootCopyTests(unittest.TestCase):
     def test_boot_register_retires_before_the_provider_copy(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
