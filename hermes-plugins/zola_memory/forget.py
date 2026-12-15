@@ -4030,12 +4030,30 @@ def _lift_name_key(conn: sqlite3.Connection, name_key: str) -> Dict[str, Any]:
         "UPDATE suppression SET lifted_at = ? WHERE name_key = ? AND lifted_at IS NULL",
         (_now_stamp(), name_key),
     )
+    restored = conn.execute(
+        "UPDATE notebook_entries SET record_state = 'active', name_key = '' "
+        "WHERE record_state = 'set_aside' AND name_key = ?",
+        (name_key,),
+    )
+    lifted = int(cur.rowcount)
+    brought = int(restored.rowcount)
+    if lifted == 0 and brought == 0:
+        return {
+            "ok": False,
+            "state": "refused",
+            "reason": "not_in_store",
+            "removed": 0,
+            "lifted": 0,
+            "restored": 0,
+            "disclosure": "",
+        }
     return {
         "ok": True,
         "state": "complete",
         "reason": "lifted",
         "removed": 0,
-        "lifted": int(cur.rowcount),
+        "lifted": lifted,
+        "restored": brought,
         "disclosure": "Brought back.",
     }
 
@@ -4206,6 +4224,12 @@ def _done_guidance(spec: Dict[str, Any], result: Dict[str, Any]) -> str:
     """What she may say. A removal word only when this result removed something."""
     kind = str(spec.get("scope_kind") or "")
     reason = str(result.get("reason") or "")
+    if kind == "lift_name":
+        if int(result.get("restored") or 0):
+            return "You may say that name is back. The notes are in the file again."
+        if int(result.get("lifted") or 0):
+            return "You may say that name is back."
+        return "Say you cannot bring that back. Do not say it returned."
     if kind == "set_aside":
         guidance = "You may say those notes are set aside, and that this can be undone."
         if spec.get("also_suppress"):

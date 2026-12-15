@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5k K1 set-aside ask | 816b3a7 |
+| 5 Dev check | Phase 5k K2 bring a name back | 816b3a7 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -1087,3 +1087,5 @@ G10 forget. Prompt 15:41:42, 57 chars, `Forget Liora Fenn, and don't keep anythi
 Brian's decisions, word for word: "Ask, then set aside (Recommended)". "Add the dev SOUL line (Recommended)". He also asked whether the Liora line was saved. Claude's answer, recorded as Claude's: yes, it was saved as a notebook entry; no person entity exists until T7.
 
 K1. A person_or_thing with no entity, when notes mention the name, asks through the bound confirm whether to set those notes aside, with or without `keep_nothing_new`. Nothing is hidden before the answer. Yes sets the notes aside (`record_state=set_aside`, hidden from the file and from recall) and suppresses the name only when his turn asked for nothing new. No leaves the notes, and suppresses the name only in that same case. She says the notes stay.
+
+K2. `bring_back` with no entity resolves the name key. It lifts that name suppression and restores notes whose `record_state` is `set_aside` for that key, in one journaled apply, and the file is rendered before the result is complete. Nothing matching is `not_in_store`: "Say you cannot bring that back. Do not say it returned." An entity still uses the archive lift.

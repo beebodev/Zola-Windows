@@ -1028,6 +1028,74 @@ class CutoverTests(unittest.TestCase):
         self.assertNotIn("won't keep", answered["guidance"])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM suppression").fetchone()[0], 0)
 
+    def test_bring_back_restores_set_aside_notes(self) -> None:
+        _insert(self.conn, store.TARGET_MEMORY, "Liora Fenn keeps a blue kettle on the stove.")
+        self._say("s-back", "Forget Liora Fenn, and don't keep anything new about her.")
+        phrase_scope.handle(
+            self.conn, self.home,
+            scope="person_or_thing", about="Liora Fenn", keep_nothing_new=True,
+            session_id="s-back",
+        )
+        self._say("s-back", "yes")
+        phrase_scope.handle(self.conn, self.home, confirm=True, session_id="s-back")
+        self._say("s-back", "Bring Liora Fenn back.")
+        lifted = json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="bring_back", about="Liora Fenn", session_id="s-back",
+        ))
+        self.assertEqual(lifted["state"], "complete")
+        self.assertEqual(lifted["reason"], "lifted")
+        self.assertIn("notes are in the file again", lifted["guidance"])
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'active'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM suppression WHERE lifted_at IS NULL AND name_key IS NOT NULL"
+            ).fetchone()[0],
+            0,
+        )
+        self.assertIn("kettle", (self.home / "memories" / "MEMORY.md").read_text(encoding="utf-8"))
+        recalled = assembler.assemble(
+            self.conn, caller="turn", purpose="reply", query="kettle", budget_chars=2000
+        )
+        self.assertTrue(any("kettle" in item.text for item in recalled.items))
+        saved = notebook.save_entry(
+            self.conn, self.home, "Liora Fenn moved the kettle.", "ordinary", about="world",
+            session_id="s-back", task_id="s-back",
+        )
+        self.assertEqual(saved["state"], "complete")
+        self.assertIn("lift_name", journal.journal_path(self.home).read_text(encoding="utf-8"))
+
+    def test_bring_back_lifts_a_name_with_no_notes(self) -> None:
+        self._say("s-map", "Forget the orchard map, and don't keep anything new about it.")
+        phrase_scope.handle(
+            self.conn, self.home,
+            scope="person_or_thing", about="orchard map", keep_nothing_new=True,
+            session_id="s-map",
+        )
+        self._say("s-map", "Bring the orchard map back.")
+        lifted = json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="bring_back", about="orchard map", session_id="s-map",
+        ))
+        self.assertEqual(lifted["guidance"], "You may say that name is back.")
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM suppression WHERE lifted_at IS NULL AND name_key IS NOT NULL"
+            ).fetchone()[0],
+            0,
+        )
+
+    def test_bring_back_of_an_unknown_name_is_honest(self) -> None:
+        missing = json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="bring_back", about="Liora Fenn", session_id="s-none",
+        ))
+        self.assertEqual(missing["state"], "refused")
+        self.assertEqual(missing["reason"], "not_in_store")
+        self.assertEqual(missing["guidance"], "Say you cannot bring that back. Do not say it returned.")
+
     def test_row_28_asks_when_more_than_two_emails(self) -> None:
         self._capture("s-ask", "gmail_search", {"id": "mail-1", "subject": "one"}, "2026-06-01T12:00:00Z")
         self._capture("s-ask", "gmail_search", {"id": "mail-2", "subject": "two"}, "2026-06-02T12:00:00Z")

@@ -538,9 +538,22 @@ def _ask_erase(conn, session_hash, name) -> str:
 
 def _lift_name(conn, home, name) -> str:
     entity = _entity_id(conn, name)
-    if not entity:
+    if entity:
+        return json.dumps(forget.journaled_apply(conn, {"scope_kind": "lift", "entity_id": entity}, home))
+    if suppression_too_general(name):
         return _result("refused", "not_in_store", "Say you cannot bring that back. Do not say it returned.")
-    return json.dumps(forget.journaled_apply(conn, {"scope_kind": "lift", "entity_id": entity}, home))
+    key = notebook.name_key(name)
+    open_name = conn.execute(
+        "SELECT id FROM suppression WHERE name_key = ? AND lifted_at IS NULL",
+        (key,),
+    ).fetchone()
+    aside = conn.execute(
+        "SELECT id FROM notebook_entries WHERE record_state = 'set_aside' AND name_key = ?",
+        (key,),
+    ).fetchone()
+    if open_name is None and aside is None:
+        return _result("refused", "not_in_store", "Say you cannot bring that back. Do not say it returned.")
+    return json.dumps(forget.journaled_apply(conn, {"scope_kind": "lift_name", "name_key": key}, home))
 
 
 def _latest_user_text(session_id: str) -> str:
