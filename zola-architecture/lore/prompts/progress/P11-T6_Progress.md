@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5c live; duplicate memory log lines | 9517dae |
+| 5 Dev check | Phase 5d live; G1 first line answered | 170493a |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -821,3 +821,23 @@ Gate on `9517dae`, dirty false, exit 0. client_checks 438 / 28.85s, floor 424. s
 Live dev. Client 22284. Launcher 488. Interpreter 27052. `memory_status.json` at 08:51:05 is `ready` true, `startup_id` 27052, reason `ok`. Memory log at 08:51:05: `store_open` pid 27052, journal replay count 0, import `reason=already imported=0`, render `matched`, startup `ready`. `agent.log` discovery complete is 08:51:07. `Memory provider 'zola_memory' registered` is 08:51:12. No user turn. The import-again check added 0.
 
 STOP. Each of those lines is written twice. `log.py` uses `logging.getLogger("zola_memory")`, and each module copy has its own `_file_handler_ready`. The boot copy adds one FileHandler. The provider copy adds a second. No code change applied. The wife question was not sent. `dev_account_is_beebodev`, the guards module name, and `resolve_memory_guard()` were not read from pid 27052. Dev left running.
+
+## Phase 5d
+
+Brian's decision, word for word: "Fix the double log, then continue (Recommended)"
+
+Claude's review, recorded as Claude's: Phase 5c accepted. The order evidence, the live start, and the idle gate are good. Correct stop on the duplicate log lines: the handler state lived per module copy while the logger is process-wide.
+
+`l6_hold_guard.py` is a test helper, not production. Its only function is `harness_hold_decision`. The only import is `hermes-plugins/zola_memory/tests/test_l6_hold_guard.py`. `tools/stable/StableCommon.psm1` lists `zola_memory/l6_hold_guard.py` in `NamedPluginExcludes`, and `Test-PluginPathExcluded` skips that name. The dev sync does not copy it.
+
+The two-copy test failed on the old code: 2 file handlers and the probe line written twice. After the fix it passes. `170493a` keeps the attached-handler check on the shared `zola_memory` logger, and a spent boot copy adds none.
+
+Memory suite, before the gate: 545 tests in 90.145s. Processor load samples before that run were 9, 7, and 7. Dev was stopped first. Zola was not running.
+
+Gate on `170493a`, dirty false, exit 0. Load samples before the gate were 13, 12, and 11. client_checks 438 / 28.368s, floor 424. stable_scripts 60 / 157.99s. dev_tools 16 / 3.711s. zola_workspace 630 / 90.1s. zola_memory 545 / 89.42s, floor 534. zola_tools 44 / 0.35s. zola_phone 72 / 21.896s. speech_owner 69 / 3.308s. kotlin_unit 98 / 25.511s. gate_self 34 / 42.995s. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261215-093505\result.json`. TimeoutSec was not changed. Plugins synced: 84. `log.py` hash matches. `l6_hold_guard.py` is still absent from the dev tree.
+
+Live dev. Client 28800. Launcher 17508. Interpreter 24076. `memory_status.json` is ready true, `startup_id` 24076, reason ok. Memory log at 09:43:58, each once: `store_open` pid 24076, journal replay count 0, import `reason=already imported=0`, render `matched`, startup `ready`. `agent.log` discovery complete is 09:44:00. `Memory provider 'zola_memory' registered` is 09:44:04. The provider's own later lines are separate events, each written once.
+
+Reads inside pid 24076. `dev_account_is_beebodev()` returned true. The address was not printed. The guards module name is `hermes_plugins.zola_workspace.guards`, and that is the only guards module loaded. `resolve_memory_guard()` on the provider copy returned that one module. One turn record. With no approval turn on the calling thread, `_latest_user_text` length is 0. Bound to that stored turn id, the same way the approval hook binds it, the length is 15 and the sha256 is `fe451526281cf5c8a56aa1c9be2582ec919652ba3bc706f911e20cb8f69c7fb8`.
+
+"Who is my wife?" was sent. The turn finished complete. Her reply was that she does not know and the earlier conversation does not name a wife. That is not the memory-not-ready sentence. G1's first line, "Who fixed the porch swing?", was answered "Orrin Vale fixed the porch swing." The shed-key line has not been sent.
