@@ -53,6 +53,8 @@ def run_import(conn: sqlite3.Connection, hermes_home: Path) -> Dict[str, int]:
     forgotten_keys = journal.import_keys_to_skip(journal_path)
     mem = store.memories_dir(home)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # P11-T6: the import rows and the imported marker share one file lock.
+    conn.execute("BEGIN IMMEDIATE")
     for target, name in ((store.TARGET_USER, "USER.md"), (store.TARGET_MEMORY, "MEMORY.md")):
         raw, ok = store.read_memory_file(mem / name)
         if not ok:

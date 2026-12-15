@@ -20,11 +20,23 @@ def guards_module_name(name: str) -> bool:
     return False
 
 
+def _spent_boot_copy(name: str) -> bool:
+    """The discovery package has finished. Its modules are not a guards answer."""
+    parts = str(name or "").split(".")
+    if len(parts) < 2 or parts[0] != "hermes_plugins":
+        return False
+    second = parts[1]
+    if second != "zola_memory" and not second.startswith("zola_memory__home_"):
+        return False
+    package = sys.modules.get("hermes_plugins." + second)
+    return bool(getattr(package, "_BOOT_SPENT", False))
+
+
 def resolve_memory_guard():
     """The one loaded guards module, or None when it is missing or ambiguous."""
     found = []
     for name, mod in list(sys.modules.items()):
-        if not guards_module_name(name):
+        if _spent_boot_copy(name) or not guards_module_name(name):
             continue
         if not hasattr(mod, "evaluate_memory_taint"):
             continue

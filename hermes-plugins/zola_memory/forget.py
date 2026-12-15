@@ -3627,7 +3627,13 @@ def _fold_legacy_inflight(conn: sqlite3.Connection) -> None:
         from . import store as _store
     except ImportError:
         import store as _store
-    raw = _store.meta_get(conn, META_PENDING_ERASURES)
+    # P11-T6: startup's write takes the database file lock before any row changes.
+    pending = _store.meta_get(conn, META_PENDING_ERASURES)
+    proactive = _store.meta_get(conn, META_PENDING_PROACTIVE)
+    hold = _store.meta_get(conn, META_FORGET_HOLD)
+    if pending or proactive or hold:
+        conn.execute("BEGIN IMMEDIATE")
+    raw = pending
     if raw:
         try:
             ids = json.loads(raw)
@@ -3641,7 +3647,7 @@ def _fold_legacy_inflight(conn: sqlite3.Connection) -> None:
             "DELETE FROM meta WHERE key = ? AND value = ''",
             (META_PENDING_ERASURES,),
         )
-    raw = _store.meta_get(conn, META_PENDING_PROACTIVE)
+    raw = proactive
     if raw:
         _recovery(conn, "proactive", "steps_pending", "memory", payload=raw)
         _store.meta_set(conn, META_PENDING_PROACTIVE, "")
@@ -3649,7 +3655,7 @@ def _fold_legacy_inflight(conn: sqlite3.Connection) -> None:
             "DELETE FROM meta WHERE key = ? AND value = ''",
             (META_PENDING_PROACTIVE,),
         )
-    raw = _store.meta_get(conn, META_FORGET_HOLD)
+    raw = hold
     if raw:
         _recovery(conn, "hold", "steps_pending", "memory", payload=raw)
         _store.meta_set(conn, META_FORGET_HOLD, "")
@@ -3657,6 +3663,8 @@ def _fold_legacy_inflight(conn: sqlite3.Connection) -> None:
             "DELETE FROM meta WHERE key = ? AND value = ''",
             (META_FORGET_HOLD,),
         )
+    if conn.in_transaction:
+        conn.commit()
 
 
 def purge_audit_tombstones(conn: sqlite3.Connection, *, now: Optional[datetime] = None) -> int:
@@ -3664,6 +3672,8 @@ def purge_audit_tombstones(conn: sqlite3.Connection, *, now: Optional[datetime] 
     clock = now or datetime.now(timezone.utc)
     cutoff = (clock - timedelta(days=366)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
+        # P11-T6: file-level lock. A second writer waits on the database, not a module object.
+        conn.execute("BEGIN IMMEDIATE")
         cur = conn.execute(
             "DELETE FROM audit_tombstones WHERE erased_at < ?",
             (cutoff,),
@@ -3671,6 +3681,10 @@ def purge_audit_tombstones(conn: sqlite3.Connection, *, now: Optional[datetime] 
         conn.commit()
         return int(cur.rowcount)
     except sqlite3.Error:
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            pass
         return 0
 
 
@@ -4201,9 +4215,15 @@ def clear_pending_confirms(conn: sqlite3.Connection) -> None:
     """Awaiting rows are not forgets. Plugin load drops them."""
     # P11-T6: a restart asks again and removes nothing.
     try:
+        # P11-T6: file-level lock for the startup clear.
+        conn.execute("BEGIN IMMEDIATE")
         conn.execute("DELETE FROM pending_confirms")
         conn.commit()
     except sqlite3.Error:
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            pass
         memlog.write_event("zola_memory.confirm_clear_failed", reason="db")
 
 

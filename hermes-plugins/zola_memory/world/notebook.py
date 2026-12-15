@@ -480,6 +480,8 @@ def render(
         memlog.write_event("zola_memory.render_failed", reason=reason)
         return {"ok": False, "status": reason, "ready": False}
     digest = store.combined_files_sha256(home)
+    # P11-T6: the seal row takes the database file lock.
+    conn.execute("BEGIN IMMEDIATE")
     store.meta_set(conn, store.META_FILES_SHA256, digest)
     pair = str(uuid.uuid4())
     user_hash = hashlib.sha256(user_body.encode("utf-8")).hexdigest()

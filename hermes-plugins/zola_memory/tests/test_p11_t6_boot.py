@@ -1,0 +1,243 @@
+"""P11-T6 boot copy. Discovery startup finishes, then that copy refuses calls.
+
+Ordering evidence, Hermes pin 345cd2b: ``hermes serve`` reaches ``start_server``
+only after ``discover_plugins()`` returns (``hermes_cli/main.py:2510`` then
+``:2569``). ``register()`` is a direct call on that thread
+(``hermes_cli/plugins_loader.py:315``), inside the discovery loop
+(``hermes_cli/plugins.py:1320``). ``serve`` is not in ``_AGENT_COMMANDS``, so
+the background discovery thread is not started (``hermes_cli/main.py:2721``
+and ``:2775``).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+_MEMORY = Path(__file__).resolve().parents[1]
+_HERMES = Path(r"C:\Users\test\Dev\hermes-agent")
+_PYTHON = _HERMES / ".venv" / "Scripts" / "python.exe"
+_BOOT = "hermes_plugins.zola_memory"
+_PROVIDER = "_hermes_user_memory.zola_memory__source_abcdef0123456789"
+
+_SCRIPT = textwrap.dedent(
+    r"""
+    import gc
+    import importlib.util
+    import json
+    import os
+    import sqlite3
+    import sys
+    import threading
+    import types
+    from pathlib import Path
+
+    home, memory, workspace, hermes, boot_name, provider_name = sys.argv[1:7]
+    os.environ["HERMES_HOME"] = home
+    sys.path[:0] = [hermes, workspace]
+
+    def load(name, directory):
+        parent_name, _, _leaf = name.rpartition(".")
+        if parent_name and parent_name not in sys.modules:
+            parent = types.ModuleType(parent_name)
+            parent.__path__ = []
+            parent.__package__ = parent_name
+            sys.modules[parent_name] = parent
+        spec = importlib.util.spec_from_file_location(
+            name,
+            str(Path(directory) / "__init__.py"),
+            submodule_search_locations=[directory],
+        )
+        module = importlib.util.module_from_spec(spec)
+        module.__package__ = name
+        module.__path__ = [directory]
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+        return module
+
+    boot = load(boot_name, memory)
+    before = threading.active_count()
+    boot.register(None)
+    after = threading.active_count()
+    status = json.loads((Path(home) / "zola_memory" / "memory_status.json").read_text(encoding="utf-8"))
+    db = str(Path(home) / "zola_memory" / "zola_memory.db")
+    stamp = Path(db).stat().st_mtime_ns
+    refused = 0
+    try:
+        sys.modules[boot_name + ".store"].open_store(Path(home))
+    except boot.BootRetired:
+        refused = 1
+    try:
+        sys.modules[boot_name + ".store"].open_store(Path(home))
+    except boot.BootRetired:
+        refused += 1
+    log_path = Path(home) / "logs" / "zola_memory.log"
+    log_text = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""
+    live = 0
+    for obj in gc.get_objects():
+        if not isinstance(obj, sqlite3.Connection):
+            continue
+        try:
+            rows = obj.execute("PRAGMA database_list").fetchall()
+        except sqlite3.Error:
+            continue
+        if any(str(row[2]) == db for row in rows):
+            live += 1
+    provider = load(provider_name, memory)
+    import importlib
+    fingerprints = importlib.import_module(provider_name + ".world.fingerprints")
+    fingerprints.set_capture_home(Path(home))
+    sys.path.insert(0, workspace)
+    import read_common
+    cross_plugin = importlib.import_module(provider_name + ".world.cross_plugin")
+    guard = types.ModuleType("hermes_plugins.zola_workspace.guards")
+    guard.evaluate_memory_taint = lambda *args, **kwargs: None
+    sys.modules[guard.__name__] = guard
+    boot_guard = types.ModuleType(boot_name + ".guards")
+    boot_guard.evaluate_memory_taint = lambda *args, **kwargs: "boot"
+    sys.modules[boot_guard.__name__] = boot_guard
+    found_forget = read_common.memory_forget()
+    found_guard = cross_plugin.resolve_memory_guard()
+    boot_store = sys.modules[boot_name + ".store"]
+    provider_store = sys.modules[provider_name + ".store"]
+    provider_store.mark_forget_started()
+    provider_marked = provider_store.forget_in_progress()
+    boot_marked = bool(boot_store._FORGET_IN_PROGRESS)
+    provider_store.mark_forget_finished()
+    print(json.dumps({
+        "threads": after - before,
+        "ready": bool(status.get("ready")),
+        "pid": status.get("startup_id") == str(os.getpid()),
+        "refused": refused,
+        "event": log_text.count("zola_memory.boot_retired"),
+        "mtime": Path(db).stat().st_mtime_ns == stamp,
+        "live": live,
+        "forget": getattr(found_forget, "__name__", ""),
+        "guard": getattr(found_guard, "__name__", ""),
+        "locks": boot_store._PROCESS_LOCK is not provider_store._PROCESS_LOCK,
+        "provider_marked": provider_marked,
+        "boot_marked": boot_marked,
+        "boot_name": boot.__name__,
+    }))
+    """
+)
+
+
+class BootCopyTests(unittest.TestCase):
+    def test_boot_register_retires_before_the_provider_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "memories").mkdir()
+            (home / "memories" / "USER.md").write_text("", encoding="utf-8")
+            (home / "memories" / "MEMORY.md").write_text("", encoding="utf-8")
+            (home / "config.yaml").write_text(
+                "agent:\n  disabled_toolsets: [memory]\n",
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["HERMES_HOME"] = str(home)
+            completed = subprocess.run(
+                [
+                    str(_PYTHON),
+                    "-c",
+                    _SCRIPT,
+                    str(home),
+                    str(_MEMORY),
+                    str(_MEMORY.parent / "zola_workspace"),
+                    str(_HERMES),
+                    _BOOT,
+                    _PROVIDER,
+                ],
+                cwd=str(_MEMORY),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr[-2000:] + completed.stdout[-2000:])
+            payload = json.loads(completed.stdout.strip().splitlines()[-1])
+        self.assertEqual(payload["threads"], 0)
+        self.assertTrue(payload["ready"])
+        self.assertTrue(payload["pid"])
+        self.assertEqual(payload["refused"], 2)
+        self.assertEqual(payload["event"], 1)
+        self.assertTrue(payload["mtime"])
+        self.assertEqual(payload["live"], 0)
+        self.assertEqual(payload["forget"], _PROVIDER + ".forget")
+        self.assertEqual(payload["guard"], "hermes_plugins.zola_workspace.guards")
+        self.assertTrue(payload["locks"])
+        self.assertTrue(payload["provider_marked"])
+        self.assertFalse(payload["boot_marked"])
+        self.assertEqual(payload["boot_name"], _BOOT)
+
+    def test_forget_races_use_the_provider_copy(self) -> None:
+        script = textwrap.dedent(
+            f"""
+            import importlib
+            import importlib.util
+            import sys
+            import types
+            import unittest
+            from pathlib import Path
+            memory = Path({str(_MEMORY)!r})
+            hermes = Path({str(_HERMES)!r})
+            workspace = memory.parent / "zola_workspace"
+            sys.path[:0] = [str(memory), str(hermes), str(workspace)]
+            boot_name = {_BOOT!r}
+            provider_name = {_PROVIDER!r}
+
+            def load(name, directory):
+                parent_name, _, _leaf = name.rpartition(".")
+                if parent_name and parent_name not in sys.modules:
+                    parent = types.ModuleType(parent_name)
+                    parent.__path__ = []
+                    parent.__package__ = parent_name
+                    sys.modules[parent_name] = parent
+                spec = importlib.util.spec_from_file_location(
+                    name, str(directory / "__init__.py"), submodule_search_locations=[str(directory)],
+                )
+                module = importlib.util.module_from_spec(spec)
+                module.__package__ = name
+                module.__path__ = [str(directory)]
+                sys.modules[name] = module
+                spec.loader.exec_module(module)
+                return module
+
+            boot = load(boot_name, memory)
+            importlib.import_module(boot_name + ".store")
+            boot._retire_boot_copy()
+            load(provider_name, memory)
+            for leaf in ("store", "forget", "consolidate", "fact_index", "pending", "retrieve", "provider", "log"):
+                full = provider_name + "." + leaf
+                if full not in sys.modules:
+                    importlib.import_module(full)
+                sys.modules[leaf] = sys.modules[full]
+            suite = unittest.defaultTestLoader.loadTestsFromName(
+                "tests.test_p11_t0_races.ForgetToolRaceTests"
+            )
+            result = unittest.TextTestRunner(verbosity=0).run(suite)
+            raise SystemExit(0 if result.wasSuccessful() else 1)
+            """
+        )
+        # The race module puts the plugin directory on sys.path. Seed the provider
+        # names before that import so ``import forget`` is the provider copy.
+        completed = subprocess.run(
+            [str(_PYTHON), "-c", script],
+            cwd=str(_MEMORY),
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr[-3000:] + completed.stdout[-2000:])
+
+
+if __name__ == "__main__":
+    unittest.main()

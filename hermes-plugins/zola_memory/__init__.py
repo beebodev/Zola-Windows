@@ -23,6 +23,35 @@ except ImportError:  # P6-STORE: flat unittest discover top — P6-D03
 
 _provider: Optional[ZolaMemoryProvider] = None
 
+# P11-T6: general discovery loads this file as hermes_plugins.zola_memory.
+# That copy runs startup and is then retired. The provider copy is a different module.
+_BOOT_SPENT = False
+_BOOT_RETIRED_LOGGED = False
+BOOT_RETIRED_EVENT = "zola_memory.boot_retired"
+_RETIRED_SUFFIXES = (
+    "store",
+    "forget",
+    "world.journal",
+    "world.notebook",
+    "world.notebook_import",
+    "world.startup",
+)
+
+
+class BootRetired(RuntimeError):
+    """The discovery copy has finished and must not be called again."""
+
+
+def discovery_module(name: str) -> bool:
+    """True for the general-plugin module name, including a second home suffix."""
+    if name == "hermes_plugins.zola_memory":
+        return True
+    prefix = "hermes_plugins.zola_memory__home_"
+    if not name.startswith(prefix):
+        return False
+    digest = name[len(prefix):]
+    return len(digest) == 12 and all(c in "0123456789abcdef" for c in digest)
+
 # P6-TIME: re-export registry helpers for older call sites / tests — P6-D05
 _registry_put = registry.put
 _registry_rekey = registry.rekey
@@ -208,8 +237,47 @@ def install_approval_seal() -> None:
     memory_tool_mod.apply_memory_pending = wrapped
 
 
+def _refuse_retired(*_args: Any, **_kwargs: Any) -> None:
+    """One content-free event, then refuse. The call writes nothing."""
+    global _BOOT_RETIRED_LOGGED
+    if not _BOOT_RETIRED_LOGGED:
+        _BOOT_RETIRED_LOGGED = True
+        try:
+            memlog.write_event(BOOT_RETIRED_EVENT, reason="spent")
+        except Exception:
+            pass
+    raise BootRetired()
+
+
+def _retire_boot_copy() -> None:
+    """Mark this module spent and refuse later calls into the startup modules."""
+    global _BOOT_SPENT
+    import sys
+
+    _BOOT_SPENT = True
+    root = __name__
+    for suffix in _RETIRED_SUFFIXES:
+        mod = sys.modules.get(root + "." + suffix)
+        if mod is None:
+            continue
+        for key, value in list(vars(mod).items()):
+            if key.startswith("_"):
+                continue
+            if not callable(value) or getattr(value, "_zola_boot_retired", False):
+                continue
+            refused = _refuse_retired
+            refused._zola_boot_retired = True  # type: ignore[attr-defined]
+            setattr(mod, key, refused)
+
+
 def register(ctx) -> None:
-    """Register the memory provider with Hermes' memory-provider collector."""
+    """Register the memory provider, or at discovery run startup and retire."""
+    # P11-T6: discovery calls this on its own thread and waits for it to return.
+    # Startup finishes here. Nothing else is registered, and the copy then goes inert.
+    if discovery_module(__name__):
+        _reconcile_before_sessions()
+        _retire_boot_copy()
+        return
     global _provider
     llm_access.set_collector(ctx)
     provider = ZolaMemoryProvider()

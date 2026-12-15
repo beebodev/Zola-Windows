@@ -228,6 +228,22 @@ def mark_then_frame(
     return dump_result(tool_name, payload)
 
 
+def spent_boot_copy(name: str) -> bool:
+    """True when this module belongs to a discovery copy that has finished startup."""
+    # P11-T6: the flag is read off the already-loaded package. This file does not import it.
+    import sys
+
+    parts = str(name or "").split(".")
+    if len(parts) < 2 or parts[0] != "hermes_plugins":
+        return False
+    second = parts[1]
+    home = second.startswith("zola_memory__home_") and len(second[len("zola_memory__home_") :]) == 12
+    if second != "zola_memory" and not home:
+        return False
+    package = sys.modules.get("hermes_plugins." + second)
+    return bool(getattr(package, "_BOOT_SPENT", False))
+
+
 def zola_fingerprints_name(name: str) -> bool:
     """True for the provider, the plugin package, or a flat zola_memory import."""
     # P11-T4: another plugin's world.fingerprints is not this store.
@@ -262,7 +278,7 @@ def memory_forget():
     serve = []
     packaged = []
     for name, mod in list(sys.modules.items()):
-        if not zola_forget_name(name):
+        if spent_boot_copy(name) or not zola_forget_name(name):
             continue
         if name.startswith("_hermes_user_memory.zola_memory__source_"):
             serve.append(mod)
@@ -294,7 +310,7 @@ def memory_fingerprints():
     import sys
 
     for name, mod in list(sys.modules.items()):
-        if not zola_fingerprints_name(name):
+        if spent_boot_copy(name) or not zola_fingerprints_name(name):
             continue
         home = getattr(mod, "capture_home", None)
         if not callable(home):
