@@ -10,7 +10,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 1 Setup and T5 acceptance docs | done | docs commit `abfd5a93928c6111524c2d52e296526d6dcccf79`; progress doc commit is the commit that adds this file |
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
-| 4 Review fixes | follow-ups P1–P7 | gate PASS on `cd83ac2`; memory suite 534 in 93.579s |
+| 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
 | 5 Dev check | not started | |
 | 6 Closeout | not started | |
 
@@ -727,3 +727,19 @@ P7. Phase 5 G-PREFLIGHT, on the running dev serve, before any guided step. Eithe
 
 - The guards module's actual `sys.modules` name, and `resolve_memory_guard()` returning exactly one module.
 - `_latest_user_text` returning Brian's text for a scripted turn. The proof is content-free: the length and the hash, not the text.
+
+Planted breaks, then restored. P2 with stop words counted as content: `AssertionError: 'forgotten' != 'not_in_store'` in `test_a_shared_stop_word_is_not_in_the_store`. P3 with the old turn matcher: `AssertionError: 'refused' != 'complete'` on "Yes, erase it." in `test_spoken_answers_match`. P6 with the global generation check put back: `AssertionError: 'refused' != 'complete'` in `test_save_and_episode_consolidation_keep_the_answer`.
+
+G-IDLE-GATE. Zola was not running. Processor load samples before the gate were 13, 16, and 14. TimeoutSec was not changed. The earlier timed memory run, at load 19, was 539 tests in 85.256s.
+
+Gate on `3f7cc24`, dirty false, exit 0. client_checks 431 / 27.86s. stable_scripts 60 / 141.548s. dev_tools 16 / 3.856s. zola_workspace 630 / 89.715s. zola_memory 539 / 81.378s, floor 534. zola_tools 44 / 0.297s. zola_phone 72 / 20.636s. speech_owner 69 / 3.406s. kotlin_unit 98 / 23.973s. gate_self 34 / 43.39s.
+
+Follow-up assertion lines:
+
+| Fix | Test | File:line |
+| --- | --- | --- |
+| P2 | one entry sharing only "the" is `not_in_store` and nothing is removed | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:918` |
+| P2 | one of three content words asks and nothing is removed | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:926` |
+| P2 | G2's line and its two paraphrases forget only the latch | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:939` |
+| P3 | "Yes, erase it.", "Yeah.", "the second one", "the cedar box one", and "Nope, keep them." match; "what's the weather" removes nothing | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:971` |
+| P6 | a save and an episode consolidation still let the matching answer through | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:1300` |
