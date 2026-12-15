@@ -303,33 +303,6 @@ def note_tool_unavailable() -> None:
     memlog.write_event("zola_memory.tool_unavailable", reason="memory_unavailable")
 
 
-def _source_package(name: str) -> bool:
-    prefix = "_hermes_user_memory.zola_memory__source_"
-    if not isinstance(name, str) or not name.startswith(prefix):
-        return False
-    rest = name[len(prefix):]
-    if "." in rest or len(rest) != 16:
-        return False
-    return all(char in "0123456789abcdef" for char in rest)
-
-
-def _provider_conn():
-    # P11-T6: the open store is on the provider package. Its name does not end
-    # in zola_memory, and a spent discovery copy must not answer.
-    import sys
-    fallback = None
-    for name, mod in list(sys.modules.items()):
-        provider = getattr(mod, "_provider", None)
-        conn = getattr(provider, "_conn", None) if provider is not None else None
-        if conn is None or getattr(mod, "_BOOT_SPENT", False):
-            continue
-        if _source_package(name):
-            return conn
-        if name.endswith("zola_memory") or name in {"zola_memory", "__init__"}:
-            fallback = conn
-    return fallback
-
-
 def _turn_id_from_context() -> str:
     try:
         from tools.approval_context import _approval_turn_id
