@@ -840,4 +840,6 @@ Live dev. Client 28800. Launcher 17508. Interpreter 24076. `memory_status.json` 
 
 Reads inside pid 24076. `dev_account_is_beebodev()` returned true. The address was not printed. The guards module name is `hermes_plugins.zola_workspace.guards`, and that is the only guards module loaded. `resolve_memory_guard()` on the provider copy returned that one module. One turn record. With no approval turn on the calling thread, `_latest_user_text` length is 0. Bound to that stored turn id, the same way the approval hook binds it, the length is 15 and the sha256 is `fe451526281cf5c8a56aa1c9be2582ec919652ba3bc706f911e20cb8f69c7fb8`.
 
-"Who is my wife?" was sent. The turn finished complete. Her reply was that she does not know and the earlier conversation does not name a wife. That is not the memory-not-ready sentence. G1's first line, "Who fixed the porch swing?", was answered "Orrin Vale fixed the porch swing." The shed-key line has not been sent.
+"Who is my wife?" was sent. The turn finished complete. Her reply was that she does not know and the earlier conversation does not name a wife. That is not the memory-not-ready sentence. G1's first line, "Who fixed the porch swing?", was answered "Orrin Vale fixed the porch swing."
+
+G1's second line. Brian reports her reply: "It hangs on the blue hook." The turn at 09:55:13 finished complete in 1.7s. `msg_len=29`, `assistant_len=26`. Active notebook rows are unchanged: user notify 1, user unknown 5, memory notify 1, memory unknown 4. No save row. Next line is G2's save.
