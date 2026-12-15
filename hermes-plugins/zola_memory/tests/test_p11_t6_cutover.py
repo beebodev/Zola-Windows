@@ -1098,6 +1098,46 @@ class CutoverTests(unittest.TestCase):
         ).fetchone()[0]
         self.assertEqual(left, 0)
 
+    def test_email_and_text_ignore_keep_nothing_new(self) -> None:
+        notes = []
+        real = phrase_scope.memlog.write_event
+
+        def _capture_note(event, **fields):
+            notes.append((event, dict(fields)))
+            return real(event, **fields)
+
+        phrase_scope.memlog.write_event = _capture_note
+        try:
+            self._say("s-j1", "Forget that email.")
+            self._capture("s-j1", "gmail_read", {"id": "mail-j1", "text": "source"}, "2026-06-04T12:00:00Z")
+            email = json.loads(phrase_scope.handle(
+                self.conn, self.home, scope="email", about="that email",
+                keep_nothing_new=True, count=1, session_id="s-j1",
+            ))
+            self._capture(
+                "s-j1t", "phone_read_texts",
+                {"id": "v1\x1fdev\x1fsms\x1ftext-j1", "body": "source"},
+                "2026-06-04T12:01:00Z",
+            )
+            text = json.loads(phrase_scope.handle(
+                self.conn, self.home, scope="text", about="that text",
+                keep_nothing_new=True, count=1, session_id="s-j1t",
+            ))
+        finally:
+            phrase_scope.memlog.write_event = real
+        self.assertEqual(email["state"], "complete")
+        self.assertNotEqual(email["reason"], "suppressed")
+        self.assertEqual(text["state"], "complete")
+        self.assertNotEqual(text["reason"], "suppressed")
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM suppression WHERE name_key IS NOT NULL AND lifted_at IS NULL"
+            ).fetchone()[0],
+            0,
+        )
+        scopes = [fields.get("scope") for event, fields in notes if event == "zola_memory.keep_nothing_new_ignored"]
+        self.assertEqual(scopes, ["email", "text"])
+
     def test_g9_save_refused_after_suppression(self) -> None:
         self.test_name_suppress_refuses_a_later_save()
 

@@ -11,8 +11,10 @@ from typing import Any, Dict, List, Optional
 
 try:
     from .. import forget
+    from .. import log as memlog
 except ImportError:
     import forget
+    import log as memlog
 
 try:
     from . import notebook
@@ -132,12 +134,15 @@ def handle(
     if kind not in _SCOPES:
         return _result("refused", "unparsed", "Say you could not tell what to forget. Do not say anything was removed.")
     target = str(about or "").strip()
+    if kind in {"email", "text"}:
+        # The tombstone already blocks a resend. The flag adds nothing on these scopes.
+        if keep_nothing_new:
+            memlog.write_event("zola_memory.keep_nothing_new_ignored", scope=kind)
+        return _forget_channel(conn, hermes_home, session_id, kind, int(count or 1))
     if keep_nothing_new:
         return _keep_nothing_new(conn, hermes_home, target, session_hash)
     if kind == "fact":
         return _forget_fact(conn, hermes_home, target, session_hash)
-    if kind in {"email", "text"}:
-        return _forget_channel(conn, hermes_home, session_id, kind, int(count or 1))
     if kind == "person_or_thing":
         return _forget_person(conn, hermes_home, target, session_hash)
     if kind == "topic":
