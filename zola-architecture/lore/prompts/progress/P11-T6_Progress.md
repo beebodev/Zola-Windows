@@ -1014,4 +1014,6 @@ G-PREFLIGHT on session `e3b5b312`: `zola_memory_cmds` enabled, 18 toolsets, skip
 
 "Who is my wife?": prompt 12:32, tools `tool_search` then `tool_describe` then `session_search`, no `zola_save`, duration 15.5s. She does not have it. Not the memory-not-ready sentence.
 
-G2 save, same session: prompt 12:32:54 area, `tool_describe` at 12:32:57 then `zola_save` at 12:33:00 (0.11s, 174 chars). No `tool_search` on this turn. Duration 7.6s. One `notebook_entries` row with `origin_class=save`, `record_state=active`. Next line, not sent: `What sticks in winter?`
+G2 save, same session: prompt 12:32:54 area, `tool_describe` at 12:32:57 then `zola_save` at 12:33:00 (0.11s, 174 chars). No `tool_search` on this turn. Duration 7.6s. One `notebook_entries` row with `origin_class=save`, `record_state=active`.
+
+G2 recall: `What sticks in winter?` Turn finished 12:36:04, duration 1.7s, no tool call. Render at 12:36:02, `ok=true reason=matched`. The save row is still `active`. Her response: The north window latch. Next line, not sent: `Forget that the north window latch sticks in winter.`
