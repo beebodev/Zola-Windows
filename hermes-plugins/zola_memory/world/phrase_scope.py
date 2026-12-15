@@ -54,21 +54,21 @@ def _save_pending(conn: sqlite3.Connection, row: Dict[str, Any]) -> None:
 
 
 def _seen(conn: sqlite3.Connection, session_id: str, channel: str) -> List[sqlite3.Row]:
-    return _seen_tools(conn, session_id, (channel,))
-
-
-def _seen_tools(conn: sqlite3.Connection, session_id: str, tools: tuple) -> List[sqlite3.Row]:
-    if not tools:
-        return []
-    marks = ",".join("?" for _ in tools)
     return list(
         conn.execute(
             "SELECT item_id, channel, turn_id, seen_at FROM fingerprint_seen "
-            "WHERE session_id = ? AND channel IN (" + marks + ") "
-            "ORDER BY seen_at DESC",
-            (session_id, *tools),
+            "WHERE session_id = ? AND channel = ? ORDER BY seen_at DESC",
+            (session_id, channel),
         ).fetchall()
     )
+
+
+def _seen_tools(conn: sqlite3.Connection, session_id: str, tools: tuple) -> List[sqlite3.Row]:
+    rows: List[sqlite3.Row] = []
+    for tool in tools:
+        rows.extend(_seen(conn, session_id, tool))
+    rows.sort(key=lambda row: str(row["seen_at"] or ""), reverse=True)
+    return rows
 
 
 # Capture stores the tool name (read_common.py:342-346). These are those names.

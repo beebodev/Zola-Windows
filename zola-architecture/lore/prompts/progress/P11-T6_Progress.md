@@ -1033,3 +1033,7 @@ Brian's decision, word for word: "Fix it and redo G7 (Recommended)".
 ## Phase 5i
 
 I1 maps each channel to the tool name capture stores. On the lookup from before that mapping, the live-order read then forget returns `not_found`. With the mapping, the same order tombstones the proactive key.
+
+I2 is the live-order test and the wording rows, which now go through capture. The seen query stays a literal statement, one tool name at a time.
+
+Memory suites before the idle gate: `zola_memory` 507 in 80.208s, `zola_memory_slow` 42 in 37.794s. Floor is 507.
