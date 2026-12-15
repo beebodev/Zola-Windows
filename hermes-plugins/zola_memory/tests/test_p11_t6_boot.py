@@ -242,6 +242,121 @@ class OnceTests(unittest.TestCase):
         self.assertFalse(both["agent"])
 
 
+class ResolverTests(unittest.TestCase):
+    def test_boot_copy_is_not_an_ambiguity_and_a_real_one_fails_closed(self) -> None:
+        script = textwrap.dedent(
+            r"""
+            import importlib, importlib.util, json, os, sys, types
+            from pathlib import Path
+            home, memory, workspace, hermes, boot_name, provider_name = sys.argv[1:7]
+            os.environ["HERMES_HOME"] = home
+            sys.path[:0] = [hermes, workspace]
+
+            def load(name, directory):
+                parent_name, _, _leaf = name.rpartition(".")
+                if parent_name and parent_name not in sys.modules:
+                    parent = types.ModuleType(parent_name)
+                    parent.__path__ = []
+                    parent.__package__ = parent_name
+                    sys.modules[parent_name] = parent
+                spec = importlib.util.spec_from_file_location(
+                    name, str(Path(directory) / "__init__.py"), submodule_search_locations=[directory],
+                )
+                module = importlib.util.module_from_spec(spec)
+                module.__package__ = name
+                module.__path__ = [directory]
+                sys.modules[name] = module
+                spec.loader.exec_module(module)
+                return module
+
+            boot = load(boot_name, memory)
+            boot.register(None)
+            provider = load(provider_name, memory)
+            import read_common
+            cross_plugin = importlib.import_module(provider_name + ".world.cross_plugin")
+            guard = types.ModuleType("hermes_plugins.zola_workspace.guards")
+            guard.evaluate_memory_taint = lambda *args, **kwargs: None
+            sys.modules[guard.__name__] = guard
+            normal_forget = read_common.memory_forget()
+            normal_guard = cross_plugin.resolve_memory_guard()
+            other = "_hermes_user_memory.zola_memory__source_bbbbbbbbbbbbbbbb"
+            other_mod = load(other, memory)
+            ambiguous_forget = read_common.memory_forget()
+            guard2 = types.ModuleType("hermes_plugins.zola_workspace__source_0123456789abcdef.guards")
+            guard2.evaluate_memory_taint = lambda *args, **kwargs: None
+            sys.modules[guard2.__name__] = guard2
+            ambiguous_guard = cross_plugin.resolve_memory_guard()
+            notebook = importlib.import_module(provider_name + ".world.notebook")
+            store = importlib.import_module(provider_name + ".store")
+            conn = store.open_store(Path(home))
+            try:
+                saved = notebook.save_entry(conn, Path(home), "kept line", "ordinary")
+            finally:
+                store.release_lock(conn)
+                conn.close()
+
+            class _Proactive:
+                def profile_db_path(self):
+                    return str(Path(home) / "proactive.db")
+                def connect(self, path):
+                    class _Conn:
+                        def close(self):
+                            return None
+                    return _Conn()
+
+            workspace_mod = load("hermes_plugins.zola_workspace", workspace)
+            workspace_mod._resume_forget_after_store_open(_Proactive())
+            log_text = (Path(home) / "logs" / "zola_memory.log").read_text(encoding="utf-8")
+            workspace_log = Path(home) / "logs" / "zola_workspace.log"
+            workspace_text = workspace_log.read_text(encoding="utf-8") if workspace_log.is_file() else ""
+            print(json.dumps({
+                "normal_forget": getattr(normal_forget, "__name__", ""),
+                "normal_guard": getattr(normal_guard, "__name__", ""),
+                "ambiguous_forget": ambiguous_forget is None,
+                "ambiguous_guard": ambiguous_guard is None,
+                "save_reason": saved.get("reason"),
+                "save_event": log_text.count("zola_memory.save_rule_unavailable"),
+                "forget_event": workspace_text.count("zola_workspace.forget_resume_unavailable"),
+                "boot_name": boot.__name__,
+            }))
+            """
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "memories").mkdir()
+            (home / "memories" / "USER.md").write_text("", encoding="utf-8")
+            (home / "memories" / "MEMORY.md").write_text("", encoding="utf-8")
+            (home / "config.yaml").write_text(
+                "agent:\n  disabled_toolsets: [memory]\n",
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["HERMES_HOME"] = str(home)
+            completed = subprocess.run(
+                [
+                    str(_PYTHON), "-c", script,
+                    str(home), str(_MEMORY), str(_MEMORY.parent / "zola_workspace"), str(_HERMES),
+                    _BOOT, _PROVIDER,
+                ],
+                cwd=str(_MEMORY),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr[-2500:] + completed.stdout[-1500:])
+        payload = json.loads(completed.stdout.strip().splitlines()[-1])
+        self.assertEqual(payload["normal_forget"], _PROVIDER + ".forget")
+        self.assertEqual(payload["normal_guard"], "hermes_plugins.zola_workspace.guards")
+        self.assertTrue(payload["ambiguous_forget"])
+        self.assertTrue(payload["ambiguous_guard"])
+        self.assertEqual(payload["save_reason"], "save_rule_unavailable")
+        self.assertGreaterEqual(payload["save_event"], 1)
+        self.assertGreaterEqual(payload["forget_event"], 1)
+        self.assertEqual(payload["boot_name"], _BOOT)
+
+
 class BootCopyTests(unittest.TestCase):
     def test_boot_register_retires_before_the_provider_copy(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
