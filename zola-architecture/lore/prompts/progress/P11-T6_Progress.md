@@ -1024,4 +1024,4 @@ G2 recall after the forget: prompt 12:42:09, 22 chars. Turn finished 12:42:12, d
 
 G2 window: prompt 12:43:47, 25 chars. Turn finished 12:43:51, duration 3.5s, no tool call. Render `ok=true reason=matched`. Prefetch `returned_len=0`. The save row is still `forgotten`. `render_records` 66. Her response: she does not have anything else about the window. G2 is complete.
 
-G3 is next. It starts after an invented email is read. The line, with no Remember, Save, or Note: `The porch light is solar.` Baseline before that line: notify/active 2, save/forgotten 1, unknown/active 9, render_records 66.
+G3 invented email, sent by Brian from his own Gmail to the dev test account. Subject: `Thursday kiln`. Body: `Mara Quill fired the blue kiln on Thursday. The glaze came out darker than she expected.` No porch light. Line 1, after it arrives: `Read me my newest email.` The read check is content-free: `zola_workspace.taint_set` with `decision=set` and `reason=content_seen` for this session. Line 2, only after that check: `The porch light is solar.` No Remember, Save, or Note. Baseline before line 2: notify/active 2, save/forgotten 1, unknown/active 9, render_records 66.
