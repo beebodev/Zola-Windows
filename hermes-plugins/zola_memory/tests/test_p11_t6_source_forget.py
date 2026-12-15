@@ -263,6 +263,81 @@ _SCRIPT = textwrap.dedent(
             body="The lid is painted blue.",
             is_group=0,
         )
+        def flagged(turn, user_line, next_id):
+            message["id"] = next_id
+            proactive_store.insert_item(
+                pconn,
+                source="gmail",
+                message_id=next_id,
+                thread_id="thread-1",
+                subject="The cedar box",
+                body=body,
+            )
+            pconn.commit()
+            read_turn = turn + "-read"
+            _approval_turn_id.set(read_turn)
+            turn_context.record_pre_llm_call(
+                turn_id=read_turn,
+                session_id=session_id,
+                task_id=session_id,
+                platform="tui",
+                user_message="Read me my newest email.",
+            )
+            origin.grant_turn_for_tests(read_turn, "Read me my newest email.")
+            gmail.gmail_read_handler({"message_id": next_id})
+            if fingerprints is not None:
+                worker = fingerprints._WORKERS.get(session_id)
+                if worker is not None:
+                    worker.join(timeout=10)
+            live._conn.commit()
+            _approval_turn_id.set(turn)
+            turn_context.record_pre_llm_call(
+                turn_id=turn,
+                session_id=session_id,
+                task_id=session_id,
+                platform="tui",
+                user_message=user_line,
+            )
+            origin.grant_turn_for_tests(turn, user_line)
+            raw = pool.submit(
+                lambda name="zola_forget_scope", args={
+                    "scope": "email",
+                    "count": 1,
+                    "keep_nothing_new": True,
+                    "about": "cedar box",
+                }, forget_turn=turn: handle_function_call(
+                    name, args, session_id=session_id, turn_id=forget_turn
+                )
+            ).result(timeout=60)
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                parsed = {"state": "", "reason": str(raw)[:120]}
+            digest = proactive_store.address_hash("gmail:" + next_id)
+            tomb = pconn.execute(
+                "SELECT COUNT(*) FROM phone_tombstones WHERE identity_key_hash = ?",
+                (digest,),
+            ).fetchone()[0]
+            return parsed, int(tomb)
+
+        plain, plain_tomb = flagged("turn-plain", "Forget that email.", "cedarbox2")
+        asked, asked_tomb = flagged(
+            "turn-asked",
+            "Forget that email and don't keep anything new about it.",
+            "cedarbox3",
+        )
+        suppress_rows = mem.execute(
+            "SELECT COUNT(*) FROM suppression WHERE name_key IS NOT NULL AND lifted_at IS NULL"
+        ).fetchone()[0]
+        ignored_notes = 0
+        for path in Path(home).rglob("*"):
+            if not path.is_file():
+                continue
+            try:
+                blob = path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            ignored_notes += blob.count("zola_memory.keep_nothing_new_ignored")
         pool.shutdown(wait=True)
 
         import importlib
@@ -303,6 +378,14 @@ _SCRIPT = textwrap.dedent(
             "text_resend": text_resent.get("result"),
             "markers": markers,
             "intent_hashes": intent_hashes,
+            "plain_state": plain.get("state"),
+            "plain_reason": plain.get("reason"),
+            "plain_tomb": plain_tomb,
+            "asked_state": asked.get("state"),
+            "asked_reason": asked.get("reason"),
+            "asked_tomb": asked_tomb,
+            "suppress_rows": int(suppress_rows),
+            "ignored_notes": ignored_notes,
         })
     except Exception as exc:
         finish({"ok": False, "error": type(exc).__name__ + ": " + str(exc)})
@@ -371,3 +454,12 @@ class SourceForgetLiveOrderTests(unittest.TestCase):
         self.assertIn("committed", payload["markers"])
         self.assertIn(payload["gmail_digest"], payload["intent_hashes"])
         self.assertIn(payload["text_digest"], payload["intent_hashes"])
+        self.assertEqual(
+            (
+                payload["plain_state"], payload["plain_reason"], payload["plain_tomb"],
+                payload["asked_state"], payload["asked_reason"], payload["asked_tomb"],
+                payload["suppress_rows"],
+            ),
+            ("complete", "forgotten", 1, "complete", "forgotten", 1, 0),
+        )
+        self.assertGreaterEqual(payload["ignored_notes"], 1)
