@@ -1138,6 +1138,47 @@ class CutoverTests(unittest.TestCase):
         scopes = [fields.get("scope") for event, fields in notes if event == "zola_memory.keep_nothing_new_ignored"]
         self.assertEqual(scopes, ["email", "text"])
 
+    def test_general_words_are_not_a_suppression_key(self) -> None:
+        self._say("s-gen", "Don't keep anything new about it.")
+        for about in ("email", "that email", "the message", "a text"):
+            result = json.loads(phrase_scope.handle(
+                self.conn, self.home,
+                scope="person_or_thing", about=about, keep_nothing_new=True,
+                session_id="s-gen",
+            ))
+            self.assertEqual(result["reason"], "too_general", about)
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM suppression").fetchone()[0],
+            0,
+        )
+        path = journal.journal_path(self.home)
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        self.assertNotIn("name_suppress", text)
+
+    def test_lift_name_clears_the_suppression(self) -> None:
+        self._say("s-liftn", "Forget the orchard map, and don't keep anything new about it.")
+        phrase_scope.handle(
+            self.conn, self.home,
+            scope="person_or_thing", about="orchard map", keep_nothing_new=True,
+            session_id="s-liftn",
+        )
+        row = self.conn.execute(
+            "SELECT name_key FROM suppression WHERE lifted_at IS NULL AND name_key IS NOT NULL"
+        ).fetchone()
+        self.assertIsNotNone(row)
+        lifted = forget.journaled_apply(
+            self.conn, {"scope_kind": "lift_name", "name_key": row["name_key"]}, self.home,
+        )
+        self.assertEqual(lifted["reason"], "lifted")
+        self.assertEqual(int(lifted["lifted"]), 1)
+        still = self.conn.execute(
+            "SELECT COUNT(*) FROM suppression WHERE name_key = ? AND lifted_at IS NULL",
+            (row["name_key"],),
+        ).fetchone()[0]
+        self.assertEqual(still, 0)
+        path = journal.journal_path(self.home)
+        self.assertIn("lift_name", path.read_text(encoding="utf-8"))
+
     def test_g9_save_refused_after_suppression(self) -> None:
         self.test_name_suppress_refuses_a_later_save()
 

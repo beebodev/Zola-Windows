@@ -253,6 +253,7 @@ def _forget_channel(conn, home, session_id, channel, count) -> str:
 
 
 # Fixed function words. A shared "the" or "is" is not a match.
+_CHANNEL_WORDS = frozenset({"email", "text", "message"})
 _STOP_WORDS = frozenset({
     "a", "an", "the",
     "i", "me", "my", "mine", "myself",
@@ -276,7 +277,21 @@ def _content_words(text: str) -> List[str]:
     return [word for word in _words(text) if word not in _STOP_WORDS]
 
 
+def suppression_too_general(phrase: str) -> bool:
+    """A key made only of stop words or channel words matches too much to store."""
+    words = _words(phrase)
+    if not words:
+        return True
+    return all(word in _STOP_WORDS or word in _CHANNEL_WORDS for word in words)
+
+
 def _keep_nothing_new(conn, home, name, session_hash) -> str:
+    if suppression_too_general(name):
+        return _result(
+            "refused",
+            "too_general",
+            "Say that is too general. Do not say anything was removed.",
+        )
     key = notebook.name_key(name)
     notes = _entries_mentioning(conn, name)
     entity = _entity_id(conn, name)

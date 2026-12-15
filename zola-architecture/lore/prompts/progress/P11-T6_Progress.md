@@ -1049,3 +1049,9 @@ G7 forget, redo. Prompt 14:38:15, 18 chars, `Forget that email.` Session `202612
 Brian's decision, word for word: "Fix all four, then redo G7 (Recommended)".
 
 Claude's review, recorded as Claude's: correct stop. The reply above is a G-PROMISE failure on this run, not a pass. The `name_suppress` result's guidance allowed that wording. The model set `keep_nothing_new` on its own; Brian's line did not ask for it.
+
+## Phase 5j
+
+J1. Email and text always run the source forget. `keep_nothing_new` on those scopes is ignored and logged as `zola_memory.keep_nothing_new_ignored` with the scope name only.
+
+J2. The stray suppression at `2026-12-15T22:38:23Z` was lifted through `forget.journaled_apply` with `scope_kind=lift_name`. The journal has that intent and its committed marker. Its name key was built from 14 words. "that" was not among them. "email" was. No save after that call was refused by it: the only later tool row is the forget result itself, and the memory log has no refused save. Open name suppressions: 0. A key made only of stop words or channel words (`email`, `text`, `message`) is refused with `too_general` and writes nothing.

@@ -3840,6 +3840,8 @@ def _apply_scope_locked(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[
         return result
     if kind == "name_suppress":
         return _suppress_name(conn, str(spec.get("name_key") or ""))
+    if kind == "lift_name":
+        return _lift_name_key(conn, str(spec.get("name_key") or ""))
     if kind == "source":
         return _forget_source(conn, str(spec.get("item_id") or ""))
     if kind == "topic":
@@ -3997,6 +3999,23 @@ def _forget_topic(conn: sqlite3.Connection, subject_id: str, group: str) -> Dict
     removed = _delete_claim_ids(conn, doomed)
     _audit(conn, "topic", {"removed": removed})
     return {"ok": True, "state": "complete", "reason": "forgotten", "removed": removed, "disclosure": ""}
+
+
+def _lift_name_key(conn: sqlite3.Connection, name_key: str) -> Dict[str, Any]:
+    if not name_key:
+        return {"ok": False, "state": "nothing_committed", "reason": "missing_name", "removed": 0, "disclosure": ""}
+    cur = conn.execute(
+        "UPDATE suppression SET lifted_at = ? WHERE name_key = ? AND lifted_at IS NULL",
+        (_now_stamp(), name_key),
+    )
+    return {
+        "ok": True,
+        "state": "complete",
+        "reason": "lifted",
+        "removed": 0,
+        "lifted": int(cur.rowcount),
+        "disclosure": "Brought back.",
+    }
 
 
 def _suppress_name(conn: sqlite3.Connection, name_key: str) -> Dict[str, Any]:
