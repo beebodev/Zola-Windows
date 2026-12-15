@@ -1234,12 +1234,96 @@ class CutoverTests(unittest.TestCase):
     def test_promise_guidance_every_state(self) -> None:
         missing = json.loads(phrase_scope.handle(self.conn, self.home, scope="email", count=1, session_id="s-none"))
         self.assertIn("guidance", missing)
-        self.assertIn("cannot find", missing["guidance"].lower())
+        self.assertEqual(missing["guidance"], "Say you couldn't find it. Do not say anything was removed.")
         person = identity.propose_entity(self.conn, "Micah", "person")
         self.conn.commit()
         asked = json.loads(phrase_scope.handle(self.conn, self.home, scope="erase_all", about="Micah", session_id="s-ask"))
         self.assertEqual(asked["state"], "ask")
         self.assertIn("confirm", asked["guidance"].lower())
+
+    def test_guidance_claims_a_removal_only_after_one(self) -> None:
+        import ast
+        import re
+
+        allowed = {
+            "Say that email is removed from what you keep; it is still in his mail and in this conversation.",
+            "Say that text is removed from what you keep; it is still in his mail and in this conversation.",
+            "Removed from memory; the notebook update is still finishing.",
+        }
+        name = (
+            "Say you won't keep anything new that mentions it. "
+            "Say you haven't removed anything you already have."
+        )
+        missing = "Say you couldn't find it. Do not say anything was removed."
+
+        def positive(guidance: str):
+            text = guidance.lower().replace("\u2019", "").replace("'", "")
+            found = []
+            for sentence in re.split(r"[.;]", text):
+                if any(mark in sentence for mark in (
+                    "do not", "dont ", "havent", "have not", "nothing was", "couldnt", "could not",
+                )):
+                    continue
+                for word in ("removed", "wont retain", "forgotten", "gone"):
+                    if word in sentence:
+                        found.append(word)
+            return found
+
+        self._say("s-words", "Forget the orchard map, and don't keep anything new about it.")
+        suppressed = json.loads(phrase_scope.handle(
+            self.conn, self.home,
+            scope="person_or_thing", about="orchard map", keep_nothing_new=True,
+            session_id="s-words",
+        ))
+        self.assertEqual(suppressed["guidance"], name)
+        self.assertEqual(positive(suppressed["guidance"]), [])
+        email_missing = json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="email", count=1, session_id="s-missing-mail",
+        ))
+        text_missing = json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="text", count=1, session_id="s-missing-text",
+        ))
+        self.assertEqual(email_missing["guidance"], missing)
+        self.assertEqual(text_missing["guidance"], missing)
+        self._capture("s-src-mail", "gmail_read", {"id": "mail-guide", "text": "guide"}, "2026-06-05T12:00:00Z")
+        email_done = json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="email", count=1, session_id="s-src-mail",
+        ))
+        self._capture(
+            "s-src-text", "phone_read_texts",
+            {"id": "v1\x1fdev\x1fsms\x1ftext-guide", "body": "guide"},
+            "2026-06-05T12:01:00Z",
+        )
+        text_done = json.loads(phrase_scope.handle(
+            self.conn, self.home, scope="text", count=1, session_id="s-src-text",
+        ))
+        self.assertEqual(
+            email_done["guidance"],
+            "Say that email is removed from what you keep; it is still in his mail and in this conversation.",
+        )
+        self.assertEqual(
+            text_done["guidance"],
+            "Say that text is removed from what you keep; it is still in his mail and in this conversation.",
+        )
+
+        literals = []
+        for path in (Path(phrase_scope.__file__), Path(forget.__file__)):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and getattr(getattr(node, "func", None), "id", "") == "_result":
+                    if len(node.args) >= 3 and isinstance(node.args[2], ast.Constant) and isinstance(node.args[2].value, str):
+                        literals.append(node.args[2].value)
+                if isinstance(node, ast.keyword) and node.arg == "guidance" and isinstance(node.value, ast.Constant):
+                    if isinstance(node.value.value, str):
+                        literals.append(node.value.value)
+        literals.extend(forget._done_guidance({"scope_kind": kind}, {"reason": "suppressed", "removed": 0}) for kind in ("name_suppress",))
+        literals.append(forget._done_guidance({"scope_kind": "source", "channel": "email"}, {"reason": "forgotten", "removed": 0}))
+        literals.append(forget._done_guidance({"scope_kind": "source", "channel": "text"}, {"reason": "forgotten", "removed": 0}))
+        literals.append(forget._done_guidance({"scope_kind": "proposition"}, {"reason": "forgotten", "removed": 1}))
+        for guidance in literals:
+            if guidance in allowed:
+                continue
+            self.assertEqual(positive(guidance), [], guidance)
 
     def test_terminal_refusal_each_caller(self) -> None:
         empty = notebook.save_entry(self.conn, self.home, "   ", "ordinary", session_id="s-clean", task_id="s-clean")

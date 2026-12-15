@@ -4036,7 +4036,10 @@ def _suppress_name(conn: sqlite3.Connection, name_key: str) -> Dict[str, Any]:
         "state": "complete",
         "reason": "suppressed",
         "removed": 0,
-        "disclosure": "She will not keep anything new that matches that name. She did not erase a stored fact.",
+        "disclosure": (
+            "Say you won't keep anything new that mentions it. "
+            "Say you haven't removed anything you already have."
+        ),
     }
 
 
@@ -4170,8 +4173,26 @@ def journaled_apply(conn: sqlite3.Connection, spec: Dict[str, Any], hermes_home:
     if _JOURNAL_CRASH == "after_reply":
         raise RuntimeError("journal_crash")
     result["state"] = "complete"
-    result["guidance"] = "You may say this is done. Do not promise anything the state does not show."
+    result["guidance"] = _done_guidance(spec, result)
     return result
+
+
+def _done_guidance(spec: Dict[str, Any], result: Dict[str, Any]) -> str:
+    """What she may say. A removal word only when this result removed something."""
+    kind = str(spec.get("scope_kind") or "")
+    reason = str(result.get("reason") or "")
+    if kind == "name_suppress" or reason == "suppressed":
+        return (
+            "Say you won't keep anything new that mentions it. "
+            "Say you haven't removed anything you already have."
+        )
+    if kind == "source":
+        word = "text" if str(spec.get("channel") or "") == "text" else "email"
+        return (
+            "Say that %s is removed from what you keep; "
+            "it is still in his mail and in this conversation."
+        ) % word
+    return "You may say this is done. Do not promise anything the state does not show."
 
 
 def replay_journal(conn: sqlite3.Connection, hermes_home: Path) -> int:

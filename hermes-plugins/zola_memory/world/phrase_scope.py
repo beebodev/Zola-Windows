@@ -206,12 +206,13 @@ def _source_key(kind: str, session_id: str, row) -> str:
     return ""
 
 
-def _forget_one(conn, home, row, source_key: str):
+def _forget_one(conn, home, row, source_key: str, channel: str):
     spec = {
         "scope_kind": "source",
         "item_id": str(row["item_id"]),
         "source_key": source_key,
         "source_key_hash": forget._plain_hash(source_key),
+        "channel": channel,
     }
     return forget.journaled_apply(conn, spec, home)
 
@@ -251,16 +252,16 @@ def _forget_channel(conn, home, session_id, channel, count) -> str:
             return _result(
                 "refused",
                 "not_found",
-                "Say you cannot find it in what was read this session. Do not say it is gone.",
+                "Say you couldn't find it. Do not say anything was removed.",
             )
-        return json.dumps(_forget_one(conn, home, chosen, source_key))
+        return json.dumps(_forget_one(conn, home, chosen, source_key, channel))
     listed = _seen_tools(conn, session_id, tools["list"])
     if listed:
         return _ask_which(conn, session_id, channel, listed)
     return _result(
         "refused",
         "not_found",
-        "Say you cannot find it in what was read this session. Do not say it is gone.",
+        "Say you couldn't find it. Do not say anything was removed.",
     )
 
 
@@ -391,7 +392,7 @@ def _forget_fact(conn, home, about, session_hash) -> str:
                 continue
             candidates.append((wanted <= words, "claim", str(row["id"]), text))
     if not candidates:
-        return _result("refused", "not_in_store", "Say you do not have that. Do not say it was forgotten.")
+        return _result("refused", "not_in_store", "Say you do not have that. Do not say anything was removed.")
     full = [item for item in candidates if item[0]]
     if len(full) == 1:
         kind, ident = full[0][1], full[0][2]
@@ -429,7 +430,7 @@ def _forget_named_scope(conn, home, about, kind) -> str:
             entity = str(row["id"])
             break
     if not entity:
-        return _result("refused", "not_in_store", "Say you do not have that. Do not say it was forgotten.")
+        return _result("refused", "not_in_store", "Say you do not have that. Do not say anything was removed.")
     if kind == "health":
         spec = {"scope_kind": "class", "subject_id": entity, "sensitivity_class": "health"}
     else:
@@ -443,7 +444,7 @@ def _forget_named_scope(conn, home, about, kind) -> str:
                 group = name
                 break
         if not group:
-            return _result("refused", "not_in_store", "Say you do not have that. Do not say it was forgotten.")
+            return _result("refused", "not_in_store", "Say you do not have that. Do not say anything was removed.")
         spec = {"scope_kind": "topic", "subject_id": entity, "predicate_group": group}
     return json.dumps(forget.journaled_apply(conn, spec, home))
 
@@ -497,7 +498,7 @@ def _forget_person(conn, home, name, session_hash) -> str:
         if want in notebook.run_keys(str(row["text"] or "")):
             keys.append(str(row["import_key"]))
     if not keys:
-        return _result("refused", "not_in_store", "Say you do not have that. Do not say it was forgotten.")
+        return _result("refused", "not_in_store", "Say you do not have that. Do not say anything was removed.")
     return json.dumps(
         forget.journaled_apply(conn, {"scope_kind": "proposition", "import_keys": keys}, home)
     )
@@ -735,6 +736,8 @@ def _answer_pending(conn, home, pending, choice, confirm, session_id) -> str:
         else:
             spec = {"scope_kind": "source", "item_id": item_id}
             hint = str(pending["name_hint"] or "")
+            if hint in {"email", "text"}:
+                spec["channel"] = hint
             if "\x1f" in item_id:
                 spec["source_key"] = item_id
             elif hint == "email" and not _content_hash_id(item_id):
