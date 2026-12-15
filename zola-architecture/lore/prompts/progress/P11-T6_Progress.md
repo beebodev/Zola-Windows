@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5c boot startup implemented; live check next | 840ac88 |
+| 5 Dev check | Phase 5c live; duplicate memory log lines | 9517dae |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -812,4 +812,12 @@ A4a is evidence at pin `345cd2b`. The client starts `python -m hermes_cli.main -
 
 Commits: `6186ad0` retires the boot copy after startup. `ba4b363` adds `plugin.yaml` with `kind: standalone`. `317414b` proves one registration. `c87873a` proves one resolver answer. `a270ac3` waits up to 30 seconds before the first session. `840ac88` proves a failed boot stays unready. Dev `plugins.enabled` hash before `dd791f5f752cdb197939ea81d2804301b2e946537d86a930690188c3e94fd400` (count 2), after `7f38344285de2bbb98263d7689fe8b51260ca06f35a0e07d1f7e70d0fe89566c` (count 3, includes `zola_memory`). Stable config was not opened.
 
-Re-run because the restart never ran startup: the import-again check (must add 0). Schema 8 and the first import stand. Do not seed again. G-PREFLIGHT is redone on the new interpreter, then the wife question, then guided steps from G1. The idle gate and the live start follow this record.
+Re-run because the restart never ran startup: the import-again check. Schema 8 and the first import stand. Do not seed again.
+
+G-IDLE-GATE. Dev was stopped. Zola was not running. Processor load samples were 7, 7, and 6. TimeoutSec was not changed.
+
+Gate on `9517dae`, dirty false, exit 0. client_checks 438 / 28.85s, floor 424. stable_scripts 60 / 145.259s. dev_tools 16 / 3.884s. zola_workspace 630 / 89.967s. zola_memory 544 / 88.481s, floor 534. zola_tools 44 / 0.304s. zola_phone 72 / 20.858s. speech_owner 69 / 3.486s. kotlin_unit 98 / 25.345s. gate_self 34 / 43.384s. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261215-084215\result.json`. Client rebuilt, 0 errors. Plugins synced: 84. `plugin.yaml` matches. Production `.py` files compared: 75, 0 mismatches, 1 missing (`zola_memory/l6_hold_guard.py`, same as the earlier sync).
+
+Live dev. Client 22284. Launcher 488. Interpreter 27052. `memory_status.json` at 08:51:05 is `ready` true, `startup_id` 27052, reason `ok`. Memory log at 08:51:05: `store_open` pid 27052, journal replay count 0, import `reason=already imported=0`, render `matched`, startup `ready`. `agent.log` discovery complete is 08:51:07. `Memory provider 'zola_memory' registered` is 08:51:12. No user turn. The import-again check added 0.
+
+STOP. Each of those lines is written twice. `log.py` uses `logging.getLogger("zola_memory")`, and each module copy has its own `_file_handler_ready`. The boot copy adds one FileHandler. The provider copy adds a second. No code change applied. The wife question was not sent. `dev_account_is_beebodev`, the guards module name, and `resolve_memory_guard()` were not read from pid 27052. Dev left running.
