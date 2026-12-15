@@ -357,6 +357,111 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(payload["boot_name"], _BOOT)
 
 
+class FailureTests(unittest.TestCase):
+    def test_failed_boot_stays_unready_until_a_later_startup_succeeds(self) -> None:
+        script = textwrap.dedent(
+            r"""
+            import importlib.util, json, os, sys, types
+            from pathlib import Path
+            home, memory, workspace, hermes, boot_name, provider_name = sys.argv[1:7]
+            os.environ["HERMES_HOME"] = home
+            sys.path[:0] = [hermes, workspace]
+
+            def load(name, directory):
+                parent_name, _, _leaf = name.rpartition(".")
+                if parent_name and parent_name not in sys.modules:
+                    parent = types.ModuleType(parent_name)
+                    parent.__path__ = []
+                    parent.__package__ = parent_name
+                    sys.modules[parent_name] = parent
+                spec = importlib.util.spec_from_file_location(
+                    name, str(Path(directory) / "__init__.py"), submodule_search_locations=[directory],
+                )
+                module = importlib.util.module_from_spec(spec)
+                module.__package__ = name
+                module.__path__ = [directory]
+                sys.modules[name] = module
+                spec.loader.exec_module(module)
+                return module
+
+            def status():
+                return json.loads((Path(home) / "zola_memory" / "memory_status.json").read_text(encoding="utf-8"))
+
+            class Ctx:
+                def register_memory_provider(self, provider):
+                    return None
+                def register_hook(self, name, fn):
+                    return None
+                def register_tool(self, **kwargs):
+                    return None
+                def _plugin_context(self):
+                    class _PC:
+                        llm = None
+                    return _PC()
+
+            boot = load(boot_name, memory)
+            boot.register(None)
+            failed = status()
+            provider = load(provider_name, memory)
+            provider.register(Ctx())
+            still = status()
+            provider_obj = provider._provider
+            try:
+                provider_obj.initialize("sid", hermes_home=home)
+            except Exception:
+                pass
+            after_init = status()
+            memories = Path(home) / "memories"
+            memories.unlink()
+            memories.mkdir()
+            (memories / "USER.md").write_text("", encoding="utf-8")
+            (memories / "MEMORY.md").write_text("", encoding="utf-8")
+            provider._reconcile_before_sessions()
+            recovered = status()
+            print(json.dumps({
+                "boot_ready": failed.get("ready"),
+                "boot_reason": failed.get("reason"),
+                "provider_ready": still.get("ready"),
+                "init_ready": after_init.get("ready"),
+                "recovered_ready": recovered.get("ready"),
+                "pid": recovered.get("startup_id") == str(os.getpid()),
+                "agent": "run_agent" in sys.modules,
+            }))
+            """
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "memories").write_text("not a directory", encoding="utf-8")
+            (home / "config.yaml").write_text(
+                "agent:\n  disabled_toolsets: [memory]\n",
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["HERMES_HOME"] = str(home)
+            completed = subprocess.run(
+                [
+                    str(_PYTHON), "-c", script,
+                    str(home), str(_MEMORY), str(_MEMORY.parent / "zola_workspace"), str(_HERMES),
+                    _BOOT, _PROVIDER,
+                ],
+                cwd=str(_MEMORY),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr[-2500:] + completed.stdout[-1500:])
+        payload = json.loads(completed.stdout.strip().splitlines()[-1])
+        self.assertFalse(payload["boot_ready"])
+        self.assertNotEqual(payload["boot_reason"], "ok")
+        self.assertFalse(payload["provider_ready"])
+        self.assertFalse(payload["init_ready"])
+        self.assertTrue(payload["recovered_ready"])
+        self.assertTrue(payload["pid"])
+        self.assertFalse(payload["agent"])
+
+
 class BootCopyTests(unittest.TestCase):
     def test_boot_register_retires_before_the_provider_copy(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
