@@ -270,11 +270,46 @@ def _retire_boot_copy() -> None:
             setattr(mod, key, refused)
 
 
+def _command_handler(tool_name: str):
+    """Registry handler. Hermes calls ``handler(args)``; the tool name is bound here."""
+
+    def handler(args, **kwargs):
+        try:
+            from . import command_forward
+        except ImportError:
+            import command_forward
+        payload = args if isinstance(args, dict) else {}
+        return command_forward.call(tool_name, payload, **kwargs)
+
+    return handler
+
+
+def _register_command_tools(ctx) -> None:
+    """The three commands, at discovery, so the toolset exists before any agent."""
+    if ctx is None or not hasattr(ctx, "register_tool"):
+        return
+    try:
+        from .world import memory_tools
+    except ImportError:
+        from world import memory_tools
+    for spec in memory_tools.schemas():
+        ctx.register_tool(
+            name=spec["name"],
+            toolset=memory_tools.TOOLSET,
+            schema=spec,
+            handler=_command_handler(spec["name"]),
+            description=spec.get("description", ""),
+            is_async=False,
+        )
+
+
 def register(ctx) -> None:
     """Register the memory provider, or at discovery run startup and retire."""
     # P11-T6: discovery calls this on its own thread and waits for it to return.
-    # Startup finishes here. Nothing else is registered, and the copy then goes inert.
+    # The three commands are registered here, before any session builds its tool list.
+    # The copy then goes inert. The provider load does not register them again.
     if discovery_module(__name__):
+        _register_command_tools(ctx)
         _reconcile_before_sessions()
         _retire_boot_copy()
         return
@@ -321,17 +356,5 @@ def register(ctx) -> None:
         ctx.register_hook("transform_tool_result", forget.transform_tool_result_hook)
     except Exception:
         pass
-    try:
-        from .world import memory_tools
-
-        for spec in memory_tools.schemas():
-            ctx.register_tool(
-                name=spec["name"],
-                toolset=memory_tools.TOOLSET,
-                schema=spec,
-                handler=memory_tools.handle,
-                description=spec.get("description", ""),
-                is_async=False,
-            )
-    except Exception:
-        pass
+    # P11-T6: the toolset is registered once, at discovery. A second register_tool
+    # here would replace that handler. Hooks and the memory provider stay.

@@ -159,12 +159,14 @@ class OnceTests(unittest.TestCase):
             class Ctx:
                 def __init__(self):
                     self.hooks, self.tools, self.providers = [], [], []
+                    self.descriptions = {}
                 def register_memory_provider(self, provider):
                     self.providers.append(type(provider).__name__)
                 def register_hook(self, name, fn):
                     self.hooks.append(name)
                 def register_tool(self, **kwargs):
                     self.tools.append(kwargs.get("name"))
+                    self.descriptions[kwargs.get("name")] = kwargs.get("description") or ""
                 def _plugin_context(self):
                     class _PC:
                         llm = None
@@ -173,7 +175,8 @@ class OnceTests(unittest.TestCase):
             ctx = Ctx()
             if mode == "both":
                 boot = load(boot_name, memory)
-                boot.register(None)
+                boot.register(ctx)
+                after_boot = list(ctx.tools)
                 before = {
                     name: hashlib.sha256((Path(home) / "memories" / name).read_bytes()).hexdigest()
                     for name in ("USER.md", "MEMORY.md")
@@ -189,6 +192,8 @@ class OnceTests(unittest.TestCase):
                 print(json.dumps({
                     "hooks": ctx.hooks,
                     "tools": ctx.tools,
+                    "after_boot": after_boot,
+                    "descriptions": ctx.descriptions,
                     "providers": len(ctx.providers),
                     "same": before == after,
                     "second_import": imports[-1] if imports else "",
@@ -231,9 +236,23 @@ class OnceTests(unittest.TestCase):
             base = run("provider", Path(base_tmp))
             both = run("both", Path(both_tmp))
         self.assertEqual(both["hooks"], base["hooks"])
-        self.assertEqual(both["tools"], base["tools"])
+        self.assertEqual(base["tools"], [])
+        self.assertEqual(
+            both["after_boot"],
+            ["zola_save", "zola_undo", "zola_forget_scope"],
+        )
+        self.assertEqual(both["tools"], both["after_boot"])
+        approved = {
+            "zola_save": "3139a34c9c375cfd0ae118eabec38016161af2599271907eb9ed25cb1776e8a6",
+            "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
+            "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
+        }
+        for name, digest in approved.items():
+            self.assertEqual(
+                __import__("hashlib").sha256(both["descriptions"][name].encode()).hexdigest(),
+                digest,
+            )
         self.assertGreater(len(base["hooks"]), 0)
-        self.assertGreater(len(base["tools"]), 0)
         self.assertEqual(both["providers"], 1)
         self.assertEqual(base["providers"], 1)
         self.assertTrue(both["same"])
