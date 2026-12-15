@@ -722,3 +722,8 @@ P6. What bumps `get_consolidation_generation`:
 | `world/generation.py:101` | the test harness only |
 
 Episode consolidation writes the episode in `consolidate.py` `_commit` and does not bump this counter. A save does. The confirmation binding no longer compares the global counter. It checks the targets: the rows still active, not archived, and an erase still sees the same subject-linked notes.
+
+P7. Phase 5 G-PREFLIGHT, on the running dev serve, before any guided step. Either check failing is a STOP.
+
+- The guards module's actual `sys.modules` name, and `resolve_memory_guard()` returning exactly one module.
+- `_latest_user_text` returning Brian's text for a scripted turn. The proof is content-free: the length and the hash, not the text.
