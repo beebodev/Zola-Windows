@@ -231,16 +231,14 @@ sealed class ChatSocket : IDisposable
     {
         // P11-T6: no session.create, session.resume, or prompt.submit while memory is not this process.
         var profile = MemoryGate.ProfileForChecks ?? _backend?.ProfileDirectory;
-        var pid = MemoryGate.PidForChecks ?? _backend?.ServeProcessId;
+        // P11-T6: compare the ready file with the interpreter, not the launcher this client spawned.
+        var pid = MemoryGate.PidForChecks ?? _backend?.ServeInterpreterPid;
         if (_backend is null && MemoryGate.ProfileForChecks is null)
         {
             return;
         }
 
-        if (!MemoryGate.Allows(profile, pid))
-        {
-            throw new MemoryNotReadyException();
-        }
+        MemoryGate.ThrowIfBlocked(profile, pid);
     }
 
     private async Task OpenAsync(string method, Dictionary<string, string?> parameters)

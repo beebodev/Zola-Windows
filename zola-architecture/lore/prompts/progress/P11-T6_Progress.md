@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | not started | |
+| 5 Dev check | Phase 5b applied, gate next | |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -743,3 +743,51 @@ Follow-up assertion lines:
 | P2 | G2's line and its two paraphrases forget only the latch | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:939` |
 | P3 | "Yes, erase it.", "Yeah.", "the second one", "the cedar box one", and "Nope, keep them." match; "what's the weather" removes nothing | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:971` |
 | P6 | a save and an episode consolidation still let the matching answer through | `hermes-plugins/zola_memory/tests/test_p11_t6_cutover.py:1300` |
+
+## Phase 5
+
+Claude's review of the P1–P7 STOP, recorded as Claude's: accepted. Phase 4 is complete. P2 (content words; forget without asking only when exactly one candidate holds every content word), P3 (normalized spoken answers), P4–P7 verified in the diff; the committed review file is removed. Noted gap: the P2 rows at `test_p11_t6_cutover.py:926` and `:939` have no planted failure shown. Accepted, because the `:918` plant breaks the same path and G2 runs live.
+
+Brian, 2026-12-15: "stable is closed." No Zola process was running. Dev was started from here through PROC1-DEV. Role `dev`, reason `missing`. Client pid 27224. Serve pid 28052. Command `python -m hermes_cli.main -p zola-dev serve --isolated --host 127.0.0.1 --port 0`. Data folder `%LOCALAPPDATA%\ZolaClient-dev`. Serve home `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev`. Memory status `ready` true, `startup_id` 28052.
+
+Safety backup, before the seed, hashes matched the copies: `C:\Users\test\AppData\Local\hermes-dev\p11-t6-phase5\safety-before-c12`. No `-wal` or `-shm` files were present. Schema was 3. The fact table had 0 active rows. The files had 5 user entries and 4 memory entries.
+
+C12. The reconstructed config was put back. Its hash is `b08b4af64b5f2f9f3c49d27ceaa5b0c067db19c2642a7096b3dffc1d51d59106`. The two lines were appended to the notebook files and recorded in `facts` with source `notify`. Base `fact_index._notify_add` writes `save_session_id`, and this store's schema 3 table does not have that column, so the insert used the schema 3 columns and the same source. Schema stayed 3. Fact ids `7e3a37cc-a71d-4d94-9c14-d9f2614dd534` (user) and `de3fe808-cc95-43a9-b7ae-9b7c5b2feefe` (memory). File hashes after the seed: user `99bc8c0c550b4ab86a66a77cc6a48dc4c9bf800f12accd9884f223cba0672db1`, memory `53abe7a29420acd4d154640a5385a84894403da62de6ef317bdb161e203d0c16`. The switched config was put back. Its hash is `a2948e4f28a1f284938299ff92efb425b7960e73bf6e619d637fd1b6ee5dfb3d`.
+
+Pre-cutover backup for G11, after the seed and the switch, hashes matched the copies: `C:\Users\test\AppData\Local\hermes-dev\p11-t6-phase5\pre-cutover-g11`. Stores, notebooks, and the seal. No journal. No `-wal` or `-shm` at that moment.
+
+Plugins synced from the worktree: 83 files. Client build Release win-x64, 0 errors, 2 existing warnings. No `build-role.json` beside the executable.
+
+Startup log: schema 8, journal replay count 0, import `imported=11` `notify=2` `unknown=9` `skipped_forgotten=0` `unmapped=0`, render `matched`, startup `ready`. A second `run_import` returned `imported=0`. Store rows: user notify 1, user unknown 5, memory notify 1, memory unknown 4, all active. Rendered file entry counts: user 7, memory 6. Production `.py` files under the two plugins: 74 compared with the worktree, 0 mismatches. `l6_hold_guard.py` is not in the synced tree and was not imported.
+
+`dev_account_is_beebodev()` returned true. The address was not printed. The call ran in a second process on this same profile, not inside serve pid 28052.
+
+The memory toolset is gated off (`agent.log` 07:07:50). The in-process guards module name, `resolve_memory_guard()` returning one module, and `_latest_user_text` are still unread from pid 28052. No guided step has been queued.
+
+STOP. Brian asked "Who is my wife?" Her window showed: "My memory isn't ready yet, so I can't start a conversation." That sentence is `MemoryNotReadyException.Sentence`. `ShowMemoryNotReady` puts it in a Zola bubble. `agent.log` has no turn on 2026-12-15, so the model did not see the question and `_latest_user_text` was not set.
+
+`memory_status.json` is `ready` true, `startup_id` `28052`, `reason` ok. `startup.py` writes `os.getpid()`. The client sets `ServeProcessId` to the process it spawned (`HermesProcessManager.cs` assignment `ServeProcessId = child.Id`), which is launcher 24940. Parent of 28052 is 24940. Parent of 24940 is client 27224. Supervisor: `serve_job_bound launcher=24940 child=28052`. `MemoryGate.Readiness` requires `startup_id` to equal `ServeProcessId`. 28052 is not 24940, the cutover marker is present, so `Allows` is false and `ChatSocket.RequireMemoryReady` throws before `session.create` or `prompt.submit`. The bound child pid is logged and then discarded. No code change applied. Dev is still running. Guided steps stay queued.
+
+## Phase 5b
+
+Brian's decision, word for word: "Apply the fix as Phase 5b (Recommended)"
+
+Claude's review, recorded as Claude's: the diagnosis holds. The plugin writes the interpreter pid (28052); the client gate compares it with the launcher pid (24940), so every create, resume and submit is refused while memory is ready. The error Brian saw was a false alarm, not a planned step. The gate failed closed, which is the right direction; the defect is the pid it compares. Phase 3's client checks used one pid for both sides, so they couldn't catch it. You were right to stop and propose rather than apply.
+
+The fix keeps `bind.ChildPid` on `HermesProcessManager.ServeInterpreterPid`. `ServeProcessId` stays the launcher. `ChatSocket.RequireMemoryReady` and the systems panel pass the interpreter pid to `MemoryGate`. Every bind calls `NoteInterpreterBind`. The supervisor calls `RefreshInterpreterIfNeeded` when that pid is missing or dead, and `RebindInterpreter` updates it under the same launcher. A missing interpreter pid does not fall back to the launcher: the gate throws `The memory service couldn't be identified.`, the Memory row shows those words, and one `memory_interpreter_unresolved` line is logged.
+
+Client checks, local run before the gate: the 4242/4242 row still passes. Launcher 24940 with interpreter 28052 is allowed, and 24940 alone is refused. A stale `startup_id` is refused with the original sentence. A rebind from 28052 to 30001 follows the new ready file on the same manager. A missing child is refused with the distinct sentence, the row text matches, and the event is logged once.
+
+Steps already run before this stop, and what the restart must repeat. The dev store has already cut over. Do not seed again.
+
+| Step | Result before the stop | Repeat after the 5b restart |
+| --- | --- | --- |
+| Safety backup and C12 seed | schema stayed 3; two notify facts; files hashed | No. Seeding again would add the lines twice. |
+| Switched config and G11 backup | hashes matched the copies | No. G11 is the pre-cutover rollback copy. |
+| Startup | schema 8, import 11 (notify 2, unknown 9), render matched, ready | Startup runs again. Import must add 0 because `notebook_import_done` is set. Schema stays 8. The schema-3 reading stands. |
+| Second import | `imported=0`, log `reason=already` | Confirm again after the new startup. |
+| Plugin file compare | 74 production files, 0 mismatches | Re-do in G-PREFLIGHT. The plugins are re-synced. |
+| beebodev check | true, sibling process, address not printed | Re-do from the running serve. |
+| Guards module, one resolver, `_latest_user_text` | unread | Required before the wife question. The text proof is that question. |
+| "Who is my wife?" | blocked by the gate; the model did not see it | Ask again after G-PREFLIGHT. |
+| Scripted steps 2–7 and guided G1–G11 | not started | No. |

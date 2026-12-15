@@ -1499,6 +1499,111 @@ internal sealed partial class CheckRunner
         Run("memory create is refused when not ready", () => Refused(() => chat.StartAsync().GetAwaiter().GetResult()), Tally);
         Run("memory resume is refused when not ready", () => Refused(() => chat.ResumeStoredAsync("stored").GetAwaiter().GetResult()), Tally);
         Run("memory submit is refused when not ready", () => Refused(() => chat.SubmitAsync("hello").GetAwaiter().GetResult()), Tally);
+
+        var previousPaths = Zola.Client.ClientPaths.Current;
+        var local = Path.Combine(Path.GetTempPath(), "p11t6-interpreter-" + Guid.NewGuid().ToString("N"));
+        var paths = Zola.Client.ClientPaths.ForRole(Zola.Client.Identity.IdentityConstants.RoleDev, local);
+        Zola.Client.ClientPaths.Install(paths);
+        var manager = new Zola.Client.HermesProcessManager(paths);
+        try
+        {
+            File.WriteAllText(Path.Combine(memory, "cutover.marker"), "cutover\n");
+            WriteStatus(true, "28052");
+            manager.NoteInterpreterBind(24940, 28052);
+            Run("memory launcher 24940 with interpreter 28052 is allowed", () =>
+                manager.ServeProcessId == 24940
+                && manager.ServeInterpreterPid == 28052
+                && Zola.Client.MemoryGate.Allows(root, manager.ServeInterpreterPid)
+                && !Zola.Client.MemoryGate.Allows(root, 24940), Tally);
+
+            WriteStatus(true, "24940");
+            Run("memory stale startup_id is refused for the interpreter", () =>
+            {
+                try
+                {
+                    Zola.Client.MemoryGate.ThrowIfBlocked(root, manager.ServeInterpreterPid);
+                    return false;
+                }
+                catch (Zola.Client.MemoryNotReadyException ex)
+                {
+                    return ex.Message == Zola.Client.MemoryNotReadyException.Sentence
+                        && !Zola.Client.MemoryGate.Allows(root, 28052);
+                }
+            }, Tally);
+
+            WriteStatus(true, "30001");
+            manager.RebindInterpreter(pid => pid == 24940
+                ? new[] { new Zola.Client.Supervision.ChildPidLookup.ProcessNode(30001, "python.exe") }
+                : Array.Empty<Zola.Client.Supervision.ChildPidLookup.ProcessNode>());
+            var followed = manager.ServeProcessId == 24940
+                && manager.ServeInterpreterPid == 30001
+                && Zola.Client.MemoryGate.Allows(root, manager.ServeInterpreterPid);
+            WriteStatus(true, "28052");
+            Run("memory interpreter restart follows the new ready file", () =>
+                followed && !Zola.Client.MemoryGate.Allows(root, manager.ServeInterpreterPid), Tally);
+
+            var log = paths.SupervisorLogPath;
+            var before = File.Exists(log) ? File.ReadAllText(log) : "";
+            manager.NoteInterpreterBind(24940, null);
+            manager.NoteInterpreterBind(24940, null);
+            var added = File.Exists(log) ? File.ReadAllText(log) : "";
+            var fresh = added.Length >= before.Length ? added[before.Length..] : added;
+            var eventLine = Zola.Client.MemoryGate.FormatInterpreterUnresolved(24940);
+            Zola.Client.MemoryGate.ProfileForChecks = root;
+            Zola.Client.MemoryGate.PidForChecks = null;
+            var bound = new Zola.Client.ChatSocket(manager);
+            Run("memory missing interpreter pid is refused", () =>
+            {
+                if (manager.ServeInterpreterPid is not null || Zola.Client.MemoryGate.Allows(root, null))
+                {
+                    return false;
+                }
+
+                if (fresh.Split(eventLine).Length != 2)
+                {
+                    return false;
+                }
+
+                var view = SystemsCopy.Rows(new SystemsFacts(
+                    true, false, false, WatcherProcessLatch.Running, null, false,
+                    null, null, null, DateTimeOffset.UnixEpoch, true, false,
+                    MemoryUnidentified: true))[6];
+                try
+                {
+                    bound.StartAsync().GetAwaiter().GetResult();
+                    return false;
+                }
+                catch (Zola.Client.MemoryNotReadyException ex)
+                {
+                    return ex.Message == Zola.Client.MemoryNotReadyException.UnidentifiedSentence
+                        && view.Visible
+                        && view.State == SystemsCopy.MemoryUnidentified
+                        && view.Level == SystemsCopy.Level.Down;
+                }
+            }, Tally);
+        }
+        finally
+        {
+            Zola.Client.MemoryGate.ProfileForChecks = null;
+            Zola.Client.MemoryGate.PidForChecks = null;
+            manager.Dispose();
+            if (previousPaths is not null)
+            {
+                Zola.Client.ClientPaths.Install(previousPaths);
+            }
+            else
+            {
+                Zola.Client.ClientPaths.ResetForTests();
+            }
+
+            try
+            {
+                Directory.Delete(local, true);
+            }
+            catch (IOException)
+            {
+            }
+        }
         try
         {
             Directory.Delete(root, true);

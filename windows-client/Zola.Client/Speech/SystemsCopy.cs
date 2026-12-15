@@ -86,7 +86,11 @@ public static class SystemsCopy
         { (Row.Companion, NoTailnet), Level.Attention },
         { (Row.Companion, Degraded), Level.Attention },
         { (Row.Memory, Error), Level.Down },
+        { (Row.Memory, MemoryUnidentified), Level.Down },
     };
+
+    // P11-T6: plain words when the bound interpreter pid cannot be resolved.
+    public const string MemoryUnidentified = "The memory service couldn't be identified.";
 
     public static Level LevelFor(Row row, string state)
     {
@@ -212,6 +216,11 @@ public static class SystemsCopy
     private static View MemoryRow(SystemsFacts facts)
     {
         // P11-T6: absent status file hides the row. A stale or unready file is an error.
+        if (facts.MemoryUnidentified)
+        {
+            return ViewOf(Row.Memory, Memory, MemoryUnidentified, visible: true);
+        }
+
         if (facts.MemoryReady is null)
         {
             return ViewOf(Row.Memory, Memory, null, visible: false);
@@ -324,4 +333,5 @@ public readonly record struct SystemsFacts(
     WatcherProcessLatch OwnerLatch = WatcherProcessLatch.Running,
     bool OwnerKeepsFailing = false,
     bool ListeningDown = false,
-    bool? MemoryReady = null);
+    bool? MemoryReady = null,
+    bool MemoryUnidentified = false);

@@ -73,6 +73,11 @@ public sealed partial class HermesProcessManager : IDisposable
     // P3-LIFE: launched/attached serve identity for TTS playback ownership — P3-D14 / S17
     public int? ServeProcessId { get; private set; }
 
+    // P11-T6: the interpreter that writes memory_status. Not the launcher, and never a fallback to it.
+    public int? ServeInterpreterPid { get; private set; }
+
+    private bool _interpreterUnresolvedLogged;
+
     public int? Port { get; private set; }
 
     public string? SessionToken { get; private set; }
@@ -162,6 +167,8 @@ public sealed partial class HermesProcessManager : IDisposable
             owns = OwnsProcess;
             _child = null;
             ServeProcessId = null;
+            ServeInterpreterPid = null;
+            _interpreterUnresolvedLogged = false;
         }
 
         if (!owns || child is null)
@@ -391,6 +398,8 @@ public sealed partial class HermesProcessManager : IDisposable
             _child = child;
             OwnsProcess = true;
             ServeProcessId = child.Id;
+            // P11-T6: keep the binder's interpreter pid. Shutdown and playback stay on the launcher.
+            NoteInterpreterBind(child.Id, bind.ChildPid);
         }
 
         // S51F-FIX: start line with pids; lookup never blocks ready wait — S51F-D06
@@ -692,12 +701,99 @@ public sealed partial class HermesProcessManager : IDisposable
         }
     }
 
+    // P11-T6: every bind and rebind. A missing child is stored as null and logged once.
+    public void NoteInterpreterBind(int launcherPid, int? interpreterPid)
+    {
+        lock (_gate)
+        {
+            if (launcherPid > 0)
+            {
+                ServeProcessId = launcherPid;
+            }
+
+            var resolved = interpreterPid is int pid && pid > 0 && pid != launcherPid ? pid : (int?)null;
+            ServeInterpreterPid = resolved;
+            if (resolved is int)
+            {
+                _interpreterUnresolvedLogged = false;
+                return;
+            }
+
+            if (_interpreterUnresolvedLogged || launcherPid <= 0)
+            {
+                return;
+            }
+
+            _interpreterUnresolvedLogged = true;
+            SupervisionLog.WriteLine(MemoryGate.FormatInterpreterUnresolved(launcherPid));
+        }
+    }
+
+    public void RebindInterpreter(Func<int, IReadOnlyList<ChildPidLookup.ProcessNode>>? listChildren = null)
+    {
+        int launcher;
+        lock (_gate)
+        {
+            if (ServeProcessId is not int tracked || tracked <= 0)
+            {
+                return;
+            }
+
+            launcher = tracked;
+        }
+
+        int? found = null;
+        if (listChildren is not null)
+        {
+            found = ChildPidLookup.FindLeafPythonPid(launcher, listChildren);
+        }
+        else
+        {
+            var text = ChildPidLookup.TryResolve(launcher, timeoutMs: 200);
+            if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                && parsed > 0
+                && parsed != launcher)
+            {
+                found = parsed;
+            }
+        }
+
+        NoteInterpreterBind(launcher, found);
+    }
+
+    public void RefreshInterpreterIfNeeded()
+    {
+        lock (_gate)
+        {
+            if (ServeProcessId is not int tracked || tracked <= 0)
+            {
+                return;
+            }
+
+            if (ServeInterpreterPid is int current && PidAlive(current))
+            {
+                return;
+            }
+        }
+
+        try
+        {
+            RebindInterpreter();
+        }
+        catch (Exception)
+        {
+            // P11-T6: a failed lookup leaves the interpreter unresolved. The gate refuses.
+        }
+    }
+
     private void Fail(string message)
     {
         // P1-CLIENT: a failed start leaves the WebSocket gate closed — P1-D01
         HealthPassed = false;
         SessionToken = null;
         ServeProcessId = null;
+        ServeInterpreterPid = null;
+        _interpreterUnresolvedLogged = false;
         Publish("Backend unreachable. " + message, ProfileDirectory);
     }
 

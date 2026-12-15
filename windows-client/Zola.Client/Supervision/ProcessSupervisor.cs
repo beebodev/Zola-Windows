@@ -83,6 +83,8 @@ internal sealed class ProcessSupervisor
                     seen = latest;
                 }
 
+                // P11-T6: a new interpreter under the same launcher updates the pid the memory gate reads.
+                _backend.RefreshInterpreterIfNeeded();
                 var now = DateTimeOffset.Now;
                 var alive = _backend.IsServeProcessAlive();
                 RecoveryAction action;

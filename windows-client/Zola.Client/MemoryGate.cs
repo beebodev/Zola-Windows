@@ -7,8 +7,16 @@ public sealed class MemoryNotReadyException : InvalidOperationException
 {
     public const string Sentence = "My memory isn't ready yet, so I can't start a conversation.";
 
+    // P11-T6: a missing interpreter pid is not the same failure as a stale ready file.
+    public const string UnidentifiedSentence = "The memory service couldn't be identified.";
+
     public MemoryNotReadyException()
         : base(Sentence)
+    {
+    }
+
+    public MemoryNotReadyException(string sentence)
+        : base(sentence)
     {
     }
 }
@@ -30,7 +38,7 @@ public static class MemoryGate
         return File.Exists(Path.Combine(profileDirectory, "zola_memory", "cutover.marker"));
     }
 
-    public static bool? Readiness(string? profileDirectory, int? serveProcessId)
+    public static bool? Readiness(string? profileDirectory, int? interpreterPid)
     {
         if (string.IsNullOrEmpty(profileDirectory))
         {
@@ -49,7 +57,7 @@ public static class MemoryGate
             var root = doc.RootElement;
             var ready = root.TryGetProperty("ready", out var readyNode) && readyNode.ValueKind == JsonValueKind.True;
             var startup = root.TryGetProperty("startup_id", out var idNode) ? idNode.GetString() : "";
-            var pid = serveProcessId?.ToString() ?? "";
+            var pid = interpreterPid?.ToString() ?? "";
             return ready && startup == pid && pid.Length > 0;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -58,9 +66,15 @@ public static class MemoryGate
         }
     }
 
-    public static bool Allows(string? profileDirectory, int? serveProcessId)
+    public static bool Allows(string? profileDirectory, int? interpreterPid)
     {
-        var readiness = Readiness(profileDirectory, serveProcessId);
+        // P11-T6: no launcher fallback. A missing interpreter pid cannot match a ready file.
+        if (MarkerPresent(profileDirectory) && interpreterPid is null)
+        {
+            return false;
+        }
+
+        var readiness = Readiness(profileDirectory, interpreterPid);
         if (!MarkerPresent(profileDirectory))
         {
             // Absent file: stable and tests keep working. Present file: this process only.
@@ -68,5 +82,23 @@ public static class MemoryGate
         }
 
         return readiness == true;
+    }
+
+    public static string FormatInterpreterUnresolved(int launcherPid)
+    {
+        return "memory_interpreter_unresolved launcher_pid=" + launcherPid.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    public static void ThrowIfBlocked(string? profileDirectory, int? interpreterPid)
+    {
+        if (MarkerPresent(profileDirectory) && interpreterPid is null)
+        {
+            throw new MemoryNotReadyException(MemoryNotReadyException.UnidentifiedSentence);
+        }
+
+        if (!Allows(profileDirectory, interpreterPid))
+        {
+            throw new MemoryNotReadyException();
+        }
     }
 }
