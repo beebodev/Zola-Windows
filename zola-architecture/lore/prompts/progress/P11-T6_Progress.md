@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | G2 save refused; lookup findings recorded, no code | 3e42131 |
+| 5 Dev check | Phase 5h in progress | 39a5ede |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -957,3 +957,31 @@ Options.
 (2) The tool opens its own short-lived connection and writes under `store.locked`. Brian sees the same kept save. One writer at a time still holds, because `locked` takes the process lock before the per-connection lock (`store.py:314-330`). Risk: that connection does not look at the provider's shutdown flag, so a save can land after the session's provider has closed, and every save pays an open and a migrate. The same test has to show the write still happens after the second `register()`, from the worker thread, with the agent's connection left as the only long-lived one.
 
 STOP. No code until reviewed.
+
+## Phase 5h
+
+Brian's decision, word for word: "Apply the fix as Phase 5h (Recommended)".
+
+Claude's review, recorded as Claude's: the findings are well evidenced. The recommendation is accepted. A second connection is rejected. Any other path that relies on the package's module-global `_provider` or `_provider_conn()` has the same live defect.
+
+H1, before any code change. A background path with no session that relied on the module global would be a stop. None does. `render_before_done` can run from startup recovery, and at that moment the module global's connection is already None, so the hook returns without rendering. Recovery itself is handed the connection it opened.
+
+| caller | where | when | reads module `_provider` |
+| --- | --- | --- | --- |
+| `_provider_conn` | `world/claim_writer.py:279` | called under a tool | yes |
+| `live_context` | `world/claim_writer.py:415` | called under a tool, and by the render hook | yes, through `_provider_conn` |
+| `zola_save` notebook branch | `world/memory_tools.py:134` | session tool. Hermes passes `session_id` at `agent/tool_executor.py:1541` into `model_tools.py:811`, then `tools/registry.py:838` | yes |
+| `zola_save` claim ops | `world/memory_tools.py:159` through `world/writes.py` | same session dispatch | yes |
+| `zola_undo` | `world/memory_tools.py:181`, `world/writes.py:165` | same session dispatch | yes |
+| `zola_forget_scope` | `world/memory_tools.py:189` | same session dispatch | yes |
+| `render_before_done` | `world/writes.py:195` | inside a forget on that dispatch; also startup recovery, where it already no-ops | yes |
+| `command_forward.one_provider` | `command_forward.py:27` | session tool, finds the package | no |
+| `read_common.memory_forget` | `zola_workspace/read_common.py:273` | background resume. The caller opens the store | no |
+| `_resume_forget_after_store_open` | `zola_workspace/__init__.py:155` | background. Own connection | no |
+| capture worker | `world/fingerprints.py:263` | background. Opens from `capture_home` | no |
+| shadow worker | `world/shadow.py:181` | background. No store connection | no |
+| adapter and time hook | `world/hermes_adapter.py:90`, `time_context.py:267` | session hook. `registry.get` | no |
+| forget pre-tool hook | `forget.py:3115` | session hook. `registry.get` | no |
+| consolidate timer | `consolidate.py:359` | background. The instance registered at initialize | no |
+| `identity._store_module` | `identity.py:33` | finds the store module | no |
+| `register` assigns `_provider` | `__init__.py:319` | Hermes load. Leave it | writes the global |
