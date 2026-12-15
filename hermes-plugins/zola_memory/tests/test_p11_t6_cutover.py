@@ -296,6 +296,7 @@ class CutoverTests(unittest.TestCase):
         self.assertFalse(path.exists())
 
     def test_name_suppress_refuses_a_later_save(self) -> None:
+        self._say("s-clean", "Forget the orchard map, and don't keep anything new about it.")
         phrase_scope.handle(
             self.conn,
             self.home,
@@ -495,6 +496,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_renderer_omits_suppressed_name_key(self) -> None:
         _insert(self.conn, store.TARGET_USER, "The ladder stays in the shed.")
+        self._say("s-ask", "Forget the orchard map, and don't keep anything new about it.")
         phrase_scope.handle(
             self.conn, self.home,
             scope="person_or_thing", about="orchard map", keep_nothing_new=True,
@@ -850,6 +852,7 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(two["state"], "complete")
         none = json.loads(phrase_scope.handle(self.conn, self.home, scope="email", count=1, session_id="s-empty"))
         self.assertEqual(none["reason"], "not_found")
+        self._say("s-g9", "Forget the orchard map, and don't keep anything new about it.")
         g9 = json.loads(phrase_scope.handle(
             self.conn, self.home,
             scope="person_or_thing", about="orchard map", keep_nothing_new=True,
@@ -873,6 +876,7 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(asked["state"], "ask")
         self.conn.execute("DELETE FROM pending_confirms")
         self.conn.commit()
+        self._say("s-arch", "Don't keep anything new about it.")
         archived = json.loads(phrase_scope.handle(
             self.conn, self.home,
             scope="person_or_thing", about="Micah", keep_nothing_new=True,
@@ -1072,6 +1076,7 @@ class CutoverTests(unittest.TestCase):
                 self.conn, self.home, scope="email", about=about, count=1, session_id="s-ask",
             ))
             self.assertEqual(result["state"], "complete", about)
+        self._say("s-g9", "Forget the orchard map, and don't keep anything new about it.")
         for about in paraphrases["g9"]:
             result = json.loads(phrase_scope.handle(
                 self.conn, self.home, scope="person_or_thing", about=about,
@@ -1080,6 +1085,7 @@ class CutoverTests(unittest.TestCase):
             self.assertEqual(result["state"], "complete", about)
         identity.propose_entity(self.conn, "Micah", "person")
         self.conn.commit()
+        self._say("s-g10", "Don't keep anything new about it.")
         for about in paraphrases["g10"]:
             result = json.loads(phrase_scope.handle(
                 self.conn, self.home, scope="person_or_thing", about=about,
@@ -1178,6 +1184,36 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(still, 0)
         path = journal.journal_path(self.home)
         self.assertIn("lift_name", path.read_text(encoding="utf-8"))
+
+    def test_keep_nothing_new_follows_his_words(self) -> None:
+        self._say("s-no", "Forget the orchard map.")
+        silent = json.loads(phrase_scope.handle(
+            self.conn, self.home,
+            scope="person_or_thing", about="orchard map", keep_nothing_new=True,
+            session_id="s-no",
+        ))
+        self.assertNotEqual(silent["reason"], "suppressed")
+        self.assertIn("nothing new kept", silent["guidance"].lower())
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM suppression").fetchone()[0], 0)
+        phrases = (
+            "don't keep anything new",
+            "don't remember anything new or else",
+            "stop remembering",
+            "nothing new about it",
+            "Forget the orchard map, and don't keep anything new about it.",
+        )
+        for index, phrase in enumerate(phrases):
+            session = "s-yes-%d" % index
+            self.conn.execute("DELETE FROM suppression")
+            self.conn.commit()
+            self._say(session, phrase)
+            result = json.loads(phrase_scope.handle(
+                self.conn, self.home,
+                scope="person_or_thing", about="orchard map", keep_nothing_new=True,
+                session_id=session,
+            ))
+            self.assertEqual(result["reason"], "suppressed", phrase)
+            self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM suppression").fetchone()[0], 1)
 
     def test_g9_save_refused_after_suppression(self) -> None:
         self.test_name_suppress_refuses_a_later_save()

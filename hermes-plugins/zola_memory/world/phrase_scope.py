@@ -139,14 +139,26 @@ def handle(
         if keep_nothing_new:
             memlog.write_event("zola_memory.keep_nothing_new_ignored", scope=kind)
         return _forget_channel(conn, hermes_home, session_id, kind, int(count or 1))
-    if keep_nothing_new:
+    honour_new = (
+        keep_nothing_new
+        and kind in {"person_or_thing", "topic", "fact"}
+        and _turn_asks_nothing_new(session_id)
+    )
+    ask_about_new = (
+        keep_nothing_new
+        and kind in {"person_or_thing", "topic", "fact"}
+        and not honour_new
+    )
+    if honour_new:
         return _keep_nothing_new(conn, hermes_home, target, session_hash)
     if kind == "fact":
-        return _forget_fact(conn, hermes_home, target, session_hash)
+        return _with_new_question(_forget_fact(conn, hermes_home, target, session_hash), ask_about_new)
     if kind == "person_or_thing":
-        return _forget_person(conn, hermes_home, target, session_hash)
+        return _with_new_question(_forget_person(conn, hermes_home, target, session_hash), ask_about_new)
     if kind == "topic":
-        return _forget_named_scope(conn, hermes_home, target, "topic")
+        return _with_new_question(
+            _forget_named_scope(conn, hermes_home, target, "topic"), ask_about_new
+        )
     if kind == "health":
         return _forget_named_scope(conn, hermes_home, target, "health")
     if kind == "bring_back":
@@ -283,6 +295,29 @@ def suppression_too_general(phrase: str) -> bool:
     if not words:
         return True
     return all(word in _STOP_WORDS or word in _CHANNEL_WORDS for word in words)
+
+
+_NOTHING_NEW_PHRASES = (
+    "dont keep anything new",
+    "dont remember anything new or else",
+    "stop remembering",
+    "nothing new about",
+)
+
+
+def _turn_asks_nothing_new(session_id: str) -> bool:
+    tokens = _normalize_turn(_latest_user_text(session_id)).split()
+    return any(_has_phrase(tokens, phrase) for phrase in _NOTHING_NEW_PHRASES)
+
+
+def _with_new_question(payload: str, ask: bool) -> str:
+    if not ask:
+        return payload
+    body = json.loads(payload)
+    extra = "Ask whether he also wants nothing new kept."
+    current = str(body.get("guidance") or "").strip()
+    body["guidance"] = (current + " " + extra).strip() if current else extra
+    return json.dumps(body)
 
 
 def _keep_nothing_new(conn, home, name, session_hash) -> str:
