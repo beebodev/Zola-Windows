@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | STOP: restart never rewrites the ready file | c1753ae |
+| 5 Dev check | Phase 5c boot startup implemented; live check next | 840ac88 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -797,3 +797,19 @@ Fix commits: `83fb937` keeps the interpreter pid. `c1753ae` removes the extra pa
 Gate on `c1753ae`, dirty false, exit 0. client_checks 435 / 23.986s, floor 424. stable_scripts 60 / 152.166s. dev_tools 16 / 3.716s. zola_workspace 630 / 89.719s. zola_memory 539 / 81.145s, floor 534. zola_tools 44 / 0.346s. zola_phone 72 / 22.383s. speech_owner 69 / 3.151s. kotlin_unit 98 / 25.452s. gate_self 34 / 43.021s. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261215-075543\result.json`. Client build after that commit: 0 errors, 2 existing CS8604 warnings. No `build-role.json`. Plugins synced: 83. Switched config hash unchanged.
 
 STOP. Dev was started again. Client pid 6752. Launcher 7112. Interpreter 17708. Supervisor: `serve_job_bound launcher=7112 child=17708`. Role `dev`, reason `missing`. The ready file was not rewritten. `memory_status.json` and `cutover.marker` are still stamped 07:07:50, `startup_id` 28052. `agent.log` stops at 08:03:39, at plugin discovery, with no `zola_memory` line. On the first start the marker did not exist yet, so the client opened a session and that session loaded the memory plugin, which wrote the ready file. This start already has the marker and a dead pid, so the gate refuses the session, the plugin never loads, and the file never takes the new pid. No guided line was sent. No code change applied.
+
+Claude's review of that STOP, recorded as Claude's: correct stop. `83fb937` and `c1753ae` are accepted. The new problem is a design gap. Phase 2 item 6 said startup runs at plugin load before any session. Live, the memory plugin loads only when the first agent is created, and the client gate refuses that agent until startup has run. G-ARCH. No code until Brian decides.
+
+Investigation, Hermes pin `345cd2b`, repo `p11-t6`. Recommendation: A, a general-plugin manifest so discovery runs the existing startup before any agent. Dev left running (client 6752, interpreter 17708).
+
+Brian's decision, recorded exactly: "Approve option A with Claude's guardrails (Recommended)". Claude's review, recorded as Claude's: findings hold; B and C are ruled out; A is the supported path; the double load is the risk, so A1–A6 are the guardrails. Stable config is not touched.
+
+Phase 5c stopped at A4 before any code. Discovery would import `hermes_plugins.zola_memory` (`hermes_cli/plugins_loader.py:35`, `:412-421`). The provider load imports `_hermes_user_memory.zola_memory__source_<digest>` (`plugins/memory/__init__.py:42`, `:78-84`). Each copy executes `store.py`. The T0 lock is `_PROCESS_LOCK = threading.RLock()` at `store.py:32`, taken in `_process_held` at `:168-175`. The forget marker (`store.py:34-37`) and the noted read generation (`store.py:40`) are module globals too. The generation number in `meta` (`store.py:43-44`, `:233-249`) and `BEGIN IMMEDIATE` are on the database file. Two copies would mean two locks. No commit. Dev left running.
+
+Brian's decision, recorded exactly: "Yes, with proof and a retired boot copy (Recommended)". Claude's review, recorded as Claude's: correct stop. Two copies are acceptable only if the boot copy finishes before the provider copy can be reached, and is inert afterwards.
+
+A4a is evidence at pin `345cd2b`. The client starts `python -m hermes_cli.main -p <profile> serve`. `argv[0]` is `-p`, so the fast path returns (`hermes_cli/main.py:2966`). `serve` is not in `_AGENT_COMMANDS` (`:2721`), so `_prepare_agent_startup` returns before `start_background_plugin_discovery` (`:2775`). `cmd_dashboard` calls `discover_plugins()` (`:2510`) and only then `start_server` (`:2569`, bind at `web_server.py:1438`). `register()` is a direct call on that thread (`plugins_loader.py:315`, loop at `plugins.py:1320`). No session and no agent until that call has returned.
+
+Commits: `6186ad0` retires the boot copy after startup. `ba4b363` adds `plugin.yaml` with `kind: standalone`. `317414b` proves one registration. `c87873a` proves one resolver answer. `a270ac3` waits up to 30 seconds before the first session. `840ac88` proves a failed boot stays unready. Dev `plugins.enabled` hash before `dd791f5f752cdb197939ea81d2804301b2e946537d86a930690188c3e94fd400` (count 2), after `7f38344285de2bbb98263d7689fe8b51260ca06f35a0e07d1f7e70d0fe89566c` (count 3, includes `zola_memory`). Stable config was not opened.
+
+Re-run because the restart never ran startup: the import-again check (must add 0). Schema 8 and the first import stand. Do not seed again. G-PREFLIGHT is redone on the new interpreter, then the wife question, then guided steps from G1. The idle gate and the live start follow this record.
