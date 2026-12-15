@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5d done; snapshot investigation, no code change | ee7c928 |
+| 5 Dev check | Phase 5e committed; memory gate timeout | 9a99f15 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -857,3 +857,21 @@ Phase 5d D1–D3 are done. `170493a` is the log fix. The two-copy test failed on
 Lesson, G-PROD-PATH. F1's tool-list test resolved the process registry. The live agent in session `2ee61754` does not receive those names. A future G-PREFLIGHT must read the tool names of the session Brian is about to use, from that agent's snapshot, and the tool_search catalog for that same enabled set. The registry is not the proof.
 
 Hermes pin `345cd2b057a452236de401d3534b8502a7465e8d`. A second session was opened inside pid 24076 with no model turn, read, and closed. Its snapshot also has 23 tools and does not name the three commands. Its enabled set includes `zola_memory_cmds`. The fresh tool_search catalog for that enabled set contains `zola_save`, `zola_undo`, and `zola_forget_scope`. The first session's enabled set does not include `zola_memory_cmds`, and its catalog contains `zola_loops` only among the `zola_` names. `forget_memory` is the provider schema, injected after the snapshot and withheld with the memory toolset. Recommendation is discovery registration of `zola_memory_cmds`, with the handler forwarding to the provider copy. Brian's session was left as it was. Dev left running. No code change. The options are not implemented. Nothing further is asked of Brian until reviewed.
+
+## Phase 5e
+
+Brian's decision, word for word: "Approve option B (Recommended)"
+
+Claude's review, recorded as Claude's: the findings are well evidenced. D1–D3 accepted (170493a; l6_hold_guard.py is a test helper). The decisive fact is item 3/4: plugin tools are deferred behind tool_search, and her catalog is built from the toolsets that exist when the agent's enabled list is built. So the fix is to make zola_memory_cmds exist at discovery. A is behind the memory gate; C would put memory tools on the workspace plugin.
+
+On the current code, a real agent built after discovery had `zola_memory_cmds` absent from its enabled set. Its skip-assembly catalog and tool_search results for "save", "remember", and "forget" were empty. The description hashes were already the approved ones, because the provider registered the schemas after the snapshot.
+
+`a6f6945` adds the forwarder. `7dbab91` registers the three commands at discovery and does not register them again from the provider load. The approved description hashes match. The provider-only registration list is empty. After discovery the list is the three names, and the provider load leaves that list unchanged. `eeedc68` makes the provider copy find its own store module and its open connection. `9a99f15` is the real-agent test. It passes: the enabled set contains `zola_memory_cmds`, the catalog contains the three names, the three searches return them, a dispatched save writes one `origin_class=save` row on the provider module, and a missing or ambiguous provider returns the refusal without calling the boot handle.
+
+Hermes still needs the provider `register()` for `register_memory_provider` and the hooks. `add_provider` still logs `registered (1 tools)`. That one schema is `forget_memory`, and the memory-toolset gate still withholds it.
+
+Memory suite, idle, without the gate's verbose flag: 547 tests in 113.682s. The same suite the way the gate runs it, verbose and captured, took 132.989s. Load samples before the full gate were 10, 13, and 19. Dev was stopped first. Zola was not running.
+
+Full gate on `9a99f15`, dirty false, exit 2. client_checks 438 / 28.109s, floor 424. stable_scripts 60 / 182.5s. dev_tools 16 / 4.744s. zola_workspace 630 / 105.267s. zola_memory INFRA, timeout after 120s, floor 534. zola_tools 44 / 0.386s. zola_phone 72 / 25.073s. speech_owner 69 / 4.008s. kotlin_unit 98 / 28.46s. gate_self 34 / 49.065s. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261215-103708\result.json`. A memory-only gate rerun also timed out at 120.206s. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261215-104917\result.json`. TimeoutSec was not changed. Plugins were not re-synced. Dev was not restarted.
+
+STOP. The memory suite does not finish inside the gate's 120s. Nothing further is asked of Brian until reviewed.
