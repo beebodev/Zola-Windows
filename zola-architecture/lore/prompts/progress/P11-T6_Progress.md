@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5h in progress | 39a5ede |
+| 5 Dev check | Phase 5h landed; guided check next | 3b96a29 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -985,3 +985,25 @@ H1, before any code change. A background path with no session that relied on the
 | consolidate timer | `consolidate.py:359` | background. The instance registered at initialize | no |
 | `identity._store_module` | `identity.py:33` | finds the store module | no |
 | `register` assigns `_provider` | `__init__.py:319` | Hermes load. Leave it | writes the global |
+
+H2 `1c6cbe5`. The three tools and the claim writes take the connection from `registry.get(session_id)`, the same object the hooks use. The session id is Hermes's dispatch context: `agent/tool_executor.py:1541` passes `session_id=agent.session_id` into `model_tools.handle_function_call`, which stores it on `tools.approval_context._approval_session_id` (`approval_context.py:88-91`, set from `model_tools.py:794`). The tool arguments are not read. No registry row refuses with reason `memory_unavailable` and one content-free `zola_memory.tool_unavailable` event.
+
+H3 `cefb2bc`. The module-global scan is gone. `register()` still assigns `_provider` and then calls `ctx.register_memory_provider`.
+
+H4 `e0fa02d`. `tests/test_p11_t6_live_order.py` builds one agent after discovery, calls `load_memory_provider` again so the module global's connection is closed, runs `on_turn_start` on a turn thread, then dispatches `zola_save`, `zola_forget_scope`, and `zola_undo` through `handle_function_call` on a `DaemonThreadPoolExecutor` worker with the agent's session id. With the old module scan put back for one run, the save refused, reason `missing_store`. With the registry lookup restored, the same test passed in 7.410s: one `origin_class=save` row, then the forget (that row gone, render count up), then undo reason `unsupported` because a notebook save is not a claim batch. An empty claim propose refuses `empty_batch`. A dispatch with no session id refuses `memory_unavailable` and writes exactly one `zola_memory.tool_unavailable` event.
+
+H5 `3b96a29`. Floor for `zola_memory` is 506. Direct runs: 506 tests in 66.606s, and the slow suite 42 tests in 36.766s. Idle gate on `3b96a29`, dirty false, exit 0. Zola was not running. Load just before the gate runs: 9.7, 7, 6.3. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261215-122109\result.json`.
+
+| suite | result | passed | seconds |
+| --- | --- | --- | --- |
+| client_checks | PASS | 438 | 28.050 |
+| stable_scripts | PASS | 60 | 151.767 |
+| dev_tools | PASS | 16 | 3.761 |
+| zola_workspace | PASS | 630 | 89.983 |
+| zola_memory | PASS | 506 | 72.184 |
+| zola_memory_slow | PASS | 42 | 39.401 |
+| zola_tools | PASS | 44 | 0.340 |
+| zola_phone | PASS | 72 | 25.231 |
+| speech_owner | PASS | 69 | 3.467 |
+| kotlin_unit | PASS | 98 | 26.712 |
+| gate_self | PASS | 34 | 43.106 |
