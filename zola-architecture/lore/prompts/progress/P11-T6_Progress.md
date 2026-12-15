@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5d live; G1 first line answered | 170493a |
+| 5 Dev check | Phase 5d live; G2 save not offered | 7b5f6a2 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -843,3 +843,7 @@ Reads inside pid 24076. `dev_account_is_beebodev()` returned true. The address w
 "Who is my wife?" was sent. The turn finished complete. Her reply was that she does not know and the earlier conversation does not name a wife. That is not the memory-not-ready sentence. G1's first line, "Who fixed the porch swing?", was answered "Orrin Vale fixed the porch swing."
 
 G1's second line. Brian reports her reply: "It hangs on the blue hook." The turn at 09:55:13 finished complete in 1.7s. `msg_len=29`, `assistant_len=26`. Active notebook rows are unchanged: user notify 1, user unknown 5, memory notify 1, memory unknown 4. No save row. Next line is G2's save.
+
+G2's save line. Brian reports she said she would remember it and that she cannot save because the memory tool is not available in this session. The turn at 09:57:32 finished complete in 7.8s. `msg_len=54`, `assistant_len=149`. The only tool call was `tool_search` (550 chars). No `zola_save` call. Notebook rows are unchanged. No save row.
+
+Inside pid 24076, session `2ee61754` offers 23 tools. `zola_save`, `zola_undo`, and `zola_forget_scope` are absent from that set, and so is `memory`. The process registry has all four. The session snapshot generation is 117. The registry generation is 123. `agent/agent_init.py:2280` snapshots tools in `_load_tools`. `_init_memory` at `:2294` loads the provider, and that `register()` is what calls `ctx.register_tool` for the three commands (`zola_memory/__init__.py:328`). The log order matches: `tool_search activated` at 09:44:04.594, then `Memory provider 'zola_memory' registered` at 09:44:04.707. No code change applied. Dev left running.
