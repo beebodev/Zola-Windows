@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5b applied, gate next | |
+| 5 Dev check | STOP: restart never rewrites the ready file | c1753ae |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -791,3 +791,9 @@ Steps already run before this stop, and what the restart must repeat. The dev st
 | Guards module, one resolver, `_latest_user_text` | unread | Required before the wife question. The text proof is that question. |
 | "Who is my wife?" | blocked by the gate; the model did not see it | Ask again after G-PREFLIGHT. |
 | Scripted steps 2–7 and guided G1–G11 | not started | No. |
+
+Fix commits: `83fb937` keeps the interpreter pid. `c1753ae` removes the extra parenthesis that stopped the client project building. Dev was stopped before the gates. Zola count 0. Load samples before the first gate were 8, 6, and 6. That gate on `83fb937` passed, and the client project did not build. Load samples before the next full gate were 7, 8, and 7. That run failed `stable_scripts` 58/1 because a temp shortcut was locked (`Zola.lnk`, "being used by another process"). The same suite then passed 60/0 in 153.029s. TimeoutSec was not changed.
+
+Gate on `c1753ae`, dirty false, exit 0. client_checks 435 / 23.986s, floor 424. stable_scripts 60 / 152.166s. dev_tools 16 / 3.716s. zola_workspace 630 / 89.719s. zola_memory 539 / 81.145s, floor 534. zola_tools 44 / 0.346s. zola_phone 72 / 22.383s. speech_owner 69 / 3.151s. kotlin_unit 98 / 25.452s. gate_self 34 / 43.021s. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261215-075543\result.json`. Client build after that commit: 0 errors, 2 existing CS8604 warnings. No `build-role.json`. Plugins synced: 83. Switched config hash unchanged.
+
+STOP. Dev was started again. Client pid 6752. Launcher 7112. Interpreter 17708. Supervisor: `serve_job_bound launcher=7112 child=17708`. Role `dev`, reason `missing`. The ready file was not rewritten. `memory_status.json` and `cutover.marker` are still stamped 07:07:50, `startup_id` 28052. `agent.log` stops at 08:03:39, at plugin discovery, with no `zola_memory` line. On the first start the marker did not exist yet, so the client opened a session and that session loaded the memory plugin, which wrote the ready file. This start already has the marker and a dead pid, so the gate refuses the session, the plugin never loads, and the file never takes the new pid. No guided line was sent. No code change applied.
