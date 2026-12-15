@@ -54,13 +54,33 @@ def _save_pending(conn: sqlite3.Connection, row: Dict[str, Any]) -> None:
 
 
 def _seen(conn: sqlite3.Connection, session_id: str, channel: str) -> List[sqlite3.Row]:
+    return _seen_tools(conn, session_id, (channel,))
+
+
+def _seen_tools(conn: sqlite3.Connection, session_id: str, tools: tuple) -> List[sqlite3.Row]:
+    if not tools:
+        return []
+    marks = ",".join("?" for _ in tools)
     return list(
         conn.execute(
-            "SELECT item_id, seen_at FROM fingerprint_seen WHERE session_id = ? AND channel = ? "
+            "SELECT item_id, channel, turn_id, seen_at FROM fingerprint_seen "
+            "WHERE session_id = ? AND channel IN (" + marks + ") "
             "ORDER BY seen_at DESC",
-            (session_id, channel),
+            (session_id, *tools),
         ).fetchall()
     )
+
+
+# Capture stores the tool name (read_common.py:342-346). These are those names.
+# email read: gmail_read, gmail.py:31, framed at gmail.py:415.
+# email list: gmail_search, gmail.py:30, framed at gmail.py:338.
+# text read: phone_read_texts, phone_tools.py:31, framed at phone_tools.py:477.
+# text list: the history list is read_history inside that same tool, phone_tools.py:425.
+# There is no second Hermes tool whose capture channel is a text list.
+_CHANNEL_TOOLS = {
+    "email": {"read": ("gmail_read",), "list": ("gmail_search",)},
+    "text": {"read": ("phone_read_texts",), "list": ()},
+}
 
 
 def _entries_mentioning(conn: sqlite3.Connection, name: str) -> List[str]:
@@ -129,51 +149,102 @@ def handle(
     return _ask_erase(conn, session_hash, target)
 
 
-def _forget_channel(conn, home, session_id, channel, count) -> str:
-    rows = _seen(conn, session_id, channel)
-    if len(rows) < count:
-        return _result("refused", "not_found", "Say you cannot find it in what was read this session. Do not say it is gone.")
-    if len(rows) > count:
-        session_hash = forget._plain_hash(session_id or "none")
-        _save_pending(
-            conn,
-            {
-                "scope_kind": "source",
-                "session_hash": session_hash,
-                "target_ids": [str(row["item_id"]) for row in rows],
-                "import_keys": [],
-                "question_kind": "ask_which",
-                "source_key_hash": forget._plain_hash(
-                    "source:" + ",".join(str(row["item_id"]) for row in rows)
-                ),
-                "name_hint": channel,
-                "note_count": len(rows),
-            },
-        )
-        return _result(
-            "ask",
-            "which",
-            "Ask which one. Do not remove any of them until he chooses.",
-            count=len(rows),
-        )
-    chosen = rows[:count]
+def _content_hash_id(item_id: str) -> bool:
+    return len(item_id) == 32 and all(ch in "0123456789abcdef" for ch in item_id.lower())
+
+
+def _gmail_message_id(session_id: str, row) -> str:
+    """The Gmail id the proactive store keys as gmail:<id>. A read strips that id before capture."""
+    turn_id = str(row["turn_id"] or "")
+    recorded = []
+    try:
+        try:
+            from hermes_plugins.zola_workspace import recorded_results
+        except ImportError:
+            import recorded_results
+        recorded = recorded_results.live_records(session_id, recorded_results.KIND_GMAIL)
+    except Exception:
+        recorded = []
+    matched = [item for item in recorded if not turn_id or str(item.get("turn_id") or "") == turn_id]
+    pool = matched or recorded
+    if pool:
+        pool.sort(key=lambda item: float(item.get("created_at") or 0))
+        message_id = str(pool[-1].get("message_id") or "")
+        if message_id:
+            return message_id
+    item_id = str(row["item_id"] or "")
+    if item_id and not _content_hash_id(item_id):
+        return item_id
+    return ""
+
+
+def _source_key(kind: str, session_id: str, row) -> str:
+    """The proactive idempotency key. Email is gmail:<message id>. A text is the phone identity."""
+    item_id = str(row["item_id"] or "")
+    if kind == "text":
+        return item_id if "\x1f" in item_id else ""
+    if kind == "email":
+        message_id = _gmail_message_id(session_id, row)
+        return ("gmail:" + message_id) if message_id else ""
+    return ""
+
+
+def _forget_one(conn, home, row, source_key: str):
     spec = {
         "scope_kind": "source",
-        "item_id": str(chosen[0]["item_id"]),
-        "source_key_hash": forget._plain_hash(channel + ":" + str(chosen[0]["item_id"])),
+        "item_id": str(row["item_id"]),
+        "source_key": source_key,
+        "source_key_hash": forget._plain_hash(source_key),
     }
-    if count == 2:
-        # Two source forgets, one intent that lists both item ids via import_keys field unused.
-        first = forget.journaled_apply(conn, spec, home)
-        second = forget.journaled_apply(
-            conn,
-            {"scope_kind": "source", "item_id": str(chosen[1]["item_id"])},
-            home,
-        )
-        if first.get("state") == "complete" and second.get("state") == "complete":
-            return _result("complete", "forgotten", "You may say both are forgotten. Do not add a promise the store did not make.")
-        return json.dumps(second)
-    return json.dumps(forget.journaled_apply(conn, spec, home))
+    return forget.journaled_apply(conn, spec, home)
+
+
+def _ask_which(conn, session_id: str, channel: str, rows) -> str:
+    session_hash = forget._plain_hash(session_id or "none")
+    ids = [str(row["item_id"]) for row in rows]
+    _save_pending(
+        conn,
+        {
+            "scope_kind": "source",
+            "session_hash": session_hash,
+            "target_ids": ids,
+            "import_keys": [],
+            "question_kind": "ask_which",
+            "source_key_hash": forget._plain_hash("source:" + ",".join(ids)),
+            "name_hint": channel,
+            "note_count": len(rows),
+        },
+    )
+    return _result(
+        "ask",
+        "which",
+        "Ask which one. Do not remove any of them until he chooses.",
+        count=len(rows),
+    )
+
+
+def _forget_channel(conn, home, session_id, channel, count) -> str:
+    del count
+    tools = _CHANNEL_TOOLS.get(channel) or {"read": (), "list": ()}
+    reads = _seen_tools(conn, session_id, tools["read"])
+    if reads:
+        chosen = reads[0]
+        source_key = _source_key(channel, session_id, chosen)
+        if not source_key:
+            return _result(
+                "refused",
+                "not_found",
+                "Say you cannot find it in what was read this session. Do not say it is gone.",
+            )
+        return json.dumps(_forget_one(conn, home, chosen, source_key))
+    listed = _seen_tools(conn, session_id, tools["list"])
+    if listed:
+        return _ask_which(conn, session_id, channel, listed)
+    return _result(
+        "refused",
+        "not_found",
+        "Say you cannot find it in what was read this session. Do not say it is gone.",
+    )
 
 
 # Fixed function words. A shared "the" or "is" is not a match.
@@ -608,6 +679,13 @@ def _answer_pending(conn, home, pending, choice, confirm, session_id) -> str:
             spec = {"scope_kind": "proposition", "claim_id": item_id}
         else:
             spec = {"scope_kind": "source", "item_id": item_id}
+            hint = str(pending.get("name_hint") or "")
+            if "\x1f" in item_id:
+                spec["source_key"] = item_id
+            elif hint == "email" and not _content_hash_id(item_id):
+                spec["source_key"] = "gmail:" + item_id
+            if spec.get("source_key"):
+                spec["source_key_hash"] = forget._plain_hash(str(spec["source_key"]))
         return json.dumps(forget.journaled_apply(conn, spec, home))
     if kind == "erase":
         if _is_no(_normalize_turn(_latest_user_text(session_id)).split()):
