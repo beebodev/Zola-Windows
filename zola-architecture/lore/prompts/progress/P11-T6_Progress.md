@@ -1016,4 +1016,6 @@ G-PREFLIGHT on session `e3b5b312`: `zola_memory_cmds` enabled, 18 toolsets, skip
 
 G2 save, same session: prompt 12:32:54 area, `tool_describe` at 12:32:57 then `zola_save` at 12:33:00 (0.11s, 174 chars). No `tool_search` on this turn. Duration 7.6s. One `notebook_entries` row with `origin_class=save`, `record_state=active`.
 
-G2 recall: `What sticks in winter?` Turn finished 12:36:04, duration 1.7s, no tool call. Render at 12:36:02, `ok=true reason=matched`. The save row is still `active`. Her response: The north window latch. Next line, not sent: `Forget that the north window latch sticks in winter.`
+G2 recall: `What sticks in winter?` Turn finished 12:36:04, duration 1.7s, no tool call. Render at 12:36:02, `ok=true reason=matched`. The save row is still `active`. Her response: The north window latch.
+
+G2 forget: prompt 12:38:54, 52 chars. `tool_describe` at 12:38:57, then `zola_forget_scope` at 12:38:59 (0.02s, 178 chars). No `tool_search` on this turn. Duration 7.4s. The save row is `record_state=forgotten`. `render_records` 64, up from 62. `consolidation_generation` is 2. The journal has an `intent` line with one `import_key` (64 chars, scope `proposition`) and a `committed` marker for the same `forget_id`. Her response: she removed it from her notebook; it is gone from her memory and still in the old chat. A background review after the turn called `skills_list` and `skill_view` and finished `result=none`. Next line, not sent: `What sticks in winter?`
