@@ -4201,16 +4201,23 @@ def journaled_apply(conn: sqlite3.Connection, spec: Dict[str, Any], hermes_home:
     return result
 
 
+_LIFT_BACK = (
+    "That name is back. Ask whether he wants you to save the earlier thing now; "
+    "don't save anything in this turn unless he asks again."
+)
+
+
 def _done_guidance(spec: Dict[str, Any], result: Dict[str, Any]) -> str:
     """What she may say. A removal word only when this result removed something."""
     kind = str(spec.get("scope_kind") or "")
     reason = str(result.get("reason") or "")
-    if kind == "lift_name":
-        if int(result.get("restored") or 0):
-            return "You may say that name is back. The notes are in the file again."
-        if int(result.get("lifted") or 0):
-            return "You may say that name is back."
-        return "Say you cannot bring that back. Do not say it returned."
+    if kind in ("lift_name", "lift"):
+        brought = int(result.get("lifted") or 0) or int(result.get("restored") or 0)
+        if kind == "lift_name" and not brought:
+            return "Say you cannot bring that back. Do not say it returned."
+        if kind == "lift" and reason != "lifted":
+            return "Say you cannot bring that back. Do not say it returned."
+        return _LIFT_BACK
     if kind == "set_aside":
         guidance = "You may say those notes are set aside, and that this can be undone."
         if spec.get("also_suppress"):

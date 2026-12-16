@@ -1138,7 +1138,11 @@ class CutoverTests(unittest.TestCase):
         ))
         self.assertEqual(lifted["state"], "complete")
         self.assertEqual(lifted["reason"], "lifted")
-        self.assertIn("notes are in the file again", lifted["guidance"])
+        self.assertEqual(
+            lifted["guidance"],
+            "That name is back. Ask whether he wants you to save the earlier thing now; "
+            "don't save anything in this turn unless he asks again.",
+        )
         self.assertEqual(
             self.conn.execute(
                 "SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'active'"
@@ -1174,7 +1178,11 @@ class CutoverTests(unittest.TestCase):
         lifted = json.loads(phrase_scope.handle(
             self.conn, self.home, scope="bring_back", about="orchard map", session_id="s-map",
         ))
-        self.assertEqual(lifted["guidance"], "You may say that name is back.")
+        self.assertEqual(
+            lifted["guidance"],
+            "That name is back. Ask whether he wants you to save the earlier thing now; "
+            "don't save anything in this turn unless he asks again.",
+        )
         self.assertEqual(
             self.conn.execute(
                 "SELECT COUNT(*) FROM suppression WHERE lifted_at IS NULL AND name_key IS NOT NULL"
