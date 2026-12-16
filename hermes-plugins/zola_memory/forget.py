@@ -1483,7 +1483,11 @@ _STANDING = (
     "Earlier in this conversation you asked her to forget something. "
     "Don't use it again. The words are still in this conversation."
 )
-_PAST_CHAT = "Forget removes what you know, not old transcripts."
+_TRANSCRIPT_LINE = (
+    "Some things Brian asked you to forget may still appear in old conversation transcripts. "
+    "Forget removes what you know, not the transcripts. "
+    "Say so when you search past chats, or when it is relevant, and not otherwise."
+)
 _NOTICE_SESSION = ""
 
 
@@ -1517,6 +1521,25 @@ def standing_notice(session_id: str) -> str:
     return row.get("standing") or ""
 
 
+def past_chat_context_line(conn) -> str:
+    """One content-free line while any audit tombstone is inside its year.
+
+    The adapter puts this on the per-turn context. It names nothing he forgot.
+    """
+    if conn is None:
+        return ""
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM audit_tombstones WHERE erased_at >= ? LIMIT 1",
+            (_audit_cutoff(),),
+        ).fetchone()
+    except Exception:
+        return ""
+    if not row:
+        return ""
+    return _TRANSCRIPT_LINE
+
+
 def transform_tool_result_hook(*, tool_name: str = "", result: Any = None, **kwargs: Any) -> Optional[str]:
     """Same-turn disclosure once, and a past-chat sentence after a forget. No transcript delete."""
     # P11-T5: the forgotten words are named once, on this result, then only the standing line remains.
@@ -1530,51 +1553,9 @@ def transform_tool_result_hook(*, tool_name: str = "", result: Any = None, **kwa
             if row is not None:
                 row["same_turn"] = ""
             return (text + "\n" + pending).strip()
-    if name == "session_search" and (_NOTICES or _past_chat_on_record(text)):
-        if _PAST_CHAT not in text:
-            return (text + "\n" + _PAST_CHAT).strip()
+    # P11-T6: session_search runs inline and never reaches this hook.
+    # The past-chat line is on the adapter's per-turn context instead.
     return None
-
-
-def _past_chat_on_record(text: str) -> bool:
-    """True when a hit started before the latest audit tombstone still in its year."""
-    # P11-T6: the sentence follows the store, so a restart does not drop it.
-    home = os.environ.get("HERMES_HOME") or ""
-    if not home:
-        return False
-    try:
-        from . import store as _store
-    except ImportError:
-        import store as _store
-    path = _store.db_path(Path(home))
-    if not path.is_file():
-        return False
-    try:
-        conn = _store.open_store(Path(home))
-    except Exception:
-        return False
-    try:
-        cutoff = _audit_cutoff()
-        row = conn.execute(
-            "SELECT MAX(erased_at) FROM audit_tombstones WHERE erased_at >= ?",
-            (cutoff,),
-        ).fetchone()
-        latest = str(row[0] or "") if row else ""
-        if not latest:
-            return False
-        import re
-
-        times = re.findall(r"\d{4}-\d{2}-\d{2}T[0-9:.Z+-]+", text or "")
-        if not times:
-            return True
-        return any(stamp < latest for stamp in times)
-    except Exception:
-        return False
-    finally:
-        try:
-            conn.close()
-        except Exception:
-            pass
 
 
 def _audit_cutoff() -> str:

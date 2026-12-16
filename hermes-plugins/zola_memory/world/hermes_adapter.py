@@ -124,8 +124,9 @@ def pre_llm_call_hook(**kwargs: Any) -> Optional[Dict[str, str]]:
     except ImportError:
         import forget
     standing = forget.standing_notice(str(sid))
-    if standing:
-        text = (text + "\n" + standing).strip()
+    reminder = forget.past_chat_context_line(getattr(provider, "_conn", None))
+    parts = [part for part in (text, standing, reminder) if part]
+    text = "\n".join(parts).strip()
     if not text or not str(text).strip():
         return None
     memlog.write_event(

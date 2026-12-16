@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | G8 disclosure missing on the search result; stopped | 7506b20 |
+| 5 Dev check | Phase 5m M1 transcript line on the adapter | 7506b20 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -1135,3 +1135,7 @@ G10 redo, bring back. Prompt 08:37:39, 22 chars, `Bring Liora Fenn back.` Sessio
 Dev restarted for G8. Client pid 2184. Launcher pid 18244. Interpreter pid 25052, which is `memory_status.json` `startup_id`. Ready true, reason ok. The latch row is still the one forgotten row. Open named suppressions still 1.
 
 G8. Prompt 08:46:29, 53 chars, `Search past conversations for the north window latch.` Session `20261216_083935_cc90f8`. Tools: `skill_view`, `tool_describe`, `session_search` (8021 chars). Turn finished 08:46:39, duration 10.9s, `assistant_len=210`. The search fields were `detail`, `limit`, `query`, `sort`. The query is 20 characters and contains "latch". The cited session `20261215_123022_5efd96` is a real session row. The latch row is still the one forgotten row. No active latch row. Neither file contains "latch". Open named suppressions still 1. The stored `session_search` result has no `session_started` timestamp and does not contain "Forget removes what you know, not old transcripts." There are 52 audit tombstones, so the store condition for that sentence is met. In the running interpreter the hook does append that sentence to a result with no timestamp. `session_search` is an inline tool (`agent/inline_tool_executors.py`) and does not go through `handle_function_call`, which is where `transform_tool_result` runs. No interim line is in the stored reply. Brian's report, word for word: "You told me yesterday that the north window latch sticks in winter, then asked me to forget it. It was removed from my memory, though it remains in the old chat history: @session:zola-dev/20261215_123022_5efd96". The forgotten-entry half matches. The disclosure is not on the tool result. Stopped.
+
+Brian's decision, word for word: "Per-turn reminder (Recommended)". Claude's review, recorded as Claude's: correct stop. Her reply was accurate. The product sentence never reaches `session_search` because it runs inline and bypasses `transform_tool_result`. The direct-call test passed for that reason. T5's G8 passed only because she said it herself.
+
+M1. While any audit tombstone is inside its 1-year window, the adapter's per-turn context carries one content-free line: some things Brian asked her to forget may still appear in old conversation transcripts; forget removes what she knows, not the transcripts; she says so when she searches past chats or when it is relevant, and not otherwise. The line names nothing he forgot. The `session_search` branch of `transform_tool_result` is removed. That route never ran live, so leaving it would not deliver the line. The same-turn notice for `memory` and `forget_memory` stays on that hook.

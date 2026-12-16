@@ -1609,17 +1609,56 @@ class CutoverTests(unittest.TestCase):
 
     def test_past_chat_disclosure_after_restart(self) -> None:
         forget._NOTICES.clear()
+        self.assertEqual(forget.past_chat_context_line(self.conn), "")
         self.conn.execute(
             "INSERT INTO audit_tombstones (id, scope_kind, generation, counts_json, erased_at) "
             "VALUES ('a1', 'source', 1, '{}', '2026-06-02T00:00:00Z')"
         )
         self.conn.commit()
+        line = forget.past_chat_context_line(self.conn)
+        self.assertIn("Forget removes what you know", line)
+        self.assertNotIn("latch", line.casefold())
         shown = forget.transform_tool_result_hook(
             tool_name="session_search",
             result="session_started 2026-06-01T00:00:00Z",
             session_id="s-later",
         )
-        self.assertIn("Forget removes what you know", shown)
+        self.assertIsNone(shown)
+
+    def test_adapter_carries_the_transcript_line(self) -> None:
+        import registry
+        from world import hermes_adapter
+
+        forget._NOTICES.clear()
+        forget.set_client_origin_override_for_tests(True)
+
+        class Provider:
+            _platform = "tui"
+            _parent_session_id = ""
+
+        provider = Provider()
+        provider._conn = self.conn
+        registry.put("s-line", provider)
+        try:
+            empty = hermes_adapter.pre_llm_call_hook(
+                session_id="s-line", platform="tui", user_message="hello", turn_id="t-line",
+            )
+            empty_text = "" if empty is None else str(empty.get("context") or "")
+            self.assertNotIn("old conversation transcripts", empty_text)
+            self.conn.execute(
+                "INSERT INTO audit_tombstones (id, scope_kind, generation, counts_json, erased_at) "
+                "VALUES ('line-1', 'source', 1, '{}', '2026-06-02T00:00:00Z')"
+            )
+            self.conn.commit()
+            shown = hermes_adapter.pre_llm_call_hook(
+                session_id="s-line", platform="tui", user_message="hello", turn_id="t-line",
+            )
+            text = str((shown or {}).get("context") or "")
+            self.assertIn("old conversation transcripts", text)
+            self.assertNotIn("blue kettle", text.casefold())
+        finally:
+            registry.remove("s-line", provider)
+            forget.set_client_origin_override_for_tests(None)
 
     def test_episode_attribution_stops_at_last_turn(self) -> None:
         source = (_MEMORY / "consolidate.py").read_text(encoding="utf-8")
