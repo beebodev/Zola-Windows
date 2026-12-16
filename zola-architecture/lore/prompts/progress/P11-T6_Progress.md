@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5l L1 his words decide | b4c5f97 |
+| 5 Dev check | Phase 5l L2 production-schema answers | b4c5f97 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -1115,3 +1115,5 @@ G10 redo, yes. Prompt 18:42:02, 3 chars, `Yes`. Session `20261215_161219_dd1e32`
 Brian's decision, word for word: "Your words decide (Recommended)". Claude's review, recorded as Claude's: correct stop. The defect sits between F5 and F7. The opening line was neutral this time.
 
 L1. While a pending confirmation exists for the session, his latest turn, normalized as in F7, decides. Yes or no answers archive notes, mention notes, and erase. Erase still needs "erase" or "delete" in that turn. A choice question uses the choice in his words. The tool's `choice` and any confirm-like argument are hints: if one is present and disagrees, nothing is removed and she asks again. An unrelated turn removes nothing. The revalidation under the lock is unchanged. The schema was not edited. `test_offered_tools_match_approved_hashes` still expects `378154c90426d46d5ebbbe13a1f5a770e300f517ccf92ccf387c8f699fdd0f54`.
+
+L2. The live-order answers go through `handle_function_call` with only `scope`, `about`, `count`, `keep_nothing_new`, and `choice`. Shown failing on the old gate, where a yes or no bound only when `confirm` was set: `ada_yes` was `refused` / `not_bound` and the notes stayed; `Yes, erase it.` left Micah (`micah_left` 1); `the second one` with no `choice` argument stayed `not_bound` and both kettle lines stayed. The unanswered pending row then blocked the later asks. The same test passes once his words decide (9.211s). `test_pending_answers_use_production_schema_fields` rejects any other field on those calls.
