@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5m M4 suites; floor 528 | 7506b20 |
+| 5 Dev check | Phase 5m landed; idle gate exit 0; G8 redo next | 16d0bf3 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -1153,3 +1153,5 @@ M2. Audit of T5 and T6 behaviour that depends on a per-tool hook for a tool that
 M3. A fresh interpreter calls the adapter. After a tombstone is planted, the model's context contains the transcript line. A second interpreter on the same store still has it. A store with no tombstone in the window does not. The line's bytes do not contain the planted forgotten text. Shown failing with the line function forced empty: `has_line` false, `{'has_line': False, 'line_has_secret': False}`. The snapshot fixture with no forget on record stays `13f7c309e04c7522ed8dc7886c919f086ada11ba447565bacf8d249d677cb272`.
 
 M4. `discover -s tests` 528 passed in 100.087s. `discover -s slowtests` 42 passed in 38.514s. Both under 120s. The memory floor is 528. The slow floor stays 42. The snapshot compare is in the slow suite and passed, so the no-forget fixture is unchanged.
+
+Idle gate on `16d0bf3`, dirty false, exit 0. CPU samples before the run: 13.5, 19.5, 12.6. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261216-091223\result.json`. Times: client_checks 438/24.032, stable_scripts 60/150.366, dev_tools 16/3.667, zola_workspace 630/89.564, zola_memory 528/98.105, zola_memory_slow 42/37.255, zola_tools 44/0.335, zola_phone 72/21.06, speech_owner 69/3.127, kotlin_unit 98/25.233, gate_self 34/42.971.
