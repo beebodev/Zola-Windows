@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5l L3 suites; floor 524 | b4c5f97 |
+| 5 Dev check | Phase 5l landed; idle gate exit 0; G10 redo next | 7506b20 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -1119,3 +1119,5 @@ L1. While a pending confirmation exists for the session, his latest turn, normal
 L2. The live-order answers go through `handle_function_call` with only `scope`, `about`, `count`, `keep_nothing_new`, and `choice`. Shown failing on the old gate, where a yes or no bound only when `confirm` was set: `ada_yes` was `refused` / `not_bound` and the notes stayed; `Yes, erase it.` left Micah (`micah_left` 1); `the second one` with no `choice` argument stayed `not_bound` and both kettle lines stayed. The unanswered pending row then blocked the later asks. The same test passes once his words decide (9.211s). `test_pending_answers_use_production_schema_fields` rejects any other field on those calls.
 
 L3. `discover -s tests` 524 passed in 97.190s. `discover -s slowtests` 42 passed in 39.011s. Both under 120s. The memory floor is 524. The slow floor stays 42.
+
+Idle gate on `7506b20`, dirty false, exit 0. CPU samples before the run: 12.1, 6.6, 6.5. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261216-071311\result.json`. Times: client_checks 438/35.934, stable_scripts 60/144.35, dev_tools 16/4.829, zola_workspace 630/90.316, zola_memory 524/93.13, zola_memory_slow 42/37.586, zola_tools 44/0.316, zola_phone 72/19.964, speech_owner 69/6.803, kotlin_unit 98/23.342, gate_self 34/43.506.
