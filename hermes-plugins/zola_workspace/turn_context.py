@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 import time
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
@@ -199,6 +200,35 @@ def brian_turn_block_reason(turn_id: Optional[str] = None) -> str:
     return ""
 
 
+# P11-T7: this hook consumes the ticket, then runs memory recall. Not directory order.
+RECALL_OWNER = True
+
+
+def _flush_memory_recall():
+    parts = []
+    for name, mod in list(sys.modules.items()):
+        if str(name).split(".")[-1] != "command_forward":
+            continue
+        flush = getattr(mod, "flush_recall", None)
+        if not callable(flush):
+            continue
+        try:
+            result = flush()
+        except Exception:
+            continue
+        if isinstance(result, dict):
+            text = str(result.get("context") or "")
+        elif isinstance(result, str):
+            text = result
+        else:
+            text = ""
+        if text.strip():
+            parts.append(text)
+    if not parts:
+        return None
+    return {"context": "\n\n".join(parts)}
+
+
 def is_brian_turn(turn_id: Optional[str] = None) -> bool:
     """True only for this exact turn_id, platform tui, empty parent, unexpired.
 
@@ -295,6 +325,19 @@ def pre_llm_call_hook(**kwargs: Any) -> None:
                 created_at=rec.created_at,
                 zola_context=1,
             )
+    recalled = _flush_memory_recall()
+    extra = ""
+    if isinstance(recalled, dict):
+        extra = str(recalled.get("context") or "")
+    elif isinstance(recalled, str):
+        extra = recalled
+    if extra:
+        if isinstance(block, dict):
+            base = str(block.get("context") or "")
+        else:
+            base = str(block or "")
+        combined = "\n\n".join(part for part in (base, extra) if part)
+        return {"context": combined}
     return block or None
 
 

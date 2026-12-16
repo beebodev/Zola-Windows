@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import json
 import sys
+import threading
 
 _SOURCE_PREFIX = "_hermes_user_memory.zola_memory__source_"
 _GUIDANCE = "Say you can't do that right now; nothing was saved or removed."
@@ -81,7 +82,55 @@ def forward_time_context(**kwargs):
     return _provider_hook("time_context", "pre_llm_call_hook", "time", kwargs)
 
 
+_RECALL_LOCK = threading.Lock()
+_RECALL_STASH: list = []
+
+
+def _recall_owner_loaded() -> bool:
+    """Workspace owns the turn. Directory sort is not the order."""
+    for name, mod in list(sys.modules.items()):
+        if str(name).split(".")[-1] != "turn_context":
+            continue
+        if getattr(mod, "RECALL_OWNER", False):
+            return True
+    return False
+
+
+def clear_recall_for_tests() -> None:
+    with _RECALL_LOCK:
+        _RECALL_STASH.clear()
+
+
+def flush_recall():
+    """Run the stashed adapter after the ticket has been consumed."""
+    with _RECALL_LOCK:
+        pending = list(_RECALL_STASH)
+        _RECALL_STASH.clear()
+    parts = []
+    for kwargs in pending:
+        result = _provider_hook(
+            "world.hermes_adapter", "pre_llm_call_hook", "adapter", kwargs
+        )
+        if isinstance(result, dict):
+            text = str(result.get("context") or "")
+        elif isinstance(result, str):
+            text = result
+        else:
+            text = ""
+        if text.strip():
+            parts.append(text)
+    if not parts:
+        return None
+    return {"context": "\n\n".join(parts)}
+
+
 def forward_adapter(**kwargs):
+    # The workspace hook consumes the ticket, then flushes this stash.
+    # Memory-only turns have no owner, so the adapter runs here.
+    if _recall_owner_loaded():
+        with _RECALL_LOCK:
+            _RECALL_STASH.append(dict(kwargs))
+        return None
     return _provider_hook("world.hermes_adapter", "pre_llm_call_hook", "adapter", kwargs)
 
 

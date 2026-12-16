@@ -150,6 +150,16 @@ class RecallGapTests(unittest.TestCase):
         else:
             text = str(block or "")
         self.assertIn(SUMMARY, text)
+        import time
+
+        samples = []
+        for _ in range(20):
+            started = time.perf_counter()
+            adapter_mod.pre_llm_call_hook(**self.kwargs)
+            samples.append(time.perf_counter() - started)
+        samples.sort()
+        p95 = samples[int(len(samples) * 0.95) - 1]
+        print(f"adapter_p95_s={p95:.6f}")
 
 
 class SafetyGapTests(unittest.TestCase):
