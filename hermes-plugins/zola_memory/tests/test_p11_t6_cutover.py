@@ -1241,6 +1241,81 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(brought["state"], "complete")
         self.assertEqual(brought["reason"], "lifted")
 
+    def test_a_held_save_on_a_lift_turn_asks_for_bring_back(self) -> None:
+        approved = {
+            "zola_save": "3139a34c9c375cfd0ae118eabec38016161af2599271907eb9ed25cb1776e8a6",
+            "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
+            "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
+        }
+        for item in memory_tools.schemas():
+            if item["name"] in approved:
+                self.assertEqual(
+                    hashlib.sha256(item["description"].encode()).hexdigest(),
+                    approved[item["name"]],
+                )
+        self._enable()
+        self._say("s-orchard", "Forget the orchard map, and don't keep anything new about it.")
+        held = json.loads(memory_tools.handle(
+            "zola_forget_scope",
+            {"scope": "topic", "about": "the orchard map", "keep_nothing_new": True},
+        ))
+        self.assertEqual(held["state"], "complete")
+        pear = "The orchard map shows three rows of pear trees."
+        self._say("s-orchard", "Remember that the orchard map shows three rows of pear trees.")
+        refused = json.loads(memory_tools.handle(
+            "zola_save",
+            {"op": "propose", "text": pear, "about": "world", "sensitivity": "ordinary"},
+        ))
+        self.assertEqual(refused["state"], "refused")
+        self.assertEqual(refused["reason"], "suppressed")
+        self.assertEqual(
+            refused["guidance"],
+            "Say you did not keep it. That name is set aside. "
+            "If he asks to bring it back, call zola_forget_scope with scope bring_back "
+            "and the same name, then save again only if he asks.",
+        )
+        self._say("s-orchard", "Bring the orchard map back.")
+        confirm = json.loads(memory_tools.handle(
+            "zola_save",
+            {
+                "op": "confirm",
+                "text": "Bring the orchard map back.",
+                "about": "world",
+                "sensitivity": "ordinary",
+                "claims": [],
+            },
+        ))
+        self.assertEqual(confirm["state"], "refused")
+        self.assertEqual(confirm["reason"], "use_bring_back")
+        self.assertEqual(
+            confirm["guidance"],
+            "He asked to bring it back. Call zola_forget_scope with scope bring_back first.",
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM suppression WHERE lifted_at IS NULL AND name_key IS NOT NULL"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM notebook_entries WHERE origin_class = 'save'"
+            ).fetchone()[0],
+            0,
+        )
+        lifted = json.loads(memory_tools.handle(
+            "zola_forget_scope",
+            {"scope": "bring_back", "about": "the orchard map"},
+        ))
+        self.assertEqual((lifted["state"], lifted["reason"]), ("complete", "lifted"))
+        self._say("s-orchard", "Remember that the orchard map shows three rows of pear trees.")
+        saved = json.loads(memory_tools.handle(
+            "zola_save",
+            {"op": "propose", "text": pear, "about": "world", "sensitivity": "ordinary"},
+        ))
+        self.assertEqual(saved["state"], "complete")
+        self.assertEqual(saved["reason"], "saved")
+
     def test_each_listed_lift_phrase_is_enough(self) -> None:
         phrases = (
             "You can remember the orchard map again.",

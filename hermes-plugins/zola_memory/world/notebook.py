@@ -312,11 +312,30 @@ def save_entry(
     except ImportError:
         import forget as _forget
     if _forget.save_name_blocked(conn, cleaned):
+        # A name suppression and an archive are both "set aside" here.
+        # The save never lifts either one.
+        try:
+            from . import phrase_scope
+        except ImportError:
+            from world import phrase_scope
+        if phrase_scope._turn_asks_lift(session_id):
+            return {
+                "ok": False,
+                "state": "refused",
+                "reason": "use_bring_back",
+                "guidance": (
+                    "He asked to bring it back. Call zola_forget_scope with scope bring_back first."
+                ),
+            }
         return {
             "ok": False,
             "state": "refused",
             "reason": "suppressed",
-            "guidance": "Say you did not keep it. That name is set aside.",
+            "guidance": (
+                "Say you did not keep it. That name is set aside. "
+                "If he asks to bring it back, call zola_forget_scope with scope bring_back "
+                "and the same name, then save again only if he asks."
+            ),
         }
     target = _ABOUT.get(str(about or ""))
     if target is None:
