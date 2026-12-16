@@ -284,6 +284,27 @@ def _command_handler(tool_name: str):
     return handler
 
 
+def _register_live_hooks(ctx) -> None:
+    """The six hooks, on the discovery copy, which owns the hook group.
+
+    Each callback is a forwarder. The provider load registers none. The boot
+    copy's own hook functions are not registered, and retirement does not wrap
+    the forwarder.
+    """
+    if ctx is None or not hasattr(ctx, "register_hook"):
+        return
+    try:
+        from . import command_forward
+    except ImportError:
+        import command_forward
+    ctx.register_hook("pre_llm_call", command_forward.forward_time_context)
+    ctx.register_hook("pre_llm_call", command_forward.forward_adapter)
+    ctx.register_hook("on_session_end", command_forward.forward_session_end)
+    ctx.register_hook("post_tool_call", command_forward.forward_post_tool)
+    ctx.register_hook("pre_tool_call", command_forward.forward_pre_tool)
+    ctx.register_hook("transform_tool_result", command_forward.forward_transform)
+
+
 def _register_command_tools(ctx) -> None:
     """The three commands, at discovery, so the toolset exists before any agent."""
     if ctx is None or not hasattr(ctx, "register_tool"):
@@ -310,6 +331,7 @@ def register(ctx) -> None:
     # The copy then goes inert. The provider load does not register them again.
     if discovery_module(__name__):
         _register_command_tools(ctx)
+        _register_live_hooks(ctx)
         _reconcile_before_sessions()
         _retire_boot_copy()
         return
@@ -327,34 +349,5 @@ def register(ctx) -> None:
     # P11-T6: the renderer is the production hook. It no-ops until the cutover is on.
     forget.register_render_hook(_writes.render_before_done)
     _reconcile_before_sessions()
-
-    try:
-        ctx.register_hook("pre_llm_call", time_context.pre_llm_call_hook)
-    except Exception:
-        pass
-    try:
-        from .world import hermes_adapter
-
-        ctx.register_hook("pre_llm_call", hermes_adapter.pre_llm_call_hook)
-    except Exception:
-        pass
-    try:
-        ctx.register_hook("on_session_end", time_context.on_session_end_hook)
-    except Exception:
-        pass
-    try:
-        ctx.register_hook("post_tool_call", post_tool_call_hook)
-    except Exception:
-        pass
-    try:
-        # P6-EPISODES: G2 forget guard — block memory remove/replace + confirm=true while ask pending — P6-D04
-        ctx.register_hook("pre_tool_call", forget.pre_tool_call_hook)
-    except Exception:
-        pass
-    try:
-        # P11-T5: same-turn notice and past-chat disclosure. The words are not stored.
-        ctx.register_hook("transform_tool_result", forget.transform_tool_result_hook)
-    except Exception:
-        pass
-    # P11-T6: the toolset is registered once, at discovery. A second register_tool
-    # here would replace that handler. Hooks and the memory provider stay.
+    # P11-T6: hooks are registered once, at discovery. Registering them here
+    # would be the fallback group, and discovery has already made that inert.

@@ -290,7 +290,7 @@ class OnceTests(unittest.TestCase):
                 def register_memory_provider(self, provider):
                     self.providers.append(type(provider).__name__)
                 def register_hook(self, name, fn):
-                    self.hooks.append(name)
+                    self.hooks.append(name + ":" + getattr(fn, "__name__", ""))
                 def register_tool(self, **kwargs):
                     self.tools.append(kwargs.get("name"))
                     self.descriptions[kwargs.get("name")] = kwargs.get("description") or ""
@@ -304,6 +304,7 @@ class OnceTests(unittest.TestCase):
                 boot = load(boot_name, memory)
                 boot.register(ctx)
                 after_boot = list(ctx.tools)
+                after_boot_hooks = list(ctx.hooks)
                 before = {
                     name: hashlib.sha256((Path(home) / "memories" / name).read_bytes()).hexdigest()
                     for name in ("USER.md", "MEMORY.md")
@@ -318,6 +319,7 @@ class OnceTests(unittest.TestCase):
                 imports = [line for line in log_text.splitlines() if "zola_memory.import " in line]
                 print(json.dumps({
                     "hooks": ctx.hooks,
+                    "after_boot_hooks": after_boot_hooks,
                     "tools": ctx.tools,
                     "after_boot": after_boot,
                     "descriptions": ctx.descriptions,
@@ -353,7 +355,17 @@ class OnceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as base_tmp, tempfile.TemporaryDirectory() as both_tmp:
             base = run("provider", Path(base_tmp))
             both = run("both", Path(both_tmp))
-        self.assertEqual(both["hooks"], base["hooks"])
+        expected_hooks = [
+            "pre_llm_call:forward_time_context",
+            "pre_llm_call:forward_adapter",
+            "on_session_end:forward_session_end",
+            "post_tool_call:forward_post_tool",
+            "pre_tool_call:forward_pre_tool",
+            "transform_tool_result:forward_transform",
+        ]
+        self.assertEqual(base["hooks"], [])
+        self.assertEqual(both["after_boot_hooks"], expected_hooks)
+        self.assertEqual(both["hooks"], expected_hooks)
         self.assertEqual(base["tools"], [])
         self.assertEqual(
             both["after_boot"],
@@ -370,7 +382,6 @@ class OnceTests(unittest.TestCase):
                 __import__("hashlib").sha256(both["descriptions"][name].encode()).hexdigest(),
                 digest,
             )
-        self.assertGreater(len(base["hooks"]), 0)
         self.assertEqual(both["providers"], 1)
         self.assertEqual(base["providers"], 1)
         self.assertTrue(both["same"])
