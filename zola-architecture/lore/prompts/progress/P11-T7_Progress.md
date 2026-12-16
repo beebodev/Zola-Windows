@@ -9,8 +9,10 @@ Phase 2 is a proposal. Nothing in it is approved until Brian sends his own words
 
 | Phase | State | Commit |
 |---|---|---|
-| 1 Setup | done | this progress commit |
-| 2 Investigate and propose | at the STOP | same progress commit; no source files |
+| 1 Setup | done | `9e19b68` |
+| 2 Investigate and propose | approved with Claude's changes | `9e19b68` |
+| 3A Live path, stage off | in progress | pins first, then one commit per step |
+| 3B | not started | |
 | 3 Build the live path | not started | |
 | 4 Stage 1 on | not started | |
 | 5 Remove the save-phrase rule | not started | |
@@ -55,6 +57,35 @@ Earlier decisions that bind this track, as the prompt quotes them:
 - "Your words decide (Recommended)" and "Require my words to lift (Recommended)".
 - "Beebodev is the gmail account used in Dev. That should no longer be in question."
 - DQ-2, DQ-5, DQ-6 (P-3 only), DQ-7, DQ-8, DQ-9 as locked in the build plan.
+
+## Brian's decisions (2026-12-16, word for word, the options he chose)
+
+Recorded from `P11-T7_Phase2_Review_v1.0.md`, SHA-256 `bb18f9b25471959730aeb440bbdd1c8ce6da2c913470287336b71dc1a7f1b389`. These are his. They are not reworded.
+
+1. Reworded outside content: "She can mark it as heard from them (Recommended)".
+2. When a sensitive detail may come up: "When I ask about it or how they're doing (Recommended)". ("How's Tobin doing?" counts. "What does Tobin drive?" doesn't.)
+3. Health and mood: "Sensitive notes tied to the person (Recommended)".
+4. "Keep that" for a web page, or an email from someone she doesn't know: "Keep it as a note with its source (Recommended)". It never counts as his words.
+5. SOUL: "Approve these four lines (Recommended)". The text is in C14.
+6. The rest: "Approve with Claude's changes (Recommended)". He was told this includes:
+   - family, ownership, use and car trouble on; friends and neighbours stay as notes;
+   - old lines convert only when he states or confirms them;
+   - the same message can't bring a topic back after a topic forget;
+   - **a text that comes up in conversation can be kept without asking him, as the sender's words**;
+   - recall is fixed first;
+   - Phase 3 gets an extra review STOP.
+
+## Claude's Phase 2 review (v1.0, 2026-12-16), recorded as Claude's
+
+Source: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Phase2_Review_v1.0.md`, SHA-256 `bb18f9b25471959730aeb440bbdd1c8ce6da2c913470287336b71dc1a7f1b389`. Where this review and the Phase 2 proposal differ, the review wins. The prompt v1.1 still binds.
+
+Verdict, as Claude's: the investigation is accepted. The proposal is approved with the changes below. K1–K16 are confirmed, and K13 is corrected as found (four callers, not one).
+
+**A.** Recall has been off on every turn on dev since T6. This is a T6 regression. T3 settled the order workspace → time → adapter, on the basis that `zola_memory` is loaded only as `memory.provider` and is not in `plugins.enabled`. T6 added `zola_memory` to `plugins.enabled` and registered the hooks at discovery, where directory names sort `zola_memory` before `zola_workspace`. The adapter now runs before the ticket is consumed, so it returns no episodes, claims or notes. T6's G1 and G2 passed from the rendered notebook. T6's closeout, and Claude's review of it, called this a first-turn issue. That was wrong. Stable isn't affected: T6 was never promoted. Recorded as a T6 regression, severity high, fixed in T7.
+
+**B.** T6's conversion test doesn't test a conversion. `test_t7_exit_conversion_loses_nothing` (`test_p11_t6_cutover.py:1990`) only checks that an active row stays active and a forgotten row stays forgotten. `convert_notebook_entries` doesn't exist. T6's exit row said the T7 exit was tested. It wasn't. Rename the test for what it proves, and write real conversion tests with C11.
+
+Binding changes, as Claude's: C1 splits Phase 3 into 3A (prompt steps 1–8 plus the recall fix right after the harness) and 3B (steps 9–14). C2 names one recall mechanism that does not depend on directory sort, with a real client ticket, the episode in the sent context, and the reversed order failing. C3 marks outside content in `pre_tool_call` before the tool runs, with a pending fingerprint row, and captures after in `transform_tool_result`. C4 looks fingerprints up by the taint lineage. C5 and C6 complete the save schema and replace the save description. C7 keeps a text without asking and keeps email and web only when he asks, and checks the value against the item text in that turn. C8 stores an unresolved sender as a note with its source, never as his, and not in the notebook file. C9 binds claims with a closed word table, pronouns, and at least 30 labeled sentences, and keeps L2 as an 8-word run. C10 serves a sensitive item only for that matter or an open "how are they" question, and stage 1 relationships default to `personal`. C11 is schema 9. C12's support record is approved for 3B. C13's interim line waits for the 3B STOP. C14's four SOUL lines are approved for Phase 5, and T6's tool-name lines stay. C15 is the scenario. C16 runs days 8 and 11 on the real model in a test process. C17 makes memory not ready before the resume. C18 accepts the rest of the proposal where it is not changed above.
 
 ## Plan discrepancy
 
@@ -422,6 +453,21 @@ These tests are not written yet, except the two existing rows. A planted failure
 | Topic words do not select `vehicle_condition` | new phrase-scope test | scope kind and subject | "trouble" returns `not_in_store` |
 | Same message after topic forget | new test, not written | second ingest is refused for that topic | no record exists today, so a resend would store again |
 | Both paths, same refusal | new test per gate row | claim reason equals note reason | a note after a refused claim is stored today (F1) |
+
+## Phase 3A step 1 — Pins
+
+Captured on the unchanged tip `9e19b68` (code still `00ef7c9` plus the progress doc). Hermes venv. All passed.
+
+| Test | Result |
+|---|---|
+| `tests.test_p11_t3_pins` (2) | ok |
+| `tests.test_p11_t4_pins` (2) | ok |
+| `tests.test_p11_t5_pins` (1) | ok |
+| `tests.test_p11_t3_b2_hooks` (3) | ok |
+| `slowtests.test_p11_t6_live_order` (1) | ok |
+| `slowtests.test_p11_t6_hook_live` (1) | ok |
+
+8 unit tests in 1.154s. 2 live-order tests in 20.999s. No source change. Not a stop.
 
 ## Known-issue candidates
 
