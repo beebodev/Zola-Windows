@@ -443,7 +443,7 @@ class SourceForgetLiveOrderTests(unittest.TestCase):
         self.assertEqual(payload["gmail_left"], 0)
         self.assertEqual(payload["resend"], "suppressed")
         self.assertTrue(payload["text_read_framed"], payload)
-        self.assertTrue(any(row[0] == "phone_read_texts" for row in payload["text_seen"]), payload["text_seen"])
+        self.assertTrue(any(row[0] == "text" for row in payload["text_seen"]), payload["text_seen"])
         self.assertIn("\x1f", payload["identity"])
         self.assertTrue(any(row[1] == payload["identity"] for row in payload["text_seen"]), payload["text_seen"])
         self.assertEqual(payload["text_state"], "complete", payload["text_reason"])
