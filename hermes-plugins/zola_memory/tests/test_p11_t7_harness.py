@@ -107,6 +107,14 @@ class RecallGapTests(unittest.TestCase):
         provider._platform = "tui"
         provider._parent_session_id = ""
         registry.put("s-gap", provider)
+        self._other_sources = {}
+        for name in list(sys.modules):
+            if (
+                name.startswith("_hermes_user_memory.zola_memory__source_")
+                and "." not in name[len("_hermes_user_memory."):]
+                and name != _SOURCE
+            ):
+                self._other_sources[name] = sys.modules.pop(name)
         _install_source_package()
         self.kwargs = {
             "session_id": "s-gap",
@@ -119,6 +127,7 @@ class RecallGapTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         _remove_source_package()
+        sys.modules.update(getattr(self, "_other_sources", {}))
         sys.modules.pop("tui_gateway.server", None)
         origin.clear_for_tests()
         turn_context.clear_all_for_tests()

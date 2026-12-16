@@ -135,7 +135,7 @@ def handle(payload: dict, ctx: dict) -> str:
         session_id=session_id,
         task_id=str(ctx.get("task_id") or session_id),
         turn_id=str(ctx.get("turn_id") or ""),
-        source_channel=str(payload.get("channel") or ""),
+        source_channel=str(payload.get("source_channel") or payload.get("channel") or ""),
         source_label=source_label,
         source_date=str(payload.get("source_date") or ""),
         topic_tag=str(payload.get("topic") or ""),

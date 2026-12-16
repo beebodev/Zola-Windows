@@ -75,7 +75,7 @@ _SCHEMAS = (
                 "kind": {"type": "string"},
                 "heard_from": {"type": "string"},
                 "source_label": {"type": "string"},
-                "channel": {"type": "string"},
+                "source_channel": {"type": "string"},
                 "source_date": {"type": "string"},
                 "topic": {"type": "string"},
                 "about": {

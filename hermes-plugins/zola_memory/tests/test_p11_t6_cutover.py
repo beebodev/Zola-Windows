@@ -864,7 +864,7 @@ class CutoverTests(unittest.TestCase):
             sort_keys=True,
         )
         digest = hashlib.sha256(blob.encode()).hexdigest()
-        self.assertEqual(digest, "378154c90426d46d5ebbbe13a1f5a770e300f517ccf92ccf387c8f699fdd0f54")
+        self.assertEqual(digest, "a221370f5638305c80838678c99ce22091aedcc2f27cc4ad91ee5cf15b78301a")
 
     def test_old_rule_table_equals_base_capture(self) -> None:
         stored = json.loads((_CAPTURE).read_text(encoding="utf-8"))

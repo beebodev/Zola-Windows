@@ -228,7 +228,7 @@ _SCRIPT = textwrap.dedent(
         "before": before,
         "after": after,
         "save_query": search("save"),
-        "remember_query": search("remember"),
+        "remember_query": search("lasting"),
         "forget_query": search("forget"),
         "hashes": description_hashes(),
         "ambiguous_state": ambiguous_payload.get("state"),

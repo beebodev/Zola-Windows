@@ -56,6 +56,15 @@ def _save_pending(conn: sqlite3.Connection, row: Dict[str, Any]) -> None:
 
 
 def _seen(conn: sqlite3.Connection, session_id: str, channel: str) -> List[sqlite3.Row]:
+    columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+    if "tool_name" in columns:
+        return list(
+            conn.execute(
+                "SELECT item_id, channel, turn_id, seen_at, tool_name FROM fingerprint_seen "
+                "WHERE session_id = ? AND channel = ? ORDER BY seen_at DESC",
+                (session_id, channel),
+            ).fetchall()
+        )
     return list(
         conn.execute(
             "SELECT item_id, channel, turn_id, seen_at FROM fingerprint_seen "
@@ -245,11 +254,20 @@ def _forget_channel(conn, home, session_id, channel, count) -> str:
     del count
     tools = _CHANNEL_TOOLS.get(channel) or {"read": (), "list": ()}
     emails = _seen(conn, session_id, "email") if channel == "email" else []
-    reads = _seen_tools(conn, session_id, tools["read"])
-    if len(emails) == 1:
-        reads = list(emails) + reads
-    if len(emails) > 1:
-        return _ask_which(conn, session_id, channel, emails)
+    search_rows = []
+    read_rows = []
+    for row in emails:
+        try:
+            tool = str(row["tool_name"] or "")
+        except (KeyError, IndexError):
+            tool = ""
+        if tool == "gmail_search":
+            search_rows.append(row)
+        else:
+            read_rows.append(row)
+    if search_rows:
+        return _ask_which(conn, session_id, channel, search_rows)
+    reads = _seen_tools(conn, session_id, tools["read"]) + read_rows
     if reads:
         chosen = reads[0]
         source_key = _source_key(channel, session_id, chosen)

@@ -147,7 +147,7 @@ def _drop_for_forget(conn, session_id: str, item_id: str, generation: int) -> bo
     return forget.forget_touches(conn, item_id, session_id, generation)
 
 
-def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime, turn_id: str = "", generation: int = -1, message_date: str = "", lineage_key: str = ""):
+def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime, turn_id: str = "", generation: int = -1, message_date: str = "", lineage_key: str = "", tool_name: str = ""):
     """Write the seen row, then shingles. A shingle failure leaves state seen."""
     seen_at = _stamp(now)
     expires = _expires(now if now.tzinfo else now.replace(tzinfo=timezone.utc))
@@ -190,6 +190,12 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
                     "UPDATE fingerprint_seen SET lineage_key = ? "
                     "WHERE session_id = ? AND channel = ? AND item_id = ?",
                     (lineage_key, session_id, channel, item_id),
+                )
+            if tool_name and "tool_name" in columns:
+                conn.execute(
+                    "UPDATE fingerprint_seen SET tool_name = ? "
+                    "WHERE session_id = ? AND channel = ? AND item_id = ?",
+                    (tool_name, session_id, channel, item_id),
                 )
             conn.execute("COMMIT")
         except Exception:
@@ -290,6 +296,7 @@ def _capture_once(
     generation: int = -1,
     message_date: str = "",
     lineage_key: str = "",
+    tool_name: str = "",
 ) -> None:
     conn = _CAPTURE_CONN
     opened = False
@@ -315,6 +322,7 @@ def _capture_once(
             generation,
             message_date,
             lineage_key,
+            tool_name,
         )
     finally:
         if opened and conn is not None:
@@ -356,6 +364,7 @@ def _sender_and_date(body, sender_hash: str) -> tuple:
 
 
 def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "-") -> None:
+    tool_name = channel if channel in TOOL_CHANNEL else ""
     channel = canonical_channel(channel)
     bodies = [payload]
     if isinstance(payload, dict):
@@ -368,7 +377,8 @@ def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "
         text = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False, default=str)
         sender, message_date = _sender_and_date(body, sender_hash)
         capture_shown(
-            session_id, channel, stable_item_id(body), text, sender, message_date
+            session_id, channel, stable_item_id(body), text, sender, message_date,
+            tool_name=tool_name,
         )
 
 
@@ -484,7 +494,7 @@ def _drain(session_id: str) -> None:
             pass
 
 
-def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender_hash: str = "-", message_date: str = "", lineage_key: str = "") -> None:
+def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender_hash: str = "-", message_date: str = "", lineage_key: str = "", tool_name: str = "") -> None:
     """Workspace entry. A failure or a slow store does not change the tool result."""
     # P11-T4: one worker per session. Over the cap, the item is seen and not shingled.
     # P11-T4: read the turn id here. The worker thread does not see the tool context.
@@ -504,7 +514,7 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
         try:
             _capture_once(
                 session_id, channel, item_id, text, sender_hash, turn_id, generation,
-                message_date, lineage_key,
+                message_date, lineage_key, tool_name,
             )
         except Exception:
             return
@@ -519,7 +529,7 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
         else:
             queue.append((
                 session_id, channel, item_id, text, sender_hash, turn_id, generation,
-                message_date, lineage_key,
+                message_date, lineage_key, tool_name,
             ))
             over = False
             worker = _WORKERS.get(session_id)

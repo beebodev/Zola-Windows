@@ -450,6 +450,10 @@ def apply_v9(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE fingerprint_seen ADD COLUMN lineage_key TEXT NOT NULL DEFAULT ''"
         )
+    if "tool_name" not in seen_cols:
+        conn.execute(
+            "ALTER TABLE fingerprint_seen ADD COLUMN tool_name TEXT NOT NULL DEFAULT ''"
+        )
     conn.execute("INSERT OR IGNORE INTO claim_channel (channel) VALUES ('web')")
 
 
