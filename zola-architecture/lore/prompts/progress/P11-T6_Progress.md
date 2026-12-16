@@ -1155,3 +1155,5 @@ M3. A fresh interpreter calls the adapter. After a tombstone is planted, the mod
 M4. `discover -s tests` 528 passed in 100.087s. `discover -s slowtests` 42 passed in 38.514s. Both under 120s. The memory floor is 528. The slow floor stays 42. The snapshot compare is in the slow suite and passed, so the no-forget fixture is unchanged.
 
 Idle gate on `16d0bf3`, dirty false, exit 0. CPU samples before the run: 13.5, 19.5, 12.6. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261216-091223\result.json`. Times: client_checks 438/24.032, stable_scripts 60/150.366, dev_tools 16/3.667, zola_workspace 630/89.564, zola_memory 528/98.105, zola_memory_slow 42/37.255, zola_tools 44/0.335, zola_phone 72/21.06, speech_owner 69/3.127, kotlin_unit 98/25.233, gate_self 34/42.971.
+
+Plugins re-synced, 89 files. Dev restarted for the G8 redo. Client pid 4112. Launcher pid 18624. Interpreter pid 9180, which is `memory_status.json` `startup_id`. Ready true, reason ok. The latch row is still the one forgotten row. Open named suppressions still 1. Next line is `Search past conversations for the north window latch.`
