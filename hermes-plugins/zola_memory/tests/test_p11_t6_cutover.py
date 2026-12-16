@@ -1028,6 +1028,55 @@ class CutoverTests(unittest.TestCase):
         self.assertNotIn("won't keep", answered["guidance"])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM suppression").fetchone()[0], 0)
 
+    def test_his_words_decide_a_pending_yes(self) -> None:
+        _insert(self.conn, store.TARGET_MEMORY, "Liora Fenn keeps a blue kettle on the stove.")
+        _insert(self.conn, store.TARGET_USER, "Liora Fenn keeps a second kettle.")
+        self._say("s-words", "Forget Liora Fenn, and don't keep anything new about her.")
+        asked = json.loads(phrase_scope.handle(
+            self.conn, self.home,
+            scope="person_or_thing", about="Liora Fenn", keep_nothing_new=True,
+            session_id="s-words",
+        ))
+        self.assertEqual(asked["state"], "ask")
+        self._say("s-words", "Yes.")
+        answered = json.loads(phrase_scope.handle(
+            self.conn, self.home,
+            scope="person_or_thing", about="Liora Fenn", choice=1, keep_nothing_new=True,
+            session_id="s-words",
+        ))
+        self.assertEqual(answered["reason"], "set_aside")
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'active'").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM suppression WHERE name_key IS NOT NULL AND lifted_at IS NULL"
+            ).fetchone()[0],
+            1,
+        )
+
+    def test_a_choice_that_contradicts_yes_asks_again(self) -> None:
+        _insert(self.conn, store.TARGET_MEMORY, "Liora Fenn keeps a blue kettle on the stove.")
+        self._say("s-contra", "Forget Liora Fenn, and don't keep anything new about her.")
+        phrase_scope.handle(
+            self.conn, self.home,
+            scope="person_or_thing", about="Liora Fenn", keep_nothing_new=True,
+            session_id="s-contra",
+        )
+        self._say("s-contra", "Yes.")
+        again = json.loads(phrase_scope.handle(
+            self.conn, self.home,
+            scope="person_or_thing", about="Liora Fenn", choice=2,
+            session_id="s-contra",
+        ))
+        self.assertEqual(again["reason"], "ask_again")
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'active'").fetchone()[0],
+            1,
+        )
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM pending_confirms").fetchone()[0], 1)
+
     def test_bring_back_restores_set_aside_notes(self) -> None:
         _insert(self.conn, store.TARGET_MEMORY, "Liora Fenn keeps a blue kettle on the stove.")
         self._say("s-back", "Forget Liora Fenn, and don't keep anything new about her.")

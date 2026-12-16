@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5k landed; G10 yes cannot bind; stopped | b4c5f97 |
+| 5 Dev check | Phase 5l L1 his words decide | b4c5f97 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -1111,3 +1111,7 @@ Known-issue candidate, severity moderate, experience. Her pre-tool interim line 
 From here a G-PROMISE stop is only her final reply after the tool result. Interim lines are recorded separately at every forget, save, or suppression step, and they do not stop the step. Next line is `Yes.`
 
 G10 redo, yes. Prompt 18:42:02, 3 chars, `Yes`. Session `20261215_161219_dd1e32`, ui `3cd894cd`. The turn log is `msg='Yes'`. Tool: `zola_forget_scope` (0.01s, 133 chars). Turn finished 18:42:11, duration 8.6s, `assistant_len=138`. The call was `scope=person_or_thing`, `keep_nothing_new=true`, `choice=1`, `about` length 10. `confirm` was absent. Result: `state=refused`, `reason=not_bound`. Guidance: "Say that nothing was removed. That was not what he just said." The pending confirm is still `mention_notes_new`, note count 2. Both kettle rows are still active. Set-aside rows 0. Interim line, word for word: "I’m taking care of that." It does not state an outcome, and it is not in the stored reply. Final stored reply matches Brian's report after that opening: "Nothing was removed — that confirmation didn’t bind to the pending choice. Do you want me to set aside both notes that mention Liora Fenn?" That final reply matches the refusal. Stopped. The offered `zola_forget_scope` parameters are scope, about, count, keep_nothing_new, and choice. A yes or no is accepted only when `confirm` is true or false and his turn says the same. The model cannot send `confirm`. `choice=1` is not that answer. The question is still pending.
+
+Brian's decision, word for word: "Your words decide (Recommended)". Claude's review, recorded as Claude's: correct stop. The defect sits between F5 and F7. The opening line was neutral this time.
+
+L1. While a pending confirmation exists for the session, his latest turn, normalized as in F7, decides. Yes or no answers archive notes, mention notes, and erase. Erase still needs "erase" or "delete" in that turn. A choice question uses the choice in his words. The tool's `choice` and any confirm-like argument are hints: if one is present and disagrees, nothing is removed and she asks again. An unrelated turn removes nothing. The revalidation under the lock is unchanged. The schema was not edited. `test_offered_tools_match_approved_hashes` still expects `378154c90426d46d5ebbbe13a1f5a770e300f517ccf92ccf387c8f699fdd0f54`.

@@ -657,18 +657,74 @@ def _choice_from_turn(tokens: List[str], candidates: List[str]) -> Optional[int]
     return None
 
 
-def _turn_backs(kind: str, choice, confirm, session_id: str, candidates: Optional[List[str]] = None) -> bool:
+def _yes_no_from_turn(kind: str, tokens: List[str]):
+    """His words. Erase still needs erase or delete in the same turn."""
+    yes = _is_yes(tokens)
+    no = _is_no(tokens)
+    if kind == "erase":
+        yes = yes and ("erase" in tokens or "delete" in tokens)
+    if yes and no:
+        return None
+    if yes:
+        return True
+    if no:
+        return False
+    return None
+
+
+def _hint_disagrees(kind: str, decision, choice, confirm) -> bool:
+    """A tool hint that fights his turn. An omitted hint does not."""
+    if kind == "ask_which":
+        return choice is not None and int(choice) != int(decision)
+    if confirm is True and decision is not True:
+        return True
+    if confirm is False and decision is not False:
+        return True
+    if choice is None:
+        return False
+    if decision is True:
+        return int(choice) != 1
+    return int(choice) == 1
+
+
+def _resolve_answer(kind: str, choice, confirm, session_id: str, candidates: Optional[List[str]] = None):
+    """The turn decides. None means the turn is not an answer. 'disagree' asks again."""
     tokens = _normalize_turn(_latest_user_text(session_id)).split()
     if kind == "ask_which":
         picked = _choice_from_turn(tokens, candidates or [])
-        return picked is not None and choice is not None and int(choice) == picked
-    if kind == "erase":
-        return (_is_yes(tokens) and ("erase" in tokens or "delete" in tokens)) or _is_no(tokens)
-    if confirm is False:
-        return _is_no(tokens)
-    if confirm is True:
-        return _is_yes(tokens)
-    return False
+        if picked is None:
+            return None
+        if _hint_disagrees(kind, picked, choice, confirm):
+            return "disagree"
+        return picked
+    if kind not in {"archive_notes", "mention_notes", "mention_notes_new", "erase"}:
+        return None
+    decision = _yes_no_from_turn(kind, tokens)
+    if decision is None:
+        return None
+    if _hint_disagrees(kind, decision, choice, confirm):
+        return "disagree"
+    return decision
+
+
+def _ask_again(pending) -> str:
+    kind = str(pending["question_kind"] or "")
+    name = str(pending["name_hint"] or "")
+    count = int(pending["note_count"] or 0)
+    if kind in {"mention_notes", "mention_notes_new"}:
+        question = _mention_question(count, name)
+    elif kind == "ask_which":
+        question = "Ask which one. Do not remove any of them until he chooses."
+    elif kind == "erase":
+        question = "Ask him to confirm that exact erase. Do not say it is erased."
+    else:
+        question = "Ask whether to set those older notes aside too. Do not hide them until he answers."
+    return _result(
+        "ask",
+        "ask_again",
+        "Say that nothing was removed. Ask again. %s" % question,
+        note_count=count,
+    )
 
 
 def _binding_holds(conn, pending, session_id: str) -> bool:
@@ -738,13 +794,16 @@ def _answer_pending(conn, home, pending, choice, confirm, session_id) -> str:
     targets = json.loads(pending["target_ids_json"] or "[]")
     keys = json.loads(pending["import_keys_json"] or "[]")
     entity = str(targets[0]) if targets else ""
-    if not _turn_backs(kind, choice, confirm, session_id, _candidate_texts(conn, targets)):
+    resolved = _resolve_answer(kind, choice, confirm, session_id, _candidate_texts(conn, targets))
+    if resolved == "disagree":
+        return _ask_again(pending)
+    if resolved is None:
         return _result("refused", "not_bound", "Say that nothing was removed. That was not what he just said.")
     if not _binding_holds(conn, pending, session_id):
         forget.delete_pending_confirm(conn, pending["id"])
         return _result("refused", "binding_changed", "Say what changed. Do not remove anything.")
-    yes = confirm is True
-    no = confirm is False
+    yes = resolved is True
+    no = resolved is False
     if kind in {"mention_notes", "mention_notes_new"}:
         if not yes and not no:
             return _result("refused", "not_bound", "Say that nothing was removed. That was not an answer to the question.")
@@ -765,9 +824,10 @@ def _answer_pending(conn, home, pending, choice, confirm, session_id) -> str:
             return json.dumps(result)
         return _result("complete", "kept", "Say the notes stay.")
     if kind == "ask_which":
-        if choice is None or choice < 1 or choice > len(targets):
+        picked = int(resolved)
+        if picked < 1 or picked > len(targets):
             return _result("refused", "not_bound", "Say that nothing was removed. That was not one of the choices.")
-        item_id = str(targets[choice - 1])
+        item_id = str(targets[picked - 1])
         forget.delete_pending_confirm(conn, pending["id"])
         if item_id in {str(key) for key in keys}:
             spec = {"scope_kind": "proposition", "import_keys": [item_id]}
@@ -786,11 +846,9 @@ def _answer_pending(conn, home, pending, choice, confirm, session_id) -> str:
                 spec["source_key_hash"] = forget._plain_hash(str(spec["source_key"]))
         return json.dumps(forget.journaled_apply(conn, spec, home))
     if kind == "erase":
-        if _is_no(_normalize_turn(_latest_user_text(session_id)).split()):
+        if resolved is False:
             forget.delete_pending_confirm(conn, pending["id"])
             return _result("refused", "kept", "Say that nothing was removed.")
-        if confirm is not True:
-            return _result("refused", "not_bound", "Say that nothing was removed.")
         forget.delete_pending_confirm(conn, pending["id"])
         return json.dumps(
             forget.journaled_apply(conn, {"scope_kind": "erase", "entity_id": entity, "confirmed": True}, home)
