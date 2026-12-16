@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -718,16 +720,38 @@ class SnapshotCompareTests(unittest.TestCase):
                     scenario,
                 )
 
+    def _profile_with_switch(self, root: Path, *, apply_switch: bool) -> Path:
+        home = root / ("switched" if apply_switch else "plain")
+        plugins = home / "plugins"
+        for name in ("zola_memory", "zola_tools", "zola_workspace"):
+            shutil.copytree(
+                _MEMORY.parent / name,
+                plugins / name,
+                ignore=shutil.ignore_patterns("tests", "slowtests", "__pycache__", "*.pyc"),
+            )
+        lines = [
+            "memory:",
+            "  provider: zola_memory",
+            "plugins:",
+            "  enabled:",
+            "    - zola_tools",
+            "    - zola_workspace",
+            "    - zola_memory",
+        ]
+        if apply_switch:
+            lines[0:0] = ["agent:", "  disabled_toolsets: [memory]"]
+        (home / "config.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return home
+
     def test_dev_tool_names_unchanged_base_vs_tip(self) -> None:
         from tests import p11_t3_context_snapshot_harness as harness
 
-        fixture_path = _FIXTURES / "p11_t3_snapshot_base.json"
-        base_doc = json.loads(fixture_path.read_text(encoding="utf-8"))
-        import hashlib
-
-        base_names = base_doc.get("tool_names") or []
-        tip_names = harness.resolve_dev_tool_names()
-        described = harness.resolve_dev_tool_descriptions()
+        with tempfile.TemporaryDirectory(prefix="p11-tool-names-") as tmp:
+            root = Path(tmp)
+            plain = self._profile_with_switch(root, apply_switch=False)
+            switched = self._profile_with_switch(root, apply_switch=True)
+            base_names, _base_described = harness.resolve_profile_tools(plain)
+            tip_names, described = harness.resolve_profile_tools(switched)
         removed = set(base_names) - set(tip_names)
         added = set(tip_names) - set(base_names)
         self.assertEqual(removed, {"memory", "forget_memory"})

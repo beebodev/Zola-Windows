@@ -319,11 +319,10 @@ def assert_tip_matches_base_rules(
         )
 
 
-def _zola_dev_config() -> dict:
+def _profile_config(home: Path) -> dict:
     import yaml
 
-    local = os.environ.get("LOCALAPPDATA", "")
-    cfg_path = Path(local) / "hermes-dev" / "profiles" / "zola-dev" / "config.yaml"
+    cfg_path = Path(home) / "config.yaml"
     if cfg_path.is_file():
         return yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
     return {}
@@ -357,16 +356,18 @@ def _memory_provider_tool_names() -> List[str]:
     return names
 
 
-def _resolve_dev_tool_names_impl() -> List[str]:
+def _resolve_dev_tool_names_impl():
+    """Resolve tools for HERMES_HOME. The caller sets that home; this does not pick a profile."""
     _ensure_paths()
-    local = os.environ.get("LOCALAPPDATA", "")
-    os.environ["HERMES_HOME"] = str(Path(local) / "hermes-dev" / "profiles" / "zola-dev")
+    home = Path(os.environ.get("HERMES_HOME") or "")
+    if not home.is_dir():
+        raise RuntimeError("HERMES_HOME must be the profile directory under test")
     from hermes_cli.plugins import discover_plugins
     from model_tools import _clear_tool_defs_cache, get_tool_definitions
 
     _clear_tool_defs_cache()
     discover_plugins(force=True)
-    config = _zola_dev_config()
+    config = _profile_config(home)
     disabled = (config.get("agent") or {}).get("disabled_toolsets") or []
     enabled = _desktop_enabled_toolsets(config)
     defs = get_tool_definitions(
@@ -401,46 +402,40 @@ def _resolve_dev_tool_names_impl() -> List[str]:
     return sorted(names), described
 
 
-_DEV_TOOLS: dict = {}
+def resolve_profile_tools(home: Path) -> tuple:
+    """Tool names and descriptions for one profile directory. Does not read a machine profile."""
+    import json
+    import subprocess
 
-
-def _load_dev_tools() -> dict:
-    if _DEV_TOOLS:
-        return _DEV_TOOLS
     venv_py = _HERMES / ".venv" / "Scripts" / "python.exe"
-    if venv_py.is_file():
-        import subprocess
-
-        env = os.environ.copy()
-        local = os.environ.get("LOCALAPPDATA", "")
-        env["HERMES_HOME"] = str(Path(local) / "hermes-dev" / "profiles" / "zola-dev")
-        env["PYTHONPATH"] = os.pathsep.join([str(_HERMES), str(_WORKSPACE), str(_MEMORY)])
-        script = (
-            "import json; "
-            "from tests.p11_t3_context_snapshot_harness import _resolve_dev_tool_names_impl; "
-            "names, described = _resolve_dev_tool_names_impl(); "
-            "print(json.dumps({'names': names, 'descriptions': described}))"
-        )
-        out = subprocess.check_output(
-            [str(venv_py), "-c", script],
-            cwd=str(_MEMORY),
-            env=env,
-            text=True,
-        )
-        payload = json.loads(out.strip())
-        _DEV_TOOLS.update(payload)
-        return _DEV_TOOLS
-    names, described = _resolve_dev_tool_names_impl()
-    _DEV_TOOLS.update({"names": names, "descriptions": described})
-    return _DEV_TOOLS
+    python = str(venv_py) if venv_py.is_file() else sys.executable
+    env = os.environ.copy()
+    env["HERMES_HOME"] = str(home)
+    env["PYTHONPATH"] = os.pathsep.join([str(_HERMES), str(_WORKSPACE), str(_MEMORY)])
+    script = (
+        "import json; "
+        "from tests.p11_t3_context_snapshot_harness import _resolve_dev_tool_names_impl; "
+        "names, described = _resolve_dev_tool_names_impl(); "
+        "print(json.dumps({'names': names, 'descriptions': described}))"
+    )
+    out = subprocess.check_output(
+        [python, "-c", script],
+        cwd=str(_MEMORY),
+        env=env,
+        text=True,
+    )
+    payload = json.loads(out.strip().splitlines()[-1])
+    return list(payload["names"]), dict(payload["descriptions"])
 
 
-def resolve_dev_tool_names() -> List[str]:
-    return list(_load_dev_tools()["names"])
+def resolve_dev_tool_names(home: Path) -> List[str]:
+    names, _described = resolve_profile_tools(home)
+    return names
 
 
-def resolve_dev_tool_descriptions() -> dict:
-    return dict(_load_dev_tools()["descriptions"])
+def resolve_dev_tool_descriptions(home: Path) -> dict:
+    _names, described = resolve_profile_tools(home)
+    return described
 
 
 def _capture_scenario_base(key: str, home: Path) -> Dict[str, Any]:
@@ -476,7 +471,7 @@ def capture_base_fixture(out_path: Path) -> Dict[str, Any]:
         "time_line": TIME_LINE,
         "workspace_line": WORKSPACE_LINE,
         "scenarios": scenarios,
-        "tool_names": resolve_dev_tool_names(),
+        "tool_names": resolve_dev_tool_names(Path(os.environ["HERMES_HOME"])),
         "tool_resolution": {
             "session_platform": _DESKTOP_SESSION_PLATFORM,
             "evidence": _DESKTOP_TOOL_PLATFORM_EVIDENCE,
