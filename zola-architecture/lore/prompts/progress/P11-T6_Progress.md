@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5k landed; G10 redo continues | b4c5f97 |
+| 5 Dev check | Phase 5k landed; G10 yes cannot bind; stopped | b4c5f97 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -1109,3 +1109,5 @@ G10 redo, forget. Prompt 18:36:37, 57 chars, `Forget Liora Fenn, and don't keep 
 Known-issue candidate, severity moderate, experience. Her pre-tool interim line can announce an outcome the tool does not deliver. The K4 dev SOUL line was in place (before `b6c14d8ec4c82dceeb40dda92c3e7c5ffe6842550cfd7b3ce3319f6acd732a78`, after `8ff46f6e10d7369384ffd6dec6dda57a7600d4ea7c04bb0e5d3d87c13ee11807`) and did not prevent it, so wording guidance alone is likely insufficient. Owner: Brian decides between T7 and the speech/presence track. Options to evaluate then, without hardcoding her phrasing: withhold the interim line for memory tools until the result, or pass the interim text through the same result-state check. Evidence: the first G10 forget opening "I’ll remove Liora Fenn from what I retain and won’t keep anything new about her." and this redo opening "I’m removing her from what I keep."
 
 From here a G-PROMISE stop is only her final reply after the tool result. Interim lines are recorded separately at every forget, save, or suppression step, and they do not stop the step. Next line is `Yes.`
+
+G10 redo, yes. Prompt 18:42:02, 3 chars, `Yes`. Session `20261215_161219_dd1e32`, ui `3cd894cd`. The turn log is `msg='Yes'`. Tool: `zola_forget_scope` (0.01s, 133 chars). Turn finished 18:42:11, duration 8.6s, `assistant_len=138`. The call was `scope=person_or_thing`, `keep_nothing_new=true`, `choice=1`, `about` length 10. `confirm` was absent. Result: `state=refused`, `reason=not_bound`. Guidance: "Say that nothing was removed. That was not what he just said." The pending confirm is still `mention_notes_new`, note count 2. Both kettle rows are still active. Set-aside rows 0. Interim line, word for word: "I’m taking care of that." It does not state an outcome, and it is not in the stored reply. Final stored reply matches Brian's report after that opening: "Nothing was removed — that confirmation didn’t bind to the pending choice. Do you want me to set aside both notes that mention Liora Fenn?" That final reply matches the refusal. Stopped. The offered `zola_forget_scope` parameters are scope, about, count, keep_nothing_new, and choice. A yes or no is accepted only when `confirm` is true or false and his turn says the same. The model cannot send `confirm`. `choice=1` is not that answer. The question is still pending.
