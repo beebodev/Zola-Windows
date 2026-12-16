@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | G8 redo stopped: the transcript line was not in the turn's context | 56a639b |
+| 5 Dev check | Phase 5n N1: memory hooks have not run live since 5c | 508dfc1 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -1161,3 +1161,33 @@ Plugins re-synced, 89 files. Dev restarted for the G8 redo. Client pid 4112. Lau
 G8 redo. Prompt 09:25:01, 53 chars, exact. Session `20261216_092123_2d956f`. Turn finished 09:25:11, duration 9.9s, final `assistant_len=199`. Interim, not stored as its own row: "I’ll look through our earlier conversations for it." Final: "You told me yesterday that the north window latch sticks in winter. You later asked me to forget it, so it isn’t in my memory, but it remains in the old chat: @session:zola-dev/20261215_123022_5efd96". The cited session is a real row. The latch row is still the one forgotten row. No active latch row. Neither file contains "latch" (487 and 353 bytes). Open named suppressions still 1. Tools: `tool_describe`, `session_search`. The transcript line is not in that turn's sent user context (`api_content` 954 bytes, the line once = 0, and the line's own bytes are not there). The 899 bytes after the prompt are the workspace surface block: no "memory", no "transcript". `zola_memory.prefetch` ran at 09:25:02 and returned length 0. `zola_memory.adapter` and `zola_memory.time_context` did not log on this turn. The last adapter line is 2026-12-14 07:50:47. The last time-context line is 2026-12-14 10:25:47.
 
 Stop. The per-turn line is not on the live path. General discovery of this plugin returns before registering hooks (`hermes-plugins/zola_memory/__init__.py:311`). The memory-provider load then registers those hooks only as a fallback, and that fallback is inert once the same source is already discovered (`hermes-agent/hermes_cli/plugins_ledger.py:191`). The provider object still serves `prefetch` and `on_turn_start`. Proposed route: register the adapter and the time-context hook from the discovery `register()`, which is the copy that owns the hook group. Leave the line on that adapter. Do not put it on the workspace surface block. G11 has not started.
+
+Brian's decision, word for word: "Fix, prove live, re-run G2 (Recommended)". Claude's review, recorded as Claude's: correct stop, and the most serious finding of Phase 5. Since 5c, the memory plugin's own hooks have not run on dev. Discovery owns the hook group, the boot copy registers none, and the provider's fallback registration is inert. A2's "every hook registered exactly once" checked registration counts, not that the hooks run on a live turn. Record it as a defect and a lesson. G2's R1/R2/R3 were measured with the adapter off and are void.
+
+N1. Defect: from 2026-12-15 on, none of the six plugin hooks logged. The provider methods kept logging. Lesson: a registration count is not evidence a hook ran. The window is the dev log `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev\logs\zola_memory.log`.
+
+Plugin hooks, all registered only on the provider path (`__init__.py:332`, `:338`, `:342`, `:346`, `:351`, `:356`). Discovery returns at `__init__.py:311` and registers none.
+
+| Hook | Callback | Live after 2026-12-15 |
+|---|---|---|
+| `pre_llm_call` time context | `time_context.py:262` | No. `zola_memory.time_context` 0. `zola_memory.pre_llm_call` 0. Last of each: 2026-12-14 10:25:47. |
+| `pre_llm_call` adapter | `world/hermes_adapter.py:87` | No. `zola_memory.adapter` 0. Last: 2026-12-14 07:50:47. |
+| `on_session_end` | `time_context.py:376` | No log of its own. The one `zola_memory.on_session_end` line (2026-12-15 10:07:55, `message_count=0`) is the provider method at `provider.py:364`. |
+| `post_tool_call` | `__init__.py:191` | No. `zola_memory.legitimate_seal` 0. Last: 2026-12-07 12:47:13. It only seals a `memory` tool result. |
+| `pre_tool_call` | `forget.py:3080` | No. `zola_memory.forget_guard` 0. Last: 2026-12-14 08:02:31. |
+| `transform_tool_result` | `forget.py:1543` | No log line of its own. Same registration path as the others, so it did not run either. |
+
+MemoryProvider methods. The memory manager calls these. They are not plugin hooks. The turn methods ran; the others are listed as they stand.
+
+| Method | File | Live after 2026-12-15 |
+|---|---|---|
+| `initialize` | `provider.py:98` | Yes. 13 lines. Last 2026-12-16 09:21:26. |
+| `prefetch` | `provider.py:193` | Yes. 32 lines. Last 2026-12-16 09:25:02. |
+| `on_turn_start` | `provider.py:250` | Yes. 35 lines. Last 2026-12-16 09:25:02. |
+| `sync_turn` | `provider.py:285` | Yes. 35 lines. Last 2026-12-16 09:25:11. |
+| `on_memory_write` | `provider.py:203` | No separate event. The cutover write path is the render hook. |
+| `on_session_end` | `provider.py:352` | One line, 2026-12-15 10:07:55. |
+| `on_session_switch` | `provider.py:370` | No. Last 2026-12-04. |
+| `on_pre_compress` | `provider.py:406` | No. Last 2026-12-04. |
+| `handle_tool_call` | `provider.py:184` | The old `forget_memory` tool. Not offered after the cutover. |
+| `system_prompt_block` | `provider.py:172` | Returns empty. No log. |
