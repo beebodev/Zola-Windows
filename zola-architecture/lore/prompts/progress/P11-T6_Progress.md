@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5m M1 transcript line on the adapter | 7506b20 |
+| 5 Dev check | Phase 5m M2 hook audit; no other exit miss | 7506b20 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -1139,3 +1139,13 @@ G8. Prompt 08:46:29, 53 chars, `Search past conversations for the north window l
 Brian's decision, word for word: "Per-turn reminder (Recommended)". Claude's review, recorded as Claude's: correct stop. Her reply was accurate. The product sentence never reaches `session_search` because it runs inline and bypasses `transform_tool_result`. The direct-call test passed for that reason. T5's G8 passed only because she said it herself.
 
 M1. While any audit tombstone is inside its 1-year window, the adapter's per-turn context carries one content-free line: some things Brian asked her to forget may still appear in old conversation transcripts; forget removes what she knows, not the transcripts; she says so when she searches past chats or when it is relevant, and not otherwise. The line names nothing he forgot. The `session_search` branch of `transform_tool_result` is removed. That route never ran live, so leaving it would not deliver the line. The same-turn notice for `memory` and `forget_memory` stays on that hook.
+
+M2. Audit of T5 and T6 behaviour that depends on a per-tool hook for a tool that can run inline.
+
+- Past-chat sentence on `session_search`. Hook: `forget.py:1543` `transform_tool_result_hook`. The tool is inline at `hermes-agent/agent/inline_tool_executors.py:165`. Inline dispatch does not call `handle_function_call` (`agent/tool_executor.py:1506`). The transform runs only there (`model_tools.py:945`). Not reached live. Route: the adapter line in M1 (`forget.py:1524`, `world/hermes_adapter.py`). This was the G8 miss. It is not a second exit.
+
+- Same-turn naming on the `memory` or `forget_memory` result. Hook: `forget.py:1549`, only those two names. `memory` is inline (`inline_tool_executors.py:166`), so the transform does not run. `forget_memory` is not offered after the cutover. `note_forget` still records the standing line from `world/writes.py:242`, `provider.py:248`, and `forget.py` `handle_forget_memory`. That standing line is delivered on the next adapter turn. The one-time naming on the tool result is not reached live. Proposed route: `zola_forget_scope` already returns its guidance through `handle_function_call`, which does run the transform, but the hook ignores that tool name. If the one-time naming is still wanted, put it on that tool's own result, not on the per-turn line, and do not put the forgotten words in the transcript reminder. Not an exit criterion of this phase. Not stopping.
+
+- Forget guard `pre_tool_call`. `forget.py:3080`. The executor dispatches it before both inline and registry tools (`agent/tool_executor.py:622`, `agent/agent_runtime_helpers.py:2211`). Reached live.
+
+- Memory-file seal `post_tool_call`. `__init__.py:191`, and it returns unless the tool is `memory`. Inline tools do emit `post_tool_call` (`inline_tool_executors.py:29`). Reached if `memory` runs. The offered catalog does not include `memory`. The cutover write path is the render hook. Not an exit miss.
