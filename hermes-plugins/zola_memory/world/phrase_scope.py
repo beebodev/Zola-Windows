@@ -575,18 +575,37 @@ def _lift_name(conn, home, name, session_id: str) -> str:
         return json.dumps(forget.journaled_apply(conn, {"scope_kind": "lift", "entity_id": entity}, home))
     if suppression_too_general(name):
         return _result("refused", "not_in_store", "Say you cannot bring that back. Do not say it returned.")
-    key = notebook.name_key(name)
-    open_name = conn.execute(
-        "SELECT id FROM suppression WHERE name_key = ? AND lifted_at IS NULL",
-        (key,),
-    ).fetchone()
-    aside = conn.execute(
-        "SELECT id FROM notebook_entries WHERE record_state = 'set_aside' AND name_key = ?",
-        (key,),
-    ).fetchone()
-    if open_name is None and aside is None:
+    wanted = set(notebook.match_keys(name))
+    keys: List[str] = []
+    for row in conn.execute(
+        "SELECT DISTINCT name_key FROM suppression "
+        "WHERE lifted_at IS NULL AND name_key IS NOT NULL AND name_key != ''"
+    ):
+        stored = str(row["name_key"])
+        if stored in wanted:
+            keys.append(stored)
+    for row in conn.execute(
+        "SELECT DISTINCT name_key FROM notebook_entries "
+        "WHERE record_state = 'set_aside' AND name_key IS NOT NULL AND name_key != ''"
+    ):
+        stored = str(row["name_key"])
+        if stored in wanted and stored not in keys:
+            keys.append(stored)
+    if not keys:
         return _result("refused", "not_in_store", "Say you cannot bring that back. Do not say it returned.")
-    return json.dumps(forget.journaled_apply(conn, {"scope_kind": "lift_name", "name_key": key}, home))
+    if len(keys) > 1:
+        memlog.write_event("zola_memory.name_key_match", form="ambiguous", count=len(keys))
+        return _result(
+            "ask",
+            "which",
+            "Ask which one he wants brought back. Do not bring any back until he chooses.",
+        )
+    memlog.write_event(
+        "zola_memory.name_key_match",
+        form=notebook.match_form(name, keys[0]),
+        count=1,
+    )
+    return json.dumps(forget.journaled_apply(conn, {"scope_kind": "lift_name", "name_key": keys[0]}, home))
 
 
 def _latest_user_text(session_id: str) -> str:

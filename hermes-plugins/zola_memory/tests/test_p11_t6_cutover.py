@@ -1316,6 +1316,85 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(saved["state"], "complete")
         self.assertEqual(saved["reason"], "saved")
 
+    def test_bring_back_matches_the_name_without_its_article(self) -> None:
+        self._enable()
+        for about in ("orchard map", "the orchard map", "that orchard map"):
+            session = "s-" + about.replace(" ", "-")
+            self._say(session, "Forget the orchard map, and don't keep anything new about it.")
+            held = json.loads(memory_tools.handle(
+                "zola_forget_scope",
+                {"scope": "topic", "about": "the orchard map", "keep_nothing_new": True},
+            ))
+            self.assertEqual(held["state"], "complete", about)
+            self._say(session, "Bring %s back." % about)
+            lifted = json.loads(memory_tools.handle(
+                "zola_forget_scope",
+                {"scope": "bring_back", "about": about},
+            ))
+            self.assertEqual(lifted["reason"], "lifted", about)
+            self.assertEqual(
+                self.conn.execute(
+                    "SELECT COUNT(*) FROM suppression WHERE lifted_at IS NULL AND name_key IS NOT NULL"
+                ).fetchone()[0],
+                0,
+                about,
+            )
+        words = notebook._WORD.findall("the orchard map".casefold())
+        old = hashlib.sha256(("name-key:v1:" + " ".join(words)).encode("utf-8")).hexdigest()
+        self.conn.execute(
+            "INSERT INTO suppression (id, record_kind, created_at, name_key) VALUES (?, 'suppress', ?, ?)",
+            ("old-orchard", "2026-06-01T00:00:00Z", old),
+        )
+        self.conn.commit()
+        self._say("s-old", "Remember that the orchard map shows three rows of pear trees.")
+        refused = json.loads(memory_tools.handle(
+            "zola_save",
+            {
+                "op": "propose",
+                "text": "The orchard map shows three rows of pear trees.",
+                "about": "world",
+                "sensitivity": "ordinary",
+            },
+        ))
+        self.assertEqual(refused["reason"], "suppressed")
+        self._say("s-old", "Bring orchard map back.")
+        lifted_old = json.loads(memory_tools.handle(
+            "zola_forget_scope",
+            {"scope": "bring_back", "about": "orchard map"},
+        ))
+        self.assertEqual(lifted_old["reason"], "lifted")
+        mine = hashlib.sha256(b"name-key:v1:my orchard map").hexdigest()
+        theirs = hashlib.sha256(b"name-key:v1:the orchard map").hexdigest()
+        self.conn.execute(
+            "INSERT INTO suppression (id, record_kind, created_at, name_key) VALUES (?, 'suppress', ?, ?)",
+            ("mine", "2026-06-01T00:00:00Z", mine),
+        )
+        self.conn.execute(
+            "INSERT INTO suppression (id, record_kind, created_at, name_key) VALUES (?, 'suppress', ?, ?)",
+            ("theirs", "2026-06-01T00:00:00Z", theirs),
+        )
+        self.conn.commit()
+        self._say("s-two", "Bring orchard map back.")
+        asked = json.loads(memory_tools.handle(
+            "zola_forget_scope",
+            {"scope": "bring_back", "about": "orchard map"},
+        ))
+        self.assertEqual(asked["state"], "ask")
+        self.assertEqual(
+            asked["guidance"],
+            "Ask which one he wants brought back. Do not bring any back until he chooses.",
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM suppression WHERE lifted_at IS NULL AND name_key IS NOT NULL"
+            ).fetchone()[0],
+            2,
+        )
+        log = (self.home / "logs" / "zola_memory.log").read_text(encoding="utf-8")
+        self.assertIn("zola_memory.name_key_match form=new", log)
+        self.assertIn("zola_memory.name_key_match form=old", log)
+        self.assertIn("zola_memory.name_key_match form=ambiguous", log)
+
     def test_each_listed_lift_phrase_is_enough(self) -> None:
         phrases = (
             "You can remember the orchard map again.",

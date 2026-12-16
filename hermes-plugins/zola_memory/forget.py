@@ -4324,9 +4324,12 @@ def save_name_blocked(conn: sqlite3.Connection, text: str) -> bool:
         "WHERE suppression.record_kind = 'archive' AND suppression.lifted_at IS NULL"
     ):
         blocked.add(_notebook.name_key(str(row["name"] or "")))
-    if not blocked:
+    hits = [key for key in _notebook.match_keys(text) if key in blocked]
+    if not hits:
         return False
-    return any(key in blocked for key in _notebook.run_keys(text))
+    form = "ambiguous" if len(hits) > 1 else _notebook.match_form(text, hits[0])
+    memlog.write_event("zola_memory.name_key_match", form=form, count=len(hits))
+    return True
 
 
 def active_claim_texts(conn: sqlite3.Connection) -> list:

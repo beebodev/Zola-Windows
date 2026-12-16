@@ -93,15 +93,37 @@ def import_key(target: str, text: str) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def name_key(phrase: str) -> str:
-    words = _WORD.findall((phrase or "").casefold())
+# Leading articles are not part of the name. v1 keys stay matchable.
+_ARTICLES = ("the", "a", "an", "my", "our", "that", "this")
+_ARTICLE_WORDS = frozenset(_ARTICLES)
+
+
+def _name_words(phrase: str) -> List[str]:
+    return _WORD.findall((phrase or "").casefold())
+
+
+def _without_leading_articles(words: List[str]) -> List[str]:
+    index = 0
+    while index < len(words) and words[index] in _ARTICLE_WORDS:
+        index += 1
+    return words[index:]
+
+
+def _v1_name_key(words: List[str]) -> str:
     raw = f"name-key:v1:{' '.join(words)}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def name_key(phrase: str) -> str:
+    """One key for a suppression, a set-aside, a save match, and a lift."""
+    words = _without_leading_articles(_name_words(phrase))
+    raw = f"name-key:v2:{' '.join(words)}".encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
 
 def word_runs(text: str) -> List[str]:
     """Every normalized run of one to four words."""
-    words = _WORD.findall((text or "").casefold())
+    words = _name_words(text)
     runs: List[str] = []
     for size in range(1, 5):
         for index in range(0, len(words) - size + 1):
@@ -110,7 +132,49 @@ def word_runs(text: str) -> List[str]:
 
 
 def run_keys(text: str) -> List[str]:
-    return [name_key(run) for run in word_runs(text)]
+    keys: List[str] = []
+    for run in word_runs(text):
+        if not _without_leading_articles(_name_words(run)):
+            continue
+        keys.append(name_key(run))
+    return keys
+
+
+def match_keys(phrase: str) -> List[str]:
+    """New key, plus the old key of every short run with and without a leading article."""
+    words = _name_words(phrase)
+    seen = set()
+    found: List[str] = []
+
+    def add(key: str) -> None:
+        if key in seen:
+            return
+        seen.add(key)
+        found.append(key)
+
+    if _without_leading_articles(words):
+        add(name_key(phrase))
+    for size in range(1, 5):
+        for index in range(0, len(words) - size + 1):
+            run = words[index : index + size]
+            if _without_leading_articles(run):
+                add(name_key(" ".join(run)))
+            add(_v1_name_key(run))
+            if run[0] in _ARTICLE_WORDS and len(run) > 1:
+                add(_v1_name_key(run[1:]))
+            if run[0] not in _ARTICLE_WORDS:
+                for article in _ARTICLES:
+                    add(_v1_name_key([article, *run]))
+    return found
+
+
+def match_form(phrase: str, stored_key: str) -> str:
+    """new when the stored key is the normalized form. Otherwise it is an old key."""
+    if _without_leading_articles(_name_words(phrase)) and stored_key == name_key(phrase):
+        return "new"
+    if stored_key in run_keys(phrase):
+        return "new"
+    return "old"
 
 
 def status_path(hermes_home: Path) -> Path:
