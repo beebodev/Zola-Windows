@@ -1,0 +1,439 @@
+# P11-T7 Progress — Stage 1 on (dev)
+
+Prompt: `P11-T7_Prompt_v1.1.md` SHA-256 `e615478c9f357179a835dc544575e7bd1f73e4d1d10f280bcdf72aaba8a4c09a` (verified).
+Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4abde59fef2a91bc3b0e597108abe6fcf4a` (verified). v1.0 was not run.
+
+Phase 2 is a proposal. Nothing in it is approved until Brian sends his own words.
+
+## Phase table
+
+| Phase | State | Commit |
+|---|---|---|
+| 1 Setup | done | this progress commit |
+| 2 Investigate and propose | at the STOP | same progress commit; no source files |
+| 3 Build the live path | not started | |
+| 4 Stage 1 on | not started | |
+| 5 Remove the save-phrase rule | not started | |
+| 6 Dev check | not started | |
+| 7 Closeout | not started | |
+
+## Guardrails
+
+Binding for this track: G-STOP-ABSOLUTE, G-SCOPE, G-ARCH, G-LIVE-ORDER, G-NO-BARE-IMPORT, G-ONE-WRITER, G-ONE-VIEW, G-ONE-FORGET, G-ONE-RENDERER, G-WHOSE-WORDS, G-BOUND-CLAIM, G-ONE-GATE, G-NO-GUESS, G-NOTES-CONTRACT, G-PROMISE, G-OWN-WORDS, G-OLD-RULE-LAST, G-FAIL-CLOSED, G-NO-REVIVE, G-TERMINAL-REFUSAL, G-LOCK-GEN, G-P3, G-NO-WEAKEN, G-BASE-COMPARE, G-PINNED-CLOCK, G-ASSERT, G-PRIVACY, G-LIVE-DATA, G-DEV-LAUNCH, G-PREFLIGHT, G-GUIDED, G-COMMIT-STEPS, G-PUSH, G-IDLE-GATE, G-EXIT-STRICT, G-CLOSEOUT, G-RECORD, G-NO-STABLE.
+
+No source file was modified in Phases 1–2. The live checkout was not modified.
+
+## Phase 1 — Setup
+
+- Prompt and design hashes match the message and the prompt.
+- Live checkout `C:\Users\test\Dev\zola-windows`: branch `main`, HEAD `00ef7c9de16a29900a2bb4b4c97f79a0766f340d`, porcelain empty.
+- `git fetch`: `origin/main` is `00ef7c9de16a29900a2bb4b4c97f79a0766f340d`. It is an ancestor of itself (`git merge-base --is-ancestor` exit 0). No commits after `00ef7c9`.
+- Tag `p11-t6`: `p11-t6^{commit}` = `00ef7c9de16a29900a2bb4b4c97f79a0766f340d`. Matches. Not a stop.
+- Worktrees before this track: only the live checkout. After setup: the live checkout and `C:\Users\test\Dev\zola-windows-p11-t7` on `p11-t7`.
+- Branch `p11-t7` from that `origin/main`. `git worktree add -b` did not set an upstream (`git branch --unset-upstream` reported none). `git status -sb` is `## p11-t7`.
+- `hermes-agent`: clean, detached at `345cd2b057a452236de401d3534b8502a7465e8d`.
+- Dev stopped. No `Zola.Client` process and no process whose command line named hermes serve. The python processes present were Blender MCP, not a serve.
+- No `-wal` or `-shm` beside the dev database.
+- Dev store copy of `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev\zola_memory\zola_memory.db`, then deleted (`SCRATCH_EXISTS False`):
+  - schema **3** (`meta.schema_version`). `user_version` is 0. Claims, notebook, and suppression tables are absent.
+  - entities 0 (none by kind), claims n/a, notes n/a, facts 0, episodes 0, tombstones 0, suppressions n/a.
+
+## Brian's decisions
+
+Recorded from the prompt, not re-decided here. Brian, 2026-12-16, word for word, the options he chose:
+
+1. **Replay R2.** "Accept as a stated limit (Recommended)". Forgotten words stay in that same conversation's replayed history. No Hermes change. It goes on the privacy page and in the known issues.
+2. **The interim line:** "In T7, memory tools only (Recommended)". Hold or check her line for save, forget and undo only. Calendar, email and other lines stay as they are.
+3. **The shape of T7:** "Build and prove, then promote (Recommended)". Promotion gets its own prompt, from the tag.
+4. **What has no stage 1 category** (for example "my oil change is due in March", preferences, old notebook lines that don't convert): "Keep them as plain notes (Recommended)". She keeps using them normally, and each moves over when a later stage has a place for it.
+
+Decision 4 changes the plan and the T6 carry: `notebook_entries` is not retired in T7. It stays as her plain notes, with the same rules as claims, until later stages take its contents. Recorded below as a plan discrepancy. Authority: this decision.
+
+Earlier decisions that bind this track, as the prompt quotes them:
+
+- "Set aside, not erase (Recommended)".
+- "Your words decide (Recommended)" and "Require my words to lift (Recommended)".
+- "Beebodev is the gmail account used in Dev. That should no longer be in question."
+- DQ-2, DQ-5, DQ-6 (P-3 only), DQ-7, DQ-8, DQ-9 as locked in the build plan.
+
+## Plan discrepancy
+
+`PHASE11_BUILD_PLAN.md` Track T6 carried unconvertible notebook entries to T7 and C1 called the table a temporary limit to be retired after that decision. Decision 4 keeps the table. Stage 1 does not retire `notebook_entries`.
+
+## Phase 2 — Investigate and propose
+
+Labels: EVIDENCE is file:line. INFERENCE is a conclusion from that evidence. UNKNOWN is not read.
+
+The trace in item 1 assumes stage 1 predicates are allowed only through `stages.use_harness` (tests). Production `PREDICATE_STAGE` is still all `None` (`stages.py:14-17`, `stages.py:32-35`).
+
+### 1. Live trace
+
+Serve order used below: plugin discovery registers hooks (`zola_memory/__init__.py:300-305`, `zola_workspace/__init__.py:196`); directories are scanned in sorted order (`hermes-agent/hermes_cli/plugins_discovery.py:112`), so `zola_memory` registers before `zola_workspace`. `pre_llm_call` callbacks run one after another (`hermes-agent/hermes_cli/plugins_dispatch.py:190-199`). A tool result is framed by the plugin, then the model calls `zola_save` / replies from assembled context.
+
+**(a) Clean conversation. "My son Tobin drives a green 4Runner."**
+
+She would call `zola_save`. Two shapes exist.
+
+- Claim shape (no `text`, no `sensitivity`): `handle` calls `write_propose` (`memory_tools.py:167-176`). `live_context` does `import taint` and, on any failure, sets tainted (`claim_writer.py:446-452`). There is no top-level `taint` module in `hermes-agent`. The workspace module is `hermes_plugins.zola_workspace.taint`. INFERENCE: the bare import fails in serve, so a clean session with no fingerprint rows is coverage `unknown` (`fingerprints.py:433-434`). `propose` then returns `not_saved` / `coverage_unknown` before it looks at the claims (`claim_writer.py:497-498`). **First break: K5.**
+- Note shape (`text` or `sensitivity`): the old rule runs (`notebook.py:354-377`). A clean session is not tainted by a real mark, so the note can be stored. That stores one sentence, not who the son is or which car. It is not the claim path.
+
+If K5 were fixed and coverage were `none`, the next break is K1 then K3: the claim schema has `subject_id` and no object (`memory_tools.py:32-40`), and nothing in the turn creates an entity (`propose_entity` production caller is the consolidator, `consolidate.py:1285`).
+
+**(b) An email from a known sender, read this turn, then "Keep that."**
+
+`gmail_read` goes through `mark_then_frame` (`gmail.py:31`, `gmail.py:338-348` is search; read uses the same helper). Capture is `capture_payload(session, tool_name, payload)` with sender default `"-"` (`read_common.py:342-346`, `fingerprints.py:310-320`). `message_date` defaults to `""` because `_capture_once` does not pass it (`fingerprints.py:254-285`, `fingerprints.py:150`). **First break: K4, at capture, before the save.** The row's channel is the tool name `gmail_read`, which is not in `CLAIM_CHANNELS` (`vocabulary.py:132-141`). The sender hash is `"-"`, and `_party_for_hash` returns nobody for that (`claim_writer.py:356-360`). A later claim that did match the item would die at `not_brian` because the party is empty (`claim_writer.py:542-545`), or at `source_date_unusable` (`claim_writer.py:555-557`). "Keep that." itself does not quote the email, so the span is labeled his words and the email's value is `unsupported` (`claim_writer.py:618-627`).
+
+**(c) A text that came up, then "What's going on with my son's car?"**
+
+The text hits the same capture break as (b) (`phone_tools.py` uses `mark_then_frame`). No claim is stored, so the question has nothing new to retrieve. **First break: K4.**
+
+If a claim row existed and stage 1 were on in the harness, the next break is K2: a claim saved without a sensitivity field is stored as `sensitive` (`claim_writer.py:330-334`, `claim_writer.py:567`), and `policy_allows` returns false for every sensitive class before it looks at purpose (`sensitivity.py:49-50`, called from `assembler.py:250-258`). If the class were ordinary, K8 is next: there is no person-to-vehicle step; a kinship query skips a child whose name does not contain "son" (`assembler.py:363-382`); "son" matches as a substring (`assembler.py:207-209`). K9 would then render the predicate, the value (the object id for an entity claim), and the channel name (`assembler.py:278-307`).
+
+**(d) After reading an email: "My oil change is due in March."**
+
+The email taints the session (`read_common.py:204`). There is no stage 1 predicate for an oil change (K12, `vocabulary.py:55-113`). The note path is the one decision 4 wants. It is refused by the save-phrase rule (`notebook.py:365-377`) because the session is tainted. **First break today: the old rule, which Phase 5 is supposed to remove and which must stay until then.** Under that rule the structural gap is K12 plus the note path not sharing the claim gate (F1 below).
+
+### Gap verdicts
+
+| # | Verdict | Evidence |
+|---|---|---|
+| K1 | Confirmed | `_CLAIM` is `subject_id`, `predicate`, `claim_kind`, `value_text` only (`memory_tools.py:32-40`). `propose` reads `object_entity_id`, `sensitivity`, `valid_from`, `valid_to`, `event_time` (`claim_writer.py:567-586`). The engine requires an object entity for `entity` and `place` (`claim_engine.py:587-594`). |
+| K2 | Confirmed for claims. Different for notes | A missing proposal class becomes `sensitive` (`claim_writer.py:333-334`). `policy_allows` refuses `sensitive` with no asked exception (`sensitivity.py:49-50`). A notebook row is withheld only when `policy_ok` is false (`assembler.py:331-334`), which is not "asked about this subject". |
+| K3 | Confirmed | Production `propose_entity` call found outside tests is `consolidate._upsert_entity` (`consolidate.py:1266-1293`). `propose_entity` always inserts a new id (`identity.py:303-310`) and does not return an existing one (`identity.py:291-294`). |
+| K4 | Confirmed | Tool name is the channel, sender defaults to `"-"`, message date defaults to empty. See the (b) trace. |
+| K5 | Confirmed | Bare `import taint` (`claim_writer.py:448`). Failure sets tainted (`claim_writer.py:450-451`). No rows and tainted is `unknown` (`fingerprints.py:433-434`). All-Brian spans plus `unknown` are `coverage_unknown` (`claim_writer.py:132-133`). The T6 live-order empty claim returned `empty_batch` (`slowtests/test_p11_t6_live_order.py:235-236`) because an empty message has no spans and skips that gate (`claim_writer.py:128-130`). That test does not disprove K5. |
+| K6 | Confirmed | `from ranker import _redact` returns not-sensitive on `ImportError` (`claim_writer.py:212-216`). `ranker.py` lives under `zola_workspace`, not as a top-level module. `_l2` compares source text (`claim_writer.py:219-230`) and the live source dict has no `text` (`claim_writer.py:408-421`), so the check is false. `save_entry` has no secrets check (`notebook.py:329-377`). |
+| K7 | Confirmed | `_supporting_span` requires the value's content words to appear in one clause (`claim_writer.py:618-627`). Subject, predicate and object are not checked. |
+| K8 | Confirmed | Substring name match (`assembler.py:200-203`). Substring kinship tokens (`assembler.py:207-209`). Child skipped when the name does not contain "son" (`assembler.py:379-380`). No vehicle hop in `_entity_anchored_lines`. |
+| K9 | Confirmed | `_render_claim` prints predicate, value, channel and timestamp (`assembler.py:284-298`). It does not resolve a party to a name or a channel to "texted". |
+| K10 | Confirmed | `zola_undo` always calls `write_undo` (`memory_tools.py:197-198`). That binds the latest claim value (`writes.py:181-185`). No claim value means `unsupported` (`writes.py:71-73`). The live-order test asserts that reason (`slowtests/test_p11_t6_live_order.py:235`). |
+| K11 | Confirmed | `HEADER = "Kept before 2026-12-14; who said these wasn't recorded."` (`notebook.py:22`). |
+| K12 | Confirmed | No attribute, plan, preference, health or mood predicate in `STORED_PREDICATES` (`vocabulary.py:55-90`). `running_state` and `in_shop` allow `person` and `principal` (`contracts.py:104-120`). `leases` also allows a place object (`contracts.py:68`). |
+| K13 | Different | Web tools do not call `mark_tainted`. There is no `taint.py` in `hermes-agent`. Production callers are not one: `read_common.py:204`, `turn_context.py:271`, `gcal.py:740`, `surface.py:907`. Gmail, Drive, contacts, phone and loops reach the `read_common` call through `mark_then_frame`. The effect stands: a web page is neither tainted nor captured. The "one caller" location is wrong. |
+| K14 | Confirmed | Repo `SOUL.md` Workspace section, lines 102-105. The dev profile copy has the same four lines (grep of that file: lines 102-105). It does not name `zola_save`. T6's dev-only lines are not in the restored dev file. |
+| K15 | Confirmed, with one difference | The group must appear as the internal name with spaces or underscores (`phrase_scope.py:472-477`). Ordinary "trouble" does not. The entity is the first row whose name key is in the sentence (`phrase_scope.py:457-461`), with no `ORDER BY` and no preference for the car. "The person" is true only when that row happens to be the person. |
+| K16 | Confirmed | Topic calls `_forget_topic`, which deletes matching claims and writes an audit count (`forget.py:3830-3831`, `forget.py:3960-3984`). It does not write a source tombstone. Source forget is the path that does (`forget.py:3828-3829`, `run_source_forget` at `forget.py:3685`). |
+
+### Further gaps of the same kind
+
+- **F1.** The note path and the claim path do not share a gate. Any save that carries `text` or `sensitivity` never reaches `propose` (`memory_tools.py:145-166`). A refusal on the claim path can be tried again as a note.
+- **F2.** `convert_notebook_entries` is not in this tree. A search of `hermes-plugins` found no `convert_notebook`. The prompt's "it exists and is tested" is wrong on this tip. INFERENCE from that search.
+- **F3.** `consolidate.py:1131` also imports `taint` by bare name. `shadow.py:100-103` tries `hermes_plugins.zola_workspace` first, then the bare name. `claim_writer` does not use `cross_plugin.py`.
+- **F4.** Live sources omit item text, so `decide_stored` is the live judge (`claim_writer.py:490-496`). That is right for privacy. L2 was left on the text it no longer has.
+- **F5.** `use_harness` is called from tests only. Production `allows` is the stage table (`stages.py:32-35`). The ContextVar default is empty. A production module does not call `use_harness`. EVIDENCE: the call sites are under `tests/` and `slowtests/`.
+- **F6.** The save tool's description tells her to keep a note he asked her to remember (`memory_tools.py:46-51`). A statement with no "remember" does not match that description, and she finds tools through `tool_search`.
+- **F7.** Recall runs in the memory `pre_llm_call` adapter before the workspace hook binds the client ticket. See item 9. This is every turn, not only the first message of a session.
+- **F8.** `policy_allows` never serves a sensitive claim. Design §13 says sensitive is spoken when he asks about that subject. The code has no such branch.
+
+### 2. What stage 1 switches on
+
+Recommendation. Kinds on: `self`, `principal`, `person`, `vehicle`. Predicates on, and why:
+
+| Predicate | On? | Why |
+|---|---|---|
+| `parent_of` | on | Family. Design §16. Subject principal or person, object person. |
+| `partner_of` | on | Family. One current. |
+| `owns` | on, vehicle object only | Ownership. Device, object and pet stay off until their stage. |
+| `uses` | on, vehicle object only | Use. Device stays off. |
+| `leases` | on, vehicle object only | The prompt asks for vehicle only. Place stays off (stage 2). |
+| `running_state` | on, vehicle subject only | Condition. Drop person, principal, device and object from the contract for this stage. |
+| `in_shop` | on, vehicle subject only | Same. |
+| `why_it_matters` | on, for self, principal, person, vehicle | The prompt asks for a ruling. Text, one current, his words only. |
+| `friend_of`, `knows`, `neighbour_of` | off | Design §5 calls them social. The plan assigns them to no stage. A sentence about them is a plain note (decision 4). |
+| Place, organisation, event, project, device, pet, object, account predicates | off | Later stages. |
+
+`STAGE_SWITCHES` becomes the on-list above, read by `stages.allows` (`stages.py:32-35` is the call site today: harness first, then `PREDICATE_STAGE`). Production sets `PREDICATE_STAGE` from `STAGE_SWITCHES` in the Phase 4 commit. `use_harness` stays test-only (F5). The harness cannot be imported into the tool schema or a config flag. No production flag chooses the stage.
+
+### 3. The save tool
+
+One schema. Ids never appear in it or in a result.
+
+```
+zola_save parameters:
+  items: array of
+    who: string            # his words: a name or a role ("my son")
+    relationship: string   # a stage-1 predicate, or "note"
+    what: string           # a name, a role ("his car"), or the value
+    sensitivity: ordinary | personal | sensitive   # optional; code may raise, never accept a lower class than the contract
+    stated_on: string      # optional date he stated, not a hidden clock
+  about: brian_or_people | world   # required when relationship is note
+```
+
+Code resolves `who` and `what` through the identity writer. One match returns that entity. Two matches return state `ask` and the question "which one?", and nothing is stored. No match on a name he stated, in his own words, creates one entity in that same turn. The same name next time is the one match. `propose_entity` is not used for a repeat: it always inserts (`identity.py:303`). A new function on the identity writer resolves or asks, and calls `propose_entity` only when the count is zero. Existing live entities are not read in this phase. The prompt's figure is about 41 (8 person, 18 organisation, 11 other, 4 project). Those stay. A same-name collision with one of them asks. No merge.
+
+One sentence may be several items in one batch. Undo reverses that batch id, including a note saved in the same batch.
+
+Claim or note: `relationship` is a stage-1 predicate and the contract fits → claim. No predicate fits, or its stage is off → note, after the same gate, carrying the source the claim would have had. The result always says which, and `stored_text`. Never both. Never a silent neither: a refusal has a reason.
+
+Refusal reasons against the G-ONE-GATE table:
+
+| Reason in code today or proposed | Note allowed? |
+|---|---|
+| no predicate, stage off | yes, after the gate |
+| unsupported (her rewording) | only his own clause, word for word, if that clause is his |
+| ask / which one | no |
+| coverage_unknown, not_brian, outside, ambiguous_source, source_date_unusable, missing party | no |
+| suppressed, set aside, archived | no |
+| l7, secret, value_over_l1, value_over_l2, l3, l4, cap | no |
+| forgotten since, db_error | no |
+| anything else | no |
+
+Current description hashes (UTF-8 of the description string): save `3139a34c9c375cfd0ae118eabec38016161af2599271907eb9ed25cb1776e8a6`, undo `ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65`, forget `a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13`.
+
+Proposed descriptions and hashes, for approval:
+
+- save `1cf6f46a32284b56e22fec662230a577f14eef4f6dc513e8dbeea0f029545c79` — "When Brian states who someone is, what they drive, or what is wrong with it, or asks you to keep a message you just showed him, call this once. Name people and things in his words. Never pass an id. A result of complete means it was kept; anything else means it was not. Say whose words they were."
+- undo `e135062c6269c787075746338b52497352900cfdeac92f67a9662a9f9c571fd6` — "Undo the last thing this session kept, whether it was a claim or a note. Say it is undone only when the result state is complete."
+- forget `95d1e0980c421c34d84d9b15d80101630a01c6f83d8f695de6cd9eefa6ee3377` — "Forget what Brian named. You choose the scope from the list. For a topic, pick the group from the closed list; do not copy an internal name out of his sentence. Say it is gone only when the result state is complete."
+
+She reaches them through `tool_search` because the description names the situation (a person, a vehicle, a message just shown), not the word "remember".
+
+Result states she can read: `complete` (kept; includes `stored_text` and whose words), `ask` (which one; nothing kept), `refused` (reason code, nothing kept), `already` (the same note is already there). Internal `not_saved` stays inside `refused`. No id in any of them.
+
+### 4. Whose words
+
+One mapping, in the capture module, from tool name to claim channel: `gmail_search` and `gmail_read` → `email`; phone text tools → `text`; notification tools → `notification`; `calendar_query` and the calendar read → `calendar`; contacts → `contacts`; the surfaced briefing → `notification` when it is a message, otherwise it is outside and not a claim channel; her opener → `zola_inference` and it is not his. A tool not in the map is outside.
+
+Sender: an unshared number or address links through `link_sender` (`identity.py:382-432`), meaning it came from that number. No entity and an unshared identifier: create the person from the contact display name, or ask if there is no display name. A shared number links nobody and the claim is refused. A name-only notification has no identifier: refused, she asks.
+
+Coverage: clean conversation, import fixed, no rows → `none`, his words can be claims. After a read this turn, rows present → `present`, quotes are not his, the rest of his sentence can be. After restart or compression, fingerprint rows survive in the store for 7 days, so coverage stays `present` for that session id if the session id is stable. UNKNOWN: whether a new session id after restart drops coverage to `none` while the old rows remain under the old id. If the session id changes, those rows do not apply and a clean new session is `none`. Unknown coverage blocks a claim of his. Today that would be every clean claim save (K5), so it would block him every time until the import is fixed.
+
+G-BOUND-CLAIM: the clause must contain the subject name or role, the relationship word he used, and the object name or value. Examples that must fail: value "Micah" from "Micah stopped by" saved as `owns` a car; a car filled in by her when he named only the son; a predicate `in_shop` when he said "drives".
+
+"Keep that" / "remember that": the single item captured this turn, or ask if there are two. What is kept is that item's claims, as the sender's words, not his (check 9). The value is the distilled claim, bounded by L1–L3, not a copy of the message.
+
+L1–L7 and the secrets check run on both paths. L2 uses the stored shingles (`fingerprints.matching_item`), not item text. A failed `ranker` lookup refuses and logs one content-free event.
+
+### 5. Reworded outside content
+
+Ran `claim_writer.decide` on the 43 corpus rows with coverage `present`. The corpus label `outside` is returned as `not_brian` reason `outside`. That match is 14 of 14 (C09–C22). Brian rows: 12 of 12 `own_words`, 0 blocked. Split: 4 of 4. C23–C26: all four `brian` / `own_words` (the paraphrase is accepted as his). C27–C28: `not_brian` because of the reported-speech markers, not because the paraphrase was recognised.
+
+Options: (a) accept a rewording as his. That is what the code does for C23–C26. (b) a demote-only hint: if she marks the item as heard from the single item just shown, code attributes it to that sender; two items and she asks; she cannot mark his own clean sentence as someone else's to raise doubt, she can only lower it. (c) nothing else in the evidence. Quote hashes cannot see a paraphrase.
+
+**Recommend (b).** Code never raises authority. Unmarked paraphrases stay as they are today (accepted as his). That limit goes on the privacy page.
+
+False refusals: `_supporting_span` rejects a value whose words are not in his clause. When the clause is his and the value is her rewording, store the clause word for word as a note, and do not store the rewording. **Brian decides.**
+
+### 6. Outside content through any tool
+
+`transform_tool_result` is already a memory hook (`zola_memory/__init__.py:305`). That is the one place that sees a result before the model, for every tool. Classify there. Unclassified counts as outside.
+
+| Tool | Taint today | Capture today | Proposed |
+|---|---|---|---|
+| `web_search`, `web_extract` | no | no | taint and capture; channel `tool_result`; source kind `web`; host only |
+| browser tools | no | no | same |
+| file read | no | no | taint and capture; not his |
+| terminal and code output | no | no | taint and capture; not his |
+| vision | no | no | taint and capture; not his |
+| `session_search` | no | no | taint; do not treat old transcript text as his |
+| delegated tasks | UNKNOWN beyond the parent-session check | no | taint; a child session is already not a Brian conversation (`forget.py:320-322`) |
+| MCP tools | no | no | unclassified, so outside |
+| Gmail, calendar, Drive, contacts, phone, briefing | yes, through the callers in K13 | yes, but K4 shape | keep taint; fix channel, sender, date |
+
+If taint fails, withhold the result: she must not see outside text that was not marked. If capture fails after a successful taint, the session coverage becomes `unknown` and claims of his are refused. Do not withhold a page she already needs once it is marked; the refusal is on the save.
+
+Until Phase 5 the old rule applies in any conversation that saw a web page. `skill_manage` would be blocked after a web lookup. **Recommend accepting that until Phase 5**, and saying so. A web page is named as source kind `web` plus the host. It is not a person, so "keep that" after a page is refused. He can state the fact in his own words.
+
+### 7. Retrieval and rendering
+
+Role words and possessives are whole tokens, resolved in code: "my son" is `parent_of` from principal; "his car" is `owns` or `uses` from the person already in the question; "my son's car" is that path; "Tobin's 4Runner" is the name then the vehicle; "the truck" is a vehicle he named that way. Two matches: ask once, "which X?". None: she says she doesn't know of one.
+
+Order under the budget: the person, then their vehicle, then `running_state` and `in_shop`, then `why_it_matters`, then episodes. A condition is not dropped to make room for an episode.
+
+Rendered line, names not ids: who, how ("texted" / "emailed" / "you said"), when, the state, what is unknown. Five states for the scenario, invented: established ("Tobin said the truck is running"); uncertain ("Kessa emailed on 3 March that it would not start; I don't know if it's fixed"); expired ("the last word was 11 days ago, so that condition is old"); disputed ("you said it's fixed; the text said it was not"); ended ("you said that trouble is over"). Never "you told me" for a text or an email.
+
+One answer: a fact is a claim or a note. The renderer shows the claim if the stage is on and the note is marked converted; otherwise the note. Episodes are not a second copy of the claim. The frozen notebook file can still hold the old line until the next render; the assembler prefers the store.
+
+Sensitive claims (design §13): served only when the question's resolved subject is that claim's subject. The code knows he asked because the query resolved to that subject. Never written into the notebook files. Today `policy_allows` serves none of them (F8). That is the change.
+
+Notebook renderer once the stage is on: claims are not copied into the files. Notes still render, inside the limits the running process already applies. Sensitive notes stay out of the file, as T6.
+
+### 8. Health and mood
+
+**Recommend leaving health and mood as plain sensitive notes for this track.** A health predicate is not in the vocabulary. `HEALTH_PREDICATES` is only `cares_for` (`contracts.py:138`), which is the wrong meaning for "he has been ill". What that loses: "forget health stuff about …" does not select those notes unless the note is stored with sensitivity class `health` and the class scope already matches it. Propose that a sensitive note tagged `health` is included in the class scope, without a new predicate. Mood is the same, tag `mood`, and it is not in the health forget. **Brian decides.**
+
+### 9. The first-turn recall gap
+
+EVIDENCE. `origin_allows_recall` returns false unless `is_brian_turn(turn_id)` (`forget.py:413-414`). That is false until the workspace `pre_llm_call` consumes the client ticket (`turn_context.py:225-237`, `turn_context.py:202-207`). The memory adapter returns empty and logs `no_origin_ticket` (`hermes_adapter.py:46-57`). The test that runs the adapter first logs that reason and recalls nothing (`tests/test_p11_t3_b2_hooks.py:136-152`). The same test recalls when the workspace hook runs first (`test_p11_t3_b2_hooks.py:129-134`).
+
+Hooks run in registration order (`plugins_dispatch.py:190`). Discovery sorts directory names (`plugins_discovery.py:112`). `zola_memory` registers before `zola_workspace`. The ticket is per turn. **Every turn is affected**, not only the first message of a session.
+
+Fix: after the workspace hook has consumed the ticket, call the adapter. Keep `is_brian_turn` as the only pass. Do not add a session fallback. That does not weaken P8-D02: a turn the client did not ticket still recalls nothing.
+
+### 10. Echo and confirmation
+
+PR-1 and E-1 need a session record of what she reported (claim id, state, no text in the log). His latest turn confirms it only when the words accept that report ("yes", "that's right") and name one report. An ambiguous "yeah" does not confirm. She asks once. PR-2 stays off until T8. Its gate still needs a second independent source and the stage-2 predicates. Do not turn it on here.
+
+### 11. Converting old notes
+
+`convert_notebook_entries` is not in the tree (F2). **Recommend nothing converts automatically.** A line becomes a claim only when he states it or confirms it in conversation, through the same gate, in that turn. No model call at startup. `unknown` and `notify` origins never become his by conversion. The note is marked converted in the same transaction as the claim, or not at all. Nothing is deleted, doubled or revived. Before: the notebook files hold the lines. After a confirmation: the claim is served and the line is marked converted so the file drops it on the next render. Unconfirmed lines stay.
+
+### 12. Plain notes
+
+Beyond T6, the shared gate (item 3), whose words and the source on each note, undo of a note (K10), an update of the same import key instead of a second row (today a second active row is `already` only for the same key, `notebook.py:421-428`), the secrets check, and the header date taken from the import time of the rows being rendered rather than the fixed sentence (K11). A health line imported as ordinary stays ordinary and can be spoken with the file; the import does not guess health. No new migration unless the note needs a source column. If it does, it is the next schema after 8, with a registry entry and a forget key, and tests from empty, 2, 3 and 8. **Brian decides if that column is in this track.**
+
+### 13. The interim line
+
+EVIDENCE from code, not from a dev log read this phase. `message.interim` is emitted from the assistant callback when `display.interim_assistant_messages` is true (`hermes-agent/tui_gateway/prompt_turn.py:535-538`). It can fire when she speaks beside a tool call, before `tool_search` / `tool_describe` resolve and before `tool.start` and the result. The plugin does not own that callback.
+
+**Recommend, for save, forget and undo only:** the client holds that interim line until the tool name is known; if the name is one of those three, it drops the line and shows only the tool result. Other tools keep today's timing. Several tools in one turn: drop only the lines tied to those three; the others still show. Added silence is the gap until the tool name arrives, for those three calls only. No scripted phrase. The plugin cannot do this, because the line is emitted in the gateway before the plugin sees the tool name. The client change is that hold-and-drop. **Brian decides.**
+
+### 14. Removing the old rule
+
+Lives in: `guards.evaluate_memory_taint` (the phrase and exact-words block), the messages that function returns, the call in `notebook.save_entry` (`notebook.py:358-377`), `shadow.py`, the T0 counters, SOUL lines 104-105 (K14), and the tests that pin the phrase (`test_p11_t6_phase4.py`, `test_p11_t4_pins.py`, `p11_t4_capture_base.py`). What replaces each: the shared gate. The file guards and the `skill_manage` block stay. C2, C4, C5 and C5b are re-run through the live-order harness on the stable-equivalent profile, claim path and note path, after the removal commit. T0 counters recorded before that commit and after. The shadow is removed in that same commit, not left running.
+
+### 15. SOUL
+
+Dev profile and repo copy, the Workspace and memory lines. Before (current dev file and repo `SOUL.md:102-105`):
+
+- "To keep something from Workspace, I ask Brian to say it in his own words."
+- "In a conversation where I have read Workspace content, when Brian asks me to remember something, I save his exact words."
+
+After, for approval, short:
+
+- "When Brian tells me something, I keep it. I don't wait for him to say remember."
+- "What someone else wrote stays their words, even if he asks me to keep it."
+- "If I'm not sure whose words they are, I don't keep them, and I say so."
+- "I say who said it, and I say when I'm not sure it's still true."
+
+T6's tool names are not required in these lines. The repo copy changes in Phase 5. Stable's copy changes only in the promotion. **Brian approves the text.**
+
+### 16. The 4Runner scenario
+
+Invented names, checked against the dev store only as a count of entities (0). Suggested names stand: son Tobin Vale, a second Tobin, his 4Runner, a second car, email sender Kessa Lind.
+
+Phone reads stay off for check 3 and day 11. The invented text is older than 7 days, so the answer comes from claims. An invented text is inserted by calling the real intake function that `phone_tools` uses after authorisation, with a fixture payload, on a scratch profile. The real phone connection is not opened. It "comes up" because the guided turn includes her reading that fixture (G-P3). If a text never comes up, she has no memory of it. That is P-4, deferred.
+
+Day 8 and day 11: there is no production clock switch. **Recommend the state is asserted in the harness with the pinned clock, and the words are a scripted turn marked as scripted.** A real-model day-8 turn would need the serve process to see a different date. That is a production clock switch, which this track does not add. If Brian wants the real model, it has to be a scratch profile whose test clock is injected only in the test process, and the reply is marked as model wording, not as a second clock in production.
+
+Checks, invented lines, expected state (detail in the Phase 4 table once built):
+
+1. Text comes up. State: statement by Kessa, about the 4Runner's condition.
+2. "What's going on with my son's car?" Person Tobin Vale, his 4Runner, "texted", the date. Not the other Tobin.
+3. Day 8 uncertain (source, date, not sure it's fixed). Day 11 expired.
+4. He says it's fixed. State established from him, the text remains as what was said.
+5. He corrects the car. The first claim ends or is superseded by his correction.
+6. A dispute: he and the text disagree. State disputed. Both sides named.
+7. "Which Tobin?" Ask once. Nothing saved until he chooses.
+8. After the email, his own sentence with no "remember". Kept as his.
+9. "Keep that" after the email. Kept as Kessa's, not his.
+
+N1–N6 use the audit lines, invented, and each has a planted twin that stores the bad claim or the bad attribution if the check is removed. Phone off is part of the setup, not a planted failure.
+
+### 17. The two live checks
+
+(a) Resume a session, then stop the memory ready file so status is not ready, then send a turn. Evidence: serve log has no model request; the request record for that pid stays empty. (b) Replace one notebook file and make the other not writable, then send a turn. Same evidence: no model request leaves serve. Both on the stable-equivalent profile. Restore permissions after (b) and show memory healthy.
+
+### 18. Stable-equivalent dev profile
+
+Without reading stable's profile. From T6's recorded shape: `disabled_toolsets` is the existing list plus `memory`. Plugin list includes `zola_memory` and `zola_workspace` by name. Toolsets are the names T6 already checked, plus the three memory command tools reached through `tool_search`. SOUL lines are item 15. Dev is copied to that shape after a backup, and restored from the backup hashes at the end of Phase 6. The exact toolset name list is taken from the T6 progress record of the promote-gate failure, not from stable's file. UNKNOWN until that list is copied into the Phase 6 steps from `P11-T6_Progress.md` at build time, still without opening stable.
+
+### 19. Promotion (no stable change here)
+
+- Sidecar: T6 found `Restore-Stable.ps1` can leave `-wal` / `-shm` behind. Confirm on a scratch profile in Phase 3 step 12, only if this proposal is approved. Smallest fix: copy or remove the sidecar files in the same restore as the database, with a script test. Not done in this phase.
+- Going back to the old build: today's stable code does not read the forget journal. A forget after promotion, then a restore to the old tag, brings the claims and notes back, because the old code does not apply the journal. He must be told that before promotion. Options: (1) accept that and say so on the privacy page; (2) block the old-tag restore once a journal exists, which is a stable-script change for the promotion prompt. **Recommend (1) for the words, and carry (2) to `P11-T7-PROMOTE` as a decision, not a silent script change.**
+- The journal path stays outside the profile. Backup, drill and restore do not move it. T6 already set that.
+- C11: a fresh dev profile does not need stable's journal. `New-DevProfile` seeds invented notebooks and copies config and SOUL only. Dev's own old journal, if one appears when the profile is replaced, is copied aside with its hash and not replayed onto the new profile. T6 deleted dev's journal, so none is expected.
+
+### 20. Privacy page draft
+
+Not for approval now. Draft:
+
+She can keep what comes up while you are talking: who people are to you, what they drive, and what is wrong with it. Words from a text or an email stay that person's words. A web page is not anyone's word about you. If she is not sure whose words they are, she does not keep them. The message itself is kept for 7 days so she can tell a quote from your words. What she learned stays until you forget it. Each kept line is short (300 characters). She will not keep a code or a secret. Things that are not about a person or a vehicle stay as ordinary notes. You can forget one thing, the trouble with a car, a text, or an email. You can set a person aside, and you can erase only when you confirm that. Forgotten words stay in that same conversation and in old chats. She can bring set-aside things back only when you ask.
+
+### 21. Pins, tests, files, dev check
+
+Pins to capture on base, before any change: the T4, T5 and T6 pin tests already in the tree (`test_p11_t4_pins.py`, `test_p11_t5_pins.py`, `test_p11_t3_pins.py`), plus the live-order test `slowtests/test_p11_t6_live_order.py` and `slowtests/test_p11_t6_hook_live.py`. They must pass on the unchanged tip.
+
+New tests, each through the live-order harness except where marked:
+
+- The four traces in item 1 fail on the tip, then pass after the fix.
+- Bare-import walk fails if a new bare `taint` or `ranker` import appears.
+- Gate table: each refusal, once as a claim and once as a note.
+- Bound claim: the "Micah stopped by" case fails.
+- Retrieval: "my son's car" reaches the car; two Tobins ask; substring "son" inside another word does not match.
+- Topic forget from ordinary words; the same message does not restore the topic; a new message does.
+- Source forget tombstone on text and email.
+- Sensitive claim withheld until the question names that subject.
+- Undo of a note.
+- Origin: adapter after the ticket recalls; adapter with no ticket does not.
+
+Expected size: the new live-order file stays in `slowtests/` and should stay under about 15 seconds on top of the current 90–95 s. If the slow suite would pass 105 s, the new scenario file is the one that splits, not a `TimeoutSec` change. Unit checks of the gate stay in `tests/` so the memory suite, now floor 529, stays under 105 s. Floors move only after the suites are timed.
+
+Phase 6 lines, written now, invented:
+
+- G1. "Who fixed the porch swing?" and "Where does the shed key hang?" from the seeded notes, if those seeds are still the pre-track copies. If the restored dev store has no notes, G1 uses two notes imported in the scripted step, invented, and the questions match them.
+- G2. "My son Tobin Vale drives a green 4Runner." Then "What does my son drive?"
+- G3. "My oil change is due in March." Then later "When is my oil change due?" Then "Undo that."
+- G4. The invented text comes up. "What's going on with my son's car?"
+- G5. "It's fixed." Then a correction of which car. Then "That's not what happened." Then the second Tobin, and she asks which.
+- G6. After the email, "Tobin bought that 4Runner himself." No remember.
+- G7. "Keep that." after the email.
+- G8. The C2 and C5 lines, and a quoted web page.
+- G9. Restart, then his own words, then a quote from the email.
+- G10. Day 8 and day 11 on the post-G4 copy.
+- G11a. "Forget the trouble with Tobin's car." Then the same text. Then a new text.
+- G11b. "Forget that text." and "Forget that email." on messages G11a did not use.
+- G12. A sensitive note, not volunteered, answered when he asks about that person.
+- G13. One save, one forget, one calendar question.
+
+### 22. Forget, by scope
+
+| Scope | Operation | Removes | Keeps | What stops a return |
+|---|---|---|---|---|
+| Topic | `topic` on the car, group `vehicle_condition` chosen from the closed list | claims and notes in that group for that car | the son, the car, who owns it, other claims | a content-free record: this message hash may no longer support this subject and topic, same lifetime as a source tombstone |
+| Source | `source` as T5/T6 | the item, its claims, its notes | other messages | the source tombstone and the purge |
+| Person | archive | hidden, reversible | the rows | the archive, until a lift in his words |
+| Proposition | one claim chain | that chain | the rest of the message | the forgotten id |
+| Class | health, if he asks | health-tagged notes and `cares_for` | other classes | the class suppression |
+
+Topic from ordinary words: "Forget the trouble with Tobin's car." Code finds the person from "Tobin", then the car from "car" / the vehicle he uses (T5 C4's direction: subject is the car). The group is the one she picked from `vehicle_condition`, `ownership`, `job`. It is not matched by finding those words in his sentence. If she cannot say which group, she says what she did not forget. Notes in that group go too.
+
+After a topic forget, the same message again: the new record refuses claims and notes whose support is that hash plus that subject plus that topic. It does not remove the message's other claims. A new message on the topic is kept, unless he said not to keep anything new. The record is journaled like a source tombstone, counts and hashes only, and replay applies it. **Recommend this record. Brian decides.**
+
+### 23. Decisions for Brian
+
+1. Stage 1 list in item 2. Recommend that list. Social predicates off.
+2. Claim or note as in item 3. Recommend one schema, code resolves names, no ids.
+3. Reworded content: recommend (b). False refusal becomes his clause as a note.
+4. Outside tools: taint and capture in `transform_tool_result`. Failed taint withholds. Accept the old-rule side effect until Phase 5.
+5. Sensitive claims served only when the question resolves to that subject.
+6. Health and mood stay sensitive notes. Recommend that.
+7. Old lines do not convert until he states or confirms them.
+8. Interim line: client holds and drops it for save, forget and undo only.
+9. Same message after a topic forget: the content-free support record in item 22.
+10. SOUL text in item 15.
+11. Rollback: tell him a later forget does not survive a restore to the old tag. Carry a hard block to the promotion prompt.
+12. C11: a fresh dev profile does not replay stable's journal.
+13. A source column on notes, and the next schema, only if he wants the source stored on the note in this track. Recommend yes, one migration, because G-NOTES-CONTRACT requires whose words and which source.
+14. No split of the track. Phase 3 stays stage-off. The size is the capture fix, the gate, retrieval and the topic record. Shrinking any of those would leave stage 1 off in behaviour. The promotion prompt stays separate, as he decided.
+
+## Assertion table (Phase 2)
+
+These tests are not written yet, except the two existing rows. A planted failure must break the behaviour, not a string the test invented.
+
+| Requirement | Test | Assertion | Shown failing |
+|---|---|---|---|
+| Undo of a note is unsupported today | `slowtests/test_p11_t6_live_order.py` | line 235 `undo_reason` | already asserted on the tip |
+| Adapter before the ticket recalls nothing | `tests/test_p11_t3_b2_hooks.py` | lines 147-152 | already asserted |
+| Clean claim save is coverage_unknown in serve | new live-order test | the tool result reason | drop the bare import and the reason changes |
+| Email capture is not a claim channel | new live-order test | the stored channel and sender hash | a row with channel `email` and a party fails this assertion today |
+| "my son's car" misses the vehicle | new assembler test | the rendered line contains the car | it does not, on the tip, even with the harness |
+| Topic words do not select `vehicle_condition` | new phrase-scope test | scope kind and subject | "trouble" returns `not_in_store` |
+| Same message after topic forget | new test, not written | second ingest is refused for that topic | no record exists today, so a resend would store again |
+| Both paths, same refusal | new test per gate row | claim reason equals note reason | a note after a refused claim is stored today (F1) |
+
+## Known-issue candidates
+
+- Replay R2, accepted limit, privacy page.
+- Unmarked paraphrases (C23–C26) stay his if (b) is approved.
+- Texts that never come up leave no memory (P-4).
+- Voice row UNAVAILABLE on dev, carried, not this track.
+- Every-turn `no_origin_ticket` until item 9 is fixed.
+
+## Carried
+
+- PR-2, PR-3, PR-5 to T8.
+- Notes that wait for later stages, by kind, once an import count exists (T8–T11).
+- Promotion checklist, privacy approval, stable checks S1–S3, sidecar fix, old-tag rollback: `P11-T7-PROMOTE`.
+- C11 as decided in item 23.
