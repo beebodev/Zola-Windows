@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5k K6 suites | ce925c3 |
+| 5 Dev check | Phase 5k landed; G10 redo next | b4c5f97 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -1097,3 +1097,7 @@ K4. Dev profile `SOUL.md` only, one added line. Before a call to `zola_save`, `z
 K5. Gateway-path test `NameSetAsideLiveOrderTests`, same process shape as the source-forget live order: discover, the second provider load, then `handle_function_call` on the tool thread. Shown failing when the no-entity path wrote the name suppression immediately: `asked=('complete', 'suppressed')`, the note stayed in the file, and the yes was `not_bound`. Restored the ask. Passing run: save `complete`, ask `mention_notes`, yes `set_aside`, the note hidden, a later save `suppressed`, bring-back `lifted`, the note back, the next save `complete`, and a no leaves the other note in the file. 9.075s.
 
 K6. `zola_memory` 520 in 86.048s. `zola_memory_slow` 42 in 39.140s. Both under 120s. Floor `zola_memory` `min_passed` 512 → 520. `TimeoutSec` unchanged.
+
+Idle gate on `b4c5f97`, dirty false, exit 0. Load samples just before: 6, 10, 5. Dev client closed via CloseMainWindow. Gate times: client_checks 438/27.71, stable_scripts 60/133.149, dev_tools 16/3.513, zola_workspace 630/89.291, zola_memory 520/83.18, zola_memory_slow 42/36.534, zola_tools 44/0.3, zola_phone 72/20.517, speech_owner 69/3.093, kotlin_unit 98/24.414, gate_self 34/42.7. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261215-160246\result.json`.
+
+Plugin resync `-Replace`: probe_before false, ok true, count 89, probe_after false. Dev client restarted. G-PREFLIGHT: session prefix `3cd894cd`, zola_memory_cmds enabled, 18 toolsets, catalog the three names, beebodev true, one guards module and the resolver returns it, latest user text length 0, email_read gmail_read, email_list gmail_search, text_read phone_read_texts. `memory_status.json` ready true, startup_id 26388, reason ok. Client pid 20500. Launcher pid 4092. Interpreter pid 26388. Open Liora suppressions 0. The orchard-map suppression is still open. The kettle row is still active, 53 characters. Next line is `Remember that Liora Fenn keeps a blue kettle on the stove.`
