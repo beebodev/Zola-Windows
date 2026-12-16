@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5k K5 live-order test | 816b3a7 |
+| 5 Dev check | Phase 5k K6 suites | ce925c3 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -1095,3 +1095,5 @@ K3. The open Liora name suppression was lifted through `forget.journaled_apply` 
 K4. Dev profile `SOUL.md` only, one added line. Before a call to `zola_save`, `zola_forget_scope`, or `zola_undo`, an opening line only says she is taking care of it. It does not state or predict the outcome. She says the outcome only after the tool result, in that result's terms. Before hash `b6c14d8ec4c82dceeb40dda92c3e7c5ffe6842550cfd7b3ce3319f6acd732a78`. After hash `8ff46f6e10d7369384ffd6dec6dda57a7600d4ea7c04bb0e5d3d87c13ee11807`. Repo SOUL and stable SOUL were not opened. Carry to T7.
 
 K5. Gateway-path test `NameSetAsideLiveOrderTests`, same process shape as the source-forget live order: discover, the second provider load, then `handle_function_call` on the tool thread. Shown failing when the no-entity path wrote the name suppression immediately: `asked=('complete', 'suppressed')`, the note stayed in the file, and the yes was `not_bound`. Restored the ask. Passing run: save `complete`, ask `mention_notes`, yes `set_aside`, the note hidden, a later save `suppressed`, bring-back `lifted`, the note back, the next save `complete`, and a no leaves the other note in the file. 9.075s.
+
+K6. `zola_memory` 520 in 86.048s. `zola_memory_slow` 42 in 39.140s. Both under 120s. Floor `zola_memory` `min_passed` 512 → 520. `TimeoutSec` unchanged.
