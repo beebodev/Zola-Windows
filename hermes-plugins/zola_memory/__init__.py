@@ -23,6 +23,35 @@ except ImportError:  # P6-STORE: flat unittest discover top — P6-D03
 
 _provider: Optional[ZolaMemoryProvider] = None
 
+# P11-T6: general discovery loads this file as hermes_plugins.zola_memory.
+# That copy runs startup and is then retired. The provider copy is a different module.
+_BOOT_SPENT = False
+_BOOT_RETIRED_LOGGED = False
+BOOT_RETIRED_EVENT = "zola_memory.boot_retired"
+_RETIRED_SUFFIXES = (
+    "store",
+    "forget",
+    "world.journal",
+    "world.notebook",
+    "world.notebook_import",
+    "world.startup",
+)
+
+
+class BootRetired(RuntimeError):
+    """The discovery copy has finished and must not be called again."""
+
+
+def discovery_module(name: str) -> bool:
+    """True for the general-plugin module name, including a second home suffix."""
+    if name == "hermes_plugins.zola_memory":
+        return True
+    prefix = "hermes_plugins.zola_memory__home_"
+    if not name.startswith(prefix):
+        return False
+    digest = name[len(prefix):]
+    return len(digest) == 12 and all(c in "0123456789abcdef" for c in digest)
+
 # P6-TIME: re-export registry helpers for older call sites / tests — P6-D05
 _registry_put = registry.put
 _registry_rekey = registry.rekey
@@ -81,7 +110,17 @@ def _reconcile_before_sessions() -> None:
             return
         home = Path(get_hermes_home())
         conn = store.open_store(home)
-        fact_index.run_file_check(conn, home, force=False)
+        try:
+            from .world import notebook as _notebook
+            from .world import startup as _startup
+        except ImportError:
+            from world import notebook as _notebook
+            from world import startup as _startup
+        if _notebook.cutover_enabled(home):
+            # P11-T6: ready is false before replay, import, render and the seal check.
+            _startup.run(home, conn)
+        else:
+            fact_index.run_file_check(conn, home, force=False)
         try:
             from . import forget
         except ImportError:
@@ -198,8 +237,104 @@ def install_approval_seal() -> None:
     memory_tool_mod.apply_memory_pending = wrapped
 
 
+def _refuse_retired(*_args: Any, **_kwargs: Any) -> None:
+    """One content-free event, then refuse. The call writes nothing."""
+    global _BOOT_RETIRED_LOGGED
+    if not _BOOT_RETIRED_LOGGED:
+        _BOOT_RETIRED_LOGGED = True
+        try:
+            memlog.write_event(BOOT_RETIRED_EVENT, reason="spent")
+        except Exception:
+            pass
+    raise BootRetired()
+
+
+def _retire_boot_copy() -> None:
+    """Mark this module spent and refuse later calls into the startup modules."""
+    global _BOOT_SPENT
+    import sys
+
+    _BOOT_SPENT = True
+    root = __name__
+    for suffix in _RETIRED_SUFFIXES:
+        mod = sys.modules.get(root + "." + suffix)
+        if mod is None:
+            continue
+        for key, value in list(vars(mod).items()):
+            if key.startswith("_"):
+                continue
+            if not callable(value) or getattr(value, "_zola_boot_retired", False):
+                continue
+            refused = _refuse_retired
+            refused._zola_boot_retired = True  # type: ignore[attr-defined]
+            setattr(mod, key, refused)
+
+
+def _command_handler(tool_name: str):
+    """Registry handler. Hermes calls ``handler(args)``; the tool name is bound here."""
+
+    def handler(args, **kwargs):
+        try:
+            from . import command_forward
+        except ImportError:
+            import command_forward
+        payload = args if isinstance(args, dict) else {}
+        return command_forward.call(tool_name, payload, **kwargs)
+
+    return handler
+
+
+def _register_live_hooks(ctx) -> None:
+    """The six hooks, on the discovery copy, which owns the hook group.
+
+    Each callback is a forwarder. The provider load registers none. The boot
+    copy's own hook functions are not registered, and retirement does not wrap
+    the forwarder.
+    """
+    if ctx is None or not hasattr(ctx, "register_hook"):
+        return
+    try:
+        from . import command_forward
+    except ImportError:
+        import command_forward
+    ctx.register_hook("pre_llm_call", command_forward.forward_time_context)
+    ctx.register_hook("pre_llm_call", command_forward.forward_adapter)
+    ctx.register_hook("on_session_end", command_forward.forward_session_end)
+    ctx.register_hook("post_tool_call", command_forward.forward_post_tool)
+    ctx.register_hook("pre_tool_call", command_forward.forward_pre_tool)
+    ctx.register_hook("transform_tool_result", command_forward.forward_transform)
+
+
+def _register_command_tools(ctx) -> None:
+    """The three commands, at discovery, so the toolset exists before any agent."""
+    if ctx is None or not hasattr(ctx, "register_tool"):
+        return
+    try:
+        from .world import memory_tools
+    except ImportError:
+        from world import memory_tools
+    for spec in memory_tools.schemas():
+        ctx.register_tool(
+            name=spec["name"],
+            toolset=memory_tools.TOOLSET,
+            schema=spec,
+            handler=_command_handler(spec["name"]),
+            description=spec.get("description", ""),
+            is_async=False,
+        )
+
+
 def register(ctx) -> None:
-    """Register the memory provider with Hermes' memory-provider collector."""
+    """Register the memory provider, or at discovery run startup and retire."""
+    # P11-T6: discovery calls this on its own thread and waits for it to return.
+    # The three commands are registered here, before any session builds its tool list.
+    # The copy then goes inert. The provider load does not register them again.
+    if discovery_module(__name__):
+        _register_command_tools(ctx)
+        _register_live_hooks(ctx)
+        _reconcile_before_sessions()
+        _retire_boot_copy()
+        return
     global _provider
     llm_access.set_collector(ctx)
     provider = ZolaMemoryProvider()
@@ -207,47 +342,12 @@ def register(ctx) -> None:
     _probe_llm(provider)
     ctx.register_memory_provider(provider)
     install_approval_seal()
+    try:
+        from .world import writes as _writes
+    except ImportError:
+        from world import writes as _writes
+    # P11-T6: the renderer is the production hook. It no-ops until the cutover is on.
+    forget.register_render_hook(_writes.render_before_done)
     _reconcile_before_sessions()
-
-    try:
-        ctx.register_hook("pre_llm_call", time_context.pre_llm_call_hook)
-    except Exception:
-        pass
-    try:
-        from .world import hermes_adapter
-
-        ctx.register_hook("pre_llm_call", hermes_adapter.pre_llm_call_hook)
-    except Exception:
-        pass
-    try:
-        ctx.register_hook("on_session_end", time_context.on_session_end_hook)
-    except Exception:
-        pass
-    try:
-        ctx.register_hook("post_tool_call", post_tool_call_hook)
-    except Exception:
-        pass
-    try:
-        # P6-EPISODES: G2 forget guard — block memory remove/replace + confirm=true while ask pending — P6-D04
-        ctx.register_hook("pre_tool_call", forget.pre_tool_call_hook)
-    except Exception:
-        pass
-    try:
-        # P11-T5: same-turn notice and past-chat disclosure. The words are not stored.
-        ctx.register_hook("transform_tool_result", forget.transform_tool_result_hook)
-    except Exception:
-        pass
-    try:
-        from .world import memory_tools
-
-        for spec in memory_tools.schemas():
-            ctx.register_tool(
-                name=spec["name"],
-                toolset=memory_tools.TOOLSET,
-                schema=spec,
-                handler=memory_tools.handle,
-                description=spec.get("description", ""),
-                is_async=False,
-            )
-    except Exception:
-        pass
+    # P11-T6: hooks are registered once, at discovery. Registering them here
+    # would be the fallback group, and discovery has already made that inert.

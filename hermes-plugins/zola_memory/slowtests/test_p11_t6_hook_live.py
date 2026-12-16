@@ -1,0 +1,260 @@
+"""P11-T6: discovery's hooks run on the turn the model actually sees.
+
+Serve order, Hermes pin 345cd2b: ``discover_plugins`` returns before
+``start_server`` (``hermes_cli/main.py:2510`` then ``:2569``). The agent
+then builds, and the gateway calls ``load_memory_provider`` again on the
+first inbound message. The turn context is ``_collect_pre_llm_call_context``
+plus ``compose_user_api_content``, which is the user-message sidecar.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+_MEMORY = Path(__file__).resolve().parents[1]
+_HERMES = Path(r"C:\Users\test\Dev\hermes-agent")
+_PYTHON = _HERMES / ".venv" / "Scripts" / "python.exe"
+
+_EXPECTED = [
+    "pre_llm_call:forward_time_context",
+    "pre_llm_call:forward_adapter",
+    "on_session_end:forward_session_end",
+    "post_tool_call:forward_post_tool",
+    "pre_tool_call:forward_pre_tool",
+    "transform_tool_result:forward_transform",
+]
+
+_SCRIPT = textwrap.dedent(
+    r"""
+    import importlib
+    import json
+    import logging
+    import os
+    import sys
+    from pathlib import Path
+
+    home = Path(sys.argv[1])
+    mode = sys.argv[2]
+    report_path = Path(sys.argv[3])
+    os.environ["HERMES_HOME"] = str(home)
+    sys.path.insert(0, sys.argv[4])
+    os.chdir(home)
+
+    def finish(payload):
+        report_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    from agent.turn_context import _collect_pre_llm_call_context, compose_user_api_content
+    from agent.turn_finalizer import _invoke_hook_safely
+    from hermes_cli.plugins import _dispatch_pre_tool_call_hooks, discover_plugins, get_plugin_manager
+    from model_tools import handle_function_call
+    from plugins.memory import load_memory_provider
+    from run_agent import AIAgent
+    from tui_gateway.server import _load_enabled_toolsets
+
+    MARKER = "brass"
+    LINE = "old conversation transcripts"
+    SECRET = "forgotten-token"
+    QUERY = "What about the porch hinge?"
+
+    discover_plugins()
+    enabled = _load_enabled_toolsets("cli")
+    agent = AIAgent(
+        model="test-model",
+        api_key="test",
+        base_url="http://127.0.0.1:9/v1",
+        provider="openrouter",
+        max_iterations=1,
+        quiet_mode=True,
+        skip_context_files=True,
+        skip_memory=False,
+        platform="tui",
+        enabled_toolsets=enabled,
+        disabled_toolsets=["memory"],
+    )
+    live = agent._memory_manager._providers[0]
+    package_name = type(live).__module__.rsplit(".", 1)[0]
+    load_memory_provider("zola_memory", register_skills=False)
+
+    manager = get_plugin_manager()
+    registered = []
+    invoked = []
+    for hook_name, callbacks in list(manager._hooks.items()):
+        wrapped = []
+        for callback in callbacks:
+            module_name = getattr(callback, "__module__", "") or ""
+            if "zola_memory" not in module_name:
+                wrapped.append(callback)
+                continue
+            key = hook_name + ":" + getattr(callback, "__name__", "")
+            registered.append(key)
+
+            def _wrap(*args, _callback=callback, _key=key, **kwargs):
+                invoked.append(_key)
+                return _callback(*args, **kwargs)
+
+            _wrap.__name__ = getattr(callback, "__name__", "hook")
+            _wrap.__module__ = module_name
+            wrapped.append(_wrap)
+        manager._hooks[hook_name] = wrapped
+
+    forget_mod = importlib.import_module(package_name + ".forget")
+    forget_mod.set_client_origin_override_for_tests(True)
+    session_id = agent.session_id or ""
+
+    def context_for(text, turn_id):
+        block = _collect_pre_llm_call_context(
+            agent,
+            effective_task_id="task-live",
+            turn_id=turn_id,
+            original_user_message=text,
+            messages=[{"role": "user", "content": text}],
+            conversation_history=None,
+        )
+        wire = compose_user_api_content(text, "", block or "") or ""
+        return wire
+
+    if mode == "restart":
+        wire = context_for(QUERY, "turn-restart")
+        finish({
+            "mode": "restart",
+            "has_line": LINE in wire,
+            "has_time": "[Time:" in wire,
+            "line_has_secret": SECRET.encode("utf-8") in wire.encode("utf-8"),
+        })
+        raise SystemExit(0)
+
+    import types
+    guard = types.ModuleType("hermes_plugins.zola_workspace.guards")
+    guard.evaluate_memory_taint = lambda *_args, **_kwargs: None
+    parent = sys.modules.get("hermes_plugins.zola_workspace")
+    if parent is None:
+        parent = types.ModuleType("hermes_plugins.zola_workspace")
+        parent.__path__ = []
+        sys.modules[parent.__name__] = parent
+    sys.modules[guard.__name__] = guard
+
+    saved_raw = handle_function_call(
+        "zola_save",
+        {"text": "The porch hinge pin is brass.", "about": "world", "sensitivity": "ordinary"},
+        session_id=session_id,
+    )
+    try:
+        saved = json.loads(saved_raw) if isinstance(saved_raw, str) else {}
+    except json.JSONDecodeError:
+        saved = {}
+    first = context_for(QUERY, "turn-1")
+    live._conn.execute(
+        "INSERT INTO audit_tombstones (id, scope_kind, generation, counts_json, erased_at) "
+        "VALUES ('hook-live-1', 'source', 1, ?, '2026-12-16T00:00:00Z')",
+        (json.dumps({"forgotten": SECRET}),),
+    )
+    live._conn.commit()
+    generation = importlib.import_module(package_name + ".world.generation")
+    generation.set_assemble_mid_hook_for_tests(generation.harness_bump_read_generation_for_tests)
+    second = context_for(QUERY, "turn-2")
+    _dispatch_pre_tool_call_hooks(
+        "zola_save",
+        {"text": "again", "about": "world", "sensitivity": "ordinary"},
+        session_id=session_id,
+        turn_id="turn-3",
+    )
+    _invoke_hook_safely(
+        "on_session_end",
+        logging.getLogger("hook-live"),
+        session_id=session_id,
+        turn_id="turn-3",
+        completed=True,
+        failed=False,
+        interrupted=False,
+    )
+    log_path = home / "logs" / "zola_memory.log"
+    before = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""
+    before_count = before.count("zola_memory.hook_unavailable")
+    missing_agent = agent
+    missing_agent.session_id = "missing-session"
+    missing = context_for("hello", "turn-missing")
+    after = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""
+    finish({
+        "mode": "full",
+        "save_state": saved.get("state"),
+        "save_reason": saved.get("reason"),
+        "has_marker": MARKER in first,
+        "has_time": "[Time:" in first,
+        "has_line": LINE in second,
+        "withheld": MARKER not in second,
+        "line_has_secret": SECRET.encode("utf-8") in second.encode("utf-8"),
+        "registered": registered,
+        "missing_hooks": [key for key in registered if key not in invoked],
+        "no_provider_context": LINE not in missing and "[Time:" not in missing and MARKER not in missing,
+        "unavailable_events": after.count("zola_memory.hook_unavailable") - before_count,
+    })
+    """
+)
+
+
+class HookLiveOrderTests(unittest.TestCase):
+    def test_discovery_hooks_reach_the_model_request(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            shutil.copytree(
+                _MEMORY,
+                home / "plugins" / "zola_memory",
+                ignore=shutil.ignore_patterns("tests", "slowtests", "__pycache__", "*.pyc"),
+            )
+            (home / "memories").mkdir()
+            (home / "memories" / "USER.md").write_text("", encoding="utf-8")
+            (home / "memories" / "MEMORY.md").write_text("", encoding="utf-8")
+            (home / "config.yaml").write_text(
+                "agent:\n"
+                "  disabled_toolsets: [memory]\n"
+                "memory:\n"
+                "  provider: zola_memory\n"
+                "plugins:\n"
+                "  enabled:\n"
+                "    - zola_memory\n",
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["HERMES_HOME"] = str(home)
+
+            def run(mode: str) -> dict:
+                report = home / ("hook-live-%s.json" % mode)
+                completed = subprocess.run(
+                    [str(_PYTHON), "-c", _SCRIPT, str(home), mode, str(report), str(_HERMES)],
+                    cwd=str(home),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=180,
+                    check=False,
+                )
+                detail = report.read_text(encoding="utf-8") if report.is_file() else ""
+                self.assertEqual(
+                    completed.returncode,
+                    0,
+                    (completed.stderr or "")[-2000:] + "\n" + (completed.stdout or "")[-500:] + "\n" + detail,
+                )
+                return json.loads(detail)
+
+            full = run("full")
+            restart = run("restart")
+        self.assertEqual(full["registered"], _EXPECTED, full)
+        self.assertEqual(full["missing_hooks"], [], full)
+        self.assertEqual(full["save_state"], "complete", full)
+        self.assertTrue(full["has_marker"], full)
+        self.assertTrue(full["has_time"], full)
+        self.assertTrue(full["has_line"], full)
+        self.assertTrue(full["withheld"], full)
+        self.assertFalse(full["line_has_secret"], full)
+        self.assertTrue(full["no_provider_context"], full)
+        self.assertGreaterEqual(full["unavailable_events"], 1, full)
+        self.assertTrue(restart["has_line"], restart)
+        self.assertTrue(restart["has_time"], restart)
+        self.assertFalse(restart["line_has_secret"], restart)

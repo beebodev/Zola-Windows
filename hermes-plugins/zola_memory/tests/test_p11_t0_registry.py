@@ -293,6 +293,13 @@ class BehaviouralForgetTests(unittest.TestCase):
             ("ent-persona", MARKER),
         )
         self.memory.execute(
+            "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
+            "subject_entity_id, record_state, indexed_at, generation) "
+            "VALUES ('note-persona', 'user', ?, 'note-persona', 'unknown', 'ordinary', "
+            "'ent-persona', 'active', ?, 0)",
+            (f"{MARKER} left a note.", now),
+        )
+        self.memory.execute(
             "INSERT INTO entity_aliases (entity_id, alias) VALUES (?, ?)",
             ("ent-persona", MARKER),
         )

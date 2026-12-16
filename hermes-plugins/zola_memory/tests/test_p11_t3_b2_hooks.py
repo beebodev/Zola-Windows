@@ -38,23 +38,6 @@ SUMMARY = "Person Hook toured Harbor 2."
 PERSON = "Person Hook"
 
 
-def _enabled_plugins_from_yaml(text: str) -> list[str]:
-    in_plugins = False
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("plugins:"):
-            in_plugins = True
-            continue
-        if in_plugins and stripped.startswith("enabled:"):
-            raw = stripped.split(":", 1)[1].strip()
-            if not raw:
-                return []
-            return [part.strip() for part in raw.split(",") if part.strip()]
-        if in_plugins and stripped and not stripped.startswith("#") and ":" in stripped:
-            break
-    return []
-
-
 def _proc1_template_enabled_line() -> str:
     ps1 = (_REPO / "tools" / "dev" / "Test-DevTools.ps1").read_text(encoding="utf-8")
     match = re.search(r"plugins:\s*\n\s*enabled:\s*([^\n]+)", ps1)
@@ -79,26 +62,10 @@ def _install_wrapped_submit_server(session: dict, session_id: str = "sid-hook") 
 
 class ConfigContractTests(unittest.TestCase):
     def test_zola_memory_not_in_plugins_enabled(self) -> None:
-        sources: list[tuple[str, str]] = []
-        local = os.environ.get("LOCALAPPDATA", "")
-        if local:
-            for rel in (
-                "hermes-dev/profiles/zola-dev/config.yaml",
-                "hermes/profiles/zola-dev/config.yaml",
-            ):
-                path = Path(local) / rel
-                if path.is_file():
-                    sources.append((str(path), path.read_text(encoding="utf-8")))
-        sources.append(("PROC1 template (Test-DevTools.ps1)", _proc1_template_enabled_line()))
-        self.assertTrue(sources, "expected at least the PROC1 template source")
-        problems = []
-        for label, text in sources:
-            enabled = _enabled_plugins_from_yaml(text) if ":" in text or "\n" in text else [
-                p.strip() for p in text.split(",") if p.strip()
-            ]
-            if "zola_memory" in enabled:
-                problems.append(label)
-        self.assertEqual(problems, [], problems)
+        # The repo template only. A machine profile must not decide this.
+        text = _proc1_template_enabled_line()
+        enabled = [part.strip() for part in text.split(",") if part.strip()]
+        self.assertNotIn("zola_memory", enabled)
 
 
 class HookOrderTests(unittest.TestCase):

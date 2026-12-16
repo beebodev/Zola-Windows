@@ -70,6 +70,7 @@ internal sealed partial class CheckRunner
         RunPhoneRows();
         RunCodeRows();
         RunIdentityRows();
+        RunMemoryRows();
     }
 
     public string CoverageLine()
@@ -1436,6 +1437,315 @@ internal sealed partial class CheckRunner
                 _timingPassed++;
             }
         });
+    }
+
+    private void RunMemoryRows()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "p11t6-gate-" + Guid.NewGuid().ToString("N"));
+        var memory = Path.Combine(root, "zola_memory");
+        Directory.CreateDirectory(memory);
+        var previousWait = Zola.Client.MemoryGate.WaitBeforeFirstCreate;
+        Zola.Client.MemoryGate.WaitBeforeFirstCreate = TimeSpan.Zero;
+        void WriteStatus(bool ready, string pid)
+        {
+            File.WriteAllText(
+                Path.Combine(memory, "memory_status.json"),
+                "{\"ready\":" + (ready ? "true" : "false") + ",\"startup_id\":\"" + pid + "\",\"reason\":\"ok\"}\n");
+        }
+
+        void Tally(bool pass)
+        {
+        }
+
+        Run("memory ready for the current pid", () =>
+        {
+            WriteStatus(true, "4242");
+            return Zola.Client.MemoryGate.Readiness(root, 4242) == true && Zola.Client.MemoryGate.Allows(root, 4242);
+        }, Tally);
+        Run("memory stale pid is not ready", () =>
+        {
+            WriteStatus(true, "1");
+            return Zola.Client.MemoryGate.Readiness(root, 4242) == false && !Zola.Client.MemoryGate.Allows(root, 4242);
+        }, Tally);
+        Run("memory no marker stays open when the status file is missing", () =>
+        {
+            File.Delete(Path.Combine(memory, "memory_status.json"));
+            return Zola.Client.MemoryGate.Readiness(root, 4242) is null && Zola.Client.MemoryGate.Allows(root, 4242);
+        }, Tally);
+        Run("memory marker with no status file refuses", () =>
+        {
+            File.WriteAllText(Path.Combine(memory, "cutover.marker"), "cutover\n");
+            return Zola.Client.MemoryGate.Readiness(root, 4242) == false && !Zola.Client.MemoryGate.Allows(root, 4242);
+        }, Tally);
+        bool Refused(Action call)
+        {
+            Zola.Client.MemoryGate.ProfileForChecks = root;
+            Zola.Client.MemoryGate.PidForChecks = 4242;
+            try
+            {
+                call();
+                return false;
+            }
+            catch (Zola.Client.MemoryNotReadyException ex)
+            {
+                return ex.Message == Zola.Client.MemoryNotReadyException.Sentence;
+            }
+            finally
+            {
+                Zola.Client.MemoryGate.ProfileForChecks = null;
+                Zola.Client.MemoryGate.PidForChecks = null;
+            }
+        }
+
+        var chat = new Zola.Client.ChatSocket(new Zola.Client.Supervision.ServeGenerations());
+        Run("memory create is refused when not ready", () => Refused(() => chat.StartAsync().GetAwaiter().GetResult()), Tally);
+        Run("memory resume is refused when not ready", () => Refused(() => chat.ResumeStoredAsync("stored").GetAwaiter().GetResult()), Tally);
+        Run("memory submit is refused when not ready", () => Refused(() => chat.SubmitAsync("hello").GetAwaiter().GetResult()), Tally);
+
+        var previousPaths = Zola.Client.ClientPaths.Current;
+        var local = Path.Combine(Path.GetTempPath(), "p11t6-interpreter-" + Guid.NewGuid().ToString("N"));
+        var paths = Zola.Client.ClientPaths.ForRole(Zola.Client.Identity.IdentityConstants.RoleDev, local);
+        Zola.Client.ClientPaths.Install(paths);
+        var manager = new Zola.Client.HermesProcessManager(paths);
+        try
+        {
+            File.WriteAllText(Path.Combine(memory, "cutover.marker"), "cutover\n");
+            WriteStatus(true, "28052");
+            manager.NoteInterpreterBind(24940, 28052);
+            Run("memory launcher 24940 with interpreter 28052 is allowed", () =>
+                manager.ServeProcessId == 24940
+                && manager.ServeInterpreterPid == 28052
+                && Zola.Client.MemoryGate.Allows(root, manager.ServeInterpreterPid)
+                && !Zola.Client.MemoryGate.Allows(root, 24940), Tally);
+
+            WriteStatus(true, "24940");
+            Run("memory stale startup_id is refused for the interpreter", () =>
+            {
+                try
+                {
+                    Zola.Client.MemoryGate.ThrowIfBlocked(root, manager.ServeInterpreterPid);
+                    return false;
+                }
+                catch (Zola.Client.MemoryNotReadyException ex)
+                {
+                    return ex.Message == Zola.Client.MemoryNotReadyException.Sentence
+                        && !Zola.Client.MemoryGate.Allows(root, 28052);
+                }
+            }, Tally);
+
+            WriteStatus(true, "30001");
+            manager.RebindInterpreter(pid => pid == 24940
+                ? new[] { new Zola.Client.Supervision.ChildPidLookup.ProcessNode(30001, "python.exe") }
+                : Array.Empty<Zola.Client.Supervision.ChildPidLookup.ProcessNode>());
+            var followed = manager.ServeProcessId == 24940
+                && manager.ServeInterpreterPid == 30001
+                && Zola.Client.MemoryGate.Allows(root, manager.ServeInterpreterPid);
+            WriteStatus(true, "28052");
+            Run("memory interpreter restart follows the new ready file", () =>
+                followed && !Zola.Client.MemoryGate.Allows(root, manager.ServeInterpreterPid), Tally);
+
+            var log = paths.SupervisorLogPath;
+            var before = File.Exists(log) ? File.ReadAllText(log) : "";
+            manager.NoteInterpreterBind(24940, null);
+            manager.NoteInterpreterBind(24940, null);
+            var added = File.Exists(log) ? File.ReadAllText(log) : "";
+            var fresh = added.Length >= before.Length ? added[before.Length..] : added;
+            var eventLine = Zola.Client.MemoryGate.FormatInterpreterUnresolved(24940);
+            Zola.Client.MemoryGate.ProfileForChecks = root;
+            Zola.Client.MemoryGate.PidForChecks = null;
+            var bound = new Zola.Client.ChatSocket(manager);
+            Run("memory missing interpreter pid is refused", () =>
+            {
+                if (manager.ServeInterpreterPid is not null || Zola.Client.MemoryGate.Allows(root, null))
+                {
+                    return false;
+                }
+
+                if (fresh.Split(eventLine).Length != 2)
+                {
+                    return false;
+                }
+
+                var view = SystemsCopy.Rows(new SystemsFacts(
+                    true, false, false, WatcherProcessLatch.Running, null, false,
+                    null, null, null, DateTimeOffset.UnixEpoch, true, false,
+                    MemoryUnidentified: true))[6];
+                try
+                {
+                    bound.StartAsync().GetAwaiter().GetResult();
+                    return false;
+                }
+                catch (Zola.Client.MemoryNotReadyException ex)
+                {
+                    return ex.Message == Zola.Client.MemoryNotReadyException.UnidentifiedSentence
+                        && view.Visible
+                        && view.State == SystemsCopy.MemoryUnidentified
+                        && view.Level == SystemsCopy.Level.Down;
+                }
+            }, Tally);
+
+            bool PastTheGate(Zola.Client.ChatSocket socket)
+            {
+                try
+                {
+                    socket.StartAsync().GetAwaiter().GetResult();
+                    return false;
+                }
+                catch (Zola.Client.MemoryNotReadyException)
+                {
+                    return false;
+                }
+                catch (Exception)
+                {
+                    return true;
+                }
+            }
+
+            Run("memory ready within the wait opens a session", () =>
+            {
+                Zola.Client.MemoryGate.WaitBeforeFirstCreate = TimeSpan.FromSeconds(30);
+                Zola.Client.MemoryGate.WaitPoll = TimeSpan.FromMilliseconds(500);
+                var now = DateTimeOffset.UnixEpoch;
+                var polls = 0;
+                Zola.Client.MemoryGate.ClockForChecks = () => now;
+                Zola.Client.MemoryGate.AdvanceForChecks = span =>
+                {
+                    polls++;
+                    now = now.Add(span);
+                    if (polls == 2)
+                    {
+                        WriteStatus(true, "4242");
+                    }
+                };
+                WriteStatus(true, "1");
+                Zola.Client.MemoryGate.ProfileForChecks = root;
+                Zola.Client.MemoryGate.PidForChecks = 4242;
+                var sawStarting = false;
+                void OnStarting()
+                {
+                    if (Zola.Client.MemoryGate.Starting)
+                    {
+                        sawStarting = true;
+                    }
+                }
+                Zola.Client.MemoryGate.StartingChanged += OnStarting;
+                try
+                {
+                    var view = SystemsCopy.Rows(new SystemsFacts(
+                        true, false, false, WatcherProcessLatch.Running, null, false,
+                        null, null, null, DateTimeOffset.UnixEpoch, true, false,
+                        MemoryStarting: true))[6];
+                    return PastTheGate(new Zola.Client.ChatSocket(new Zola.Client.Supervision.ServeGenerations()))
+                        && polls >= 2
+                        && sawStarting
+                        && view.State == SystemsCopy.MemoryStarting
+                        && view.Level == SystemsCopy.Level.Attention;
+                }
+                finally
+                {
+                    Zola.Client.MemoryGate.StartingChanged -= OnStarting;
+                    Zola.Client.MemoryGate.ClockForChecks = null;
+                    Zola.Client.MemoryGate.AdvanceForChecks = null;
+                    Zola.Client.MemoryGate.WaitBeforeFirstCreate = TimeSpan.Zero;
+                }
+            }, Tally);
+
+            Run("memory never ready is the refusal", () =>
+            {
+                File.Delete(Path.Combine(memory, "memory_status.json"));
+                Zola.Client.MemoryGate.WaitBeforeFirstCreate = TimeSpan.FromSeconds(30);
+                var now = DateTimeOffset.UnixEpoch;
+                Zola.Client.MemoryGate.ClockForChecks = () => now;
+                Zola.Client.MemoryGate.AdvanceForChecks = span => now = now.Add(span);
+                Zola.Client.MemoryGate.ProfileForChecks = root;
+                Zola.Client.MemoryGate.PidForChecks = 4242;
+                try
+                {
+                    new Zola.Client.ChatSocket(new Zola.Client.Supervision.ServeGenerations()).StartAsync().GetAwaiter().GetResult();
+                    return false;
+                }
+                catch (Zola.Client.MemoryNotReadyException ex)
+                {
+                    return ex.Message == Zola.Client.MemoryNotReadyException.Sentence;
+                }
+                finally
+                {
+                    Zola.Client.MemoryGate.ClockForChecks = null;
+                    Zola.Client.MemoryGate.AdvanceForChecks = null;
+                    Zola.Client.MemoryGate.WaitBeforeFirstCreate = TimeSpan.Zero;
+                }
+            }, Tally);
+
+            Run("memory stale pid during the wait then refuses", () =>
+            {
+                WriteStatus(true, "1");
+                Zola.Client.MemoryGate.WaitBeforeFirstCreate = TimeSpan.FromSeconds(30);
+                var now = DateTimeOffset.UnixEpoch;
+                var polls = 0;
+                var waitedWhileStale = false;
+                Zola.Client.MemoryGate.ClockForChecks = () => now;
+                Zola.Client.MemoryGate.AdvanceForChecks = span =>
+                {
+                    polls++;
+                    if (Zola.Client.MemoryGate.Readiness(root, 4242) == false && now - DateTimeOffset.UnixEpoch < TimeSpan.FromSeconds(30))
+                    {
+                        waitedWhileStale = true;
+                    }
+                    now = now.Add(span);
+                };
+                Zola.Client.MemoryGate.ProfileForChecks = root;
+                Zola.Client.MemoryGate.PidForChecks = 4242;
+                try
+                {
+                    new Zola.Client.ChatSocket(new Zola.Client.Supervision.ServeGenerations()).StartAsync().GetAwaiter().GetResult();
+                    return false;
+                }
+                catch (Zola.Client.MemoryNotReadyException ex)
+                {
+                    return polls > 1
+                        && waitedWhileStale
+                        && ex.Message == Zola.Client.MemoryNotReadyException.Sentence;
+                }
+                finally
+                {
+                    Zola.Client.MemoryGate.ClockForChecks = null;
+                    Zola.Client.MemoryGate.AdvanceForChecks = null;
+                    Zola.Client.MemoryGate.WaitBeforeFirstCreate = TimeSpan.Zero;
+                }
+            }, Tally);
+        }
+        finally
+        {
+            Zola.Client.MemoryGate.WaitBeforeFirstCreate = previousWait;
+            Zola.Client.MemoryGate.ClockForChecks = null;
+            Zola.Client.MemoryGate.AdvanceForChecks = null;
+            Zola.Client.MemoryGate.ProfileForChecks = null;
+            Zola.Client.MemoryGate.PidForChecks = null;
+            manager.Dispose();
+            if (previousPaths is not null)
+            {
+                Zola.Client.ClientPaths.Install(previousPaths);
+            }
+            else
+            {
+                Zola.Client.ClientPaths.ResetForTests();
+            }
+
+            try
+            {
+                Directory.Delete(local, true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+        try
+        {
+            Directory.Delete(root, true);
+        }
+        catch (IOException)
+        {
+        }
     }
 
     private void Run(string name, Func<bool> body, Action<bool> tally)

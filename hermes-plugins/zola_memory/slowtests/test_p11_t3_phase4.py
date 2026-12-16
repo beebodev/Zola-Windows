@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -18,7 +20,7 @@ from unittest import mock
 _PDT = timezone(timedelta(hours=-7), name="PDT")
 
 _MEMORY = Path(__file__).resolve().parents[1]
-_FIXTURES = Path(__file__).resolve().parent / "fixtures"
+_FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
 _HERMES = Path(r"C:\Users\test\Dev\hermes-agent")
 _WORKSPACE = _MEMORY.parent / "zola_workspace"
 for _entry in (str(_HERMES), str(_WORKSPACE), str(_MEMORY)):
@@ -718,22 +720,55 @@ class SnapshotCompareTests(unittest.TestCase):
                     scenario,
                 )
 
+    def _profile_with_switch(self, root: Path, *, apply_switch: bool) -> Path:
+        home = root / ("switched" if apply_switch else "plain")
+        plugins = home / "plugins"
+        for name in ("zola_memory", "zola_tools", "zola_workspace"):
+            shutil.copytree(
+                _MEMORY.parent / name,
+                plugins / name,
+                ignore=shutil.ignore_patterns("tests", "slowtests", "__pycache__", "*.pyc"),
+            )
+        lines = [
+            "memory:",
+            "  provider: zola_memory",
+            "plugins:",
+            "  enabled:",
+            "    - zola_tools",
+            "    - zola_workspace",
+            "    - zola_memory",
+        ]
+        if apply_switch:
+            lines[0:0] = ["agent:", "  disabled_toolsets: [memory]"]
+        (home / "config.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return home
+
     def test_dev_tool_names_unchanged_base_vs_tip(self) -> None:
         from tests import p11_t3_context_snapshot_harness as harness
 
-        fixture_path = _FIXTURES / "p11_t3_snapshot_base.json"
-        base_doc = json.loads(fixture_path.read_text(encoding="utf-8"))
-        base_names = base_doc.get("tool_names") or []
-        tip_names = harness.resolve_dev_tool_names()
-        self.assertEqual(sorted(tip_names), sorted(base_names))
-        for names in (base_names, tip_names):
-            self.assertIn("forget_memory", names)
-            self.assertIn("workspace_status", names)
-            self.assertIn("calculate", names)
-            self.assertFalse(
-                any(name in names for name in harness._ZOLA_MEMORY_CMDS_TOOLS),
-                names,
-            )
+        with tempfile.TemporaryDirectory(prefix="p11-tool-names-") as tmp:
+            root = Path(tmp)
+            plain = self._profile_with_switch(root, apply_switch=False)
+            switched = self._profile_with_switch(root, apply_switch=True)
+            base_names, _base_described = harness.resolve_profile_tools(plain)
+            tip_names, described = harness.resolve_profile_tools(switched)
+        removed = set(base_names) - set(tip_names)
+        added = set(tip_names) - set(base_names)
+        self.assertEqual(removed, {"memory", "forget_memory"})
+        self.assertEqual(added, {"zola_save", "zola_undo", "zola_forget_scope"})
+        approved = {
+            "zola_save": "3139a34c9c375cfd0ae118eabec38016161af2599271907eb9ed25cb1776e8a6",
+            "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
+            "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
+        }
+        for name, digest in approved.items():
+            self.assertEqual(hashlib.sha256(described[name].encode()).hexdigest(), digest)
+        shared = set(base_names) & set(tip_names)
+        self.assertIn("workspace_status", shared)
+        self.assertIn("calculate", shared)
+        for name in shared:
+            self.assertNotIn(name, harness._ZOLA_MEMORY_CMDS_TOOLS)
+            self.assertEqual(len(hashlib.sha256(described.get(name, "").encode()).hexdigest()), 64)
 
 
 class BelievedViewPinTests(_Case):

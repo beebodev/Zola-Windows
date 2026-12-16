@@ -1,4 +1,4 @@
-"""Zola memory command tools — registered, not offered."""
+"""Zola memory command tools. Offered when the memory toolset is off."""
 
 from __future__ import annotations
 
@@ -11,6 +11,23 @@ except ImportError:
     from world import writes
 
 TOOLSET = "zola_memory_cmds"
+_UNAVAILABLE = "Say you can't do that right now; nothing was saved or removed."
+
+
+def _refused_unavailable() -> str:
+    try:
+        from . import claim_writer
+    except ImportError:
+        from world import claim_writer
+    claim_writer.note_tool_unavailable()
+    return json.dumps(
+        {
+            "ok": False,
+            "state": "refused",
+            "reason": "memory_unavailable",
+            "guidance": _UNAVAILABLE,
+        }
+    )
 
 _CLAIM = {
     "type": "object",
@@ -26,7 +43,12 @@ _CLAIM = {
 _SCHEMAS = (
     {
         "name": "zola_save",
-        "description": "Internal save hook (not offered).",
+        "description": (
+            "Keep a note Brian asked you to remember. "
+            "about is brian_or_people or world. "
+            "sensitivity is ordinary, personal, or sensitive. "
+            "Say you kept it only when the result state is complete."
+        ),
         "parameters": {
             "type": "object",
             "additionalProperties": False,
@@ -46,30 +68,55 @@ _SCHEMAS = (
                 "claim_kind": {"type": "string"},
                 "value_text": {"type": "string"},
                 "subject_id": {"type": "string"},
+                "text": {"type": "string"},
+                "about": {
+                    "type": "string",
+                    "enum": ["brian_or_people", "world"],
+                },
+                "sensitivity": {
+                    "type": "string",
+                    "enum": ["ordinary", "personal", "sensitive"],
+                },
             },
         },
     },
     {
         "name": "zola_undo",
-        "description": "Internal undo hook (not offered).",
+        "description": (
+            "Undo the last save from this session. "
+            "Say what the result state is. "
+            "Do not say it is undone unless the state is complete."
+        ),
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "zola_forget_scope",
-        "description": "Internal forget hook (not offered).",
+        "description": (
+            "Forget what Brian named. You pick the scope kind. "
+            "about is his words for the target. "
+            "Say it is gone only when the result state is complete."
+        ),
         "parameters": {
             "type": "object",
             "additionalProperties": False,
             "properties": {
-                "scope_kind": {"type": "string"},
-                "claim_id": {"type": "string"},
-                "claim_ids": {"type": "array", "items": {"type": "string"}},
-                "entity_id": {"type": "string"},
-                "item_id": {"type": "string"},
-                "subject_id": {"type": "string"},
-                "predicate_group": {"type": "string"},
-                "sensitivity_class": {"type": "string"},
-                "confirmed": {"type": "boolean"},
+                "scope": {
+                    "type": "string",
+                    "enum": [
+                        "fact",
+                        "email",
+                        "text",
+                        "person_or_thing",
+                        "topic",
+                        "health",
+                        "bring_back",
+                        "erase_all",
+                    ],
+                },
+                "about": {"type": "string"},
+                "count": {"type": "integer"},
+                "keep_nothing_new": {"type": "boolean"},
+                "choice": {"type": "integer"},
             },
         },
     },
@@ -95,6 +142,28 @@ def handle(name: str, args: dict | None = None, **kwargs: Any) -> str:
     ):
         kwargs.pop(banned, None)
     payload = args or {}
+    if name == "zola_save" and (payload.get("text") or payload.get("sensitivity")):
+        try:
+            from . import claim_writer
+            from . import notebook
+        except ImportError:
+            from world import claim_writer, notebook
+        ctx = claim_writer.live_context()
+        conn = ctx.get("conn")
+        if conn is None:
+            return _refused_unavailable()
+        return json.dumps(
+            notebook.save_entry(
+                conn,
+                notebook.profile_home(),
+                str(payload.get("text") or ""),
+                str(payload.get("sensitivity") or ""),
+                about=str(payload.get("about") or ""),
+                session_id=str(ctx.get("session_id") or ""),
+                task_id=str(ctx.get("session_id") or ""),
+                turn_id=str(ctx.get("turn_id") or ""),
+            )
+        )
     if name == "zola_save":
         op = str(payload.get("op") or "propose")
         spec = {
@@ -127,6 +196,33 @@ def handle(name: str, args: dict | None = None, **kwargs: Any) -> str:
         return json.dumps({"ok": False, "status": "not_saved", "reason": "unknown_op"})
     if name == "zola_undo":
         return writes.write_undo()
+    if name == "zola_forget_scope" and payload.get("scope"):
+        try:
+            from . import claim_writer
+            from . import notebook
+            from . import phrase_scope
+        except ImportError:
+            from world import claim_writer, notebook, phrase_scope
+        ctx = claim_writer.live_context()
+        conn = ctx.get("conn")
+        if conn is None:
+            return _refused_unavailable()
+        choice = payload.get("choice")
+        confirm = payload.get("confirm")
+        if confirm is None and "confirmed" in payload:
+            confirm = bool(payload.get("confirmed"))
+        count = payload.get("count")
+        return phrase_scope.handle(
+            conn,
+            notebook.profile_home(),
+            scope=str(payload.get("scope") or ""),
+            about=str(payload.get("about") or ""),
+            count=int(count) if count not in (None, "") else None,
+            keep_nothing_new=bool(payload.get("keep_nothing_new")),
+            session_id=str(ctx.get("session_id") or ""),
+            choice=int(choice) if choice not in (None, "") else None,
+            confirm=confirm if isinstance(confirm, bool) else None,
+        )
     if name == "zola_forget_scope":
         return writes.write_forget(
             scope_kind=payload.get("scope_kind") or "",

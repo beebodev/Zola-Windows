@@ -752,6 +752,23 @@ def run_file_check(
     history. A rebuilt database leaves the seal file. Neither one is a first
     import, so a notebook that is already there is not indexed.
     """
+    # P11-T6: after cutover a file edit is put back. It is not a fact and not a forget.
+    try:
+        from .world import notebook as _notebook
+    except ImportError:
+        from world import notebook as _notebook
+    if _notebook.cutover_enabled(hermes_home):
+        rendered = _notebook.render(conn, hermes_home)
+        return {
+            "ran": True,
+            "skipped_hash_match": False,
+            "added": 0,
+            "erased": 0,
+            "erase_failures": 0,
+            "drift": 0,
+            "restored": 1 if rendered.get("ok") else 0,
+            "ready": bool(rendered.get("ready")),
+        }
     import time
 
     with store.locked(conn):

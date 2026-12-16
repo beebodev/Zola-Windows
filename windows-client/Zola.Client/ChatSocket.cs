@@ -227,8 +227,37 @@ sealed class ChatSocket : IDisposable
     }
 #endif
 
+    private void RequireMemoryReady()
+    {
+        // P11-T6: no session.create, session.resume, or prompt.submit while memory is not this process.
+        var profile = MemoryGate.ProfileForChecks ?? _backend?.ProfileDirectory;
+        // P11-T6: compare the ready file with the interpreter, not the launcher this client spawned.
+        var pid = MemoryGate.PidForChecks ?? _backend?.ServeInterpreterPid;
+        if (_backend is null && MemoryGate.ProfileForChecks is null)
+        {
+            return;
+        }
+
+        MemoryGate.ThrowIfBlocked(profile, pid);
+    }
+
+    private bool _waitedForFirstCreate;
+
     private async Task OpenAsync(string method, Dictionary<string, string?> parameters)
     {
+        // P11-T6: only the first session.create waits. Resume and submit keep the gate as it is.
+        if (method == "session.create" && !_waitedForFirstCreate)
+        {
+            _waitedForFirstCreate = true;
+            if (!(_backend is null && MemoryGate.ProfileForChecks is null))
+            {
+                var profile = MemoryGate.ProfileForChecks ?? _backend?.ProfileDirectory;
+                var pid = MemoryGate.PidForChecks ?? _backend?.ServeInterpreterPid;
+                await MemoryGate.WaitBeforeCreateAsync(profile, pid, _lifetime.Token).ConfigureAwait(false);
+            }
+        }
+
+        RequireMemoryReady();
         // P1-SESSION: replace the previous socket so create and resume do not share one runtime session — P1-D04
         if (_backend.Port is not int port || port <= 0 || string.IsNullOrEmpty(_backend.SessionToken))
         {
@@ -362,6 +391,7 @@ sealed class ChatSocket : IDisposable
 
     public async Task SubmitAsync(string text)
     {
+        RequireMemoryReady();
         // P1-CLIENT: prompt.submit returns status immediately; the reply arrives later as events — P1-D01
         if (string.IsNullOrEmpty(SessionId))
         {

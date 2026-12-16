@@ -322,6 +322,7 @@ public sealed partial class MainWindow : Window
         // P10-READ: code reader owns code_read requests; the value never enters the transcript
         InitializeCodeRead();
         _backend.StateChanged += (_, _) => DispatcherQueue.TryEnqueue(Render);
+        MemoryGate.StartingChanged += () => DispatcherQueue.TryEnqueue(PaintSystems);
         Composer.TextChanged += (_, _) =>
         {
             _speech?.NoteComposer(DateTimeOffset.UtcNow);
@@ -391,6 +392,10 @@ public sealed partial class MainWindow : Window
         {
             // P1-CLIENT: session.create runs inside start; the composer stays disabled until it returns — P1-D01
             await _chat.StartAsync().ConfigureAwait(false);
+        }
+        catch (MemoryNotReadyException ex)
+        {
+            Dispatch(() => ShowMemoryNotReady(ex.Message));
         }
         catch (ChatUnreachableException ex)
         {
@@ -607,6 +612,10 @@ public sealed partial class MainWindow : Window
             await _chat.SubmitAsync(text).ConfigureAwait(false);
             // P7-LATENCY: submit clock for turn_timing (typed vs voice) — P7-D10
             _voice.NoteTurnSubmit(turnKind, DateTimeOffset.Now);
+        }
+        catch (MemoryNotReadyException ex)
+        {
+            Dispatch(() => ShowMemoryNotReady(ex.Message));
         }
         catch (ChatUnreachableException ex)
         {
@@ -1026,7 +1035,10 @@ public sealed partial class MainWindow : Window
             _listenerBound,
             _speechOwner?.Latch ?? WatcherProcessLatch.Stopped,
             _speechOwner?.KeepsFailing == true,
-            _speechEngine.IsListeningDown);
+            _speechEngine.IsListeningDown,
+            MemoryGate.Readiness(_backend.ProfileDirectory, _backend.ServeInterpreterPid),
+            MemoryGate.MarkerPresent(_backend.ProfileDirectory) && _backend.ServeInterpreterPid is null,
+            MemoryGate.Starting);
         var rows = SystemsCopy.Rows(facts);
         ApplySystemRow(SystemsBackend, SystemsBackendLabel, SystemsBackendState, SystemsBackendDot, rows[0]);
         ApplySystemRow(SystemsWatcher, SystemsWatcherLabel, SystemsWatcherState, SystemsWatcherDot, rows[1]);
@@ -1034,6 +1046,7 @@ public sealed partial class MainWindow : Window
         ApplySystemRow(SystemsRanking, SystemsRankingLabel, SystemsRankingState, SystemsRankingDot, rows[3]);
         ApplySystemRow(SystemsVoice, SystemsVoiceLabel, SystemsVoiceState, SystemsVoiceDot, rows[4]);
         ApplySystemRow(SystemsCompanion, SystemsCompanionLabel, SystemsCompanionState, SystemsCompanionDot, rows[5]);
+        ApplySystemRow(SystemsMemory, SystemsMemoryLabel, SystemsMemoryState, SystemsMemoryDot, rows[6]);
         var pair = SystemsCopy.PairAction(facts);
         PairPhoneButton.Visibility = string.IsNullOrEmpty(pair) ? Visibility.Collapsed : Visibility.Visible;
         PairPhoneButtonLabel.Text = pair ?? "";
@@ -1454,6 +1467,14 @@ public sealed partial class MainWindow : Window
         // P1-CLIENT: keep the stored session ids visible when a non-chat frame is routed here — P1-D01
         _routedNote = note;
         DetailText.Text = _sessionDetail.Length == 0 ? note : note + Environment.NewLine + _sessionDetail;
+    }
+
+    private void ShowMemoryNotReady(string reason)
+    {
+        _sessionReady = false;
+        _streaming = false;
+        AddBubble("Zola", reason, mine: false);
+        UpdateChrome();
     }
 
     private void ShowUnreachable(string reason)

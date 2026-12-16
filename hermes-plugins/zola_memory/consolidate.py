@@ -1138,15 +1138,22 @@ def _session_tainted(session_id: str) -> bool:
         return True
 
 
-def _write_episode_attribution(conn, episode_id: str, session_id: str) -> None:
-    """One row per seen item. Her restatement is never the source."""
+def _write_episode_attribution(conn, episode_id: str, session_id: str, until: str = "") -> None:
+    """One row per seen item up to the episode's last turn."""
+    # P11-T6: an item seen after the last turn is not this episode's source.
     tainted = _session_tainted(session_id)
     rows = []
     if tainted:
-        rows = conn.execute(
-            "SELECT channel, item_id FROM fingerprint_seen WHERE session_id = ?",
-            (session_id,),
-        ).fetchall()
+        if until:
+            rows = conn.execute(
+                "SELECT channel, item_id FROM fingerprint_seen WHERE session_id = ? AND seen_at <= ?",
+                (session_id, until),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT channel, item_id FROM fingerprint_seen WHERE session_id = ?",
+                (session_id,),
+            ).fetchall()
     if not rows:
         conn.execute(
             "INSERT INTO episode_attribution (id, episode_id, tainted, source_channel, source_ref) "
@@ -1213,7 +1220,9 @@ def _commit(
                     (eid, ep["summary"]),
                 )
                 # P11-T4: attribution is code. The model input is unchanged.
-                _write_episode_attribution(conn, eid, str(start["session_id"]))
+                _write_episode_attribution(
+                    conn, eid, str(start["session_id"]), str(end["user_time"] or "")
+                )
                 for ent in ep["entities"]:
                     if ent.get("kind") in LEGACY_PROPOSAL_KINDS:
                         fallback += 1

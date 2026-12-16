@@ -16,6 +16,8 @@ public sealed partial class HermesProcessManager
             _child = null;
             OwnsProcess = false;
             ServeProcessId = null;
+            ServeInterpreterPid = null;
+            _interpreterUnresolvedLogged = false;
         }
 
         DisposeServeJob();
@@ -38,6 +40,8 @@ public sealed partial class HermesProcessManager
             _child = null;
             OwnsProcess = false;
             ServeProcessId = null;
+            ServeInterpreterPid = null;
+            _interpreterUnresolvedLogged = false;
             HealthPassed = false;
             SessionToken = null;
             Port = null;

@@ -108,9 +108,8 @@ STAGE_SWITCHES = ()
 
 # Present, and not called from production. The list may only shrink.
 # P11-T4: the writer is the production caller. Forget stays deferred until T5.
-DEFERRED_CALLS = (
-    {"module": "world.writes", "function": "render_before_done", "track": "T6"},
-)
+# P11-T6: render_before_done is registered. The list only shrinks.
+DEFERRED_CALLS = ()
 
 # Deletes that are not the forget module and not the table's writer.
 # Consolidation consumes a pending turn once the episode is committed.
@@ -148,7 +147,8 @@ META_KEYS = (
     {"store": "memory", "key": "consolidate_lease_expires_at", "writers": ("consolidate",)},
     {"store": "memory", "key": "sanitize_pending", "writers": ("store",)},
     {"store": "memory", "key": "fts_secure_delete", "writers": ("store",)},
-    {"store": "memory", "key": "files_sha256", "writers": ("store", "fact_index")},
+    {"store": "memory", "key": "files_sha256", "writers": ("store", "fact_index", "world.notebook")},
+    {"store": "memory", "key": "notebook_import_done", "writers": ("world.notebook_import",)},
     {"store": "memory", "key": "forget_hold", "writers": ("forget",)},
     {
         "store": "memory",
@@ -218,7 +218,10 @@ OBJECTS = (
     _obj("memory", "entity_aliases", "table", personal=True, forget_key="entity id", writers=(), content=("alias",), note="migrated rows only; no production inserter"),
     _obj("memory", "entity_kind", "table", writers=("store",), note="kind vocabulary; no subject's words"),
     _obj("memory", "tombstones", "table", writers=("forget",), note="id, kind, time, and counts"),
-    _obj("memory", "suppression", "table", forget_key="entity id", writers=("forget",), note="archive or a predicate group or a sensitivity class; no subject words"),
+    _obj("memory", "suppression", "table", forget_key="entity id, or name_key when the subject is not an entity", writers=("forget",), note="archive or a predicate group or a sensitivity class; name_key is a hash"),
+    _obj("memory", "notebook_entries", "table", personal=True, forget_key="entry id", writers=("world.notebook_import", "world.notebook", "forget"), content=("text",), note="temporary until T7; the renderer is the file writer"),
+    _obj("memory", "render_records", "table", forget_key="", writers=("world.notebook",), note="pair hashes and a clock; no notebook text"),
+    _obj("memory", "pending_confirms", "table", forget_key="confirm id", writers=("forget",), note="bound ask; cleared at plugin load; never journaled"),
     _obj("memory", "forget_recovery", "table", forget_key="recovery id", writers=("forget",), note="in-flight step, generation, and a source-key hash"),
     _obj("memory", "audit_tombstones", "table", forget_key="audit id", writers=("forget",), note="counts only, kept one year"),
     _obj("memory", "forgotten_claim_ids", "table", forget_key="claim id", writers=("forget",), note="ids only, so a later undo can see the forget"),

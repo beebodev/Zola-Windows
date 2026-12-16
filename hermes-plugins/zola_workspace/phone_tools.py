@@ -336,6 +336,22 @@ def _shape_message(item: Dict[str, Any], who: str) -> Dict[str, Any]:
         shaped["note"] = note
     if direction == "in" and not group and who:
         shaped["from"] = who
+    # The proactive tombstone key. Absent unless kind, device, and provider id are all present,
+    # so a fixture that omits them keeps the payload capture already hashes.
+    try:
+        from . import proactive_store
+    except ImportError:
+        import proactive_store
+    identity = proactive_store._phone_identity(
+        kind=str(item.get("kind") or ""),
+        device_id=str(item.get("device_id") or ""),
+        provider_id=str(item.get("provider_id") or ""),
+        package="",
+        notification_key="",
+        newest_message_timestamp="",
+    )
+    if identity:
+        shaped["id"] = identity
     return shaped
 
 
@@ -434,7 +450,15 @@ def _read_texts(args: Dict[str, Any], started: float) -> str:
             legs.append({"number": number_index, "status": "unavailable", "reason": reason})
             first_failure = first_failure or reason
             continue
-        items = [row for row in result["items"] if isinstance(row, dict)]
+        device_id = str(result.get("device_id") or "")
+        items = []
+        for row in result["items"]:
+            if not isinstance(row, dict):
+                continue
+            if device_id and not row.get("device_id"):
+                row = dict(row)
+                row["device_id"] = device_id
+            items.append(row)
         leg_items.append(items)
         leg_capped = leg_capped or bool(result.get("capped"))
         legs.append({"number": number_index, "status": "ok", "count": len(items)})

@@ -297,7 +297,7 @@ class ScopeTests(unittest.TestCase):
         self.assertIn("Earlier in this conversation", later)
         self.assertNotIn("Nolan", later)
         searched = forget.transform_tool_result_hook(tool_name="session_search", result="old line")
-        self.assertIn("not old transcripts", searched)
+        self.assertIsNone(searched)
 
     def test_why_it_matters_goes_with_the_claim(self) -> None:
         _claim(self.conn, "why-note", "micah", "cares_for", value="it matters")

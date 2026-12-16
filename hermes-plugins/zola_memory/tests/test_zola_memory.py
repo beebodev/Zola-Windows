@@ -1180,9 +1180,8 @@ class TestSessionRegistry(_TempHome):
         self.assertIsNot(ctx.providers[0], pa)
         self.assertIs(zola._provider, ctx.providers[0])
         self.assertIsNone(ctx.providers[0]._conn)
-        # Hook re-registered (no once-guard); skills_tool path left A intact.
-        self.assertIn(("pre_llm_call", zola._pre_llm_call_hook), ctx.hooks)
-        self.assertIn(("on_session_end", zola.time_context.on_session_end_hook), ctx.hooks)
+        # The provider load registers no hooks. Discovery owns that group.
+        self.assertEqual(ctx.hooks, [])
         result = self._hook("sid-A")
         self.assertIsNotNone(result)
         self.assertIn("context", result)

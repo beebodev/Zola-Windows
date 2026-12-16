@@ -301,6 +301,18 @@ def has_forget_intent(message: str) -> bool:
     return False
 
 
+def _drop_notebook_for_entity(conn: sqlite3.Connection, entity_id: str) -> None:
+    """An erased entity takes the notebook lines that were linked to it."""
+    # P11-T6: the entry text is personal. Erase removes the linked rows.
+    try:
+        conn.execute(
+            "DELETE FROM notebook_entries WHERE subject_entity_id = ?",
+            (entity_id,),
+        )
+    except sqlite3.Error:
+        pass
+
+
 def new_id() -> str:
     return str(uuid.uuid4())
 
@@ -998,7 +1010,7 @@ def forget_cascade(
                     "DELETE FROM entity_aliases WHERE entity_id = ?",
                     (entity_id,),
                 )
-                conn.execute("DELETE FROM entities WHERE id = ?", (entity_id,))
+                _drop_notebook_for_entity(conn, entity_id); conn.execute("DELETE FROM entities WHERE id = ?", (entity_id,))
                 counts["entity_rows"] += 1
 
             tomb_id = fact_ids[0] if fact_ids else (next(iter(episode_ids), None) or new_id())
@@ -1471,7 +1483,11 @@ _STANDING = (
     "Earlier in this conversation you asked her to forget something. "
     "Don't use it again. The words are still in this conversation."
 )
-_PAST_CHAT = "Forget removes what you know, not old transcripts."
+_TRANSCRIPT_LINE = (
+    "Some things Brian asked you to forget may still appear in old conversation transcripts. "
+    "Forget removes what you know, not the transcripts. "
+    "Say so when you search past chats, or when it is relevant, and not otherwise."
+)
 _NOTICE_SESSION = ""
 
 
@@ -1505,6 +1521,25 @@ def standing_notice(session_id: str) -> str:
     return row.get("standing") or ""
 
 
+def past_chat_context_line(conn) -> str:
+    """One content-free line while any audit tombstone is inside its year.
+
+    The adapter puts this on the per-turn context. It names nothing he forgot.
+    """
+    if conn is None:
+        return ""
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM audit_tombstones WHERE erased_at >= ? LIMIT 1",
+            (_audit_cutoff(),),
+        ).fetchone()
+    except Exception:
+        return ""
+    if not row:
+        return ""
+    return _TRANSCRIPT_LINE
+
+
 def transform_tool_result_hook(*, tool_name: str = "", result: Any = None, **kwargs: Any) -> Optional[str]:
     """Same-turn disclosure once, and a past-chat sentence after a forget. No transcript delete."""
     # P11-T5: the forgotten words are named once, on this result, then only the standing line remains.
@@ -1518,10 +1553,16 @@ def transform_tool_result_hook(*, tool_name: str = "", result: Any = None, **kwa
             if row is not None:
                 row["same_turn"] = ""
             return (text + "\n" + pending).strip()
-    if name == "session_search" and _NOTICES:
-        if _PAST_CHAT not in text:
-            return (text + "\n" + _PAST_CHAT).strip()
+    # P11-T6: session_search runs inline and never reaches this hook.
+    # The past-chat line is on the adapter's per-turn context instead.
     return None
+
+
+def _audit_cutoff() -> str:
+    from datetime import datetime, timedelta, timezone
+
+    moment = datetime.now(timezone.utc) - timedelta(days=365)
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def last_forget_block_reason() -> str:
@@ -1659,7 +1700,7 @@ def _write_pending_and_delete_entity(
             except sqlite3.Error:
                 pass
             conn.execute("DELETE FROM episode_entities WHERE entity_id = ?", (entity_id,))
-            conn.execute("DELETE FROM entities WHERE id = ?", (entity_id,))
+            _drop_notebook_for_entity(conn, entity_id); conn.execute("DELETE FROM entities WHERE id = ?", (entity_id,))
             _store.meta_set(conn, META_PENDING_PROACTIVE, json.dumps(payload, separators=(",", ":")))
             conn.execute("COMMIT")
             return True
@@ -1886,7 +1927,7 @@ def _record_pending_forget(
                 except sqlite3.Error:
                     pass
                 conn.execute("DELETE FROM episode_entities WHERE entity_id = ?", (entity_id,))
-                conn.execute("DELETE FROM entities WHERE id = ?", (entity_id,))
+                _drop_notebook_for_entity(conn, entity_id); conn.execute("DELETE FROM entities WHERE id = ?", (entity_id,))
             _store.meta_set(
                 conn,
                 META_PENDING_PROACTIVE,
@@ -1940,13 +1981,21 @@ def _run_bound_proactive(
     )
 
 
-def apply_entity_proactive_forget(conn: sqlite3.Connection, entity_id: str) -> Dict[str, Any]:
+def apply_entity_proactive_forget(
+    conn: sqlite3.Connection,
+    entity_id: str,
+    *,
+    name: str = "",
+    hashes: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     """Memory commit first, then proactive. A proactive failure leaves the pending row."""
-    name = ""
     row = conn.execute("SELECT name FROM entities WHERE id = ?", (entity_id,)).fetchone()
-    if row is not None:
+    if row is not None and not name:
         name = row["name"] or ""
-    hashes = _alias_hashes(conn, entity_id)
+    if hashes is None:
+        hashes = _alias_hashes(conn, entity_id)
+    if row is None:
+        hashes = list(hashes)
     contact_hashes, has_number = _contact_address_hashes(name)
     for digest in contact_hashes:
         if digest not in hashes:
@@ -1973,7 +2022,7 @@ def apply_entity_proactive_forget(conn: sqlite3.Connection, entity_id: str) -> D
         "address_hashes": hashes,
         "source_ids": source_ids,
     }
-    if not _write_pending_and_delete_entity(conn, entity_id, payload):
+    if row is not None and not _write_pending_and_delete_entity(conn, entity_id, payload):
         return {"ok": False, "refused_reason": "error"}
     if mod is None:
         return {"ok": False, "refused_reason": "missing"}
@@ -2168,7 +2217,7 @@ def _delete_named_entities(conn: sqlite3.Connection, entity_ids: List[str]) -> N
                 except sqlite3.Error:
                     pass
                 conn.execute("DELETE FROM entity_aliases WHERE entity_id = ?", (entity_id,))
-                conn.execute("DELETE FROM entities WHERE id = ?", (entity_id,))
+                _drop_notebook_for_entity(conn, entity_id); conn.execute("DELETE FROM entities WHERE id = ?", (entity_id,))
             conn.execute("COMMIT")
         except Exception:
             try:
@@ -3559,7 +3608,13 @@ def _fold_legacy_inflight(conn: sqlite3.Connection) -> None:
         from . import store as _store
     except ImportError:
         import store as _store
-    raw = _store.meta_get(conn, META_PENDING_ERASURES)
+    # P11-T6: startup's write takes the database file lock before any row changes.
+    pending = _store.meta_get(conn, META_PENDING_ERASURES)
+    proactive = _store.meta_get(conn, META_PENDING_PROACTIVE)
+    hold = _store.meta_get(conn, META_FORGET_HOLD)
+    if pending or proactive or hold:
+        conn.execute("BEGIN IMMEDIATE")
+    raw = pending
     if raw:
         try:
             ids = json.loads(raw)
@@ -3573,7 +3628,7 @@ def _fold_legacy_inflight(conn: sqlite3.Connection) -> None:
             "DELETE FROM meta WHERE key = ? AND value = ''",
             (META_PENDING_ERASURES,),
         )
-    raw = _store.meta_get(conn, META_PENDING_PROACTIVE)
+    raw = proactive
     if raw:
         _recovery(conn, "proactive", "steps_pending", "memory", payload=raw)
         _store.meta_set(conn, META_PENDING_PROACTIVE, "")
@@ -3581,7 +3636,7 @@ def _fold_legacy_inflight(conn: sqlite3.Connection) -> None:
             "DELETE FROM meta WHERE key = ? AND value = ''",
             (META_PENDING_PROACTIVE,),
         )
-    raw = _store.meta_get(conn, META_FORGET_HOLD)
+    raw = hold
     if raw:
         _recovery(conn, "hold", "steps_pending", "memory", payload=raw)
         _store.meta_set(conn, META_FORGET_HOLD, "")
@@ -3589,6 +3644,8 @@ def _fold_legacy_inflight(conn: sqlite3.Connection) -> None:
             "DELETE FROM meta WHERE key = ? AND value = ''",
             (META_FORGET_HOLD,),
         )
+    if conn.in_transaction:
+        conn.commit()
 
 
 def purge_audit_tombstones(conn: sqlite3.Connection, *, now: Optional[datetime] = None) -> int:
@@ -3596,6 +3653,8 @@ def purge_audit_tombstones(conn: sqlite3.Connection, *, now: Optional[datetime] 
     clock = now or datetime.now(timezone.utc)
     cutoff = (clock - timedelta(days=366)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
+        # P11-T6: file-level lock. A second writer waits on the database, not a module object.
+        conn.execute("BEGIN IMMEDIATE")
         cur = conn.execute(
             "DELETE FROM audit_tombstones WHERE erased_at < ?",
             (cutoff,),
@@ -3603,6 +3662,10 @@ def purge_audit_tombstones(conn: sqlite3.Connection, *, now: Optional[datetime] 
         conn.commit()
         return int(cur.rowcount)
     except sqlite3.Error:
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            pass
         return 0
 
 
@@ -3652,7 +3715,7 @@ def run_source_forget(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[st
     return advance_recovery(conn, row_id)
 
 
-def apply_scope(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[str, Any]:
+def apply_scope(conn: sqlite3.Connection, spec: Dict[str, Any], *, skip_render: bool = False) -> Dict[str, Any]:
     """One forget scope. Phrase-to-scope stays in T6. The handler passes the scope."""
     # P11-T5: archive hides. Erase deletes, and only after confirmation.
     kind = str(spec.get("scope_kind") or "")
@@ -3666,6 +3729,16 @@ def apply_scope(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[str, Any
         resume_recovery(conn)
     except Exception:
         pass
+    proactive_after = None
+    if kind == "erase" and spec.get("confirmed") and spec.get("entity_id"):
+        # P11-T6: capture the name before the claim delete. The profile forget runs after it.
+        entity_id = str(spec.get("entity_id"))
+        named = conn.execute("SELECT name FROM entities WHERE id = ?", (entity_id,)).fetchone()
+        proactive_after = {
+            "entity_id": entity_id,
+            "name": (named["name"] if named else "") or "",
+            "hashes": _alias_hashes(conn, entity_id),
+        }
     if kind == "source":
         result = run_source_forget(conn, spec)
         _set_forget_result(bool(result.get("ok")), result.get("state") or "complete", False)
@@ -3686,6 +3759,19 @@ def apply_scope(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[str, Any
             except Exception:
                 pass
             return {"ok": False, "state": "nothing_committed", "reason": "db_error", "disclosure": ""}
+    if proactive_after and result.get("reason") == "erased":
+        try:
+            apply_entity_proactive_forget(
+                conn,
+                proactive_after["entity_id"],
+                name=proactive_after["name"],
+                hashes=proactive_after["hashes"],
+            )
+        except Exception:
+            memlog.write_event("zola_memory.proactive_forget_failed", reason="erase")
+    if skip_render:
+        _set_forget_result(bool(result.get("ok")), result.get("state") or "complete", False)
+        return result
     render_state = invoke_render_hooks(result)
     if render_state == "steps_pending":
         result["state"] = "steps_pending"
@@ -3704,7 +3790,13 @@ def _apply_scope_locked(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[
     if entity_id and entity_id in _anchors() and kind in ("archive", "erase", "suppress"):
         return {"ok": False, "state": "nothing_committed", "reason": "refused_anchor", "removed": 0, "disclosure": ""}
     if kind == "archive":
-        return _archive(conn, entity_id)
+        result = _archive(conn, entity_id)
+        for key in spec.get("import_keys") or []:
+            conn.execute(
+                "UPDATE notebook_entries SET subject_entity_id = ? WHERE import_key = ?",
+                (entity_id, str(key)),
+            )
+        return result
     if kind == "lift":
         return _lift(conn, entity_id)
     if kind == "erase":
@@ -3715,7 +3807,24 @@ def _apply_scope_locked(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[
         ids = list(spec.get("claim_ids") or [])
         if spec.get("claim_id"):
             ids.append(str(spec["claim_id"]))
-        return _forget_proposition(conn, ids)
+        result = _forget_proposition(conn, ids)
+        forgotten = 0
+        for key in spec.get("import_keys") or []:
+            cur = conn.execute(
+                "UPDATE notebook_entries SET record_state = 'forgotten' WHERE import_key = ? AND record_state = 'active'",
+                (str(key),),
+            )
+            forgotten += cur.rowcount
+        if spec.get("import_keys") and forgotten == 0 and result.get("removed", 0) == 0:
+            memlog.write_event("zola_memory.journal_unmatched", reason="proposition")
+        result["removed"] = int(result.get("removed") or 0) + forgotten
+        return result
+    if kind == "set_aside":
+        return _set_aside_notes(conn, spec)
+    if kind == "name_suppress":
+        return _suppress_name(conn, str(spec.get("name_key") or ""))
+    if kind == "lift_name":
+        return _lift_name_key(conn, str(spec.get("name_key") or ""))
     if kind == "source":
         return _forget_source(conn, str(spec.get("item_id") or ""))
     if kind == "topic":
@@ -3821,7 +3930,7 @@ def _erase_entity(conn: sqlite3.Connection, entity_id: str) -> Dict[str, Any]:
     except sqlite3.Error:
         pass
     conn.execute("DELETE FROM entity_aliases WHERE entity_id = ?", (entity_id,))
-    conn.execute("DELETE FROM entities WHERE id = ?", (entity_id,))
+    _drop_notebook_for_entity(conn, entity_id); conn.execute("DELETE FROM entities WHERE id = ?", (entity_id,))
     _audit(conn, "erase", {"removed": removed, "episodes": len(episode_ids)})
     return {"ok": True, "state": "complete", "reason": "erased", "removed": removed, "disclosure": "Erased after confirmation."}
 
@@ -3875,6 +3984,86 @@ def _forget_topic(conn: sqlite3.Connection, subject_id: str, group: str) -> Dict
     return {"ok": True, "state": "complete", "reason": "forgotten", "removed": removed, "disclosure": ""}
 
 
+def _set_aside_notes(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[str, Any]:
+    """Hide the notes. Reversible. A name suppression is separate, and only when asked."""
+    link = str(spec.get("name_key") or "")
+    for key in spec.get("import_keys") or []:
+        conn.execute(
+            "UPDATE notebook_entries SET record_state = 'set_aside', name_key = ? "
+            "WHERE import_key = ? AND record_state = 'active'",
+            (link, str(key)),
+        )
+    if spec.get("also_suppress") and link:
+        _suppress_name(conn, link)
+    return {
+        "ok": True,
+        "state": "complete",
+        "reason": "set_aside",
+        "removed": 0,
+        "disclosure": "Set aside. Nothing was deleted.",
+    }
+
+
+def _lift_name_key(conn: sqlite3.Connection, name_key: str) -> Dict[str, Any]:
+    if not name_key:
+        return {"ok": False, "state": "nothing_committed", "reason": "missing_name", "removed": 0, "disclosure": ""}
+    cur = conn.execute(
+        "UPDATE suppression SET lifted_at = ? WHERE name_key = ? AND lifted_at IS NULL",
+        (_now_stamp(), name_key),
+    )
+    restored = conn.execute(
+        "UPDATE notebook_entries SET record_state = 'active', name_key = '' "
+        "WHERE record_state = 'set_aside' AND name_key = ?",
+        (name_key,),
+    )
+    lifted = int(cur.rowcount)
+    brought = int(restored.rowcount)
+    if lifted == 0 and brought == 0:
+        return {
+            "ok": False,
+            "state": "refused",
+            "reason": "not_in_store",
+            "removed": 0,
+            "lifted": 0,
+            "restored": 0,
+            "disclosure": "",
+        }
+    return {
+        "ok": True,
+        "state": "complete",
+        "reason": "lifted",
+        "removed": 0,
+        "lifted": lifted,
+        "restored": brought,
+        "disclosure": "Brought back.",
+    }
+
+
+def _suppress_name(conn: sqlite3.Connection, name_key: str) -> Dict[str, Any]:
+    if not name_key:
+        return {"ok": False, "state": "refused", "reason": "missing_name", "removed": 0, "disclosure": ""}
+    existing = conn.execute(
+        "SELECT id FROM suppression WHERE name_key = ? AND lifted_at IS NULL",
+        (name_key,),
+    ).fetchone()
+    if existing is None:
+        conn.execute(
+            "INSERT INTO suppression (id, entity_id, predicate_group, sensitivity_class, record_kind, created_at, lifted_at, name_key) "
+            "VALUES (?, NULL, NULL, NULL, 'suppress', ?, NULL, ?)",
+            (new_id(), _now_stamp(), name_key),
+        )
+    return {
+        "ok": True,
+        "state": "complete",
+        "reason": "suppressed",
+        "removed": 0,
+        "disclosure": (
+            "Say you won't keep anything new that mentions it. "
+            "Say you haven't removed anything you already have."
+        ),
+    }
+
+
 def _forget_class(conn: sqlite3.Connection, subject_id: str, sensitivity: str) -> Dict[str, Any]:
     try:
         from .world import contracts
@@ -3899,4 +4088,266 @@ def _forget_class(conn: sqlite3.Connection, subject_id: str, sensitivity: str) -
     removed = _delete_claim_ids(conn, doomed)
     _audit(conn, "class", {"removed": removed})
     return {"ok": True, "state": "complete", "reason": "forgotten", "removed": removed, "disclosure": ""}
+
+
+_JOURNAL_CRASH = ""
+
+
+def set_journal_crash_for_tests(point: str) -> None:
+    """Test-only. Empty string disables the crash points."""
+    global _JOURNAL_CRASH
+    _JOURNAL_CRASH = point or ""
+
+
+def _journal_append(hermes_home: Path, record: Dict[str, Any]) -> bool:
+    if _JOURNAL_CRASH == "cancel_fail" and record.get("marker") == "cancelled":
+        memlog.write_event("zola_memory.journal_failed", reason="cancel")
+        return False
+    try:
+        from .world import journal as _journal
+    except ImportError:
+        from world import journal as _journal
+    ok = _journal.append_record(_journal.journal_path(hermes_home), record)
+    marker = str(record.get("marker") or "")
+    if ok and _JOURNAL_CRASH == "after_" + marker:
+        raise RuntimeError("journal_crash")
+    return ok
+
+
+def _intent_fields(spec: Dict[str, Any], forget_id: str) -> Dict[str, Any]:
+    # P11-T6: the intent is content-free and is written before the store commit.
+    fields = {
+        "marker": "intent",
+        "forget_id": forget_id,
+        "scope_kind": str(spec.get("scope_kind") or ""),
+        "entity_id": str(spec.get("entity_id") or ""),
+        "item_id": str(spec.get("item_id") or ""),
+        "name_key": str(spec.get("name_key") or ""),
+        "source_key_hash": str(spec.get("source_key_hash") or ""),
+        "import_keys": [str(key) for key in (spec.get("import_keys") or [])],
+        "claim_ids": [str(key) for key in (spec.get("claim_ids") or [])],
+        "generation": int(spec.get("generation") or 0),
+    }
+    if spec.get("also_suppress"):
+        fields["also_suppress"] = True
+    return fields
+
+
+def journaled_apply(conn: sqlite3.Connection, spec: Dict[str, Any], hermes_home: Path) -> Dict[str, Any]:
+    """Intent, then the store commit, then the committed marker, then render."""
+    forget_id = new_id()
+    home = Path(hermes_home)
+    if not _journal_append(home, _intent_fields(spec, forget_id)):
+        return {
+            "ok": False,
+            "state": "steps_pending",
+            "step": "journal",
+            "reason": "journal",
+            "guidance": "Do not say it is done. The forget is not recorded yet.",
+        }
+    if _JOURNAL_CRASH == "after_intent":
+        raise RuntimeError("journal_crash")
+    try:
+        result = apply_scope(conn, spec, skip_render=True)
+    except Exception:
+        result = {"ok": False, "state": "nothing_committed", "reason": "db_error"}
+    state = str(result.get("state") or "")
+    if state == "steps_pending":
+        # The store commit started. A cancelled marker would stop replay from finishing it.
+        result["guidance"] = result.get("disclosure") or "That removal is still finishing."
+        return result
+    if not result.get("ok") or state in ("nothing_committed", "refused"):
+        if not _journal_append(home, {"marker": "cancelled", "forget_id": forget_id}):
+            return {
+                "ok": False,
+                "state": "steps_pending",
+                "step": "journal",
+                "reason": "cancel_unwritten",
+                "guidance": "Do not say nothing was removed. The forget is still pending.",
+            }
+        result["state"] = state or "nothing_committed"
+        result["guidance"] = "Say that nothing was removed."
+        return result
+    if _JOURNAL_CRASH == "after_commit":
+        raise RuntimeError("journal_crash")
+    if not _journal_append(home, {"marker": "committed", "forget_id": forget_id}):
+        return {
+            "ok": True,
+            "state": "steps_pending",
+            "step": "journal",
+            "reason": "committed_unwritten",
+            "guidance": "Do not say it is done. The notebook update is still finishing.",
+        }
+    if _JOURNAL_CRASH == "after_committed":
+        raise RuntimeError("journal_crash")
+    try:
+        from .world import notebook as _notebook
+    except ImportError:
+        from world import notebook as _notebook
+    rendered = _notebook.render(conn, home)
+    if not rendered.get("ok"):
+        return {
+            "ok": True,
+            "state": "steps_pending",
+            "step": "render",
+            "reason": rendered.get("status") or "render",
+            "guidance": "Do not say the notebook is updated. Memory is not ready.",
+            "render": rendered,
+        }
+    if _JOURNAL_CRASH == "after_reply":
+        raise RuntimeError("journal_crash")
+    result["state"] = "complete"
+    result["guidance"] = _done_guidance(spec, result)
+    return result
+
+
+_LIFT_BACK = (
+    "That name is back. Ask whether he wants you to save the earlier thing now; "
+    "don't save anything in this turn unless he asks again."
+)
+
+
+def _done_guidance(spec: Dict[str, Any], result: Dict[str, Any]) -> str:
+    """What she may say. A removal word only when this result removed something."""
+    kind = str(spec.get("scope_kind") or "")
+    reason = str(result.get("reason") or "")
+    if kind in ("lift_name", "lift"):
+        brought = int(result.get("lifted") or 0) or int(result.get("restored") or 0)
+        if kind == "lift_name" and not brought:
+            return "Say you cannot bring that back. Do not say it returned."
+        if kind == "lift" and reason != "lifted":
+            return "Say you cannot bring that back. Do not say it returned."
+        return _LIFT_BACK
+    if kind == "set_aside":
+        guidance = "You may say those notes are set aside, and that this can be undone."
+        if spec.get("also_suppress"):
+            guidance += (
+                " Say you won't keep anything new that mentions it. "
+                "Say you haven't removed anything you already have."
+            )
+        return guidance
+    if kind == "name_suppress" or reason == "suppressed":
+        return (
+            "Say you won't keep anything new that mentions it. "
+            "Say you haven't removed anything you already have."
+        )
+    if kind == "source":
+        word = "text" if str(spec.get("channel") or "") == "text" else "email"
+        return (
+            "Say that %s is removed from what you keep; "
+            "it is still in his mail and in this conversation."
+        ) % word
+    return "You may say this is done. Do not promise anything the state does not show."
+
+
+def replay_journal(conn: sqlite3.Connection, hermes_home: Path) -> int:
+    """Apply intent records that have no cancelled marker. Idempotent."""
+    try:
+        from .world import journal as _journal
+    except ImportError:
+        from world import journal as _journal
+    applied = 0
+    for intent in _journal.open_intents(_journal.journal_path(hermes_home)):
+        spec = {
+            "scope_kind": intent.get("scope_kind") or "",
+            "entity_id": intent.get("entity_id") or "",
+            "item_id": intent.get("item_id") or "",
+            "name_key": intent.get("name_key") or "",
+            "import_keys": intent.get("import_keys") or [],
+            "claim_ids": intent.get("claim_ids") or [],
+            "confirmed": True,
+        }
+        if intent.get("also_suppress"):
+            spec["also_suppress"] = True
+        if spec["scope_kind"] == "name_suppress" or (
+            spec["scope_kind"] == "suppress" and spec["name_key"] and not spec["entity_id"]
+        ):
+            spec["scope_kind"] = "name_suppress"
+        apply_scope(conn, spec, skip_render=True)
+        applied += 1
+    memlog.write_event("zola_memory.journal_replay", ok=True, count=applied)
+    return applied
+
+
+def insert_pending_confirm(conn: sqlite3.Connection, row: Dict[str, Any]) -> None:
+    """The bound ask. Not a forget, and not journaled."""
+    # P11-T6: phrase_scope decides; forget.py is the only writer of this table.
+    conn.execute(
+        "INSERT INTO pending_confirms (id, scope_kind, session_hash, generation, target_ids_json, "
+        "source_key_hash, import_keys_json, question_kind, name_hint, note_count, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            row["id"],
+            row["scope_kind"],
+            row["session_hash"],
+            int(row.get("generation") or 0),
+            row.get("target_ids_json") or "[]",
+            row.get("source_key_hash") or "",
+            row.get("import_keys_json") or "[]",
+            row["question_kind"],
+            row.get("name_hint") or "",
+            int(row.get("note_count") or 0),
+            row.get("created_at") or _now_stamp(),
+        ),
+    )
+    conn.commit()
+
+
+def delete_pending_confirm(conn: sqlite3.Connection, confirm_id: str) -> None:
+    conn.execute("DELETE FROM pending_confirms WHERE id = ?", (confirm_id,))
+    conn.commit()
+
+
+def clear_pending_confirms(conn: sqlite3.Connection) -> None:
+    """Awaiting rows are not forgets. Plugin load drops them."""
+    # P11-T6: a restart asks again and removes nothing.
+    try:
+        # P11-T6: file-level lock for the startup clear.
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM pending_confirms")
+        conn.commit()
+    except sqlite3.Error:
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            pass
+        memlog.write_event("zola_memory.confirm_clear_failed", reason="db")
+
+
+def save_name_blocked(conn: sqlite3.Connection, text: str) -> bool:
+    try:
+        from .world import notebook as _notebook
+    except ImportError:
+        from world import notebook as _notebook
+    blocked = {
+        str(row["name_key"])
+        for row in conn.execute(
+            "SELECT name_key FROM suppression WHERE lifted_at IS NULL AND name_key IS NOT NULL AND name_key != ''"
+        )
+    }
+    for row in conn.execute(
+        "SELECT entities.name AS name FROM suppression "
+        "JOIN entities ON entities.id = suppression.entity_id "
+        "WHERE suppression.record_kind = 'archive' AND suppression.lifted_at IS NULL"
+    ):
+        blocked.add(_notebook.name_key(str(row["name"] or "")))
+    hits = [key for key in _notebook.match_keys(text) if key in blocked]
+    if not hits:
+        return False
+    form = "ambiguous" if len(hits) > 1 else _notebook.match_form(text, hits[0])
+    memlog.write_event("zola_memory.name_key_match", form=form, count=len(hits))
+    return True
+
+
+def active_claim_texts(conn: sqlite3.Connection) -> list:
+    """Active claims as (id, value_text). The claim read stays in this module."""
+    return list(conn.execute("SELECT id, value_text FROM claims WHERE record_state = 'active'"))
+
+
+def claim_is_active(conn: sqlite3.Connection, claim_id: str) -> bool:
+    row = conn.execute(
+        "SELECT record_state FROM claims WHERE id = ?",
+        (str(claim_id),),
+    ).fetchone()
+    return row is not None and str(row["record_state"]) == "active"
 
