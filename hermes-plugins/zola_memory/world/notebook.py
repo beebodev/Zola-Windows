@@ -82,6 +82,19 @@ def char_limits(hermes_home: Path) -> Tuple[int, int]:
     return user_limit, memory_limit
 
 
+_SAVED_GUIDANCE = "Describe only what is in stored_text."
+
+
+def _refused(reason: str, guidance: str, **extra: Any) -> Dict[str, Any]:
+    """A refused save names no stored sentence. The guidance says nothing was kept."""
+    text = guidance
+    if "nothing was kept" not in text.casefold():
+        text = text.rstrip() + " Nothing was kept."
+    payload = {"ok": False, "state": "refused", "reason": reason, "guidance": text}
+    payload.update(extra)
+    return payload
+
+
 def normalize_text(text: str) -> str:
     return " ".join((text or "").split())
 
@@ -328,14 +341,12 @@ def save_entry(
     # P11-T6: the old save rule runs on this text, then the store, then the renderer.
     cleaned = normalize_text(text)
     if not cleaned:
-        return {"ok": False, "state": "refused", "reason": "empty", "guidance": "Say you did not keep it."}
+        return _refused("empty", "Say you did not keep it.")
     if sensitivity not in _SENSITIVITY:
-        return {
-            "ok": False,
-            "state": "refused",
-            "reason": "missing_sensitivity",
-            "guidance": "Say you did not keep it. Sensitivity was not one of the three values.",
-        }
+        return _refused(
+            "missing_sensitivity",
+            "Say you did not keep it. Sensitivity was not one of the three values.",
+        )
     try:
         from . import cross_plugin
     except ImportError:
@@ -343,12 +354,7 @@ def save_entry(
     guard = cross_plugin.resolve_memory_guard()
     if guard is None:
         memlog.write_event("zola_memory.save_rule_unavailable", reason="resolver")
-        return {
-            "ok": False,
-            "state": "refused",
-            "reason": "save_rule_unavailable",
-            "guidance": "Say you did not keep it.",
-        }
+        return _refused("save_rule_unavailable", "Say you did not keep it.")
     decision = guard.evaluate_memory_taint(
         "memory",
         {"action": "add", "content": cleaned},
@@ -364,13 +370,11 @@ def save_entry(
             rule = "exact_words"
         else:
             rule = "block"
-        return {
-            "ok": False,
-            "state": "refused",
-            "reason": "save_rule",
-            "rule": rule,
-            "guidance": "Say you did not keep it. His words were not the save.",
-        }
+        return _refused(
+            "save_rule",
+            "Say you did not keep it. His words were not the save.",
+            rule=rule,
+        )
     try:
         from .. import forget as _forget
     except ImportError:
@@ -383,32 +387,19 @@ def save_entry(
         except ImportError:
             from world import phrase_scope
         if phrase_scope._turn_asks_lift(session_id):
-            return {
-                "ok": False,
-                "state": "refused",
-                "reason": "use_bring_back",
-                "guidance": (
-                    "He asked to bring it back. Call zola_forget_scope with scope bring_back first."
-                ),
-            }
-        return {
-            "ok": False,
-            "state": "refused",
-            "reason": "suppressed",
-            "guidance": (
-                "Say you did not keep it. That name is set aside. "
-                "If he asks to bring it back, call zola_forget_scope with scope bring_back "
-                "and the same name, then save again only if he asks."
-            ),
-        }
+            return _refused(
+                "use_bring_back",
+                "He asked to bring it back. Call zola_forget_scope with scope bring_back first.",
+            )
+        return _refused(
+            "suppressed",
+            "Say you did not keep it. That name is set aside. "
+            "If he asks to bring it back, call zola_forget_scope with scope bring_back "
+            "and the same name, then save again only if he asks.",
+        )
     target = _ABOUT.get(str(about or ""))
     if target is None:
-        return {
-            "ok": False,
-            "state": "refused",
-            "reason": "missing_about",
-            "guidance": "Say you did not keep it.",
-        }
+        return _refused("missing_about", "Say you did not keep it.")
     key = import_key(target, cleaned)
     extra = {
         "target": target,
@@ -420,20 +411,21 @@ def save_entry(
         "name_key": "",
     }
     if sensitivity != "sensitive" and not fits(conn, hermes_home, extra=extra):
-        return {
-            "ok": False,
-            "state": "refused",
-            "reason": "notebook_full",
-            "guidance": "Say the notebook is full and you did not keep it.",
-        }
+        return _refused("notebook_full", "Say the notebook is full and you did not keep it.")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with store.locked(conn):
         existing = conn.execute(
-            "SELECT id, record_state FROM notebook_entries WHERE import_key = ?",
+            "SELECT id, text, record_state FROM notebook_entries WHERE import_key = ?",
             (key,),
         ).fetchone()
         if existing is not None and str(existing["record_state"]) == "active":
-            return {"ok": True, "state": "complete", "reason": "already", "guidance": "Say you already have it."}
+            return {
+                "ok": True,
+                "state": "complete",
+                "reason": "already",
+                "guidance": _SAVED_GUIDANCE,
+                "stored_text": str(existing["text"] or ""),
+            }
         conn.execute("BEGIN IMMEDIATE")
         if existing is not None:
             conn.execute(
@@ -457,12 +449,14 @@ def save_entry(
             "step": "render",
             "reason": rendered.get("status") or "render",
             "guidance": "Do not say the notebook is updated. Memory is not ready.",
+            "stored_text": cleaned,
         }
     return {
         "ok": True,
         "state": "complete",
         "reason": "saved",
-        "guidance": "You may say you kept it.",
+        "guidance": _SAVED_GUIDANCE,
+        "stored_text": cleaned,
         "import_key": key,
     }
 
