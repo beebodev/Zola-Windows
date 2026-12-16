@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5m M2 hook audit; no other exit miss | 7506b20 |
+| 5 Dev check | Phase 5m M3 transcript line live order | 7506b20 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -1149,3 +1149,5 @@ M2. Audit of T5 and T6 behaviour that depends on a per-tool hook for a tool that
 - Forget guard `pre_tool_call`. `forget.py:3080`. The executor dispatches it before both inline and registry tools (`agent/tool_executor.py:622`, `agent/agent_runtime_helpers.py:2211`). Reached live.
 
 - Memory-file seal `post_tool_call`. `__init__.py:191`, and it returns unless the tool is `memory`. Inline tools do emit `post_tool_call` (`inline_tool_executors.py:29`). Reached if `memory` runs. The offered catalog does not include `memory`. The cutover write path is the render hook. Not an exit miss.
+
+M3. A fresh interpreter calls the adapter. After a tombstone is planted, the model's context contains the transcript line. A second interpreter on the same store still has it. A store with no tombstone in the window does not. The line's bytes do not contain the planted forgotten text. Shown failing with the line function forced empty: `has_line` false, `{'has_line': False, 'line_has_secret': False}`. The snapshot fixture with no forget on record stays `13f7c309e04c7522ed8dc7886c919f086ada11ba447565bacf8d249d677cb272`.

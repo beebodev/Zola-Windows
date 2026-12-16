@@ -1906,5 +1906,102 @@ def _live_decisions() -> list:
     return _LIVE_DECISIONS
 
 
+_TRANSCRIPT_SCRIPT = r"""
+import json
+import os
+import sys
+from pathlib import Path
+
+home = Path(sys.argv[1])
+mode = sys.argv[2]
+report = Path(sys.argv[3])
+os.environ["HERMES_HOME"] = str(home)
+sys.path.insert(0, sys.argv[4])
+sys.path.insert(0, sys.argv[5])
+os.chdir(home)
+
+import forget
+import registry
+import store
+from world import hermes_adapter
+
+secret = "north window latch sticks"
+conn = store.open_store(home)
+if mode == "plant":
+    conn.execute(
+        "INSERT INTO audit_tombstones (id, scope_kind, generation, counts_json, erased_at) "
+        "VALUES ('live-1', 'source', 1, ?, '2026-06-02T00:00:00Z')",
+        (json.dumps({"forgotten": secret}),),
+    )
+    conn.commit()
+forget._NOTICES.clear()
+forget.set_client_origin_override_for_tests(True)
+
+class Provider:
+    _platform = "tui"
+    _parent_session_id = ""
+
+provider = Provider()
+provider._conn = conn
+registry.put("s-live", provider)
+result = hermes_adapter.pre_llm_call_hook(
+    session_id="s-live", platform="tui", user_message="hello", turn_id="t-live",
+)
+text = "" if result is None else str(result.get("context") or "")
+line = forget.past_chat_context_line(conn)
+report.write_text(json.dumps({
+    "has_line": "old conversation transcripts" in text,
+    "line_has_secret": secret.encode("utf-8") in line.encode("utf-8"),
+}), encoding="utf-8")
+"""
+
+_SNAPSHOT_FIXTURE_SHA256 = "13f7c309e04c7522ed8dc7886c919f086ada11ba447565bacf8d249d677cb272"
+
+
+class TranscriptLineLiveTests(unittest.TestCase):
+    def _run(self, home: Path, mode: str) -> dict:
+        report = home / ("line-%s.json" % mode)
+        completed = subprocess.run(
+            [
+                sys.executable, "-c", _TRANSCRIPT_SCRIPT,
+                str(home), mode, str(report), str(_MEMORY), str(_HERMES),
+            ],
+            cwd=str(home),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        detail = report.read_text(encoding="utf-8") if report.is_file() else ""
+        self.assertEqual(completed.returncode, 0, (completed.stderr or "")[-2000:] + "\n" + detail)
+        return json.loads(detail)
+
+    def test_the_line_survives_a_new_interpreter(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "memories").mkdir()
+            planted = self._run(home, "plant")
+            self.assertTrue(planted["has_line"], planted)
+            self.assertFalse(planted["line_has_secret"], planted)
+            restarted = self._run(home, "read")
+        self.assertTrue(restarted["has_line"], restarted)
+        self.assertFalse(restarted["line_has_secret"], restarted)
+
+    def test_no_forget_in_the_window_omits_the_line(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "memories").mkdir()
+            empty = self._run(home, "empty")
+        self.assertFalse(empty["has_line"], empty)
+        self.assertFalse(empty["line_has_secret"], empty)
+
+    def test_snapshot_fixture_with_no_forget_is_unchanged(self) -> None:
+        fixture = Path(__file__).resolve().parent / "fixtures" / "p11_t3_snapshot_base.json"
+        digest = hashlib.sha256(fixture.read_bytes()).hexdigest()
+        self.assertEqual(digest, _SNAPSHOT_FIXTURE_SHA256)
+        stored = json.loads(fixture.read_text(encoding="utf-8"))
+        self.assertNotIn("old conversation transcripts", json.dumps(stored))
+
+
 if __name__ == "__main__":
     unittest.main()
