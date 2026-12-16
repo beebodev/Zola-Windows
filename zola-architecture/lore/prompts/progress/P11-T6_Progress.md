@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5n suites passed; idle gate next | 9a70770 |
+| 5 Dev check | Phase 5n idle gate exit 0; restart then G1 | e477b51 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -1197,3 +1197,5 @@ N2. `0caabbf`. Discovery registers the six hooks as forwarders in `command_forwa
 N3. Shown failing on the code before that commit, one fresh interpreter, 14.014s: `registered` was `[]`, `has_time` false, `has_line` false, `unavailable_events` 0. After the forwarders, the same test passes in 13.703s. The request the model would receive has the time block and, after a tombstone, the transcript line. A generation bump during assembly withholds the saved note from that request. A second interpreter on the same store still has the line and the time block. A session with no provider adds no memory context and logs the event twice, once per `pre_llm_call` forwarder. Every registered zola_memory hook is invoked on that turn: `missing_hooks` is empty. The line does not contain the planted forgotten token.
 
 N4. `discover -s tests` 529 passed in 110.353s. `discover -s slowtests` 42 passed in 37.419s. Both under 120s. The memory floor is 529. The slow floor stays 42.
+
+Idle gate on `e477b51`, dirty false, exit 0. CPU samples before the run: 10.6, 13.9, 7.4. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261216-095032\result.json`. Times: client_checks 438/28.148, stable_scripts 60/138.443, dev_tools 16/3.696, zola_workspace 630/89.618, zola_memory 529/110.417, zola_memory_slow 42/37.382, zola_tools 44/0.313, zola_phone 72/21.464, speech_owner 69/3.576, kotlin_unit 98/25.163, gate_self 34/43.034.
