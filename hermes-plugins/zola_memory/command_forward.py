@@ -142,11 +142,30 @@ def forward_post_tool(**kwargs):
     return _provider_hook("", "post_tool_call_hook", "post_tool", kwargs)
 
 
+_BLOCK = {
+    "action": "block",
+    "message": "I can't use that tool right now.",
+}
+
+
 def forward_pre_tool(**kwargs):
+    # An exception here is a failed safety step. The tool does not run.
+    try:
+        safety = _provider_hook("world.outside", "before_tool", "pre_tool", kwargs)
+    except Exception:
+        _miss("pre_tool")
+        return dict(_BLOCK)
+    if isinstance(safety, dict) and safety.get("action") == "block":
+        return safety
     return _provider_hook("forget", "pre_tool_call_hook", "pre_tool", kwargs)
 
 
 def forward_transform(**kwargs):
+    # Capture after the tool. The result string is left to the forget hook.
+    try:
+        _provider_hook("world.outside", "after_tool", "transform", kwargs)
+    except Exception:
+        _miss("transform")
     return _provider_hook("forget", "transform_tool_result_hook", "transform", kwargs)
 
 

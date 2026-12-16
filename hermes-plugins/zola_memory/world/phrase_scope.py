@@ -81,7 +81,7 @@ def _seen_tools(conn: sqlite3.Connection, session_id: str, tools: tuple) -> List
 # There is no second Hermes tool whose capture channel is a text list.
 _CHANNEL_TOOLS = {
     "email": {"read": ("gmail_read",), "list": ("gmail_search",)},
-    "text": {"read": ("phone_read_texts",), "list": ()},
+    "text": {"read": ("phone_read_texts", "text"), "list": ()},
 }
 
 
@@ -244,7 +244,12 @@ def _ask_which(conn, session_id: str, channel: str, rows) -> str:
 def _forget_channel(conn, home, session_id, channel, count) -> str:
     del count
     tools = _CHANNEL_TOOLS.get(channel) or {"read": (), "list": ()}
+    emails = _seen(conn, session_id, "email") if channel == "email" else []
     reads = _seen_tools(conn, session_id, tools["read"])
+    if len(emails) == 1:
+        reads = list(emails) + reads
+    if len(emails) > 1:
+        return _ask_which(conn, session_id, channel, emails)
     if reads:
         chosen = reads[0]
         source_key = _source_key(channel, session_id, chosen)

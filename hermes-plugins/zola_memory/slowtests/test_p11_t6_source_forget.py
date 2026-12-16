@@ -437,7 +437,7 @@ class SourceForgetLiveOrderTests(unittest.TestCase):
         self.assertTrue(payload["ok"], payload.get("error"))
         self.assertTrue(payload["seen"], payload)
         self.assertTrue(payload["read_framed"], payload)
-        self.assertTrue(any(row[0] == "gmail_read" for row in payload["seen"]), payload["seen"])
+        self.assertTrue(any(row[0] == "email" for row in payload["seen"]), payload["seen"])
         self.assertEqual(payload["email_state"], "complete", payload["email_reason"])
         self.assertTrue(payload["tomb_has_gmail"], payload)
         self.assertEqual(payload["gmail_left"], 0)

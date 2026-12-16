@@ -147,7 +147,7 @@ def _drop_for_forget(conn, session_id: str, item_id: str, generation: int) -> bo
     return forget.forget_touches(conn, item_id, session_id, generation)
 
 
-def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime, turn_id: str = "", generation: int = -1, message_date: str = ""):
+def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime, turn_id: str = "", generation: int = -1, message_date: str = "", lineage_key: str = ""):
     """Write the seen row, then shingles. A shingle failure leaves state seen."""
     seen_at = _stamp(now)
     expires = _expires(now if now.tzinfo else now.replace(tzinfo=timezone.utc))
@@ -184,6 +184,13 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
                 "message_date = excluded.message_date",
                 (session_id, item_id, channel, sender_hash, turn_id or "", seen_at, expires, message_date or ""),
             )
+            columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+            if lineage_key and "lineage_key" in columns:
+                conn.execute(
+                    "UPDATE fingerprint_seen SET lineage_key = ? "
+                    "WHERE session_id = ? AND channel = ? AND item_id = ?",
+                    (lineage_key, session_id, channel, item_id),
+                )
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")
@@ -216,6 +223,28 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
             conn.execute("ROLLBACK")
             raise
     return "present"
+
+
+TOOL_CHANNEL = {
+    "gmail_search": "email",
+    "gmail_read": "email",
+    "gmail_draft": "email",
+    "gmail_send_draft": "email",
+    "phone_read_texts": "text",
+    "phone_read_notifications": "notification",
+    "web_search": "web",
+    "web_extract": "web",
+    "drive_search": "tool_result",
+    "drive_read": "tool_result",
+    "calendar_query": "calendar",
+    "contacts_lookup": "contacts",
+    "session_search": "conversation",
+}
+
+
+def canonical_channel(name: str) -> str:
+    """A tool name becomes its channel. A channel name stays as it is."""
+    return TOOL_CHANNEL.get(name, name)
 
 
 _CAPTURE_HOME: Optional[Path] = None
@@ -259,6 +288,8 @@ def _capture_once(
     sender_hash: str,
     turn_id: str = "",
     generation: int = -1,
+    message_date: str = "",
+    lineage_key: str = "",
 ) -> None:
     conn = _CAPTURE_CONN
     opened = False
@@ -282,6 +313,8 @@ def _capture_once(
             time_context.capture_now(),
             turn_id,
             generation,
+            message_date,
+            lineage_key,
         )
     finally:
         if opened and conn is not None:
@@ -307,7 +340,23 @@ def stable_item_id(body) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
+def _sender_and_date(body, sender_hash: str) -> tuple:
+    sender = sender_hash or "-"
+    message_date = ""
+    if isinstance(body, dict):
+        for key in ("from", "sender", "address", "phone"):
+            if body.get(key):
+                sender = hashlib.sha256(str(body[key]).encode("utf-8")).hexdigest()[:32]
+                break
+        for key in ("internalDate", "message_date", "date"):
+            if body.get(key):
+                message_date = str(body[key])
+                break
+    return sender, message_date
+
+
 def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "-") -> None:
+    channel = canonical_channel(channel)
     bodies = [payload]
     if isinstance(payload, dict):
         for key in ("messages", "items", "emails"):
@@ -317,7 +366,72 @@ def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "
                 break
     for body in bodies:
         text = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False, default=str)
-        capture_shown(session_id, channel, stable_item_id(body), text, sender_hash)
+        sender, message_date = _sender_and_date(body, sender_hash)
+        capture_shown(
+            session_id, channel, stable_item_id(body), text, sender, message_date
+        )
+
+
+def _open_capture():
+    conn = _CAPTURE_CONN
+    if conn is not None:
+        return conn, False
+    if _CAPTURE_HOME is None:
+        return None, False
+    return store.open_store(_CAPTURE_HOME), True
+
+
+def mark_pending(session_id: str, channel: str, item_id: str, lineage_key: str = "") -> None:
+    """A row that is not present. Coverage stays unknown until capture finishes."""
+    conn, opened = _open_capture()
+    if conn is None:
+        raise RuntimeError("capture store is not open")
+    try:
+        try:
+            from .. import time_context
+        except ImportError:
+            import time_context
+        now = time_context.capture_now()
+        seen_at = _stamp(now)
+        expires = _expires(now if now.tzinfo else now.replace(tzinfo=timezone.utc))
+        with store.locked(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "INSERT INTO fingerprint_seen ("
+                "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at"
+                ") VALUES (?, ?, ?, '-', '', 'pending', ?, ?) "
+                "ON CONFLICT(session_id, channel, item_id) DO UPDATE SET state = 'pending'",
+                (session_id, item_id, channel, seen_at, expires),
+            )
+            columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+            if lineage_key and "lineage_key" in columns:
+                conn.execute(
+                    "UPDATE fingerprint_seen SET lineage_key = ? "
+                    "WHERE session_id = ? AND channel = ? AND item_id = ?",
+                    (lineage_key, session_id, channel, item_id),
+                )
+            conn.execute("COMMIT")
+    finally:
+        if opened and conn is not None:
+            conn.close()
+
+
+def delete_pending(session_id: str, channel: str, item_id: str) -> None:
+    conn, opened = _open_capture()
+    if conn is None:
+        return
+    try:
+        with store.locked(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "DELETE FROM fingerprint_seen WHERE session_id = ? AND channel = ? "
+                "AND item_id = ? AND state = 'pending'",
+                (session_id, channel, item_id),
+            )
+            conn.execute("COMMIT")
+    finally:
+        if opened and conn is not None:
+            conn.close()
 
 
 def _mark_seen_only(session_id: str, channel: str, item_id: str, sender_hash: str, turn_id: str = "") -> None:
@@ -370,7 +484,7 @@ def _drain(session_id: str) -> None:
             pass
 
 
-def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender_hash: str = "-") -> None:
+def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender_hash: str = "-", message_date: str = "", lineage_key: str = "") -> None:
     """Workspace entry. A failure or a slow store does not change the tool result."""
     # P11-T4: one worker per session. Over the cap, the item is seen and not shingled.
     # P11-T4: read the turn id here. The worker thread does not see the tool context.
@@ -388,7 +502,10 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
             generation = -1
     if _CAPTURE_CONN is not None:
         try:
-            _capture_once(session_id, channel, item_id, text, sender_hash, turn_id, generation)
+            _capture_once(
+                session_id, channel, item_id, text, sender_hash, turn_id, generation,
+                message_date, lineage_key,
+            )
         except Exception:
             return
         return
@@ -400,7 +517,10 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
         if len(queue) >= _CAPTURE_CAP:
             over = True
         else:
-            queue.append((session_id, channel, item_id, text, sender_hash, turn_id, generation))
+            queue.append((
+                session_id, channel, item_id, text, sender_hash, turn_id, generation,
+                message_date, lineage_key,
+            ))
             over = False
             worker = _WORKERS.get(session_id)
             if not _HOLD_DRAIN and (worker is None or not worker.is_alive()):

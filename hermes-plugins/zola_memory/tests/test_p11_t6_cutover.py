@@ -1502,6 +1502,10 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(asked["state"], "ask")
         self.assertEqual(
             self.conn.execute("SELECT COUNT(*) FROM fingerprint_seen WHERE channel = 'gmail_search'").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM fingerprint_seen WHERE channel = 'email'").fetchone()[0],
             3,
         )
 
