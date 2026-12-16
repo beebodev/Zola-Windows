@@ -138,6 +138,7 @@ CLAIM_CHANNELS: Tuple[str, ...] = (
     "notification",
     "zola_inference",
     "tool_result",
+    "web",
 )
 INDEPENDENCE_EVIDENCE: Tuple[str, ...] = (
     "firsthand",

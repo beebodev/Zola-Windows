@@ -429,6 +429,30 @@ CREATE TABLE IF NOT EXISTS pending_confirms (
 """
 
 
+def apply_v9(conn: sqlite3.Connection) -> None:
+    """Source, topic, file bit, and fingerprint lineage. No row is converted."""
+    # P11-T7: existing notebook rows stay in the file. Outside notes set in_file to 0.
+    note_cols = {row[1] for row in conn.execute("PRAGMA table_info(notebook_entries)")}
+    if "source_channel" not in note_cols:
+        conn.execute("ALTER TABLE notebook_entries ADD COLUMN source_channel TEXT NOT NULL DEFAULT ''")
+    if "source_party_id" not in note_cols:
+        conn.execute("ALTER TABLE notebook_entries ADD COLUMN source_party_id TEXT")
+    if "source_label" not in note_cols:
+        conn.execute("ALTER TABLE notebook_entries ADD COLUMN source_label TEXT NOT NULL DEFAULT ''")
+    if "source_date" not in note_cols:
+        conn.execute("ALTER TABLE notebook_entries ADD COLUMN source_date TEXT NOT NULL DEFAULT ''")
+    if "topic_tag" not in note_cols:
+        conn.execute("ALTER TABLE notebook_entries ADD COLUMN topic_tag TEXT NOT NULL DEFAULT ''")
+    if "in_file" not in note_cols:
+        conn.execute("ALTER TABLE notebook_entries ADD COLUMN in_file INTEGER NOT NULL DEFAULT 1")
+    seen_cols = {row[1] for row in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+    if "lineage_key" not in seen_cols:
+        conn.execute(
+            "ALTER TABLE fingerprint_seen ADD COLUMN lineage_key TEXT NOT NULL DEFAULT ''"
+        )
+    conn.execute("INSERT OR IGNORE INTO claim_channel (channel) VALUES ('web')")
+
+
 def apply_v8(conn: sqlite3.Connection) -> None:
     """Notebook entries, render pairs, and bound confirms. Temporary until T7."""
     # P11-T6: notebook text stays in the store until T7 decides the leftovers.

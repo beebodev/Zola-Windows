@@ -628,7 +628,7 @@ class CutoverTests(unittest.TestCase):
                 (mem / "USER.md").write_text("An old line from schema %s." % version, encoding="utf-8")
                 (mem / "MEMORY.md").write_text("", encoding="utf-8")
                 store.migrate(conn)
-                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "8")
+                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "9")
                 first = notebook_import.run_import(conn, folder)
                 second = notebook_import.run_import(conn, folder)
                 self.assertEqual(first["imported"], 1)
@@ -1987,7 +1987,7 @@ class CutoverTests(unittest.TestCase):
         self.assertIn("Nia fixed", body)
         self.assertIn("brass key", body)
 
-    def test_t7_exit_conversion_loses_nothing(self) -> None:
+    def test_active_note_stays_active_and_a_forgotten_note_stays_forgotten(self) -> None:
         kept = _insert(self.conn, store.TARGET_USER, "Keep this latch.")
         gone = _insert(self.conn, store.TARGET_USER, "Forget this latch.")
         forget.journaled_apply(self.conn, {"scope_kind": "proposition", "import_keys": [gone]}, self.home)

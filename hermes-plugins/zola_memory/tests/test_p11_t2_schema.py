@@ -96,7 +96,7 @@ class MigrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             conn = store.open_store(Path(folder))
             try:
-                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "8")
+                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "9")
                 classes = {
                     row["predicate"]: row["class"]
                     for row in conn.execute(
@@ -128,7 +128,7 @@ class MigrationTests(unittest.TestCase):
                         self.assertNotIn("claims", names)
                         store.migrate(conn)
                         self.assertEqual(
-                            store.meta_get(conn, store.META_SCHEMA_VERSION), "8"
+                            store.meta_get(conn, store.META_SCHEMA_VERSION), "9"
                         )
                         fact_cols = {
                             row[1] for row in conn.execute("PRAGMA table_info(facts)")
@@ -184,6 +184,46 @@ class MigrationTests(unittest.TestCase):
                         self.assertEqual(kept["name"], "Person A")
                     finally:
                         conn.close()
+
+
+class Schema9Tests(unittest.TestCase):
+    def test_from_8_adds_columns_and_converts_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            conn = _at_version(Path(folder), 4)
+            try:
+                claim_schema.apply_v5(conn)
+                claim_schema.apply_v6(conn)
+                claim_schema.apply_v7(conn)
+                claim_schema.apply_v8(conn)
+                conn.execute(
+                    "INSERT INTO meta (key, value) VALUES ('schema_version', '8') "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+                )
+                conn.execute(
+                    "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, "
+                    "sensitivity, record_state, indexed_at, generation) "
+                    "VALUES ('n1', 'user', 'Keep this latch.', 'k1', 'save', "
+                    "'ordinary', 'active', ?, 0)",
+                    (NOW,),
+                )
+                conn.commit()
+                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "8")
+                store.migrate(conn)
+                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "9")
+                cols = {row[1] for row in conn.execute("PRAGMA table_info(notebook_entries)")}
+                self.assertIn("source_label", cols)
+                self.assertIn("topic_tag", cols)
+                self.assertIn("in_file", cols)
+                seen = {row[1] for row in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+                self.assertIn("lineage_key", seen)
+                row = conn.execute(
+                    "SELECT record_state, in_file FROM notebook_entries WHERE id = 'n1'"
+                ).fetchone()
+                self.assertEqual(row["record_state"], "active")
+                self.assertEqual(int(row["in_file"]), 1)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 0)
+            finally:
+                conn.close()
 
 
 class RefusalTests(unittest.TestCase):
