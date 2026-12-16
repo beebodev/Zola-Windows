@@ -463,3 +463,219 @@ class SourceForgetLiveOrderTests(unittest.TestCase):
             ("complete", "forgotten", 1, "complete", "forgotten", 1, 0),
         )
         self.assertGreaterEqual(payload["ignored_notes"], 1)
+
+
+_NAME_SCRIPT = textwrap.dedent(
+    r"""
+    import json
+    import os
+    import sys
+    from pathlib import Path
+
+    home = sys.argv[1]
+    hermes = sys.argv[2]
+    report_path = sys.argv[3]
+    os.environ["HERMES_HOME"] = home
+    sys.path.insert(0, hermes)
+    os.chdir(home)
+
+    def finish(payload):
+        Path(report_path).write_text(json.dumps(payload), encoding="utf-8")
+
+    try:
+        from hermes_cli.plugins import discover_plugins
+        from plugins.memory import load_memory_provider
+        from run_agent import AIAgent
+        from tui_gateway.server import _load_enabled_toolsets
+
+        discover_plugins()
+        enabled = _load_enabled_toolsets("cli")
+        agent = AIAgent(
+            model="test-model",
+            api_key="test",
+            base_url="http://127.0.0.1:9/v1",
+            provider="openrouter",
+            max_iterations=1,
+            quiet_mode=True,
+            skip_context_files=True,
+            skip_memory=False,
+            platform="cli",
+            enabled_toolsets=enabled,
+            disabled_toolsets=["memory"],
+        )
+        live = agent._memory_manager._providers[0]
+        load_memory_provider("zola_memory", register_skills=False)
+        session_id = agent.session_id or ""
+
+        import hermes_plugins.zola_workspace.origin as origin
+        import hermes_plugins.zola_workspace.turn_context as turn_context
+        from tools.approval_context import _approval_turn_id
+        from tools.daemon_pool import DaemonThreadPoolExecutor
+        from model_tools import handle_function_call
+
+        origin.install_wrap()
+        pool = DaemonThreadPoolExecutor(max_workers=1)
+
+        def call(turn_id, message, name, args):
+            def run(tool=name, payload=args, turn=turn_id, text=message):
+                _approval_turn_id.set(turn)
+                turn_context.record_pre_llm_call(
+                    turn_id=turn,
+                    session_id=session_id,
+                    task_id=session_id,
+                    platform="tui",
+                    user_message=text,
+                )
+                origin.grant_turn_for_tests(turn, text)
+                live._conn.commit()
+                return handle_function_call(tool, payload, session_id=session_id, turn_id=turn)
+            raw = pool.submit(run).result(timeout=60)
+            try:
+                return json.loads(raw)
+            except Exception:
+                return {"state": "", "reason": str(raw)[:180]}
+
+        def memory_text():
+            path = Path(home) / "memories" / "MEMORY.md"
+            return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+        nia = "Nia Pell keeps a blue kettle on the stove."
+        saved = call(
+            "turn-save",
+            "Remember that Nia Pell keeps a blue kettle on the stove.",
+            "zola_save",
+            {"text": nia, "sensitivity": "ordinary", "about": "world"},
+        )
+        asked = call(
+            "turn-forget",
+            "Forget Nia Pell, and don't keep anything new about her.",
+            "zola_forget_scope",
+            {"scope": "person_or_thing", "about": "Nia Pell", "keep_nothing_new": True},
+        )
+        yes = call(
+            "turn-yes",
+            "Yes",
+            "zola_forget_scope",
+            {"scope": "person_or_thing", "confirm": True},
+        )
+        hidden = "kettle" not in memory_text().casefold()
+        refused = call(
+            "turn-again",
+            "Remember that Nia Pell moved the kettle.",
+            "zola_save",
+            {"text": "Nia Pell moved the kettle.", "sensitivity": "ordinary", "about": "world"},
+        )
+        brought = call(
+            "turn-back",
+            "Bring Nia Pell back.",
+            "zola_forget_scope",
+            {"scope": "bring_back", "about": "Nia Pell"},
+        )
+        returned = "kettle" in memory_text().casefold()
+        allowed = call(
+            "turn-allow",
+            "Remember that Nia Pell moved the kettle.",
+            "zola_save",
+            {"text": "Nia Pell moved the kettle.", "sensitivity": "ordinary", "about": "world"},
+        )
+        wren = "Wren Pell keeps a tin cup on the shelf."
+        other = call(
+            "turn-wren",
+            "Remember that Wren Pell keeps a tin cup on the shelf.",
+            "zola_save",
+            {"text": wren, "sensitivity": "ordinary", "about": "world"},
+        )
+        asked_no = call(
+            "turn-wren-forget",
+            "Forget Wren Pell, and don't keep anything new about her.",
+            "zola_forget_scope",
+            {"scope": "person_or_thing", "about": "Wren Pell", "keep_nothing_new": True},
+        )
+        no = call(
+            "turn-no",
+            "No",
+            "zola_forget_scope",
+            {"scope": "person_or_thing", "confirm": False},
+        )
+        stayed = "tin cup" in memory_text().casefold()
+        pool.shutdown(wait=True)
+        finish({
+            "ok": True,
+            "saved": saved.get("state"),
+            "saved_reason": saved.get("reason"),
+            "asked": asked.get("state"),
+            "asked_reason": asked.get("reason"),
+            "yes": yes.get("state"),
+            "yes_reason": yes.get("reason"),
+            "hidden": hidden,
+            "refused": refused.get("reason"),
+            "brought": brought.get("state"),
+            "brought_reason": brought.get("reason"),
+            "returned": returned,
+            "allowed": allowed.get("state"),
+            "other": other.get("state"),
+            "asked_no": asked_no.get("state"),
+            "no": no.get("state"),
+            "no_reason": no.get("reason"),
+            "stayed": stayed,
+        })
+    except Exception as exc:
+        finish({"ok": False, "error": type(exc).__name__ + ": " + str(exc)})
+        raise
+    """
+)
+
+
+class NameSetAsideLiveOrderTests(unittest.TestCase):
+    def test_save_then_forget_asks_and_bring_back_restores(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            plugins = home / "plugins"
+            for name in ("zola_memory", "zola_workspace"):
+                shutil.copytree(
+                    _PLUGINS / name,
+                    plugins / name,
+                    ignore=shutil.ignore_patterns("tests", "slowtests", "__pycache__", "*.pyc"),
+                )
+            (home / "memories").mkdir()
+            (home / "memories" / "USER.md").write_text("", encoding="utf-8")
+            (home / "memories" / "MEMORY.md").write_text("", encoding="utf-8")
+            (home / "config.yaml").write_text(
+                "agent:\n"
+                "  disabled_toolsets: [memory]\n"
+                "memory:\n"
+                "  provider: zola_memory\n"
+                "plugins:\n"
+                "  enabled:\n"
+                "    - zola_memory\n"
+                "    - zola_workspace\n",
+                encoding="utf-8",
+            )
+            report = home / "name-aside.json"
+            env = os.environ.copy()
+            env["HERMES_HOME"] = str(home)
+            completed = subprocess.run(
+                [str(_PYTHON), "-c", _NAME_SCRIPT, str(home), str(_HERMES), str(report)],
+                cwd=str(home),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=180,
+                check=False,
+            )
+            detail = report.read_text(encoding="utf-8") if report.is_file() else ""
+            self.assertEqual(completed.returncode, 0, (completed.stderr or "")[-2000:] + "\n" + detail)
+            payload = json.loads(detail)
+        self.assertTrue(payload["ok"], payload.get("error"))
+        self.assertEqual(payload["saved"], "complete", payload)
+        self.assertEqual((payload["asked"], payload["asked_reason"]), ("ask", "mention_notes"), payload)
+        self.assertEqual((payload["yes"], payload["yes_reason"]), ("complete", "set_aside"), payload)
+        self.assertTrue(payload["hidden"], payload)
+        self.assertEqual(payload["refused"], "suppressed", payload)
+        self.assertEqual((payload["brought"], payload["brought_reason"]), ("complete", "lifted"), payload)
+        self.assertTrue(payload["returned"], payload)
+        self.assertEqual(payload["allowed"], "complete", payload)
+        self.assertEqual(payload["other"], "complete", payload)
+        self.assertEqual(payload["asked_no"], "ask", payload)
+        self.assertEqual(payload["no"], "complete", payload)
+        self.assertTrue(payload["stayed"], payload)
