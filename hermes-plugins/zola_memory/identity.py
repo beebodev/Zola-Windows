@@ -715,6 +715,25 @@ def _require_held(conn, entity_id: str) -> None:
         raise ValueError("entity id was not returned by this writer")
 
 
+def resolve_spoken(conn: sqlite3.Connection, name: str) -> dict:
+    """One exact name, or ask, or none. A miss does not insert a row."""
+    key = _name_key(name)
+    if not key:
+        return {"status": "none"}
+    matched = [
+        row
+        for row in conn.execute(
+            "SELECT id, name, kind FROM entities WHERE status = 'active'"
+        )
+        if _name_key(row["name"]) == key
+    ]
+    if len(matched) == 1:
+        return {"status": "one", "id": matched[0]["id"], "kind": matched[0]["kind"]}
+    if len(matched) > 1:
+        return {"status": "ask", "name": str(name or "").strip()}
+    return {"status": "none"}
+
+
 def _require_kind(kind: str) -> None:
     if kind not in vocabulary.CANONICAL_KINDS:
         raise ValueError("kind is not one this writer accepts")
