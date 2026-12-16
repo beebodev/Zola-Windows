@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5n N3: discovery hooks reach the model request | 0caabbf |
+| 5 Dev check | Phase 5n suites passed; idle gate next | 9a70770 |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -1195,3 +1195,5 @@ MemoryProvider methods. The memory manager calls these. They are not plugin hook
 N2. `0caabbf`. Discovery registers the six hooks as forwarders in `command_forward.py`. Each call uses the provider copy's `registry.get(session_id)`. No provider logs `zola_memory.hook_unavailable` with `reason=no_provider` and returns nothing. The provider load registers no hooks. The forwarder is not in the retired list, and it does not call the boot copy.
 
 N3. Shown failing on the code before that commit, one fresh interpreter, 14.014s: `registered` was `[]`, `has_time` false, `has_line` false, `unavailable_events` 0. After the forwarders, the same test passes in 13.703s. The request the model would receive has the time block and, after a tombstone, the transcript line. A generation bump during assembly withholds the saved note from that request. A second interpreter on the same store still has the line and the time block. A session with no provider adds no memory context and logs the event twice, once per `pre_llm_call` forwarder. Every registered zola_memory hook is invoked on that turn: `missing_hooks` is empty. The line does not contain the planted forgotten token.
+
+N4. `discover -s tests` 529 passed in 110.353s. `discover -s slowtests` 42 passed in 37.419s. Both under 120s. The memory floor is 529. The slow floor stays 42.
