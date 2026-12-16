@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -210,10 +211,17 @@ def _sensitive(text: str) -> bool:
     if re.search(r"\b\d{6,}\b", text or ""):
         return True
     try:
-        from ranker import _redact
+        from . import cross_plugin
     except ImportError:
-        return False
-    return _redact(text or "") != (text or "")
+        from world import cross_plugin
+    ranker = cross_plugin.resolve_workspace("ranker", "_redact")
+    if ranker is None:
+        memlog.write_event("zola_memory.safety_lookup_failed", what="ranker")
+        # The suite allows a missing ranker. A serve process does not.
+        if os.environ.get("ZOLA_MEMORY_TEST_RANK") == "allow":
+            return False
+        return True
+    return ranker._redact(text or "") != (text or "")
 
 
 def _l2(value: str, sources) -> bool:
@@ -444,12 +452,25 @@ def live_context() -> dict:
     generation = None
     if conn is not None and session_id:
         tainted = True
+        lineage = ""
         try:
-            import taint as workspace_taint
-            tainted = bool(workspace_taint.is_tainted(session_id))
-        except Exception:
+            from . import cross_plugin
+        except ImportError:
+            from world import cross_plugin
+        workspace_taint = cross_plugin.resolve_workspace("taint", "is_tainted")
+        if workspace_taint is None:
+            memlog.write_event("zola_memory.safety_lookup_failed", what="taint")
             tainted = True
-        coverage = fingerprints.coverage(conn, session_id, tainted=tainted, now=now)
+        else:
+            try:
+                tainted = bool(workspace_taint.is_tainted(session_id))
+                if hasattr(workspace_taint, "lineage_root"):
+                    lineage = str(workspace_taint.lineage_root(session_id) or "")
+            except Exception:
+                tainted = True
+        coverage = fingerprints.coverage(
+            conn, session_id, tainted=tainted, now=now, lineage_key=lineage
+        )
         sources = _sources_from_store(conn, session_id, turn_id, now)
         generation = forget.get_consolidation_generation(conn)
     return {

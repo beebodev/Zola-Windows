@@ -419,15 +419,23 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
             return
 
 
-def coverage(conn, session_id: str, *, tainted: bool, now: datetime) -> str:
+def coverage(conn, session_id: str, *, tainted: bool, now: datetime, lineage_key: str = "") -> str:
     """none, present, or unknown. A store error is unknown."""
     stamp = _stamp(now)
     try:
-        rows = conn.execute(
-            "SELECT item_id, state FROM fingerprint_seen "
-            "WHERE session_id = ? AND expires_at > ?",
-            (session_id, stamp),
-        ).fetchall()
+        columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+        if lineage_key and "lineage_key" in columns:
+            rows = conn.execute(
+                "SELECT session_id, item_id, state FROM fingerprint_seen "
+                "WHERE expires_at > ? AND (session_id = ? OR lineage_key = ?)",
+                (stamp, session_id, lineage_key),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT session_id, item_id, state FROM fingerprint_seen "
+                "WHERE session_id = ? AND expires_at > ?",
+                (session_id, stamp),
+            ).fetchall()
     except sqlite3.Error:
         return "unknown"
     if not rows:
@@ -438,7 +446,7 @@ def coverage(conn, session_id: str, *, tainted: bool, now: datetime) -> str:
         live = conn.execute(
             "SELECT 1 FROM fingerprint_shingles "
             "WHERE session_id = ? AND item_id = ? AND expires_at > ? LIMIT 1",
-            (session_id, row["item_id"], stamp),
+            (row["session_id"], row["item_id"], stamp),
         ).fetchone()
         if live is None:
             return "unknown"

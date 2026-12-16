@@ -97,12 +97,12 @@ def load_turn_context():
 
 def _session_tainted(session_id: str) -> bool:
     try:
-        from hermes_plugins.zola_workspace import taint as workspace_taint
+        from . import cross_plugin
     except ImportError:
-        try:
-            import taint as workspace_taint
-        except ImportError:
-            return True
+        from world import cross_plugin
+    workspace_taint = cross_plugin.resolve_workspace("taint", "is_tainted")
+    if workspace_taint is None:
+        return True
     try:
         return bool(workspace_taint.is_tainted(session_id))
     except Exception:
