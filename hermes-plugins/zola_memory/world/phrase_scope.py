@@ -162,7 +162,7 @@ def handle(
     if kind == "health":
         return _forget_named_scope(conn, hermes_home, target, "health")
     if kind == "bring_back":
-        return _lift_name(conn, hermes_home, target)
+        return _lift_name(conn, hermes_home, target, session_id)
     return _ask_erase(conn, session_hash, target)
 
 
@@ -536,7 +536,40 @@ def _ask_erase(conn, session_hash, name) -> str:
     return _result("ask", "needs_confirmation", "Ask him to confirm that exact erase. Do not say it is erased.")
 
 
-def _lift_name(conn, home, name) -> str:
+# His latest turn has to ask. A save the suppression refuses does not.
+_LIFT_SPANS = (
+    ("bring", "back"),
+    ("you can remember", "again"),
+)
+_LIFT_PHRASES = (
+    "stop ignoring",
+    "undo that",
+    "lift",
+)
+_LIFT_REFUSAL = "Say it's still set aside. Ask him if he wants you to bring it back."
+
+
+def _has_span(tokens: List[str], head: str, tail: str) -> bool:
+    parts = head.split()
+    width = len(parts)
+    for index in range(len(tokens) - width + 1):
+        if tokens[index : index + width] != parts:
+            continue
+        if tail in tokens[index + width :]:
+            return True
+    return False
+
+
+def _turn_asks_lift(session_id: str) -> bool:
+    tokens = _normalize_turn(_latest_user_text(session_id)).split()
+    if any(_has_phrase(tokens, phrase) for phrase in _LIFT_PHRASES):
+        return True
+    return any(_has_span(tokens, head, tail) for head, tail in _LIFT_SPANS)
+
+
+def _lift_name(conn, home, name, session_id: str) -> str:
+    if not _turn_asks_lift(session_id):
+        return _result("refused", "not_his_words", _LIFT_REFUSAL)
     entity = _entity_id(conn, name)
     if entity:
         return json.dumps(forget.journaled_apply(conn, {"scope_kind": "lift", "entity_id": entity}, home))

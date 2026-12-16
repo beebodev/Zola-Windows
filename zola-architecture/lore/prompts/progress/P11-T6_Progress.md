@@ -1229,3 +1229,11 @@ Brian, word for word: "The memory rows shows error." The panel shows MEMORY with
 Experience check, drafted for Brian to confirm or rewrite: "She still knows the things about me she knew before, and nothing I'd told her to forget came back."
 
 Brian, word for word: "Experience check: She still knows the things about me she knew before, and nothing I'd told her to forget came back." Phase 5 dev check ends here. Phase 6 has not started.
+
+## Phase 5o
+
+Brian's decisions, word for word: Lifting a restriction: "Require my words to lift (Recommended)". Before Phase 6: "Yes, do all three (Recommended)".
+
+Claude's review, recorded as Claude's: Phase 5 met live, with the known-issue candidate for interim lines. One defect: on G9's save turn she called `bring_back` to lift his own suppression. A lift has to need his words. P7 is met by the live tool-time binding, not by the preflight's empty latest-user text.
+
+O1. Before the check, `test_a_lift_needs_his_words` failed in 0.437s: the save-line turn returned `lifted`, not `not_his_words`. After the check, that test and `test_each_listed_lift_phrase_is_enough` passed in 0.480s. `bring_back` lifts only when the latest turn, F7-normalized, contains `bring` … `back`, `you can remember` … `again`, `lift`, `stop ignoring`, or `undo that`. Otherwise `refused`, reason `not_his_words`, guidance "Say it's still set aside. Ask him if he wants you to bring it back." A suppressed save does not lift. Journal replay is unchanged.

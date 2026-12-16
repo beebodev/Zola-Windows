@@ -928,6 +928,7 @@ class CutoverTests(unittest.TestCase):
         ))
         self.assertEqual(archived["state"], "complete")
         self.assertNotIn("erased", (archived.get("guidance") or "").lower())
+        self._say("s-lift", "Bring Micah back.")
         lifted = json.loads(phrase_scope.handle(
             self.conn, self.home, scope="bring_back", about="Micah", session_id="s-lift",
         ))
@@ -1181,7 +1182,88 @@ class CutoverTests(unittest.TestCase):
             0,
         )
 
+    def test_a_lift_needs_his_words(self) -> None:
+        self._enable()
+        self._say("s-orchard", "Forget the orchard map, and don't keep anything new about it.")
+        held = json.loads(phrase_scope.handle(
+            self.conn, self.home,
+            scope="topic", about="the orchard map", keep_nothing_new=True,
+            session_id="s-orchard",
+        ))
+        self.assertEqual(held["state"], "complete")
+        save_line = "Remember that the orchard map shows three rows of pear trees."
+        self._say("s-orchard", save_line)
+        saved = notebook.save_entry(
+            self.conn, self.home, "The orchard map shows three rows of pear trees.",
+            "ordinary", about="world", session_id="s-orchard", task_id="s-orchard",
+        )
+        self.assertEqual(saved["reason"], "suppressed")
+        refused = json.loads(memory_tools.handle(
+            "zola_forget_scope",
+            {"scope": "bring_back", "about": "the orchard map"},
+        ))
+        self.assertEqual(refused["reason"], "not_his_words")
+        self.assertEqual(
+            refused["guidance"],
+            "Say it's still set aside. Ask him if he wants you to bring it back.",
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM suppression WHERE lifted_at IS NULL AND name_key IS NOT NULL"
+            ).fetchone()[0],
+            1,
+        )
+        self._say("s-orchard", "Bring the orchard map back.")
+        lifted = json.loads(memory_tools.handle(
+            "zola_forget_scope",
+            {"scope": "bring_back", "about": "the orchard map"},
+        ))
+        self.assertEqual(lifted["state"], "complete")
+        self.assertEqual(lifted["reason"], "lifted")
+        _insert(self.conn, store.TARGET_MEMORY, "Liora Fenn keeps a blue kettle on the stove.")
+        self._say("s-liora", "Forget Liora Fenn, and don't keep anything new about her.")
+        phrase_scope.handle(
+            self.conn, self.home,
+            scope="person_or_thing", about="Liora Fenn", keep_nothing_new=True,
+            session_id="s-liora",
+        )
+        self._say("s-liora", "Yes.")
+        phrase_scope.handle(
+            self.conn, self.home,
+            scope="person_or_thing", about="Liora Fenn", choice=1,
+            session_id="s-liora",
+        )
+        self._say("s-liora", "Bring Liora Fenn back.")
+        brought = json.loads(memory_tools.handle(
+            "zola_forget_scope",
+            {"scope": "bring_back", "about": "Liora Fenn"},
+        ))
+        self.assertEqual(brought["state"], "complete")
+        self.assertEqual(brought["reason"], "lifted")
+
+    def test_each_listed_lift_phrase_is_enough(self) -> None:
+        phrases = (
+            "You can remember the orchard map again.",
+            "Lift the orchard map.",
+            "Stop ignoring the orchard map.",
+            "Undo that.",
+        )
+        for index, phrase in enumerate(phrases):
+            session = "s-phrase-%s" % index
+            self._say(session, "Forget the orchard map, and don't keep anything new about it.")
+            phrase_scope.handle(
+                self.conn, self.home,
+                scope="topic", about="the orchard map", keep_nothing_new=True,
+                session_id=session,
+            )
+            self._say(session, phrase)
+            lifted = json.loads(phrase_scope.handle(
+                self.conn, self.home, scope="bring_back", about="the orchard map", session_id=session,
+            ))
+            self.assertEqual(lifted["reason"], "lifted", phrase)
+
     def test_bring_back_of_an_unknown_name_is_honest(self) -> None:
+        self._say("s-none", "Bring Liora Fenn back.")
         missing = json.loads(phrase_scope.handle(
             self.conn, self.home, scope="bring_back", about="Liora Fenn", session_id="s-none",
         ))
