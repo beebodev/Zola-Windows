@@ -265,6 +265,12 @@ def rendered_rows(conn: sqlite3.Connection) -> List[sqlite3.Row]:
     for row in active_entries(conn):
         if str(row["sensitivity"] or "") == "sensitive":
             continue
+        try:
+            in_file = row["in_file"]
+        except (KeyError, IndexError):
+            in_file = 1
+        if in_file is not None and int(in_file) == 0:
+            continue
         subject = str(row["subject_entity_id"] or "")
         if subject and subject in archived:
             continue
@@ -336,6 +342,12 @@ def save_entry(
     session_id: str = "",
     task_id: str = "",
     turn_id: str = "",
+    source_channel: str = "",
+    source_label: str = "",
+    source_date: str = "",
+    topic_tag: str = "",
+    in_file: int = 1,
+    subject_entity_id: str = "",
 ) -> Dict[str, Any]:
     """One notebook save. Sensitivity is required. A full notebook is refused."""
     # P11-T6: the old save rule runs on this text, then the store, then the renderer.
@@ -435,9 +447,25 @@ def save_entry(
         conn.execute(
             "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
             "subject_entity_id, name_key, source_item_hash, record_state, supersedes_id, batch_id, "
-            "indexed_at, about_time, save_session_id, save_turn_index, generation) "
-            "VALUES (?, ?, ?, ?, 'save', ?, NULL, NULL, NULL, 'active', NULL, NULL, ?, NULL, ?, NULL, 0)",
-            (str(uuid.uuid4()), target, cleaned, key, sensitivity, now, session_id or None),
+            "indexed_at, about_time, save_session_id, save_turn_index, generation, "
+            "source_channel, source_label, source_date, topic_tag, in_file) "
+            "VALUES (?, ?, ?, ?, 'save', ?, ?, NULL, NULL, 'active', NULL, NULL, ?, NULL, ?, NULL, 0, "
+            "?, ?, ?, ?, ?)",
+            (
+                str(uuid.uuid4()),
+                target,
+                cleaned,
+                key,
+                sensitivity,
+                subject_entity_id or None,
+                now,
+                session_id or None,
+                source_channel or "",
+                source_label or "",
+                source_date or "",
+                topic_tag or "",
+                0 if int(in_file) == 0 else 1,
+            ),
         )
         _forget._bump_consolidation_generation(conn)
         conn.commit()
@@ -458,6 +486,34 @@ def save_entry(
         "guidance": _SAVED_GUIDANCE,
         "stored_text": cleaned,
         "import_key": key,
+    }
+
+
+def undo_last(conn: sqlite3.Connection, hermes_home: Path, session_id: str) -> Optional[Dict[str, Any]]:
+    """Undo the newest note from this session. None when there is nothing to undo."""
+    if not session_id:
+        return None
+    row = conn.execute(
+        "SELECT id FROM notebook_entries WHERE record_state = 'active' "
+        "AND save_session_id = ? ORDER BY indexed_at DESC LIMIT 1",
+        (session_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    with store.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "UPDATE notebook_entries SET record_state = 'forgotten' WHERE id = ?",
+            (row["id"],),
+        )
+        conn.commit()
+    render(conn, hermes_home)
+    return {
+        "ok": True,
+        "state": "complete",
+        "status": "undone",
+        "reason": "undone",
+        "guidance": "Say the last note from this session was undone.",
     }
 
 

@@ -44,10 +44,12 @@ _SCHEMAS = (
     {
         "name": "zola_save",
         "description": (
-            "Keep a note Brian asked you to remember. "
-            "about is brian_or_people or world. "
-            "sensitivity is ordinary, personal, or sensitive. "
-            "Say you kept it only when the result state is complete."
+            "Keep something lasting: who people are to Brian, what they own or drive, "
+            "what's wrong with it, a plan, a preference, a decision. He doesn't have to ask. "
+            "Also use it when he corrects something, says it's over, confirms it, or asks you "
+            "to keep something you showed him, and when a text you just told him about says "
+            "something lasting about his people or their vehicles. Use names and words, never ids. "
+            "It was kept only if the state is complete."
         ),
         "parameters": {
             "type": "object",
@@ -69,6 +71,13 @@ _SCHEMAS = (
                 "value_text": {"type": "string"},
                 "subject_id": {"type": "string"},
                 "text": {"type": "string"},
+                "subject": {"type": "string"},
+                "kind": {"type": "string"},
+                "heard_from": {"type": "string"},
+                "source_label": {"type": "string"},
+                "channel": {"type": "string"},
+                "source_date": {"type": "string"},
+                "topic": {"type": "string"},
                 "about": {
                     "type": "string",
                     "enum": ["brian_or_people", "world"],
@@ -142,6 +151,15 @@ def handle(name: str, args: dict | None = None, **kwargs: Any) -> str:
     ):
         kwargs.pop(banned, None)
     payload = args or {}
+    if name == "zola_save" and (
+        payload.get("subject") or payload.get("heard_from") or payload.get("source_label")
+    ):
+        try:
+            from . import claim_writer
+            from . import save_gate
+        except ImportError:
+            from world import claim_writer, save_gate
+        return save_gate.handle(payload, claim_writer.live_context())
     if name == "zola_save" and (payload.get("text") or payload.get("sensitivity")):
         try:
             from . import claim_writer

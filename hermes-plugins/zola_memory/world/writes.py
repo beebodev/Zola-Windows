@@ -178,6 +178,18 @@ def write_undo(**_forged: Any) -> str:
     ctx = claim_writer.live_context()
     if ctx["conn"] is None:
         return _unavailable("not_undone")
+    try:
+        from . import notebook
+    except ImportError:
+        from world import notebook
+    try:
+        note = notebook.undo_last(
+            ctx["conn"], notebook.profile_home(), str(ctx.get("session_id") or "")
+        )
+    except Exception:
+        note = None
+    if note is not None:
+        return _dump(note)
     bound = _bound_spec({
         "value_text": claim_writer.latest_turn_value(ctx["conn"], ctx["session_id"], ctx["turn_id"])
     })
