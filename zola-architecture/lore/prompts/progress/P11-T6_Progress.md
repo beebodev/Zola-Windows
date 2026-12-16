@@ -11,7 +11,7 @@ Design: `P11_WORLD_MODEL_DESIGN_v0.5.md` SHA-256 `15f823252d3eadfe9a16f3d15742e4
 | 2 Investigate and propose | approved, recorded in this file | progress commit |
 | 3 Implement | at the STOP | `e967ee8` bundled the steps; later commits are one step each, through the floor raise |
 | 4 Review fixes | at the STOP | follow-ups on `3f7cc24`; memory suite 539 in 81.378s |
-| 5 Dev check | Phase 5n idle gate exit 0; restart then G1 | e477b51 |
+| 5 Dev check | experience check recorded | recorded below |
 | 6 Closeout | not started | |
 
 ## Guardrails
@@ -1227,3 +1227,5 @@ Render failure, files cannot be written. Dev closed, then both notebook files se
 Brian, word for word: "The memory rows shows error." The panel shows MEMORY with the state ERROR. The approved row text is that word when memory is not ready; the reason code stays in the status file. At that moment the status was ready false, reason `partial_render`. The same panel also showed VOICE as UNAVAILABLE. Dev was then closed, both notebook files cleared of the read-only mark (still 439 and 296 bytes), and started again. Client pid 12408. Interpreter pid 14076, which is `startup_id`. Ready true, reason ok. Render `matched`. Startup `ok=true reason=ready`.
 
 Experience check, drafted for Brian to confirm or rewrite: "She still knows the things about me she knew before, and nothing I'd told her to forget came back."
+
+Brian, word for word: "Experience check: She still knows the things about me she knew before, and nothing I'd told her to forget came back." Phase 5 dev check ends here. Phase 6 has not started.
