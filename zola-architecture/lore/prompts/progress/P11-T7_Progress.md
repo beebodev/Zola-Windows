@@ -587,6 +587,23 @@ A probe during this step used PowerShell's `$HOME` and blanked `memories\USER.md
 | assemble_debug | 1 pass, 0 fail, 15.27s, floor 1 |
 | gate_self | 34 pass, 0 fail, 51.503s, floor 34 |
 
+Confirming promote gate on `146331d`, load samples 13, 13, 10, no Zola process. Overall PASS, exit 0, dirty false before and after. Run `20261216-160040`.
+
+| Suite | Result |
+|---|---|
+| client_checks | 438 pass, 0 fail, 29.099s, floor 424 |
+| stable_scripts | 60 pass, 0 fail, 172.567s, floor 60 |
+| dev_tools | 16 pass, 0 fail, 3.951s, floor 16 |
+| zola_workspace | 630 pass, 0 fail, 94.738s, floor 630 |
+| zola_memory | 545 pass, 0 fail, 76.551s, floor 529 |
+| zola_memory_slow | 47 pass, 0 fail, 100.406s, floor 47 |
+| zola_tools | 44 pass, 0 fail, 0.39s, floor 44 |
+| zola_phone | 72 pass, 0 fail, 26.206s, floor 72 |
+| speech_owner | 69 pass, 0 fail, 3.296s, floor 69 |
+| kotlin_unit | 98 pass, 0 fail, 27.593s, floor 98 |
+| assemble_debug | 1 pass, 0 fail, 15.666s, floor 1 |
+| gate_self | 34 pass, 0 fail, 49.934s, floor 34 |
+
 Diff: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Phase3A.diff` from `9e19b68`.
 
 Proceed message for the next step: proceed to phase 3B.
