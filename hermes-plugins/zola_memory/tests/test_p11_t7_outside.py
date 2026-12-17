@@ -824,6 +824,32 @@ class OutsideTests(unittest.TestCase):
         self.assertEqual(self.marked, [])
         self.assertEqual(self._state(), "")
 
+    def test_a_missing_session_row_does_not_leave_a_gap(self) -> None:
+        mod = sys.modules[_TAINT]
+        mod.is_tainted = lambda *args, **kwargs: True
+        mod.session_marked = lambda session_id: False
+        outside.before_tool(
+            tool_name="web_extract", session_id="s-new", tool_call_id="c1", args={}
+        )
+        outside.after_tool(
+            tool_name="web_extract",
+            session_id="s-new",
+            tool_call_id="c1",
+            result={"id": "c1", "text": "The early ferry leaves at seven."},
+        )
+        states = [row["state"] for row in self.conn.execute("SELECT state FROM fingerprint_seen")]
+        self.assertIn("present", states)
+        self.assertNotIn("gap", states)
+
+    def test_a_lost_capture_still_leaves_a_gap(self) -> None:
+        mod = sys.modules[_TAINT]
+        mod.session_marked = lambda session_id: True
+        outside.before_tool(
+            tool_name="web_extract", session_id="s-lost", tool_call_id="c2", args={}
+        )
+        states = [row["state"] for row in self.conn.execute("SELECT state FROM fingerprint_seen")]
+        self.assertIn("gap", states)
+
 
 if __name__ == "__main__":
     unittest.main()

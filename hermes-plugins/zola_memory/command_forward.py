@@ -307,7 +307,11 @@ def forward_pre_tool(**kwargs):
             _miss("pre_tool")
             return dict(_BLOCK)
         _miss("pre_tool")
-        return _provider_hook("forget", "pre_tool_call_hook", "pre_tool", kwargs)
+        try:
+            return _provider_hook("forget", "pre_tool_call_hook", "pre_tool", kwargs)
+        except Exception:
+            _miss("pre_tool")
+            return dict(_BLOCK)
     try:
         safety = _provider_hook("world.outside", "before_tool", "pre_tool", kwargs)
     except Exception:

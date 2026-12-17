@@ -153,6 +153,29 @@ def _lineage(session_id: str) -> str:
     return fingerprints.resolve_lineage(session_id)
 
 
+def _already_marked(session_id: str) -> bool:
+    """A taint row for this session. A missing sessions row is not one.
+
+    The save rule still fails closed through is_tainted. This check is only
+    for the coverage gap: a gap means a capture was lost, not that Hermes has
+    not written the session row yet.
+    """
+    try:
+        from . import cross_plugin
+    except ImportError:
+        from world import cross_plugin
+    module = cross_plugin.resolve_workspace("taint", "is_tainted")
+    if module is None:
+        return False
+    marked = getattr(module, "session_marked", None)
+    if callable(marked):
+        try:
+            return bool(marked(session_id))
+        except Exception:
+            return True
+    return _was_tainted(session_id)
+
+
 def _was_tainted(session_id: str) -> bool:
     try:
         from . import cross_plugin
@@ -195,7 +218,7 @@ def before_tool(**kwargs):
     session_id = str(kwargs.get("session_id") or "")
     channel = channel_for(name)
     item_id = _item_id(kwargs)
-    was = _was_tainted(session_id)
+    was = _already_marked(session_id)
     if name != "session_search":
         _mark(session_id, str(kwargs.get("task_id") or ""))
     try:
@@ -366,7 +389,7 @@ def record_surfaced(session_id: str, rows) -> None:
     """
     session_id = str(session_id or "")
     lineage = _lineage(session_id)
-    was = _was_tainted(session_id)
+    was = _already_marked(session_id)
     _mark(session_id, "")
     try:
         from . import fingerprints

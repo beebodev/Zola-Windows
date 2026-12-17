@@ -193,6 +193,15 @@ _SCRIPT = textwrap.dedent(
         expected_sender = address_hash.address_hash("sable@example.com")
         hash_in_read = expected_sender in str(read_raw)
         child_session = session_id + "-child"
+        # The child is a real continuation: it has a sessions row. A missing row
+        # makes the lineage walk fail, and coverage stays unknown.
+        _child_state = _sql.connect(str(Path(home) / "state.db"))
+        _child_state.execute(
+            "INSERT OR REPLACE INTO sessions (id, source, started_at, parent_session_id) VALUES (?, 'cli', ?, ?)",
+            (child_session, _time.time(), session_id),
+        )
+        _child_state.commit()
+        _child_state.close()
         if email_rows:
             live._conn.execute(
                 "INSERT INTO fingerprint_seen ("

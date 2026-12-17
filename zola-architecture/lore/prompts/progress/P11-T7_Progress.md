@@ -742,6 +742,12 @@ Brian approved splitting T7. Part 1 keeps what he says as a plain note. Part 2, 
 
 The slow suite was 48 tests in 111.7 s. The idle limit is about 105 s. `test_p11_t6_hook_live.py` is 1 test and took 14.7 s. It moved to `slowlive/`. New suite `zola_memory_slow_live`, floor 1, TimeoutSec 120, the same value the slow suite already has. `zola_memory_slow` floor stays 47. The two floors sum to 48. After the move: `slowtests` 47 tests in 96.3 s, one failure still open; `slowlive` 1 test in 14.5 s, passed. Both are under 105 s.
 
+### Step 2
+
+A missing sessions row makes the lineage walk fail. `is_tainted` treats that as tainted, so the first capture wrote a coverage gap even when the item was stored. The gap now follows a taint row for that session. A missing sessions row is not a mark. A session that was marked and never captured still gets the gap. A read error still counts as marked.
+
+The forget test's child coverage was `unknown` for the same missing row. The child id was never written to `sessions`, so the walk failed and coverage did not read the stored rows. A real continuation has that row. The test writes it. It failed on `child_cover` `unknown`, then passed in 10.6 s. Two unit checks failed first: a stored capture still had a gap, and a lost capture had none. Both then passed. An exception from the not-ready pre-tool hook now blocks the tool, the same as the ready path.
+
 ## Known-issue candidates
 
 - Replay R2, accepted limit, privacy page.

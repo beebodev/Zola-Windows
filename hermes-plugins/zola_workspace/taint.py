@@ -302,6 +302,28 @@ def _row_marked(conn: sqlite3.Connection, key: str) -> bool:
     return row is not None
 
 
+def session_marked(session_id: Optional[str] = None) -> bool:
+    """True when this session id already has a taint row.
+
+    A missing sessions row is not a mark. A read error is True, so a lost
+    capture still fails closed.
+    """
+    sid = str(session_id or "")
+    if not sid:
+        return False
+    try:
+        path = store_path()
+        if not path.exists():
+            return False
+        conn = _connect(path)
+        try:
+            return _row_marked(conn, sid)
+        finally:
+            conn.close()
+    except Exception:
+        return True
+
+
 def is_tainted(session_id: Optional[str] = None, task_id: Optional[str] = None) -> bool:
     """True if session_id, task_id, or either lineage root is marked.
 
