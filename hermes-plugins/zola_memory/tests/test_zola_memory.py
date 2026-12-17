@@ -341,9 +341,12 @@ class TestFileCheck(_TempHome):
         self.assertIsNone(
             conn.execute("SELECT id FROM facts WHERE text = ?", (SYN_B,)).fetchone()
         )
+        from world import notebook
+
+        rendered = store.ENTRY_DELIMITER.join([notebook.HEADER, SYN_A])
         self.assertEqual(
             (self.memories / "MEMORY.md").read_text(encoding="utf-8"),
-            SYN_A,
+            rendered,
         )
         self._write_files(memory=[])
         r2 = fact_index.run_file_check(conn, self.home, force=True)
@@ -353,7 +356,7 @@ class TestFileCheck(_TempHome):
         )
         self.assertEqual(
             (self.memories / "MEMORY.md").read_text(encoding="utf-8"),
-            SYN_A,
+            rendered,
         )
         conn.close()
 

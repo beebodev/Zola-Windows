@@ -373,7 +373,7 @@ class OnceTests(unittest.TestCase):
         )
         self.assertEqual(both["tools"], both["after_boot"])
         approved = {
-            "zola_save": "043e72e0bf1a32776f73478f5065f2acc40adbbea76fa0a907851e4cc9a8c99d",
+            "zola_save": "8fe28dd4dc4e8c07b4cb9f09bb7973fac7fd88506e54f21de1ff8ebc20219373",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
             "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
         }

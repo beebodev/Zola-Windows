@@ -750,6 +750,9 @@ def _guard_notebook(
 class _RendererOwnsFiles(Exception):
     """The import marker is set. Release the file-check lock, then render."""
 
+    def __init__(self, erased: int = 0) -> None:
+        self.erased = erased
+
 
 def _render_owned(conn: sqlite3.Connection, hermes_home: Path) -> Dict[str, Any]:
     """The notebook store writes the files. The fact index does not."""
@@ -879,7 +882,30 @@ def run_file_check(
                     if imported is False or not _commit_notebook_import(conn, hermes_home):
                         return _refuse_lines_not_in_store()
                 if store.notebook_import_committed(hermes_home):
-                    raise _RendererOwnsFiles()
+                    # The renderer writes the files. A fact erase that already
+                    # failed is still retried, and a failure does not render.
+                    erased, erase_failures = _retry_pending(conn)
+                    if erase_failures:
+                        elapsed = int((time.perf_counter() - t0) * 1000)
+                        memlog.write_event(
+                            memlog.LOG_EVENT_FILE_CHECK,
+                            ran=True,
+                            drift=erased,
+                            added=0,
+                            erased=erased,
+                            erase_failures=erase_failures,
+                            skipped_hash_match=False,
+                            elapsed_ms=elapsed,
+                        )
+                        return {
+                            "ran": True,
+                            "skipped_hash_match": False,
+                            "added": 0,
+                            "erased": erased,
+                            "erase_failures": erase_failures,
+                            "drift": erased,
+                        }
+                    raise _RendererOwnsFiles(erased)
                 return _refuse_lines_not_in_store()
             # P6-STORE: never hash-skip while pending erasures remain — P6-D06
             if not force:
@@ -985,8 +1011,10 @@ def run_file_check(
                 "erase_failures": erase_failures,
                 "drift": drift,
             }
-    except _RendererOwnsFiles:
-        return _render_owned(conn, hermes_home)
+    except _RendererOwnsFiles as owned:
+        result = _render_owned(conn, hermes_home)
+        result["erased"] = owned.erased
+        return result
 
 
 def _aside_unknown_files(
