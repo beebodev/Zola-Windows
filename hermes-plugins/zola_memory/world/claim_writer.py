@@ -353,13 +353,11 @@ def _turn_id_from_context() -> str:
 
 def _turn_record(turn_id: str):
     try:
-        from hermes_plugins.zola_workspace import turn_context
+        from . import cross_plugin
     except ImportError:
-        try:
-            import turn_context
-        except ImportError:
-            return None
-    if not turn_id:
+        from world import cross_plugin
+    turn_context = cross_plugin.resolve_workspace("turn_context", "get_record")
+    if turn_context is None or not turn_id:
         return None
     return turn_context.get_record(turn_id)
 

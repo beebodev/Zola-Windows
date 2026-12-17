@@ -37,7 +37,7 @@ def _store_module():
     if len(found) == 1:
         return found[0]
     try:
-        from zola_memory import store as store_mod
+        from .. import store as store_mod
     except ImportError:
         import store as store_mod
     return store_mod

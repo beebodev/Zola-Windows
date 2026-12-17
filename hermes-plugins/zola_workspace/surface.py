@@ -464,6 +464,25 @@ def _sender_link_token(row: Dict[str, Any]) -> Optional[Tuple[str, str]]:
     return None
 
 
+def _loaded_memory_module(tail: str):
+    """A memory module this process already loaded. Does not import one."""
+    import sys
+
+    found = []
+    suffix = "." + tail
+    for name, mod in list(sys.modules.items()):
+        if not (name == tail or (name.endswith(suffix) and "zola_memory" in name)):
+            continue
+        parent_name, dot, _leaf = name.rpartition(".")
+        parent = sys.modules.get(parent_name) if dot else None
+        if parent is not None and getattr(parent, "_BOOT_SPENT", False):
+            continue
+        found.append(mod)
+    if len(found) == 1:
+        return found[0]
+    return None
+
+
 def link_kept_senders(rows: List[Dict[str, Any]]) -> None:
     """Link each kept row's unshared hash. Never writes items.entity_id. Never raises."""
     try:
@@ -473,8 +492,10 @@ def link_kept_senders(rows: List[Dict[str, Any]]) -> None:
             from zola_memory import identity
             from zola_memory import store as memory_store
         except ImportError:
-            import identity
-            import store as memory_store
+            identity = _loaded_memory_module("identity")
+            memory_store = _loaded_memory_module("store")
+            if identity is None or memory_store is None:
+                return
 
         conn = memory_store.open_store(Path(get_hermes_home()))
         try:

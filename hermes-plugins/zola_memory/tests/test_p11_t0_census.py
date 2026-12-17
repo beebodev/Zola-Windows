@@ -47,6 +47,91 @@ def _module_id(path: Path) -> str:
     return path.stem
 
 
+def _sibling_names():
+    """Top-level module names in the two plugins. A bare import of one is not a stdlib import."""
+    names = set()
+    for package in ("zola_memory", "zola_workspace"):
+        root = _PLUGINS / package
+        if not root.is_dir():
+            continue
+        for path in root.iterdir():
+            if path.name.startswith("_") or path.name.startswith("."):
+                continue
+            if path.suffix == ".py":
+                names.add(path.stem)
+            elif path.is_dir() and (path / "__init__.py").is_file():
+                names.add(path.name)
+    return names
+
+
+def _import_error_handler(handler) -> bool:
+    type_node = handler.type
+    if type_node is None:
+        return False
+    names = []
+    if isinstance(type_node, ast.Name):
+        names = [type_node.id]
+    elif isinstance(type_node, ast.Tuple):
+        names = [item.id for item in type_node.elts if isinstance(item, ast.Name)]
+    return "ImportError" in names
+
+
+def _body_has_relative_import(body) -> bool:
+    for node in body:
+        for child in ast.walk(node):
+            if isinstance(child, ast.ImportFrom) and child.level > 0:
+                return True
+    return False
+
+
+def _bare_sibling(node, siblings) -> bool:
+    if isinstance(node, ast.Import):
+        for alias in node.names:
+            if alias.name.split(".")[0] in siblings:
+                return True
+        return False
+    if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+        return node.module.split(".")[0] in siblings
+    return False
+
+
+def bare_sibling_imports():
+    """Absolute imports of a plugin sibling that are not the fallback for a relative import."""
+    siblings = _sibling_names()
+    found = []
+
+    def scan(body, fallback: bool, file_label: str):
+        for node in body:
+            if isinstance(node, ast.Try):
+                relative = _body_has_relative_import(node.body)
+                scan(node.body, fallback, file_label)
+                for handler in node.handlers:
+                    scan(
+                        handler.body,
+                        fallback or (relative and _import_error_handler(handler)),
+                        file_label,
+                    )
+                scan(node.orelse, fallback, file_label)
+                scan(node.finalbody, fallback, file_label)
+                continue
+            if not fallback and _bare_sibling(node, siblings):
+                found.append("%s:%s" % (file_label, node.lineno))
+            for child_name in ("body", "orelse", "finalbody"):
+                child = getattr(node, child_name, None)
+                if isinstance(child, list):
+                    scan(child, fallback, file_label)
+
+    for package in ("zola_memory", "zola_workspace"):
+        root = _PLUGINS / package
+        for path in root.rglob("*.py"):
+            if "tests" in path.parts or "slowtests" in path.parts or path.name.startswith("test_"):
+                continue
+            label = str(path.relative_to(_PLUGINS)).replace("\\", "/")
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            scan(tree.body, False, label)
+    return found
+
+
 def _production_files():
     found = []
     for package in _PACKAGES:
@@ -769,6 +854,10 @@ class CensusTests(unittest.TestCase):
             problems,
         )
         print("DEMO census:", next(item for item in problems if "consolidate.plant_write" in item))
+
+    def test_no_bare_sibling_import(self) -> None:
+        found = bare_sibling_imports()
+        self.assertEqual(found, [], "\n".join(found))
 
     def test_guard_rules_have_a_production_caller(self) -> None:
         reachable = reachable_functions()

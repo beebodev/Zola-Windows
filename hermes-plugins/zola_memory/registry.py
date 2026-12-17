@@ -6,7 +6,7 @@ import threading
 from typing import TYPE_CHECKING, Dict, Optional
 
 if TYPE_CHECKING:
-    from provider import ZolaMemoryProvider
+    from .provider import ZolaMemoryProvider
 
 # P6-TIME: session→provider registry for pre_llm_call (never use module _provider) — P6-D05
 _PROVIDER_BY_SESSION: Dict[str, "ZolaMemoryProvider"] = {}

@@ -1772,8 +1772,11 @@ def _contact_address_hashes(name: str) -> Tuple[List[str], bool]:
     if mod is None or not name or not hasattr(mod, "contact_plan"):
         return [], False
     try:
-        import contact_index
+        from .world import cross_plugin
     except ImportError:
+        from world import cross_plugin
+    contact_index = cross_plugin.resolve_workspace("contact_index", "index_loaded")
+    if contact_index is None:
         return [], False
     if not contact_index.index_loaded():
         contact_index.refresh_bounded(8)
@@ -2037,8 +2040,11 @@ def apply_entity_proactive_forget(
 def _names_person(text: str, name: str) -> bool:
     """True when name is its own word in text. A possessive counts. Short names do not match."""
     try:
-        import contact_index
+        from .world import cross_plugin
     except ImportError:
+        from world import cross_plugin
+    contact_index = cross_plugin.resolve_workspace("contact_index", "_speech_form")
+    if contact_index is None:
         return False
     spoken = contact_index._speech_form(name)
     if len(spoken) < 3:
@@ -2062,11 +2068,11 @@ def _plan_for_forget(provider: Any, description: str) -> Tuple[Optional[Dict[str
     person_shaped = bool(_spoken_person(query) or (description and _spoken_person(description)))
     if not person_shaped:
         try:
-            import contact_index
-
-            loaded = contact_index.index_loaded()
+            from .world import cross_plugin
         except ImportError:
-            loaded = False
+            from world import cross_plugin
+        contact_index = cross_plugin.resolve_workspace("contact_index", "index_loaded")
+        loaded = contact_index is not None and contact_index.index_loaded()
         if loaded and hasattr(mod, "contact_plan"):
             plan = mod.contact_plan(query)
             if plan.get("state") in ("exact", "token", "fuzzy", "which"):
@@ -2093,11 +2099,11 @@ def _message_names_a_person(message: str) -> bool:
     if mod is None or not hasattr(mod, "contact_plan"):
         return False
     try:
-        import contact_index
-
-        if not contact_index.index_loaded():
-            return False
+        from .world import cross_plugin
     except ImportError:
+        from world import cross_plugin
+    contact_index = cross_plugin.resolve_workspace("contact_index", "index_loaded")
+    if contact_index is None or not contact_index.index_loaded():
         return False
     plan = mod.contact_plan(message)
     return plan.get("state") in ("exact", "token", "fuzzy")

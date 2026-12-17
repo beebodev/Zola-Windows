@@ -50,7 +50,7 @@ def _store_module():
     if len(found) == 1:
         return found[0]
     try:
-        from zola_memory import store as store_mod
+        from . import store as store_mod
     except ImportError:
         import store as store_mod
     return store_mod
@@ -652,9 +652,12 @@ def _add_anchor_candidate(conn, reasons, key, anchor_id, applicable) -> None:
 
 def _resolve_unshared(hash_value: str, identifier_type: str):
     try:
-        from zola_workspace import contact_index
+        from .world import cross_plugin
     except ImportError:
-        import contact_index
+        from world import cross_plugin
+    contact_index = cross_plugin.resolve_workspace("contact_index")
+    if contact_index is None:
+        return None
     if identifier_type == "phone":
         return contact_index.resolve_person_by_phone_hash(hash_value)
     if identifier_type == "email":

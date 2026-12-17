@@ -16,18 +16,41 @@ STATE_DB_NAME = "state.db"
 LINEAGE_WALK_CAP = 100
 
 
+def _loaded_memory_module(tail: str):
+    """A memory module this process already loaded. Does not import one."""
+    import sys
+
+    found = []
+    suffix = "." + tail
+    for name, mod in list(sys.modules.items()):
+        if not (name == tail or (name.endswith(suffix) and "zola_memory" in name)):
+            continue
+        parent_name, dot, _leaf = name.rpartition(".")
+        parent = sys.modules.get(parent_name) if dot else None
+        if parent is not None and getattr(parent, "_BOOT_SPENT", False):
+            continue
+        found.append(mod)
+    if len(found) == 1:
+        return found[0]
+    return None
+
+
 def _shared_wall_time() -> float:
     """The memory clock. zola_workspace already imports zola_memory from guards."""
     try:
         from hermes_plugins.zola_memory.time_context import wall_timestamp
     except Exception:
+        wall_timestamp = None
+    if wall_timestamp is None:
         try:
             from zola_memory.time_context import wall_timestamp  # type: ignore
         except Exception:
-            try:
-                from time_context import wall_timestamp  # type: ignore
-            except Exception:
-                return time.time()
+            wall_timestamp = None
+    if wall_timestamp is None:
+        module = _loaded_memory_module("time_context")
+        wall_timestamp = getattr(module, "wall_timestamp", None) if module is not None else None
+    if wall_timestamp is None:
+        return time.time()
     return wall_timestamp()
 
 

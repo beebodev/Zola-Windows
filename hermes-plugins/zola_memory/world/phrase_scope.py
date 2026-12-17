@@ -185,10 +185,12 @@ def _gmail_message_id(session_id: str, row) -> str:
     recorded = []
     try:
         try:
-            from hermes_plugins.zola_workspace import recorded_results
+            from . import cross_plugin
         except ImportError:
-            import recorded_results
-        recorded = recorded_results.live_records(session_id, recorded_results.KIND_GMAIL)
+            from world import cross_plugin
+        recorded_results = cross_plugin.resolve_workspace("recorded_results", "live_records")
+        if recorded_results is not None:
+            recorded = recorded_results.live_records(session_id, recorded_results.KIND_GMAIL)
     except Exception:
         recorded = []
     matched = [item for item in recorded if not turn_id or str(item.get("turn_id") or "") == turn_id]
@@ -648,11 +650,7 @@ def _latest_user_text(session_id: str) -> str:
         if (name == "turn_context" or name.endswith(".turn_context")) and hasattr(mod, "get_record")
     ]
     if not modules:
-        try:
-            import turn_context
-        except ImportError:
-            return ""
-        modules = [turn_context]
+        return ""
     for mod in modules:
         record = mod.get_record(turn_id)
         if record is None:

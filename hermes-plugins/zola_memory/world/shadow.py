@@ -83,16 +83,13 @@ def _finish(token: int) -> None:
 
 
 def load_turn_context():
-    """The same import the serve process uses. None when the workspace plugin is absent."""
+    """The workspace turn record already loaded in this process. None when it is absent."""
     # P11-T4: her turn record is workspace state. The length is logged, never the text.
     try:
-        from hermes_plugins.zola_workspace import turn_context
+        from . import cross_plugin
     except ImportError:
-        try:
-            import turn_context
-        except ImportError:
-            return None
-    return turn_context
+        from world import cross_plugin
+    return cross_plugin.resolve_workspace("turn_context")
 
 
 def _session_tainted(session_id: str) -> bool:
