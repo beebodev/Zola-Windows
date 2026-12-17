@@ -351,13 +351,27 @@ def _field(row: Any, name: str) -> str:
 
 
 def said_on(row: Any) -> str:
-    """The day a save was stored. Imported lines have no such day."""
+    """The day he saved his own note. Someone else's line has no such day."""
     if _field(row, "origin_class") != "save":
+        return ""
+    if _field(row, "source_channel"):
         return ""
     stamp = _field(row, "indexed_at")
     if len(stamp) < 10 or stamp[4] != "-" or stamp[7] != "-":
         return ""
     return "Said %s. " % stamp[:10]
+
+
+def recalled_line(row: Any) -> str:
+    """How a note is shown. His line keeps the day. Hers keeps who said it."""
+    text = str(row["text"] or "")
+    label = _field(row, "source_label")
+    channel = _field(row, "source_channel")
+    if label and channel and label != channel:
+        return "%s's %s: %s" % (label, channel, text)
+    if channel:
+        return "%s: %s" % (channel, text)
+    return said_on(row) + text
 
 
 def stored_line(entry: str) -> str:

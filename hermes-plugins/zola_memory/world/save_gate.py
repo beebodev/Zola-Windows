@@ -162,6 +162,18 @@ def _his_clause(payload: dict, ctx: dict) -> str:
     return ""
 
 
+def _exact_shown_sentence(offered: str, session_id: str) -> str | None:
+    """The shown sentence equal to offered. A rewording is not that sentence."""
+    needle = _norm(offered)
+    if not needle:
+        return None
+    for item in outside.turn_sources(session_id):
+        for sentence in _split_sentences(str(item.get("text") or "")):
+            if _norm(sentence) == needle:
+                return sentence
+    return None
+
+
 def _matching_item(session_id: str, text: str):
     for item in outside.turn_sources(session_id):
         if _in_shown(text, [item.get("text") or ""]):
@@ -573,10 +585,16 @@ def handle(payload: dict, ctx: dict) -> str:
         )
     message = str(ctx.get("user_message") or "")
     if _is_keep_request(message):
+        session = str(ctx.get("session_id") or "")
         offered = str(payload.get("said") or payload.get("text") or "").strip()
+        if not outside.turn_sources(session):
+            return _refuse(
+                "read_again",
+                "Read the item again, then save. Do not say you kept it.",
+            )
         copied = bool(offered) and not _found(offered, message)
         if not copied:
-            picked = _pick_shown_line(message, str(ctx.get("session_id") or ""))
+            picked = _pick_shown_line(message, session)
             if picked is None:
                 return json.dumps(
                     {
@@ -587,6 +605,15 @@ def handle(payload: dict, ctx: dict) -> str:
                     }
                 )
             payload["said"] = picked
+            payload.pop("text", None)
+        else:
+            exact = _exact_shown_sentence(offered, session)
+            if exact is None:
+                return _refuse(
+                    "not_the_line",
+                    "Say you did not keep it. That is not a line you showed him.",
+                )
+            payload["said"] = exact
             payload.pop("text", None)
     attributed = _attribute(payload, ctx)
     if attributed is not None and attributed.get("too_long"):
@@ -767,11 +794,14 @@ def handle(payload: dict, ctx: dict) -> str:
     if not sensitivity:
         sensitivity = "personal" if predicate in {"parent_of", "partner_of"} or label == "claim" else "ordinary"
     source_label = str(payload.get("source_label") or "")
-    # Outside words stay outside. Her label can only lower that, never raise it.
+    # Outside words stay outside. The name is the one code resolved, else the channel.
+    source_channel = str(
+        (item or {}).get("channel") or payload.get("source_channel") or payload.get("channel") or ""
+    )
     if item is not None or heard or not attributed.get("his"):
         in_file = 0
-        if not source_label:
-            source_label = str((item or {}).get("channel") or heard or "outside")
+        resolved = str((item or {}).get("label") or "").strip()
+        source_label = resolved or source_channel or heard or "outside"
     else:
         in_file = 0 if source_label else 1
     # The stage table is off. This does not write a claim.
@@ -786,9 +816,7 @@ def handle(payload: dict, ctx: dict) -> str:
         session_id=session_id,
         task_id=str(ctx.get("task_id") or session_id),
         turn_id=str(ctx.get("turn_id") or ""),
-        source_channel=str(
-            (item or {}).get("channel") or payload.get("source_channel") or payload.get("channel") or ""
-        ),
+        source_channel=source_channel,
         source_label=source_label,
         source_date=str(payload.get("source_date") or ""),
         topic_tag=str(payload.get("topic") or ""),
@@ -806,6 +834,10 @@ def handle(payload: dict, ctx: dict) -> str:
             "Kept as a note. Quote stored_text and nothing else. "
             "Do not say you kept it unless state is complete."
         )
+        if source_label:
+            result["source_label"] = source_label
+        if source_channel:
+            result["source_channel"] = source_channel
     alongside = str(payload.get("text") or "").strip()
     if alongside and alongside != text:
         result["alongside"] = alongside

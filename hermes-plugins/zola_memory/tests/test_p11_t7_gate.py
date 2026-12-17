@@ -22,7 +22,7 @@ sys.path.insert(0, str(_MEMORY))
 import identity
 import log as memlog
 import store
-from world import bound, claim_writer, fingerprints, heard, meaning, memory_tools, outside, save_gate, stages
+from world import bound, claim_writer, fingerprints, heard, meaning, memory_tools, notebook, outside, save_gate, stages
 
 _GUARD = "hermes_plugins.zola_workspace.guards"
 
@@ -389,6 +389,33 @@ class GateTests(unittest.TestCase):
         self.assertNotIn("second buyer", blob)
         self.assertTrue(str(row["source_label"] or ""))
 
+    def test_a_resolved_sender_name_is_kept_on_the_note(self) -> None:
+        person = types.SimpleNamespace(display_name="Kessa")
+        body = "The buyer is nervous about the roof."
+        with unittest.mock.patch.object(identity, "_resolve_unshared", return_value=person):
+            with unittest.mock.patch.object(fingerprints, "_email_hash", return_value="hashed"):
+                outside.note_turn("s-gate", "t1")
+                outside._remember(
+                    "s-gate",
+                    {"from_address": "kessa@example.com", "body": body},
+                    "t1",
+                    channel="email",
+                )
+        self.assertEqual(outside.turn_sources("s-gate")[0]["label"], "Kessa")
+        kept = self._save({"said": body}, message="Keep the bit about the roof.")
+        self.assertEqual(kept["state"], "complete", kept)
+        self.assertEqual(kept["stored_text"], body)
+        self.assertEqual(kept["source_label"], "Kessa")
+        row = self.conn.execute(
+            "SELECT text, source_label, source_channel FROM notebook_entries"
+        ).fetchone()
+        self.assertEqual(row["text"], body)
+        self.assertEqual(row["source_label"], "Kessa")
+        self.assertEqual(row["source_channel"], "email")
+        shown = notebook.recalled_line(row)
+        self.assertIn("Kessa's email:", shown)
+        self.assertNotIn("Said ", shown)
+
     def test_his_words_are_kept_without_a_save_phrase(self) -> None:
         plain = self._save({"text": "My oil change is due in March."})
         self.assertEqual(plain["state"], "complete")
@@ -417,10 +444,16 @@ class GateTests(unittest.TestCase):
         self.assertFalse(save_gate._in_shown("the shop opens Monday morning", outside.turn_text("s-mail")))
         self.assertFalse(save_gate._in_shown("unread", outside.turn_text("s-mail")))
         outside.note_turn("s-mail", "turn-2")
-        self.assertEqual(outside.turn_text("s-mail"), [])
-        outside._remember("s-mail", {"messages": [{"body": body}]}, "turn-1")
-        self.assertEqual(outside.turn_text("s-mail"), [])
         outside.end_turn("s-mail", "turn-2")
+        self.assertEqual(outside.turn_text("s-mail"), [body])
+        outside._remember("s-mail", {"messages": [{"body": body}]}, "turn-1")
+        self.assertEqual(outside.turn_text("s-mail"), [body])
+        outside.note_turn("s-mail", "turn-3")
+        outside.note_turn("s-mail", "turn-4")
+        self.assertEqual(outside.turn_text("s-mail"), [body])
+        outside.note_turn("s-mail", "turn-5")
+        self.assertEqual(outside.turn_text("s-mail"), [])
+        outside.end_turn("s-mail", "turn-5")
         outside.note_turn("s-other", "turn-9")
         outside._remember("s-other", "The spare key is under the mat.", "turn-9")
         outside.clear_shown("s-other")
@@ -451,8 +484,31 @@ class GateTests(unittest.TestCase):
         ).fetchone()
         self.assertEqual(row["text"], "Bring the signed deed and a cashier's check.")
         self.assertTrue(str(row["source_channel"] or row["source_label"]))
+        outside.end_turn("s-gate", "t1")
+        outside.note_turn("s-gate", "t2")
+        later = self._save(
+            {"said": "Bring the signed deed and a cashier's check."},
+            message="Keep the line about the cashier's check.",
+        )
+        self.assertEqual(later["state"], "complete", later)
+        self.assertEqual(later["stored_text"], "Bring the signed deed and a cashier's check.")
+        self.assertNotEqual(later.get("reason"), "not_his_words")
         vague = self._save({"said": "Keep what it says."}, message="Keep what it says.")
         self.assertEqual(vague["state"], "ask", vague)
+        reworded = self._save(
+            {"said": "Please bring a bank check for the deed."},
+            message="Keep the line about the cashier's check.",
+        )
+        self.assertNotEqual(reworded["state"], "complete", reworded)
+        self.assertNotEqual(reworded.get("reason"), "not_his_words")
+        for step in range(3, 7):
+            outside.note_turn("s-gate", "t%d" % step)
+        gone = self._save(
+            {"said": "Bring the signed deed and a cashier's check."},
+            message="Keep the line about the cashier's check.",
+        )
+        self.assertEqual(gone["reason"], "read_again", gone)
+        self.assertNotIn("not his", gone["guidance"])
         self.assertFalse(
             self.conn.execute(
                 "SELECT id FROM notebook_entries WHERE text = ?",

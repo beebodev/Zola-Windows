@@ -398,6 +398,11 @@ class ZolaMemoryProvider(MemoryProvider):
     ) -> None:
         old = self._session_id or ""
         new = new_session_id or ""
+        try:
+            from .world import outside
+        except ImportError:
+            from world import outside
+        outside.clear_shown(old)
         # P6-TIME: re-key session→provider registry on switch — P6-D05
         registry.rekey(old, new, self)
         self._session_id = new
@@ -445,6 +450,11 @@ class ZolaMemoryProvider(MemoryProvider):
         return ""
 
     def shutdown(self) -> None:
+        try:
+            from .world import outside
+        except ImportError:
+            from world import outside
+        outside.clear_shown()
         # S51M-FIX: mark closed under provider lock, then close while holding store.locked
         # (lock order: provider._lock → store.locked). D1=(A): wait only for the current
         # protected DB block; never clear another provider's consolidate lease.

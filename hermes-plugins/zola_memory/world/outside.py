@@ -24,11 +24,15 @@ INSIDE_TOOLS = frozenset(
 
 _TIMEOUT = False
 _FAIL = False
-# One turn of message bodies, keyed by conversation and turn. Not the JSON wrapper.
+# Message bodies for this turn and the three that follow it, in this conversation.
+# Memory only. A forget, a conversation change, and shutdown clear them.
 _TURN_TEXT: dict = {}
 _TURN_CHANNEL: dict = {}
+_TURN_LABEL: dict = {}
+_TURN_ORDER: dict = {}
 _CURRENT_TURN: dict = {}
 TURN_TEXT_CAP = 32000
+SHOWN_TURN_SPAN = 4
 _BODY_KEYS = frozenset({"body", "text", "snippet", "content", "message", "plain"})
 
 
@@ -45,63 +49,124 @@ def set_fail_for_tests(flag: bool) -> None:
 def clear_turn_text_for_tests() -> None:
     _TURN_TEXT.clear()
     _TURN_CHANNEL.clear()
+    _TURN_LABEL.clear()
+    _TURN_ORDER.clear()
     _CURRENT_TURN.clear()
 
 
+def _drop_key(key) -> None:
+    _TURN_TEXT.pop(key, None)
+    _TURN_CHANNEL.pop(key, None)
+    _TURN_LABEL.pop(key, None)
+
+
+def _kept_turns(session_id: str) -> list:
+    return list(_TURN_ORDER.get(session_id) or [])
+
+
 def note_turn(session_id: str, turn_id: str) -> None:
-    """The turn that is open now. Earlier turns of this conversation are dropped."""
+    """Open this turn. Keep the shown text from this turn and the three before it."""
     session_id = str(session_id or "")
     turn_id = str(turn_id or "")
+    order = _TURN_ORDER.setdefault(session_id, [])
+    if not order or order[-1] != turn_id:
+        order.append(turn_id)
+    if len(order) > SHOWN_TURN_SPAN:
+        del order[:-SHOWN_TURN_SPAN]
     _CURRENT_TURN[session_id] = turn_id
-    for key in [key for key in _TURN_TEXT if key[0] == session_id and key[1] != turn_id]:
-        _TURN_TEXT.pop(key, None)
-        _TURN_CHANNEL.pop(key, None)
+    kept = set(order)
+    for key in [key for key in _TURN_TEXT if key[0] == session_id and key[1] not in kept]:
+        _drop_key(key)
 
 
 def end_turn(session_id: str, turn_id: str = "") -> None:
-    """The turn is over. Its message text does not stay for a later turn."""
+    """Ending a turn leaves its text for the next three turns of this conversation.
+
+    An empty turn id clears the conversation. That is a forget or a shutdown.
+    """
     session_id = str(session_id or "")
     turn_id = str(turn_id or "")
     if turn_id:
-        _TURN_TEXT.pop((session_id, turn_id), None)
-        _TURN_CHANNEL.pop((session_id, turn_id), None)
-        if _CURRENT_TURN.get(session_id) == turn_id:
-            _CURRENT_TURN.pop(session_id, None)
         return
     for key in [key for key in _TURN_TEXT if key[0] == session_id]:
-        _TURN_TEXT.pop(key, None)
-        _TURN_CHANNEL.pop(key, None)
+        _drop_key(key)
+    _TURN_ORDER.pop(session_id, None)
     _CURRENT_TURN.pop(session_id, None)
 
 
 def clear_shown(session_id: str = "") -> None:
     """A forget drops the message text held for that conversation."""
     if not session_id:
-        _TURN_TEXT.clear()
-        _TURN_CHANNEL.clear()
-        _CURRENT_TURN.clear()
+        clear_turn_text_for_tests()
         return
     end_turn(str(session_id), "")
 
 
 def turn_text(session_id: str) -> list:
-    """Message bodies for the open turn. They are not written to the store."""
+    """Message bodies still held for this conversation. They are not written."""
     session_id = str(session_id or "")
-    turn_id = _CURRENT_TURN.get(session_id, "")
-    return list(_TURN_TEXT.get((session_id, turn_id)) or [])
+    found = []
+    for turn_id in _kept_turns(session_id):
+        found.extend(_TURN_TEXT.get((session_id, turn_id)) or [])
+    return found
 
 
 def turn_sources(session_id: str) -> list:
-    """Bodies with the channel that produced them. The channel is derived, not hers."""
+    """Bodies with the channel and a resolved sender name. The name is not hers."""
     session_id = str(session_id or "")
-    turn_id = _CURRENT_TURN.get(session_id, "")
-    texts = list(_TURN_TEXT.get((session_id, turn_id)) or [])
-    channels = list(_TURN_CHANNEL.get((session_id, turn_id)) or [])
     found = []
-    for index, text in enumerate(texts):
-        channel = channels[index] if index < len(channels) else ""
-        found.append({"text": text, "channel": channel})
+    for turn_id in _kept_turns(session_id):
+        key = (session_id, turn_id)
+        texts = list(_TURN_TEXT.get(key) or [])
+        channels = list(_TURN_CHANNEL.get(key) or [])
+        labels = list(_TURN_LABEL.get(key) or [])
+        for index, text in enumerate(texts):
+            channel = channels[index] if index < len(channels) else ""
+            label = labels[index] if index < len(labels) else ""
+            found.append({"text": text, "channel": channel, "label": label})
     return found
+
+
+def _address(payload) -> str:
+    found = []
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            for key in ("from_address", "from"):
+                value = node.get(key)
+                if isinstance(value, str) and "@" in value:
+                    found.append(value.strip())
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(payload)
+    return found[0] if found else ""
+
+
+def sender_name(payload, channel: str) -> str:
+    """The sender's name when one contact owns that address. Otherwise nothing."""
+    if str(channel or "") not in {"email", "gmail", "mail"}:
+        return ""
+    address = _address(payload)
+    if not address:
+        return ""
+    try:
+        from . import fingerprints
+    except ImportError:
+        import fingerprints
+    digest = fingerprints._email_hash(address)
+    if not digest or digest == "-":
+        return ""
+    try:
+        from .. import identity
+    except ImportError:
+        import identity
+    person = identity._resolve_unshared(digest, "email")
+    name = str(getattr(person, "display_name", "") or "").strip()
+    return name
 
 
 def _message_bodies(payload) -> list:
@@ -323,19 +388,33 @@ def _session_search_outside(payload):
     return False, fingerprints._outside_strings(payload), False
 
 
-def _remember(session_id: str, payload, turn_id: str = "", channel: str = "") -> None:
+def _held_chars(session_id: str) -> int:
+    total = 0
+    for turn_id in _kept_turns(session_id):
+        total += sum(len(item) for item in _TURN_TEXT.get((session_id, turn_id)) or [])
+    return total
+
+
+def _remember(session_id: str, payload, turn_id: str = "", channel: str = "", label: str = "") -> None:
     session_id = str(session_id or "")
     turn_id = str(turn_id or "")
     current = _CURRENT_TURN.get(session_id)
     if current is None:
         _CURRENT_TURN[session_id] = turn_id
+        _TURN_ORDER.setdefault(session_id, [])
+        if not _TURN_ORDER[session_id] or _TURN_ORDER[session_id][-1] != turn_id:
+            _TURN_ORDER[session_id].append(turn_id)
         current = turn_id
     elif turn_id and turn_id != current:
         return
     key = (session_id, current)
     bucket = _TURN_TEXT.setdefault(key, [])
     channels = _TURN_CHANNEL.setdefault(key, [])
-    used = sum(len(item) for item in bucket)
+    labels = _TURN_LABEL.setdefault(key, [])
+    used = _held_chars(session_id)
+    resolved = str(label or "")
+    if not resolved:
+        resolved = sender_name(payload, channel)
     for text in _message_bodies(payload):
         room = TURN_TEXT_CAP - used
         if room <= 0:
@@ -343,6 +422,7 @@ def _remember(session_id: str, payload, turn_id: str = "", channel: str = "") ->
         piece = text[:room]
         bucket.append(piece)
         channels.append(str(channel or ""))
+        labels.append(resolved)
         used += len(piece)
 
 
@@ -376,7 +456,13 @@ def after_tool(**kwargs):
         result = texts
     if _FAIL:
         raise RuntimeError("capture failed")
-    _remember(session_id, result, str(kwargs.get("turn_id") or ""), channel)
+    _remember(
+        session_id,
+        result,
+        str(kwargs.get("turn_id") or ""),
+        channel,
+        label=sender_name(result, channel),
+    )
     lineage = _lineage(session_id)
     stored = fingerprints.capture_payload(
         session_id,
