@@ -964,6 +964,8 @@ class TestTimeContextBuildAndHook(_TempHome):
             )
         )
         self.assertIn("[Gap:", result["context"])
+        self.assertIn("only after a save in this turn returned complete", result["context"])
+        self.assertIn("say you won't keep it", result["context"])
         marker = store.meta_get(provider._conn, store.META_LAST_INTERACTION_AT)
         self.assertEqual(marker, time_context.marker_iso(now))
         self.assertEqual(marker, "2026-10-02T15:45:30-07:00")

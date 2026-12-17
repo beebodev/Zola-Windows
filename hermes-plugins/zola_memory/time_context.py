@@ -365,7 +365,13 @@ def handle_pre_llm_call(provider: Any, **kwargs: Any) -> Optional[dict]:
                     fact_index.mark_notice_delivered(sid)
         except Exception:
             notice = ""
-        return {"context": block + notice}
+        # She reads this on every turn. A promise to remember follows a completed save.
+        rule = (
+            "\n\nSay \"I'll remember\" or \"I've kept it\" only after a save in this turn "
+            "returned complete. For a password, PIN, lock code, or account number, "
+            "say you won't keep it."
+        )
+        return {"context": block + notice + rule}
     except Exception:
         memlog.write_event(
             memlog.LOG_EVENT_TIME_CONTEXT,
