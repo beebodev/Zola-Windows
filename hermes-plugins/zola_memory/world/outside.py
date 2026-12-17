@@ -80,26 +80,24 @@ def note_turn(session_id: str, turn_id: str) -> None:
 
 
 def end_turn(session_id: str, turn_id: str = "") -> None:
-    """Ending a turn leaves its text for the next three turns of this conversation.
+    """A finished turn keeps its text for the next three turns of this conversation.
 
-    An empty turn id clears the conversation. That is a forget or a shutdown.
+    The hook often has no turn id. That is still just the end of a turn.
+    A forget, a conversation change, and shutdown call clear_shown.
     """
-    session_id = str(session_id or "")
-    turn_id = str(turn_id or "")
-    if turn_id:
+    return
+
+
+def clear_shown(session_id: str = "") -> None:
+    """A forget, a conversation change, or shutdown drops the held text at once."""
+    if not session_id:
+        clear_turn_text_for_tests()
         return
+    session_id = str(session_id)
     for key in [key for key in _TURN_TEXT if key[0] == session_id]:
         _drop_key(key)
     _TURN_ORDER.pop(session_id, None)
     _CURRENT_TURN.pop(session_id, None)
-
-
-def clear_shown(session_id: str = "") -> None:
-    """A forget drops the message text held for that conversation."""
-    if not session_id:
-        clear_turn_text_for_tests()
-        return
-    end_turn(str(session_id), "")
 
 
 def turn_text(session_id: str) -> list:

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -392,8 +393,8 @@ class GateTests(unittest.TestCase):
     def test_a_resolved_sender_name_is_kept_on_the_note(self) -> None:
         person = types.SimpleNamespace(display_name="Kessa")
         body = "The buyer is nervous about the roof."
-        with unittest.mock.patch.object(identity, "_resolve_unshared", return_value=person):
-            with unittest.mock.patch.object(fingerprints, "_email_hash", return_value="hashed"):
+        with mock.patch.object(identity, "_resolve_unshared", return_value=person):
+            with mock.patch.object(fingerprints, "_email_hash", return_value="hashed"):
                 outside.note_turn("s-gate", "t1")
                 outside._remember(
                     "s-gate",
@@ -515,6 +516,25 @@ class GateTests(unittest.TestCase):
                 ("Keep what it says.",),
             ).fetchone()
         )
+
+    def test_a_turn_ending_without_an_id_keeps_the_shown_line(self) -> None:
+        outside.clear_turn_text_for_tests()
+        outside.note_turn("s-gate", "t1")
+        outside._remember(
+            "s-gate",
+            {"body": "The buyer is nervous about the roof."},
+            turn_id="t1",
+            channel="email",
+        )
+        outside.end_turn("s-gate", "")
+        self.assertIn("The buyer is nervous about the roof.", outside.turn_text("s-gate"))
+        kept = self._save(
+            {"said": "The buyer is nervous about the roof."},
+            message="And keep the bit about the roof.",
+        )
+        self.assertEqual(kept["state"], "complete", kept)
+        self.assertEqual(kept["stored_text"], "The buyer is nervous about the roof.")
+        self.assertNotEqual(kept.get("reason"), "not_his_words")
 
     def test_parent_direction_names_the_parent(self) -> None:
         def check(_clause, fact, _previous):

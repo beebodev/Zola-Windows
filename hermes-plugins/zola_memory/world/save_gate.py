@@ -75,6 +75,8 @@ _KEEP_WORDS = {
 
 def _is_keep_request(message: str) -> bool:
     words = _norm(message).split()
+    while words and words[0] in {"and", "also", "please", "then"}:
+        words = words[1:]
     return bool(words) and words[0] == "keep"
 
 
