@@ -66,6 +66,40 @@ def _found(clause: str, message: str) -> bool:
     return bool(needle) and needle in _norm(message)
 
 
+_KEEP_WORDS = {
+    "keep", "the", "a", "an", "line", "lines", "part", "what", "it", "says",
+    "about", "that", "this", "me", "please", "just", "thing", "things",
+    "i", "showed", "you", "from", "in", "of", "to", "and",
+}
+
+
+def _is_keep_request(message: str) -> bool:
+    words = _norm(message).split()
+    return bool(words) and words[0] == "keep"
+
+
+def _pick_shown_line(message: str, session_id: str):
+    """The one shown sentence his request points at. None when it is not one line."""
+    wanted = [
+        word for word in _norm(message).split()
+        if word not in _KEEP_WORDS and len(word) > 2
+    ]
+    hits = []
+    seen = set()
+    for item in outside.turn_sources(session_id):
+        for sentence in _split_sentences(str(item.get("text") or "")):
+            folded = _norm(sentence)
+            if not folded or folded in seen:
+                continue
+            if wanted and not all(word in folded for word in wanted):
+                continue
+            seen.add(folded)
+            hits.append(sentence)
+    if len(hits) == 1:
+        return hits[0]
+    return None
+
+
 def _refers_back(message: str) -> bool:
     norm = _norm(message)
     if norm in {"yes", "yeah", "right", "that's right", "thats right", "correct"}:
@@ -537,6 +571,23 @@ def handle(payload: dict, ctx: dict) -> str:
                 "guidance": "Say you can't do that right now; nothing was saved or removed.",
             }
         )
+    message = str(ctx.get("user_message") or "")
+    if _is_keep_request(message):
+        offered = str(payload.get("said") or payload.get("text") or "").strip()
+        copied = bool(offered) and not _found(offered, message)
+        if not copied:
+            picked = _pick_shown_line(message, str(ctx.get("session_id") or ""))
+            if picked is None:
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "state": "ask",
+                        "reason": "which_line",
+                        "guidance": "Ask which line he means. Do not save his request.",
+                    }
+                )
+            payload["said"] = picked
+            payload.pop("text", None)
     attributed = _attribute(payload, ctx)
     if attributed is not None and attributed.get("too_long"):
         return _refuse(
@@ -751,7 +802,10 @@ def handle(payload: dict, ctx: dict) -> str:
     result["label"] = label
     result["stored_as"] = "note"
     if result.get("state") == "complete":
-        result["guidance"] = "Kept as a note. Quote stored_text. Do not say you kept it unless state is complete."
+        result["guidance"] = (
+            "Kept as a note. Quote stored_text and nothing else. "
+            "Do not say you kept it unless state is complete."
+        )
     alongside = str(payload.get("text") or "").strip()
     if alongside and alongside != text:
         result["alongside"] = alongside

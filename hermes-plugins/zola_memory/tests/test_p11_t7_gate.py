@@ -432,6 +432,33 @@ class GateTests(unittest.TestCase):
         self.assertLessEqual(len(stored), outside.TURN_TEXT_CAP)
         self.assertTrue(stored)
 
+    def test_a_keep_request_stores_the_shown_line_not_the_request(self) -> None:
+        body = (
+            "The closing moved to Thursday at noon. "
+            "Bring the signed deed and a cashier's check. "
+            "The buyer is nervous about the roof."
+        )
+        outside.note_turn("s-gate", "t1")
+        outside._remember("s-gate", {"messages": [{"body": body}]}, "t1", channel="email")
+        request = "Keep the line about the cashier's check."
+        kept = self._save({"said": request}, message=request)
+        self.assertEqual(kept["state"], "complete", kept)
+        self.assertEqual(kept["stored_text"], "Bring the signed deed and a cashier's check.")
+        self.assertNotIn(request, kept["stored_text"])
+        self.assertIn("stored_text", kept["guidance"])
+        row = self.conn.execute(
+            "SELECT text, source_channel, source_label FROM notebook_entries"
+        ).fetchone()
+        self.assertEqual(row["text"], "Bring the signed deed and a cashier's check.")
+        self.assertTrue(str(row["source_channel"] or row["source_label"]))
+        vague = self._save({"said": "Keep what it says."}, message="Keep what it says.")
+        self.assertEqual(vague["state"], "ask", vague)
+        self.assertFalse(
+            self.conn.execute(
+                "SELECT id FROM notebook_entries WHERE text = ?",
+                ("Keep what it says.",),
+            ).fetchone()
+        )
 
     def test_parent_direction_names_the_parent(self) -> None:
         def check(_clause, fact, _previous):

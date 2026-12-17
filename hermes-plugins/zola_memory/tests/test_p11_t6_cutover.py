@@ -1466,7 +1466,8 @@ class CutoverTests(unittest.TestCase):
         ))
         self.assertEqual(
             saved["guidance"],
-            "Kept as a note. Quote stored_text. Do not say you kept it unless state is complete.",
+            "Kept as a note. Quote stored_text and nothing else. "
+            "Do not say you kept it unless state is complete.",
         )
         row = self.conn.execute(
             "SELECT text FROM notebook_entries WHERE origin_class = 'save' AND record_state = 'active'"
