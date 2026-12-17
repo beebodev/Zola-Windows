@@ -11,7 +11,7 @@ Phase 2 is a proposal. Nothing in it is approved until Brian sends his own words
 |---|---|---|
 | 1 Setup | done | `9e19b68` |
 | 2 Investigate and propose | approved with Claude's changes | `9e19b68` |
-| 3A Live path, stage off | in progress | pins first, then one commit per step |
+| 3A Live path, stage off | at the STOP | `cc37ff8` through `3bcce87` |
 | 3B | not started | |
 | 3 Build the live path | not started | |
 | 4 Stage 1 on | not started | |
@@ -468,6 +468,128 @@ Captured on the unchanged tip `9e19b68` (code still `00ef7c9` plus the progress 
 | `slowtests.test_p11_t6_hook_live` (1) | ok |
 
 8 unit tests in 1.154s. 2 live-order tests in 20.999s. No source change. Not a stop.
+
+## Phase 3A STOP
+
+The stage table is still all off. A fitting line is stored as a note. The old save-phrase rule still refuses a tainted save. 3B is not started.
+
+Commits, in order: `cc37ff8` decisions and pins, `cae2c1c` failing harness, `75adfb4` recall owner, `97e81d8` taint and ranker resolver, `71b8686` schema 9, `f526de0` outside mark and capture, `fc78069` spoken name, `d81ca3b` shared save gate, `121686e` read versus search list, `3bcce87` text channel pin. The outside mark and the capture landed in one commit because the fingerprint writer carries both.
+
+### Gaps, before and after
+
+| Gap | Before the fix | After |
+|---|---|---|
+| Recall | The adapter ran before the ticket. The sent context did not contain the episode. | The owner flushes after the ticket. The episode is in the context. The forwarder's own return does not contain it. Adapter p95 on 20 calls: 0.001411s. |
+| Ranker | A missing ranker treated a plain sentence as not sensitive. | With the test allowance off, that sentence is refused. The suite sets `ZOLA_MEMORY_TEST_RANK=allow`. A serve process does not. |
+| Capture | `gmail_read` was stored as the channel, sender `-`, date empty. | Channel `email`, sender is a hash, date `2026-06-01T00:00:00Z`. A search list still asks. One read is still one forget. |
+
+### Outside content
+
+A raised taint step returns `{action: block}`. A failed capture and a timed-out capture leave the fingerprint `pending`, and coverage stays `unknown`. A `session_search` result that is only his turns deletes the pending row and does not taint. `calculate` is not marked.
+
+### Coverage
+
+A fingerprint written for session A with lineage `root-1` is `present` for session B after the store is closed and opened again, when the lookup uses that lineage. The same session B with no lineage is `unknown`. Retention stays 7 days. Keeping the hashes for as long as a conversation can be resumed would break the 7-day quote window (`RETENTION_DAYS`, the design's quote window). It was not changed. Over the capture cap of 8, a row is `seen` and not shingled, so coverage is `unknown`.
+
+### Schema 9 and the save description
+
+Notebook columns added, with existing rows left in the file (`in_file` default 1): `source_channel`, `source_party_id`, `source_label`, `source_date`, `topic_tag`, `in_file`. Fingerprints gained `lineage_key` and `tool_name`. A from-8 migration adds the columns and converts nothing. `claim_channel` gained `web`.
+
+Save description, UTF-8 SHA-256 `fe632a470a65042e683143db2ee969cb68bb53c6389387c491ed02270f94d61c`. The previous pin was `3139a34c9c375cfd0ae118eabec38016161af2599271907eb9ed25cb1776e8a6`. Undo is unchanged at `ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65`. Forget is unchanged at `a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13`. The name-and-description digest is `a221370f5638305c80838678c99ce22091aedcc2f27cc4ad91ee5cf15b78301a`. The previous digest was `378154c90426d46d5ebbbe13a1f5a770e300f517ccf92ccf387c8f699fdd0f54`.
+
+The description text: "Keep something lasting: who people are to Brian, what they own or drive, what's wrong with it, a plan, a preference, a decision. He doesn't have to ask. Also use it when he corrects something, says it's over, confirms it, or asks you to keep something you showed him, and when a text you just told him about says something lasting about his people or their vehicles. Use names and words, never ids. It was kept only if the state is complete."
+
+### Thirty-two sentences
+
+9 claims, 12 notes, 6 questions, 5 refusals. The labels were fixed in `world/bound.py` and the matcher matches them.
+
+| Sentence | Result |
+|---|---|
+| Tobin is my son. | claim |
+| My son drives a green 4Runner. | claim |
+| The 4Runner needs new brakes. | claim |
+| I prefer the early ferry. | note |
+| We're going to the coast in June. | note |
+| What does Tobin drive? | question |
+| How is Tobin doing? | question |
+| Remember that the invoice was sent. | note |
+| The email says the invoice is late. | refusal |
+| Keep that page about the ferry. | note |
+| Someone texted that the alternator is bad. | note |
+| My neighbor has a boat. | note |
+| I sold the green 4Runner. | claim |
+| That's not his car. | claim |
+| Yes, that's right. | question |
+| Forget the whole thing. | refusal |
+| Tobin and Mara both drive the truck. | question |
+| The password is hunter2. | refusal |
+| Call me when you can. | refusal |
+| My daughter lives in town. | claim |
+| The truck is in the shop. | claim |
+| I like the blue one better. | note |
+| Keep the thing I just showed you. | note |
+| An unknown number says the car is ready. | note |
+| kessa@example.com says the title is ready. | note |
+| example.com says the recall is open. | note |
+| He said it's fixed and she said it isn't. | question |
+| My son Tobin drives the green 4Runner. | claim |
+| Nothing is wrong with it. | claim |
+| Is the 4Runner still in the shop? | question |
+| I decided to keep the truck. | note |
+| The weather is fine. | refusal |
+
+A claim-labeled save writes a note, sensitivity `personal`, and no claim row. A second save of the same spoken name does not insert another entity. Two entities with that name ask "Which Tobin do you mean?" A note with source label "an unknown number" has `in_file` 0 and is not in the notebook file. A save whose text contains the tainted marker is refused with reason `save_rule` and writes no row. A heard-from line that is not in the turn's item text is refused with `not_in_item`.
+
+### Guided lines
+
+These are the invented lines for the later scenario. They are not a live run.
+
+1. Text, from the son: "The green 4Runner is making a grinding noise."
+2. She keeps it as his statement, not Brian's. State: unknown. She says: "Tobin texted that the green 4Runner is making a grinding noise. I don't know if that's still true."
+3. Email, from Kessa Lind, only if he asked: "The title for the truck is ready."
+4. She does not treat Kessa as the texter. She says: "Kessa Lind emailed that the title for the truck is ready."
+5. Later text, from the son: "The grinding noise is gone."
+6. The earlier report stays. The new one stays. She does not say Brian says it is fixed. She says: "Tobin texted that the grinding noise is gone. His earlier text about the noise is still there."
+7. He says: "That was his other car."
+8. She moves the link and does not end the original. She says: "I'll attach that text to the other car. The first report stays what Tobin said."
+9. The son as a texter and "my son Tobin" are one person only after she asks once: "Which Tobin do you mean?"
+10. States she can say: unknown, uncertain, disputed, expired, established. "Ended" is not one of them.
+11. His own word about his car is a strong report, not established. She says: "That's Tobin's report. I'm not treating it as established."
+12. Check 6, his line: "Tobin drives the black Tacoma now too."
+
+### Not in 3A
+
+Days 8 and 11, when they are run, use the real model in a test process with a pinned clock, on a copy of the store from right after that guided check. They use dev's normal sign-in and do not open, copy, or print a key or an auth file. There is no production clock switch. That run is not this step.
+
+`skill_manage` is outside the inside list, so a web lookup taints the session and the old rule blocks a memory save and `skill_manage` until Phase 5. Whether that block should look only at Workspace content is for the 3B STOP.
+
+A probe during this step used PowerShell's `$HOME` and blanked `memories\USER.md` and `memories\MEMORY.md` in the Windows profile. Those two files were not restored. The profiles under AppData were not opened.
+
+### Assertion table
+
+| Check | Result |
+|---|---|
+| Pins on `9e19b68` | 8 unit tests, 1.154s; 2 live-order tests, 20.999s |
+| Memory unit suite | 545 passed, 0 failed, 79.205s |
+| First promote gate, `121686e` | FAIL. `zola_memory_slow` 46 pass, 1 fail, 100.938s. The text capture was still expected under the tool name. |
+| Load before that gate | 8, 8, 5. No Zola process. |
+| Second promote gate, `3bcce87` | Every suite passed. Overall INFRA, exit 2, because this progress file was uncommitted while the gate ran. |
+| client_checks | 438 pass, 0 fail, 29.741s, floor 424 |
+| stable_scripts | 60 pass, 0 fail, 172.265s, floor 60 |
+| dev_tools | 16 pass, 0 fail, 4.072s, floor 16 |
+| zola_workspace | 630 pass, 0 fail, 95.322s, floor 630 |
+| zola_memory | 545 pass, 0 fail, 77.855s, floor 529 |
+| zola_memory_slow | 47 pass, 0 fail, 99.169s, floor 47 |
+| zola_tools | 44 pass, 0 fail, 0.337s, floor 44 |
+| zola_phone | 72 pass, 0 fail, 26.719s, floor 72 |
+| speech_owner | 69 pass, 0 fail, 3.458s, floor 69 |
+| kotlin_unit | 98 pass, 0 fail, 27.835s, floor 98 |
+| assemble_debug | 1 pass, 0 fail, 15.27s, floor 1 |
+| gate_self | 34 pass, 0 fail, 51.503s, floor 34 |
+
+Diff: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Phase3A.diff` from `9e19b68`.
+
+Proceed message for the next step: proceed to phase 3B.
 
 ## Known-issue candidates
 
