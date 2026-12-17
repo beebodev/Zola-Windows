@@ -656,15 +656,17 @@ The same command also wrote, outside the worktree and outside `%TEMP%`:
 
 `Remove-Item` of the profile itself failed because the folder was in use. `SOUL.md` (667 bytes) and `state.db` (167936 bytes) were already on disk at 2026-12-10 08:23 and were not deleted. Their timestamps did not move. No other 3A command is recorded as writing outside the worktree and `%TEMP%`.
 
+Those two files were not opened, moved, or deleted. From the progress docs and the scripts in this repo only, no run is recorded as creating `C:\Users\test\SOUL.md` or `C:\Users\test\state.db`. Hermes writes a default `SOUL.md` inside a Hermes home, and the profile notes put `state.db` under `%LOCALAPPDATA%\hermes\profiles\...`, not the profile root. Whether one of our runs made the copies dated 2026-12-10 08:23: UNKNOWN.
+
 From now on a probe creates a new folder under `%TEMP%`, sets `HERMES_HOME` to that folder, checks the resolved path is inside `%TEMP%`, and stops if it is not. It never uses PowerShell's `$HOME` as a variable. `tests/temp_home.py` is that check. A memory test that opens a store outside the temp folder raises before `open_store` creates a directory.
 
 ### Capture design, before the build
 
-This is the design for R1, R2, R3, R4, R9, and fingerprint retention. Nothing in it is built yet.
+This is the design for R1, R2, R3, R4, R9, and fingerprint retention. R1 and R3 were built, then corrected so one channel is used for the pending row and the capture, a batch ends only when every item is stored, a failed lineage stays `unknown`, and a short, empty, or failed result has an end state. R2, R4, R9, and retention are not built. Retention waits on the blob proposal below.
 
 **R1 and R3 together.** `before_tool` writes the pending row under the tool-call id. `after_tool` captures under a hash of the result, so the pending row never meets the present row and coverage stays `unknown`. The fix finishes that pending row in the same transaction as the capture. One call may produce several items. The pending row ends only when every item is captured. A lineage lookup that fails returns `unknown`, never `none` or `present`.
 
-**R2.** One capture owner per call: the memory hook in `transform_tool_result`. It is the only writer that sees both the pending call id and the result. Workspace's own capture during the tool stays for tests that call the tool with no hook. When the hook marked the call, the tool path does not write a second row.
+**R2.** One capture owner per call: the memory hook in `transform_tool_result`. It is the only writer that sees both the pending call id and the result. There is not a second production capture path kept for tests. The owner keeps the item ids that "forget that email" and "forget that text" use. A test that needs a capture calls that hook.
 
 **R4.** Taint is marked through the workspace taint module, before any memory-provider check. If that mark cannot be made, the tool is blocked. If the mark succeeded and the pending row cannot be written, the tool still runs, and a durable flag on that taint lineage forces coverage `unknown` after a restart. Email, calendar, and web do not all stop because the memory store is down. The flag is what makes the unknown survive the restart. If that flag cannot be written either, the tool is blocked, because unknown could not be guaranteed.
 
@@ -672,7 +674,25 @@ This is the design for R1, R2, R3, R4, R9, and fingerprint retention. Nothing in
 
 **Retention.** Brian, word for word: "Yes". Fingerprint rows are already hashes, ids, and times. They stay while any session in the same lineage can still be resumed, and no longer. Raw message text stays at 7 days at most. `P9-D07` is unchanged. A forget deletes the matching rows and hashes at once, across the whole lineage. Hermes deletes a conversation by `SessionDB.delete_session` and `prune_sessions` (`hermes_state_sessions.py`, `hermes_state_maintenance.py`): the session row and its messages go, and compression children are orphaned rather than deleted with the parent. `sweep_orphaned_sessions` only sets `ended_at`. A session is gone when its row is absent. We learn that by reading `state.db`. If `state.db` cannot be read, that pass deletes nothing and tries again later. Hashes that have already expired cannot be rebuilt. Those conversations stay `unknown`. A lookup never turns a missing expired hash into `none` or `present`.
 
-Expected growth: one hash row per captured item, plus up to 8 shingle hashes, kept for the life of the lineage instead of 7 days. A lookup is an index read on `lineage_key` or `session_id`. It stays one indexed query. The cost grows with how many conversations are still resumable, not with a 7-day window.
+The earlier growth line, "one hash row per captured item, plus up to 8 shingle hashes", is wrong. `shingle_hashes` stores the exact 6-token window and one hash for each omitted token, and the same again for every clause of 4 or more tokens. Measured here with the real table, its primary key, and `idx_fingerprint_shingles_hash`, then vacuumed:
+
+| words | rows | database bytes |
+|---|---|---|
+| 15 | 86 | 45,056 |
+| 800 | 6,366 | 1,859,584 |
+| 3,000 | 23,966 | 6,959,104 |
+
+Fifteen tokens with no clause break are 10 windows × 7 signatures, plus one 15-token clause × 16 signatures, which is 86 rows.
+
+Proposal, not built. Store one blob per item: the token hashes in order, 8 bytes each, the same 16 hex characters `_token_hash` already uses. A lookup rebuilds the window signatures from that blob. The quote rule's results do not change. The five cases in `test_present_coverage_and_quote_rule` (the Thursday note, the puppy sentence that is not a quote, `blew`, `naybor`, and the blue collar) match the same way from the blob as from the stored rows, because the signature set is the same set.
+
+Cap: 1,024 tokens, 8,192 bytes of token hashes. A page under the cap is one row, about 8 KB. A page over the cap is not stored in part, and that call's coverage stays `unknown`. A 3,000-word page is over the cap (24,000 bytes of token hashes) and would be `unknown`, instead of 23,966 rows and 6.6 MB.
+
+Month, as an assumption rather than a measured log: 20 outside reads a day, 30 days, average 800 tokens, all under the cap. That is 600 rows and about 4.8 MB of blobs, kept while those conversations can still be resumed. The same month in the current row format, using the 800-word measurement, is about 1.1 GB. An over-cap read adds no blob.
+
+Compression children. `delete_session` sets a child's `parent_session_id` to NULL, so a later `lineage_root` walk from the child returns the child, not the old root. Rows stored only under the old root would be missed. Each fingerprint row keeps the session that captured it and the root at that moment. A membership row `(session_id, root_at_capture)` is written at capture and is not updated when Hermes nulls the parent. A later lookup for the child loads every root recorded for that session, so the parent-era rows are still found. Before any of those rows are deleted, read `state.db`: every session in that membership must be absent. A child that still has a session row can be resumed (`sweep_orphaned_sessions` only sets `ended_at`), so the rows stay. If `state.db` cannot be read, that pass deletes nothing.
+
+Expired hashes. If some hashes for a conversation have expired and a new item is then read, coverage stays `unknown`. The new row does not clear it. That uses the same durable flag as R4. It is not built in this step. Retention is not built until this blob proposal is accepted.
 
 Privacy draft, not published. Added to section 20: the hashes that tell a quote from his words stay while that conversation can still be reopened, and they go when the conversation is gone or when he forgets. The message text itself is not kept past 7 days. A conversation whose hashes already expired stays unknown.
 
