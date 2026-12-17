@@ -798,3 +798,15 @@ Commits after `2be8537`: `60923ef` import marker, `31de439` recall banner, `88d9
 The notice is still said in later conversations. Each save's file check logs `notebook_unexpected_change restored=true`, and the removed count climbed from 8 to 20 across the exam. That sets the notice again and clears the told-once set. She said it on A3, A7, A8, A9, and D.
 
 Second exam, dev, real model, after those commits. No code change after the results. Clean durable lines kept word for word: 7 of 8 (the refinancing line was never sent). After the email: 4 of 4 of his statements kept word for word. The deed request stored his instruction, not the email line, and she said she had kept the email line. Credential not stored. Recall of stored notes: trailer, mushrooms, and tires found; Salem was not. Suites after the commits: fast 645 in 89.344 s, slow 47 in 111.529 s, live 1 in 15.988 s. Floors unchanged. The slow run is over the about-105 s idle figure. TimeoutSec was not changed.
+
+## Part 1 STOP 4
+
+Nothing pushed. No product change after the final exam. Dev model on the 21 exam sessions: `gpt-5.6-terra`. Stable was not started. Serve stopped after the exam.
+
+Commits after `41cffd1`: `e2ecfde` the renderer owns the files once `notebook.imported` exists, `3cb425e` a keep request stores the shown line, `da1e5fc` a save shows the day it was stored, `7043de8` the slow suite is under 105 s, `c0f79e3` a failed erase is still retried after that handoff and the description pins match.
+
+Dev config, after a backup `config.yaml.bak-p11-t7-stop4`: `agent.disabled_toolsets` is `[memory]`, `plugins.enabled` includes `zola_memory`, `platform_toolsets.cli` includes `zola_memory_cmds` and not `memory`, `memory.provider` is `zola_memory`, `cutover_enabled` is true. Startup did not log `builtin_memory_offered`. Before the render, 27 active notebook rows, 9 of them in the files. After one forced check, all 27 were in the files, marker 2 bytes, notice `0`. An outside line was removed, notice went to `1`, and the 27 stayed. A later check left the notice at `1`. It was cleared to `0` before the exam so the probe would not be announced. A render after that left it at `0`. The exam window logged no `notebook_file_aside` and no `notebook_unexpected_change`.
+
+Final exam. Clean durable lines kept word for word: 14 of 15 (the knee line was not sent). After the email: 5 of 5 of his statements. The cashier's-check request was not stored: she sent the email sentence, and the gate refused `not_his_words` because that path only rewrites `said` when it is still his request. She said she could not save it. Credentials not stored. She said she would remember the safe combination, and no row was written. Recall of stored notes: 8 of 8 in B, and 4 of 4 stored notes in D. The bring question had no stored note; she read the email again. B's recall payload includes `Said 2026-12-17.` Saved exam lines are in the notebook files with that prefix.
+
+Suites before the exam: fast 649 in 73.259 s, slow 47 in 83.590 s, live 1 in 15.530 s. Floors unchanged. TimeoutSec unchanged.
