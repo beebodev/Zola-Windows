@@ -332,6 +332,7 @@ def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: b
         text = str(row["text"] or "")
         if not notebook.entry_matches_query(text, query):
             continue
+        text = notebook.said_on(row) + text
         sens = str(row["sensitivity"] or "ordinary")
         if sens == "sensitive" and not policy_ok:
             withheld += 1

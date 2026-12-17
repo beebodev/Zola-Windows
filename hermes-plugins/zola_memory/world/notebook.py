@@ -342,9 +342,36 @@ def _age_suffix(about_time: str, clock: datetime) -> str:
     return f" · {days} {unit}"
 
 
+def _field(row: Any, name: str) -> str:
+    try:
+        value = row[name]
+    except (KeyError, IndexError, TypeError):
+        return ""
+    return str(value or "")
+
+
+def said_on(row: Any) -> str:
+    """The day a save was stored. Imported lines have no such day."""
+    if _field(row, "origin_class") != "save":
+        return ""
+    stamp = _field(row, "indexed_at")
+    if len(stamp) < 10 or stamp[4] != "-" or stamp[7] != "-":
+        return ""
+    return "Said %s. " % stamp[:10]
+
+
+def stored_line(entry: str) -> str:
+    """The notebook text inside a rendered line. The date is not part of it."""
+    if entry.startswith("Said ") and len(entry) >= 17 and entry[15:17] == ". ":
+        day = entry[5:15]
+        if day[4] == "-" and day[7] == "-" and day[:4].isdigit() and day[5:7].isdigit() and day[8:10].isdigit():
+            return entry[17:]
+    return entry
+
+
 def line_for(row: sqlite3.Row, clock: datetime) -> str:
     # P11-T6: no origin token on the line. Age only when the row has an about-time.
-    return str(row["text"] or "") + _age_suffix(str(row["about_time"] or ""), clock)
+    return said_on(row) + str(row["text"] or "") + _age_suffix(str(row["about_time"] or ""), clock)
 
 
 def body_for(rows: Sequence[sqlite3.Row], target: str, clock: datetime) -> str:
@@ -650,7 +677,10 @@ def _import_file_lines_before_write(conn: sqlite3.Connection, hermes_home: Path)
                 }
             except sqlite3.Error:
                 return False
-            if any(text != HEADER and text not in known for text in store.parse_entries(raw)):
+            if any(
+                stored_line(text) != HEADER and stored_line(text) not in known
+                for text in store.parse_entries(raw)
+            ):
                 if not copy_file_aside(path):
                     memlog.write_event("zola_memory.notebook_file_aside", files=0, ok=False)
                     return False

@@ -183,6 +183,46 @@ class CutoverTests(unittest.TestCase):
         self.assertIn("Already kept", result.text)
         self.assertTrue(result.text.index("Background from earlier") < result.text.index(line))
 
+    def test_a_saved_note_keeps_the_day_he_said_it(self) -> None:
+        line = "Thursday's no good, I'm in Salem until Friday."
+        old = "The shed key hangs on the nail."
+        saved = notebook.save_entry(
+            self.conn, self.home, line, "ordinary", about="brian_or_people",
+            session_id="s-day", task_id="s-day",
+        )
+        self.assertEqual(saved["state"], "complete")
+        self.conn.execute(
+            "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, "
+            "sensitivity, record_state, indexed_at, in_file) VALUES "
+            "('old-1', 'user', ?, 'old-key', 'unknown', 'ordinary', 'active', ?, 1)",
+            (old, "2020-01-01T00:00:00Z"),
+        )
+        self.conn.execute(
+            "UPDATE notebook_entries SET indexed_at = ? WHERE text = ?",
+            ("2026-12-17T21:00:00Z", line),
+        )
+        self.conn.commit()
+        notebook.render(self.conn, self.home)
+        user = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
+        self.assertIn("Said 2026-12-17. " + line, user)
+        self.assertIn(old, user)
+        self.assertNotIn("Said 2020-01-01", user)
+        stored = self.conn.execute(
+            "SELECT text FROM notebook_entries WHERE text = ?", (line,)
+        ).fetchone()
+        self.assertEqual(stored["text"], line)
+        recalled = assembler.assemble(
+            self.conn, caller="hermes_turn", purpose="conversation", query="Salem",
+            budget_chars=2000,
+        )
+        self.assertIn("Said 2026-12-17.", recalled.text)
+        self.assertIn(line, recalled.text)
+        store.meta_set(self.conn, store.META_NOTEBOOK_NOTICE, "0")
+        self.conn.commit()
+        notebook.render(self.conn, self.home)
+        self.assertEqual(store.meta_get(self.conn, store.META_NOTEBOOK_NOTICE), "0")
+        self.assertIn("Said 2026-12-17. " + line, (self.home / "memories" / "USER.md").read_text(encoding="utf-8"))
+
     def test_about_chooses_the_file_and_a_forgotten_line_saves_again(self) -> None:
         before = forget.get_consolidation_generation(self.conn)
         saved = notebook.save_entry(
