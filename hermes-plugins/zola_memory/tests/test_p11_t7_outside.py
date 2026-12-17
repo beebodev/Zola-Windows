@@ -108,6 +108,34 @@ class OutsideTests(unittest.TestCase):
         finally:
             sys.modules.update(saved)
 
+    def test_a_rejected_local_batch_does_not_make_coverage_unknown(self) -> None:
+        outside.before_tool(
+            tool_name="tool_call",
+            session_id="s-web",
+            tool_call_id="call_batch",
+            args={"calls": [{}, {}]},
+        )
+        outside.after_tool(
+            tool_name="tool_call",
+            session_id="s-web",
+            tool_call_id="call_batch",
+            result={
+                "error": (
+                    "Local tools require one entry per tool_call; "
+                    "mixed and multi-local batches are not supported."
+                )
+            },
+        )
+        self.assertEqual(self.marked, [])
+        self.assertEqual(self._state(), "")
+        now = datetime(2026, 6, 2, tzinfo=timezone.utc)
+        self.assertEqual(
+            fingerprints.coverage(
+                self.conn, "s-web", tainted=False, now=now, lineage_key="root-1"
+            ),
+            "none",
+        )
+
     def test_a_successful_read_is_present_for_the_lineage(self) -> None:
         page = "The ferry schedule says the early boat leaves at seven."
         outside.before_tool(

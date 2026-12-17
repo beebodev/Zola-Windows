@@ -13,6 +13,10 @@ INSIDE_TOOLS = frozenset(
         "clarify",
         "tool_search",
         "tool_describe",
+        # A batch wrapper. Each entry is marked on its own call. A rejected
+        # batch never runs those calls, so the wrapper must not leave a pending
+        # row or a taint mark. That mark made his next sentence coverage unknown.
+        "tool_call",
         "workspace_status",
         "phone_status",
     }
