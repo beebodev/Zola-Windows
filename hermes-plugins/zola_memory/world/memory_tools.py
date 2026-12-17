@@ -33,10 +33,11 @@ _CLAIM = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
-        "subject_id": {"type": "string"},
         "predicate": {"type": "string"},
         "claim_kind": {"type": "string"},
         "value_text": {"type": "string"},
+        "who": {"type": "string"},
+        "what": {"type": "string"},
     },
 }
 
@@ -44,7 +45,7 @@ _SCHEMAS = (
     {
         "name": "zola_save",
         "description": (
-            "Keep something lasting: who people are to Brian, what they own or drive, "
+            "Remember something lasting: who people are to Brian, what they own or drive, "
             "what's wrong with it, a plan, a preference, a decision. He doesn't have to ask. "
             "Also use it when he corrects something, says it's over, confirms it, or asks you "
             "to keep something you showed him, and when a text you just told him about says "
@@ -60,16 +61,14 @@ _SCHEMAS = (
                     "enum": ["propose", "confirm", "correct", "retract", "link", "resolve", "end", "dispute"],
                 },
                 "claims": {"type": "array", "items": _CLAIM},
-                "link_id": {"type": "string"},
-                "mention_id": {"type": "string"},
-                "entity_id": {"type": "string"},
-                "target_id": {"type": "string"},
                 "by_whom": {"type": "string"},
                 "reason_text": {"type": "string"},
                 "predicate": {"type": "string"},
                 "claim_kind": {"type": "string"},
                 "value_text": {"type": "string"},
-                "subject_id": {"type": "string"},
+                "who": {"type": "string"},
+                "what": {"type": "string"},
+                "ask": {"type": "boolean"},
                 "text": {"type": "string"},
                 "subject": {"type": "string"},
                 "kind": {"type": "string"},
@@ -151,67 +150,13 @@ def handle(name: str, args: dict | None = None, **kwargs: Any) -> str:
     ):
         kwargs.pop(banned, None)
     payload = args or {}
-    if name == "zola_save" and (
-        payload.get("subject") or payload.get("heard_from") or payload.get("source_label")
-    ):
+    if name == "zola_save":
         try:
             from . import claim_writer
             from . import save_gate
         except ImportError:
             from world import claim_writer, save_gate
         return save_gate.handle(payload, claim_writer.live_context())
-    if name == "zola_save" and (payload.get("text") or payload.get("sensitivity")):
-        try:
-            from . import claim_writer
-            from . import notebook
-        except ImportError:
-            from world import claim_writer, notebook
-        ctx = claim_writer.live_context()
-        conn = ctx.get("conn")
-        if conn is None:
-            return _refused_unavailable()
-        return json.dumps(
-            notebook.save_entry(
-                conn,
-                notebook.profile_home(),
-                str(payload.get("text") or ""),
-                str(payload.get("sensitivity") or ""),
-                about=str(payload.get("about") or ""),
-                session_id=str(ctx.get("session_id") or ""),
-                task_id=str(ctx.get("session_id") or ""),
-                turn_id=str(ctx.get("turn_id") or ""),
-            )
-        )
-    if name == "zola_save":
-        op = str(payload.get("op") or "propose")
-        spec = {
-            "subject_id": payload.get("subject_id"),
-            "predicate": payload.get("predicate"),
-            "claim_kind": payload.get("claim_kind") or "statement",
-            "value_text": payload.get("value_text") or "",
-        }
-        if op == "propose":
-            return writes.write_propose(payload.get("claims") or [])
-        if op == "confirm":
-            return writes.write_confirm(payload.get("link_id") or "", payload.get("by_whom") or "")
-        if op == "correct":
-            return writes.write_correct(payload.get("target_id") or "", spec)
-        if op == "retract":
-            return writes.write_retract(payload.get("target_id") or "", spec)
-        if op == "link":
-            return writes.write_link(payload.get("target_id") or "", spec)
-        if op == "resolve":
-            return writes.write_resolve(
-                payload.get("mention_id") or "",
-                payload.get("entity_id") or "",
-                payload.get("reason_text") or "",
-                payload.get("by_whom") or "",
-            )
-        if op == "end":
-            return writes.write_end(payload.get("target_id") or "", (), spec)
-        if op == "dispute":
-            return writes.write_dispute(payload.get("target_id") or "", spec)
-        return json.dumps({"ok": False, "status": "not_saved", "reason": "unknown_op"})
     if name == "zola_undo":
         return writes.write_undo()
     if name == "zola_forget_scope" and payload.get("scope"):

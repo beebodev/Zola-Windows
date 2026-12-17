@@ -58,10 +58,56 @@ def _in_shown(value: str, shown: list) -> bool:
     return False
 
 
+def _dispatch_op(payload: dict) -> str:
+    """Claim operations come through this gate. The writer still does the work."""
+    try:
+        from . import writes
+    except ImportError:
+        from world import writes
+    op = str(payload.get("op") or "propose")
+    spec = {
+        "subject_id": payload.get("subject_id"),
+        "predicate": payload.get("predicate"),
+        "claim_kind": payload.get("claim_kind") or "statement",
+        "value_text": payload.get("value_text") or payload.get("text") or "",
+        "who": payload.get("who") or payload.get("subject") or "",
+    }
+    if op == "propose":
+        return writes.write_propose(payload.get("claims") or [])
+    if op == "confirm":
+        return writes.write_confirm(payload.get("link_id") or "", payload.get("by_whom") or "")
+    if op == "correct":
+        return writes.write_correct(payload.get("target_id") or "", spec)
+    if op == "retract":
+        return writes.write_retract(payload.get("target_id") or "", spec)
+    if op == "link":
+        return writes.write_link(payload.get("target_id") or "", spec)
+    if op == "resolve":
+        return writes.write_resolve(
+            payload.get("mention_id") or "",
+            payload.get("entity_id") or "",
+            payload.get("reason_text") or "",
+            payload.get("by_whom") or "",
+        )
+    if op == "end":
+        return writes.write_end(payload.get("target_id") or "", (), spec)
+    if op == "dispute":
+        return writes.write_dispute(payload.get("target_id") or "", spec)
+    return json.dumps({"ok": False, "status": "not_saved", "reason": "unknown_op"})
+
+
 def handle(payload: dict, ctx: dict) -> str:
-    """Save by the shared gate. A claim label is still a note while the stage is off."""
+    """Every save. A claim label is still a note while the stage is off."""
+    op = str(payload.get("op") or "")
+    if not op and payload.get("claims"):
+        op = "propose"
+        payload = dict(payload)
+        payload["op"] = op
+    if op in {"propose", "confirm", "correct", "retract", "link", "resolve", "end", "dispute"}:
+        return _dispatch_op(payload)
     text = str(payload.get("text") or payload.get("value_text") or "").strip()
-    label = bound.classify(text)
+    decision = bound.decide(payload, text)
+    label = decision["label"]
     if label == "question":
         return json.dumps(
             {
@@ -91,9 +137,10 @@ def handle(payload: dict, ctx: dict) -> str:
             }
         )
     session_id = str(ctx.get("session_id") or "")
-    if payload.get("heard_from"):
-        shown = outside.turn_text(session_id)
-        if not _in_shown(text, shown):
+    shown = outside.turn_text(session_id)
+    heard = str(payload.get("heard_from") or "")
+    if heard or (shown and _in_shown(text, shown)):
+        if heard and not _in_shown(text, shown):
             return json.dumps(
                 {
                     "ok": False,
@@ -117,6 +164,7 @@ def handle(payload: dict, ctx: dict) -> str:
             )
         if found["status"] == "one":
             entity_id = str(found["id"])
+            pending_entity = None
         else:
             kinds = _kinds(text)
             given = str(payload.get("kind") or "")
@@ -133,14 +181,16 @@ def handle(payload: dict, ctx: dict) -> str:
                         "guidance": _KIND % subject,
                     }
                 )
-            entity_id = identity.propose_entity(conn, subject, kind)
-            conn.commit()
+            pending_entity = (subject, kind)
+    else:
+        pending_entity = None
     sensitivity = str(payload.get("sensitivity") or "")
     if not sensitivity:
         sensitivity = "personal" if label == "claim" else "ordinary"
     source_label = str(payload.get("source_label") or "")
-    heard = str(payload.get("heard_from") or "")
-    in_file = 0 if source_label or heard else 1
+    # Her label can only lower authority. Shown outside text is outside even with no label.
+    lowered = bool(source_label or heard or (shown and _in_shown(text, shown)))
+    in_file = 0 if lowered else 1
     if heard and not source_label:
         source_label = heard
     # The stage table is off. This does not write a claim.
@@ -161,6 +211,10 @@ def handle(payload: dict, ctx: dict) -> str:
         topic_tag=str(payload.get("topic") or ""),
         in_file=in_file,
         subject_entity_id=entity_id,
+        ensure_entity=(
+            (lambda live, name=pending_entity[0], kind=pending_entity[1]: identity.propose_entity(live, name, kind))
+            if pending_entity else None
+        ),
     )
     result["label"] = label
     result["stored_as"] = "note"

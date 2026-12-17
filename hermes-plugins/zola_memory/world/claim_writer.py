@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -249,9 +248,6 @@ def _sensitive(text: str) -> bool:
     ranker = cross_plugin.resolve_workspace("ranker", "_redact")
     if ranker is None:
         memlog.write_event("zola_memory.safety_lookup_failed", what="ranker")
-        # The suite allows a missing ranker. A serve process does not.
-        if os.environ.get("ZOLA_MEMORY_TEST_RANK") == "allow":
-            return False
         return True
     return ranker._redact(text or "") != (text or "")
 
@@ -815,6 +811,28 @@ def resolve_mention(conn, mention_id: str, entity_id: str, reason: str, by_whom:
     saved = _status(True, "saved", "resolved")
     saved["resolution_id"] = resolution
     return saved
+
+
+def latest_batch_stamp(conn, session_id: str) -> str:
+    """When the newest not-yet-undone batch for this session was written."""
+    prefix = f"sess/{session_id}/turn/"
+    try:
+        rows = conn.execute(
+            "SELECT id, created_at, turn_ref FROM claim_batches "
+            "WHERE undone_at IS NULL AND batch_kind != 'undo' ORDER BY created_at DESC"
+        ).fetchall()
+    except sqlite3.Error:
+        return ""
+    for row in rows:
+        if str(row["turn_ref"] or "").startswith(prefix):
+            return str(row["created_at"] or "")
+        claim = conn.execute(
+            "SELECT 1 FROM claims WHERE batch_id = ? AND source_ref LIKE ? LIMIT 1",
+            (row["id"], prefix + "%"),
+        ).fetchone()
+        if claim is not None:
+            return str(row["created_at"] or "")
+    return ""
 
 
 def undo_latest(conn, *, session_id: str, turn_id: str, party_id: str) -> dict:

@@ -481,7 +481,7 @@ Commits, in order: `cc37ff8` decisions and pins, `cae2c1c` failing harness, `75a
 | Gap | Before the fix | After |
 |---|---|---|
 | Recall | The adapter ran before the ticket. The sent context did not contain the episode. | The owner flushes after the ticket. The episode is in the context. The forwarder's own return does not contain it. Adapter p95 on 20 calls: 0.001411s. |
-| Ranker | A missing ranker treated a plain sentence as not sensitive. | With the test allowance off, that sentence is refused. The suite sets `ZOLA_MEMORY_TEST_RANK=allow`. A serve process does not. |
+| Ranker | A missing ranker treated a plain sentence as not sensitive. | A missing ranker refuses the save. Tests install a ranker stand-in that redacts nothing. A serve process does not. |
 | Capture | `gmail_read` was stored as the channel, sender `-`, date empty. | Channel `email`, sender is a hash, date `2026-06-01T00:00:00Z`. A search list still asks. One read is still one forget. |
 
 ### Outside content
@@ -496,7 +496,7 @@ A fingerprint written for session A with lineage `root-1` is `present` for sessi
 
 Notebook columns added, with existing rows left in the file (`in_file` default 1): `source_channel`, `source_party_id`, `source_label`, `source_date`, `topic_tag`, `in_file`. Fingerprints gained `lineage_key` and `tool_name`. A from-8 migration adds the columns and converts nothing. `claim_channel` gained `web`.
 
-Save description, UTF-8 SHA-256 `fe632a470a65042e683143db2ee969cb68bb53c6389387c491ed02270f94d61c`. The previous pin was `3139a34c9c375cfd0ae118eabec38016161af2599271907eb9ed25cb1776e8a6`. Undo is unchanged at `ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65`. Forget is unchanged at `a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13`. The name-and-description digest is `a221370f5638305c80838678c99ce22091aedcc2f27cc4ad91ee5cf15b78301a`. The previous digest was `378154c90426d46d5ebbbe13a1f5a770e300f517ccf92ccf387c8f699fdd0f54`.
+Save description, UTF-8 SHA-256 `c8b81c33a1032d735fba957b173d7b5397037b60f2920eb87c6a5f1c2b914215`. The previous pin was `fe632a470a65042e683143db2ee969cb68bb53c6389387c491ed02270f94d61c`. Undo is unchanged at `ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65`. Forget is unchanged at `a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13`. The name-and-description digest is `07533a19e500b0f7b0d124192bbdbcff81455b58cd9b5fbf4ece5f94e7aba30a`. The previous digest was `a221370f5638305c80838678c99ce22091aedcc2f27cc4ad91ee5cf15b78301a`. The opening is "Remember something lasting: who people are to Brian,". The schema has no link_id, mention_id, entity_id, target_id, or subject_id.
 
 The description text: "Keep something lasting: who people are to Brian, what they own or drive, what's wrong with it, a plan, a preference, a decision. He doesn't have to ask. Also use it when he corrects something, says it's over, confirms it, or asks you to keep something you showed him, and when a text you just told him about says something lasting about his people or their vehicles. Use names and words, never ids. It was kept only if the state is complete."
 

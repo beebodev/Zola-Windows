@@ -1,9 +1,14 @@
 # P6-STORE: make tests package importable for unittest discover — P6-D03
-import os
+import sys
 
 # Existing claim tests run without the workspace ranker loaded.
-# A serve process does not set this, so a missing ranker refuses the save.
-os.environ.setdefault("ZOLA_MEMORY_TEST_RANK", "allow")
+# The stand-in redacts nothing. A serve process does not install it.
+import types as _types
+
+if not any(name == "ranker" or name.endswith(".ranker") for name in sys.modules):
+    _ranker = _types.ModuleType("ranker")
+    _ranker._redact = lambda text: text
+    sys.modules["ranker"] = _ranker
 
 from tests.temp_home import install_temp_home_guard
 

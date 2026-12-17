@@ -188,8 +188,6 @@ class RecallGapTests(unittest.TestCase):
 
 class SafetyGapTests(unittest.TestCase):
     def test_missing_ranker_refuses_a_plain_sentence(self) -> None:
-        previous = os.environ.get("ZOLA_MEMORY_TEST_RANK")
-        os.environ["ZOLA_MEMORY_TEST_RANK"] = "refuse"
         saved = {}
         for name in list(sys.modules):
             if name == "ranker" or name.endswith(".ranker"):
@@ -198,10 +196,6 @@ class SafetyGapTests(unittest.TestCase):
             self.assertTrue(claim_writer._sensitive("a plain sentence about the truck"))
         finally:
             sys.modules.update(saved)
-            if previous is None:
-                os.environ.pop("ZOLA_MEMORY_TEST_RANK", None)
-            else:
-                os.environ["ZOLA_MEMORY_TEST_RANK"] = previous
 
 
 class CaptureGapTests(unittest.TestCase):

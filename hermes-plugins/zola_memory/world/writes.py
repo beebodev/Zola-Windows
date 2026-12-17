@@ -184,14 +184,22 @@ def write_undo(**_forged: Any) -> str:
         from . import notebook
     except ImportError:
         from world import notebook
+    session_id = str(ctx.get("session_id") or "")
     try:
-        note = notebook.undo_last(
-            ctx["conn"], notebook.profile_home(), str(ctx.get("session_id") or "")
-        )
+        note_at = notebook.latest_note_stamp(ctx["conn"], session_id)
     except Exception:
-        note = None
-    if note is not None:
-        return _dump(note)
+        note_at = ""
+    try:
+        claim_at = claim_writer.latest_batch_stamp(ctx["conn"], session_id)
+    except Exception:
+        claim_at = ""
+    if note_at and note_at >= claim_at:
+        try:
+            note = notebook.undo_last(ctx["conn"], notebook.profile_home(), session_id)
+        except Exception:
+            note = None
+        if note is not None:
+            return _dump(note)
     bound = _bound_spec({
         "value_text": claim_writer.latest_turn_value(ctx["conn"], ctx["session_id"], ctx["turn_id"])
     })

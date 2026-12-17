@@ -757,7 +757,7 @@ class SnapshotCompareTests(unittest.TestCase):
         self.assertEqual(removed, {"memory", "forget_memory"})
         self.assertEqual(added, {"zola_save", "zola_undo", "zola_forget_scope"})
         approved = {
-            "zola_save": "fe632a470a65042e683143db2ee969cb68bb53c6389387c491ed02270f94d61c",
+            "zola_save": "c8b81c33a1032d735fba957b173d7b5397037b60f2920eb87c6a5f1c2b914215",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
             "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
         }

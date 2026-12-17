@@ -348,6 +348,7 @@ def save_entry(
     topic_tag: str = "",
     in_file: int = 1,
     subject_entity_id: str = "",
+    ensure_entity=None,
 ) -> Dict[str, Any]:
     """One notebook save. Sensitivity is required. A full notebook is refused."""
     # P11-T6: the old save rule runs on this text, then the store, then the renderer.
@@ -439,6 +440,8 @@ def save_entry(
                 "stored_text": str(existing["text"] or ""),
             }
         conn.execute("BEGIN IMMEDIATE")
+        if ensure_entity is not None and not subject_entity_id:
+            subject_entity_id = ensure_entity(conn)
         if existing is not None:
             conn.execute(
                 "UPDATE notebook_entries SET import_key = ? WHERE id = ?",
@@ -487,6 +490,20 @@ def save_entry(
         "stored_text": cleaned,
         "import_key": key,
     }
+
+
+def latest_note_stamp(conn: sqlite3.Connection, session_id: str) -> str:
+    """When the newest active note in this session was saved. Empty when there is none."""
+    if not session_id:
+        return ""
+    row = conn.execute(
+        "SELECT indexed_at FROM notebook_entries WHERE record_state = 'active' "
+        "AND save_session_id = ? ORDER BY indexed_at DESC LIMIT 1",
+        (session_id,),
+    ).fetchone()
+    if row is None or not row["indexed_at"]:
+        return ""
+    return str(row["indexed_at"])
 
 
 def undo_last(conn: sqlite3.Connection, hermes_home: Path, session_id: str) -> Optional[Dict[str, Any]]:
