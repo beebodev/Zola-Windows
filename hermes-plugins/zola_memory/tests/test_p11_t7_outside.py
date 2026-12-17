@@ -99,6 +99,29 @@ class OutsideTests(unittest.TestCase):
         finally:
             sys.modules.update(saved)
 
+    def test_a_successful_read_is_present_for_the_lineage(self) -> None:
+        page = "The ferry schedule says the early boat leaves at seven."
+        outside.before_tool(
+            tool_name="web_extract", session_id="s-web", tool_call_id="page-a", args={}
+        )
+        outside.after_tool(
+            tool_name="web_extract",
+            session_id="s-web",
+            tool_call_id="page-a",
+            result={"id": "page-a-body", "text": page},
+        )
+        states = [row["state"] for row in self.conn.execute("SELECT state FROM fingerprint_seen")]
+        self.assertEqual(states, ["present"])
+        now = datetime(2026, 6, 2, tzinfo=timezone.utc)
+        self.assertEqual(
+            fingerprints.coverage(self.conn, "s-web", tainted=True, now=now, lineage_key="root-1"),
+            "present",
+        )
+        self.assertIsNotNone(
+            fingerprints.matching_item(self.conn, "s-other", page, now, "root-1")
+        )
+        self.assertIsNone(fingerprints.matching_item(self.conn, "s-other", page, now))
+
     def test_failed_and_timed_out_capture_stay_pending(self) -> None:
         outside.before_tool(
             tool_name="web_extract", session_id="s-web", tool_call_id="page-b", args={}

@@ -45,6 +45,7 @@ def write_propose(claims=(), **_forged: Any) -> str:
         zola_context=ctx["zola_context"],
         now=ctx["now"],
         writer="claim_writer",
+        lineage_key=ctx.get("lineage_key") or "",
     )
     return _dump(result)
 
@@ -67,6 +68,7 @@ def _bound_spec(spec: dict) -> dict | str:
             coverage=ctx["coverage"],
             zola_context=ctx["zola_context"],
             now=ctx["now"],
+            lineage_key=ctx.get("lineage_key") or "",
         )
     span = claim_writer._supporting_span(value, decision["spans"])
     if span is None:

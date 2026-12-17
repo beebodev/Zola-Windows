@@ -147,7 +147,7 @@ def _drop_for_forget(conn, session_id: str, item_id: str, generation: int) -> bo
     return forget.forget_touches(conn, item_id, session_id, generation)
 
 
-def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime, turn_id: str = "", generation: int = -1, message_date: str = "", lineage_key: str = "", tool_name: str = ""):
+def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime, turn_id: str = "", generation: int = -1, message_date: str = "", lineage_key: str = "", tool_name: str = "", pending_id: str = ""):
     """Write the seen row, then shingles. A shingle failure leaves state seen."""
     seen_at = _stamp(now)
     expires = _expires(now if now.tzinfo else now.replace(tzinfo=timezone.utc))
@@ -205,6 +205,20 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
         hashes = shingle_hashes(text)
     except Exception:
         return "seen"
+    if not hashes and pending_id and pending_id != item_id:
+        with store.locked(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(
+                    "DELETE FROM fingerprint_seen WHERE session_id = ? AND channel = ? "
+                    "AND item_id = ? AND state = 'pending'",
+                    (session_id, channel, pending_id),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        return "seen"
     with store.locked(conn):
         conn.execute("BEGIN IMMEDIATE")
         try:
@@ -224,6 +238,12 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
                 "WHERE session_id = ? AND channel = ? AND item_id = ?",
                 (session_id, channel, item_id),
             )
+            if pending_id and pending_id != item_id:
+                conn.execute(
+                    "DELETE FROM fingerprint_seen WHERE session_id = ? AND channel = ? "
+                    "AND item_id = ? AND state = 'pending'",
+                    (session_id, channel, pending_id),
+                )
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")
@@ -297,6 +317,7 @@ def _capture_once(
     message_date: str = "",
     lineage_key: str = "",
     tool_name: str = "",
+    pending_id: str = "",
 ) -> None:
     conn = _CAPTURE_CONN
     opened = False
@@ -323,6 +344,7 @@ def _capture_once(
             message_date,
             lineage_key,
             tool_name,
+            pending_id,
         )
     finally:
         if opened and conn is not None:
@@ -363,7 +385,7 @@ def _sender_and_date(body, sender_hash: str) -> tuple:
     return sender, message_date
 
 
-def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "-") -> None:
+def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "-", lineage_key: str = "", pending_id: str = "") -> None:
     tool_name = channel if channel in TOOL_CHANNEL else ""
     channel = canonical_channel(channel)
     bodies = [payload]
@@ -373,12 +395,14 @@ def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "
             if isinstance(rows, list) and rows:
                 bodies = list(rows)
                 break
-    for body in bodies:
+    last = len(bodies) - 1
+    for index, body in enumerate(bodies):
         text = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False, default=str)
         sender, message_date = _sender_and_date(body, sender_hash)
         capture_shown(
             session_id, channel, stable_item_id(body), text, sender, message_date,
-            tool_name=tool_name,
+            lineage_key=lineage_key, tool_name=tool_name,
+            pending_id=pending_id if index == last else "",
         )
 
 
@@ -494,7 +518,7 @@ def _drain(session_id: str) -> None:
             pass
 
 
-def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender_hash: str = "-", message_date: str = "", lineage_key: str = "", tool_name: str = "") -> None:
+def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender_hash: str = "-", message_date: str = "", lineage_key: str = "", tool_name: str = "", pending_id: str = "") -> None:
     """Workspace entry. A failure or a slow store does not change the tool result."""
     # P11-T4: one worker per session. Over the cap, the item is seen and not shingled.
     # P11-T4: read the turn id here. The worker thread does not see the tool context.
@@ -514,7 +538,7 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
         try:
             _capture_once(
                 session_id, channel, item_id, text, sender_hash, turn_id, generation,
-                message_date, lineage_key, tool_name,
+                message_date, lineage_key, tool_name, pending_id,
             )
         except Exception:
             return
@@ -529,7 +553,7 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
         else:
             queue.append((
                 session_id, channel, item_id, text, sender_hash, turn_id, generation,
-                message_date, lineage_key, tool_name,
+                message_date, lineage_key, tool_name, pending_id,
             ))
             over = False
             worker = _WORKERS.get(session_id)
@@ -583,48 +607,61 @@ def coverage(conn, session_id: str, *, tainted: bool, now: datetime, lineage_key
     return "present"
 
 
-def matching_item(conn, session_id: str, message: str, now: datetime):
+class LookupFailed(sqlite3.Error):
+    """A lineage read failed. Callers treat that as unknown, never as his words."""
+
+
+def _shingle_hit(conn, session_id: str, digest: str, stamp: str, lineage_key: str):
+    try:
+        if lineage_key:
+            return conn.execute(
+                "SELECT s.item_id AS item_id FROM fingerprint_shingles s "
+                "JOIN fingerprint_seen f ON f.session_id = s.session_id AND f.item_id = s.item_id "
+                "WHERE s.shingle_hash = ? AND s.expires_at > ? "
+                "AND (f.session_id = ? OR f.lineage_key = ?) LIMIT 1",
+                (digest, stamp, session_id, lineage_key),
+            ).fetchone()
+        return conn.execute(
+            "SELECT item_id FROM fingerprint_shingles "
+            "WHERE session_id = ? AND shingle_hash = ? AND expires_at > ? LIMIT 1",
+            (session_id, digest, stamp),
+        ).fetchone()
+    except sqlite3.Error as exc:
+        if lineage_key:
+            raise LookupFailed(str(exc)) from exc
+        raise
+
+
+def matching_item(conn, session_id: str, message: str, now: datetime, lineage_key: str = ""):
     """Item id whose stored hashes match this text, or None. No source text."""
-    # P11-T4: production quotes are hashes scoped to this session.
+    # P11-T4: production quotes are hashes scoped to this session and its lineage.
     stamp = _stamp(now)
     wanted = _message_signatures(message)
     if not wanted:
         return None
     for digest in wanted:
-        hit = conn.execute(
-            "SELECT item_id FROM fingerprint_shingles "
-            "WHERE session_id = ? AND shingle_hash = ? AND expires_at > ? LIMIT 1",
-            (session_id, digest, stamp),
-        ).fetchone()
+        hit = _shingle_hit(conn, session_id, digest, stamp, lineage_key)
         if hit is not None:
             return hit["item_id"]
     return None
 
 
-def window_stored(conn, session_id: str, words, now: datetime) -> bool:
+def window_stored(conn, session_id: str, words, now: datetime, lineage_key: str = "") -> bool:
     if len(words) < 6:
         return False
     stamp = _stamp(now)
     digest = _digest([_token_hash(word) for word in words])
-    hit = conn.execute(
-        "SELECT 1 FROM fingerprint_shingles "
-        "WHERE session_id = ? AND shingle_hash = ? AND expires_at > ? LIMIT 1",
-        (session_id, digest, stamp),
-    ).fetchone()
+    hit = _shingle_hit(conn, session_id, digest, stamp, lineage_key)
     return hit is not None
 
 
-def quotes_stored(conn, session_id: str, message: str, now: datetime) -> bool:
+def quotes_stored(conn, session_id: str, message: str, now: datetime, lineage_key: str = "") -> bool:
     stamp = _stamp(now)
     wanted = _message_signatures(message)
     if not wanted:
         return False
     for digest in wanted:
-        hit = conn.execute(
-            "SELECT 1 FROM fingerprint_shingles "
-            "WHERE session_id = ? AND shingle_hash = ? AND expires_at > ? LIMIT 1",
-            (session_id, digest, stamp),
-        ).fetchone()
+        hit = _shingle_hit(conn, session_id, digest, stamp, lineage_key)
         if hit is not None:
             return True
     return False

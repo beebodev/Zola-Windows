@@ -160,7 +160,7 @@ def decide(message: str, sources, *, coverage: str = "present", zola_context: bo
     )
 
 
-def decide_stored(conn, session_id: str, message: str, *, coverage: str, zola_context: bool = False, now: datetime) -> dict:
+def decide_stored(conn, session_id: str, message: str, *, coverage: str, zola_context: bool = False, now: datetime, lineage_key: str = "") -> dict:
     """Same labels as decide(), using stored hashes instead of source text."""
     # P11-T4: the live path never sees the original message text.
     if _instruction(message):
@@ -171,19 +171,23 @@ def decide_stored(conn, session_id: str, message: str, *, coverage: str, zola_co
         window = whole[start : start + 6]
         if tuple(window) in clause_sets:
             continue
-        if not fingerprints.window_stored(conn, session_id, window, now):
+        try:
+            stored = fingerprints.window_stored(conn, session_id, window, now, lineage_key)
+        except fingerprints.LookupFailed:
+            return {"label": "not_brian", "reason": "coverage_unknown", "spans": []}
+        if not stored:
             continue
         inside = any(" ".join(window) in " ".join(clause) for clause in clause_sets)
         if not inside:
             return {"label": "not_brian", "reason": "outside", "spans": []}
 
     def _quote(text: str):
-        return fingerprints.matching_item(conn, session_id, text, now)
+        return fingerprints.matching_item(conn, session_id, text, now, lineage_key)
 
     decision = _finish_decision(
         message, _span_list(message, _quote, zola_context=zola_context), coverage=coverage, zola_context=zola_context
     )
-    only = _only_seen_item(conn, session_id, now)
+    only = _only_seen_item(conn, session_id, now, lineage_key)
     if only:
         for span in decision["spans"]:
             if span.get("reason") == "opener_source" and not span.get("item_id"):
@@ -191,12 +195,19 @@ def decide_stored(conn, session_id: str, message: str, *, coverage: str, zola_co
     return decision
 
 
-def _only_seen_item(conn, session_id: str, now: datetime):
+def _only_seen_item(conn, session_id: str, now: datetime, lineage_key: str = ""):
     stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    rows = conn.execute(
-        "SELECT item_id FROM fingerprint_seen WHERE session_id = ? AND expires_at > ?",
-        (session_id, stamp),
-    ).fetchall()
+    if lineage_key:
+        rows = conn.execute(
+            "SELECT item_id FROM fingerprint_seen "
+            "WHERE expires_at > ? AND (session_id = ? OR lineage_key = ?)",
+            (stamp, session_id, lineage_key),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT item_id FROM fingerprint_seen WHERE session_id = ? AND expires_at > ?",
+            (session_id, stamp),
+        ).fetchall()
     ids = {row["item_id"] for row in rows}
     if len(ids) == 1:
         return next(iter(ids))
@@ -386,14 +397,21 @@ def _party_for_hash(conn, sender_hash: str, channel: str = ""):
     return row["entity_id"] if row else None
 
 
-def _sources_from_store(conn, session_id: str, turn_id: str, now: datetime) -> list:
+def _sources_from_store(conn, session_id: str, turn_id: str, now: datetime, lineage_key: str = "") -> list:
     # P11-T4: this turn and the one before it. An empty turn id keeps the session's rows.
     stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    rows = conn.execute(
-        "SELECT item_id, channel, sender_hash, turn_id, seen_at, message_date FROM fingerprint_seen "
-        "WHERE session_id = ? AND expires_at > ? ORDER BY seen_at",
-        (session_id, stamp),
-    ).fetchall()
+    if lineage_key:
+        rows = conn.execute(
+            "SELECT item_id, channel, sender_hash, turn_id, seen_at, message_date FROM fingerprint_seen "
+            "WHERE expires_at > ? AND (session_id = ? OR lineage_key = ?) ORDER BY seen_at",
+            (stamp, session_id, lineage_key),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT item_id, channel, sender_hash, turn_id, seen_at, message_date FROM fingerprint_seen "
+            "WHERE session_id = ? AND expires_at > ? ORDER BY seen_at",
+            (session_id, stamp),
+        ).fetchall()
     turn_ids = []
     for row in rows:
         tid = row["turn_id"] or ""
@@ -450,9 +468,9 @@ def live_context() -> dict:
     sources = []
     coverage = "unknown"
     generation = None
+    lineage = ""
     if conn is not None and session_id:
         tainted = True
-        lineage = ""
         try:
             from . import cross_plugin
         except ImportError:
@@ -471,7 +489,7 @@ def live_context() -> dict:
         coverage = fingerprints.coverage(
             conn, session_id, tainted=tainted, now=now, lineage_key=lineage
         )
-        sources = _sources_from_store(conn, session_id, turn_id, now)
+        sources = _sources_from_store(conn, session_id, turn_id, now, lineage)
         generation = forget.get_consolidation_generation(conn)
     return {
         "conn": conn,
@@ -483,6 +501,7 @@ def live_context() -> dict:
         "coverage": coverage,
         "prepared_generation": generation,
         "now": now,
+        "lineage_key": lineage if conn is not None and session_id else "",
     }
 
 
@@ -499,6 +518,7 @@ def propose(
     zola_context: bool = False,
     now: datetime | None = None,
     writer: str = "claim_writer",
+    lineage_key: str = "",
 ) -> dict:
     """Save a batch or refuse it. status is saved only after commit."""
     try:
@@ -513,7 +533,8 @@ def propose(
         decision = decide(user_message, texts, coverage=coverage, zola_context=zola_context)
     else:
         decision = decide_stored(
-            conn, session_id, user_message, coverage=coverage, zola_context=zola_context, now=stamp
+            conn, session_id, user_message, coverage=coverage, zola_context=zola_context, now=stamp,
+            lineage_key=lineage_key,
         )
     if decision["label"] == "not_brian" and decision["reason"] == "coverage_unknown":
         return _status(False, "not_saved", "coverage_unknown")

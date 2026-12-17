@@ -159,5 +159,11 @@ def after_tool(**kwargs):
     if _FAIL:
         raise RuntimeError("capture failed")
     _remember(session_id, result)
-    fingerprints.capture_payload(session_id, channel, result if result is not None else {})
+    fingerprints.capture_payload(
+        session_id,
+        name,
+        result if result is not None else {},
+        lineage_key=_lineage(session_id),
+        pending_id=item_id,
+    )
     return None

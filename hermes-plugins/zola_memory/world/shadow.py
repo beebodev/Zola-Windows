@@ -154,8 +154,20 @@ def _evaluate(session_id: str, turn_id: str) -> dict:
             conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
             conn.row_factory = sqlite3.Row
             try:
+                lineage = ""
+                try:
+                    from . import cross_plugin
+                except ImportError:
+                    from world import cross_plugin
+                workspace_taint = cross_plugin.resolve_workspace("taint", "lineage_root")
+                if workspace_taint is not None:
+                    try:
+                        lineage = str(workspace_taint.lineage_root(session_id) or "")
+                    except Exception:
+                        lineage = ""
                 coverage = fingerprints.coverage(
-                    conn, session_id, tainted=_session_tainted(session_id), now=now
+                    conn, session_id, tainted=_session_tainted(session_id), now=now,
+                    lineage_key=lineage,
                 )
                 decision = claim_writer.decide_stored(
                     conn,
@@ -164,6 +176,7 @@ def _evaluate(session_id: str, turn_id: str) -> dict:
                     coverage=coverage,
                     zola_context=zola_context,
                     now=now,
+                    lineage_key=lineage,
                 )
             finally:
                 conn.close()
