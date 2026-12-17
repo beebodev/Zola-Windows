@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -19,6 +21,10 @@ except ImportError:
     import store
 
 RETENTION_DAYS = 7
+TOKEN_CAP = 20000
+_KEY_FILE = "fingerprint.key"
+_KEY_TAG = "fingerprint_key_tag"
+_KEY_LABEL = b"zola-fingerprint-key-v1"
 _CLAUSE = re.compile(r"[.;]|\b(?:and|but|though)\b", re.IGNORECASE)
 
 
@@ -70,6 +76,69 @@ def shingle_hashes(text: str) -> list:
                 seen.add(digest)
                 found.append(digest)
     return found
+
+
+def _profile_home() -> Optional[Path]:
+    if _CAPTURE_HOME is not None:
+        return Path(_CAPTURE_HOME)
+    env = os.environ.get("HERMES_HOME")
+    if env:
+        return Path(env)
+    return None
+
+
+def profile_key_path(home: Path) -> Path:
+    return Path(home) / store.DB_DIRNAME / _KEY_FILE
+
+
+def read_profile_key(home: Optional[Path], create: bool = False) -> Optional[bytes]:
+    """The per-profile key. It is never logged. A bad file is a missing key."""
+    if home is None:
+        return None
+    path = profile_key_path(home)
+    try:
+        if path.is_file():
+            data = path.read_bytes()
+            return data if len(data) == 32 else None
+        if not create:
+            return None
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = os.urandom(32)
+        path.write_bytes(data)
+        return data
+    except OSError:
+        return None
+
+
+def keyed_digest(key: bytes, digest: str) -> bytes:
+    return hmac.new(key, digest.encode("ascii"), hashlib.sha256).digest()[:8]
+
+
+def pack_blob(key: bytes, digests) -> bytes:
+    return b"".join(sorted(keyed_digest(key, item) for item in digests))
+
+
+def blob_contains(blob: bytes, key: bytes, digest: str) -> bool:
+    if not blob or len(blob) % 8:
+        return False
+    wanted = keyed_digest(key, digest)
+    count = len(blob) // 8
+    lo = 0
+    hi = count
+    while lo < hi:
+        mid = (lo + hi) // 2
+        piece = blob[mid * 8:(mid + 1) * 8]
+        if piece == wanted:
+            return True
+        if piece < wanted:
+            lo = mid + 1
+        else:
+            hi = mid
+    return False
+
+
+def key_tag(key: bytes) -> str:
+    return hmac.new(key, _KEY_LABEL, hashlib.sha256).hexdigest()
 
 
 def message_windows(text: str) -> list:
@@ -201,6 +270,17 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
         except Exception:
             conn.execute("ROLLBACK")
             raise
+    plain = "\n".join(str(part) for part in text) if isinstance(text, list) else str(text or "")
+    if len(tokens(plain)) > TOKEN_CAP:
+        with store.locked(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                _insert_gap(conn, session_id, lineage_key)
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        return "unknown"
     try:
         hashes = _collect_hashes(text)
     except Exception:
@@ -228,21 +308,25 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
     with store.locked(conn):
         conn.execute("BEGIN IMMEDIATE")
         try:
+            key = read_profile_key(_profile_home(), create=True)
+            if key is None:
+                _insert_gap(conn, session_id, lineage_key)
+                conn.execute("COMMIT")
+                return "unknown"
+            blob = pack_blob(key, hashes)
             conn.execute(
                 "DELETE FROM fingerprint_shingles WHERE session_id = ? AND item_id = ?",
                 (session_id, item_id),
             )
-            for digest in hashes:
-                conn.execute(
-                    "INSERT INTO fingerprint_shingles ("
-                    "session_id, item_id, shingle_hash, expires_at"
-                    ") VALUES (?, ?, ?, ?)",
-                    (session_id, item_id, digest, expires),
-                )
             conn.execute(
-                "UPDATE fingerprint_seen SET state = 'present' "
+                "UPDATE fingerprint_seen SET state = 'present', signature_blob = ? "
                 "WHERE session_id = ? AND channel = ? AND item_id = ?",
-                (session_id, channel, item_id),
+                (blob, session_id, channel, item_id),
+            )
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (_KEY_TAG, key_tag(key)),
             )
             if pending_id and pending_id != item_id:
                 conn.execute(
@@ -949,14 +1033,56 @@ def coverage(conn, session_id: str, *, tainted: bool, now: datetime, lineage_key
     for row in open_rows:
         if row["expires_at"] <= stamp or row["state"] != "present":
             return "unknown"
-        live = conn.execute(
-            "SELECT 1 FROM fingerprint_shingles "
-            "WHERE session_id = ? AND item_id = ? AND expires_at > ? LIMIT 1",
-            (row["session_id"], row["item_id"], stamp),
+    if _legacy_shingles(conn, session_id, lineage_key, stamp):
+        return "unknown"
+    key = read_profile_key(_profile_home(), create=False)
+    if not _key_matches(conn, key):
+        return "unknown"
+    for row in open_rows:
+        blob = conn.execute(
+            "SELECT signature_blob FROM fingerprint_seen "
+            "WHERE session_id = ? AND item_id = ?",
+            (row["session_id"], row["item_id"]),
         ).fetchone()
-        if live is None:
+        if blob is None or not blob["signature_blob"]:
             return "unknown"
     return "present"
+
+
+def _legacy_shingles(conn, session_id: str, lineage_key: str, stamp: str) -> bool:
+    """Old one-hash rows cannot be re-keyed. The conversation stays unknown."""
+    try:
+        if lineage_key:
+            row = conn.execute(
+                "SELECT 1 FROM fingerprint_shingles s "
+                "JOIN fingerprint_seen f ON f.session_id = s.session_id AND f.item_id = s.item_id "
+                "WHERE s.expires_at > ? AND (f.session_id = ? OR f.lineage_key = ?) LIMIT 1",
+                (stamp, session_id, lineage_key),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT 1 FROM fingerprint_shingles "
+                "WHERE session_id = ? AND expires_at > ? LIMIT 1",
+                (session_id, stamp),
+            ).fetchone()
+    except sqlite3.Error:
+        return True
+    return row is not None
+
+
+def _key_matches(conn, key: Optional[bytes]) -> bool:
+    if key is None:
+        return False
+    try:
+        row = conn.execute(
+            "SELECT value FROM meta WHERE key = ?",
+            (_KEY_TAG,),
+        ).fetchone()
+    except sqlite3.Error:
+        return False
+    if row is None:
+        return False
+    return hmac.compare_digest(str(row["value"]), key_tag(key))
 
 
 class LookupFailed(sqlite3.Error):
@@ -966,24 +1092,33 @@ class LookupFailed(sqlite3.Error):
 def _shingle_hit(conn, session_id: str, digest: str, stamp: str, lineage_key: str):
     if lineage_key == LINEAGE_UNRESOLVED:
         raise LookupFailed("lineage unresolved")
+    key = read_profile_key(_profile_home(), create=False)
+    if not _key_matches(conn, key):
+        raise LookupFailed("fingerprint key unavailable")
+    if _legacy_shingles(conn, session_id, lineage_key, stamp):
+        raise LookupFailed("legacy shingles")
     try:
         if lineage_key:
-            return conn.execute(
-                "SELECT s.item_id AS item_id FROM fingerprint_shingles s "
-                "JOIN fingerprint_seen f ON f.session_id = s.session_id AND f.item_id = s.item_id "
-                "WHERE s.shingle_hash = ? AND s.expires_at > ? "
-                "AND (f.session_id = ? OR f.lineage_key = ?) LIMIT 1",
-                (digest, stamp, session_id, lineage_key),
-            ).fetchone()
-        return conn.execute(
-            "SELECT item_id FROM fingerprint_shingles "
-            "WHERE session_id = ? AND shingle_hash = ? AND expires_at > ? LIMIT 1",
-            (session_id, digest, stamp),
-        ).fetchone()
+            rows = conn.execute(
+                "SELECT item_id, signature_blob FROM fingerprint_seen "
+                "WHERE expires_at > ? AND state = 'present' "
+                "AND (session_id = ? OR lineage_key = ?)",
+                (stamp, session_id, lineage_key),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT item_id, signature_blob FROM fingerprint_seen "
+                "WHERE session_id = ? AND expires_at > ? AND state = 'present'",
+                (session_id, stamp),
+            ).fetchall()
     except sqlite3.Error as exc:
         if lineage_key:
             raise LookupFailed(str(exc)) from exc
         raise
+    for row in rows:
+        if blob_contains(row["signature_blob"] or b"", key, digest):
+            return row
+    return None
 
 
 def matching_item(conn, session_id: str, message: str, now: datetime, lineage_key: str = ""):

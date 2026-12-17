@@ -576,11 +576,11 @@ class OutsideTests(unittest.TestCase):
         self.assertIsNotNone(
             fingerprints.matching_item(self.conn, "s-web", "The puppy has a blue collar beside the door.", now, "root-1")
         )
-        stored = {
-            row[0]
-            for row in self.conn.execute("SELECT shingle_hash FROM fingerprint_shingles")
-        }
-        self.assertTrue(set(fingerprints.shingle_hashes(body)).issubset(stored))
+        blob = self.conn.execute(
+            "SELECT signature_blob FROM fingerprint_seen WHERE state = 'present'"
+        ).fetchone()
+        self.assertTrue(blob and blob["signature_blob"])
+        self.assertNotIn(b"puppy", blob["signature_blob"])
         workspace = Path(__file__).resolve().parents[2] / "zola_workspace"
         if str(workspace) not in sys.path:
             sys.path.insert(0, str(workspace))
@@ -793,11 +793,10 @@ class OutsideTests(unittest.TestCase):
                 "results": [{"title": title, "snippet": "", "matched_role": "assistant"}],
             },
         )
-        stored = {
-            row[0]
-            for row in self.conn.execute("SELECT shingle_hash FROM fingerprint_shingles")
-        }
-        self.assertTrue(stored.intersection(fingerprints.shingle_hashes(title)), stored)
+        now = datetime(2026, 6, 2, tzinfo=timezone.utc)
+        self.assertIsNotNone(
+            fingerprints.matching_item(self.conn, "s-web", title, now, "root-1")
+        )
 
     def test_a_note_beside_messages_is_captured_and_the_query_is_not(self) -> None:
         body = "The ferry schedule says the early boat leaves at seven."
@@ -813,12 +812,8 @@ class OutsideTests(unittest.TestCase):
             tool_call_id="call-note",
             result={"messages": [{"id": "m1", "text": body}], "note": note, "query": query},
         )
-        stored = {
-            row[0]
-            for row in self.conn.execute("SELECT shingle_hash FROM fingerprint_shingles")
-        }
-        self.assertTrue(stored.intersection(fingerprints.shingle_hashes(note)))
-        self.assertFalse(stored.intersection(fingerprints.shingle_hashes(query)))
+        self.assertIsNotNone(fingerprints.matching_item(self.conn, "s-web", note, now, "root-1"))
+        self.assertIsNone(fingerprints.matching_item(self.conn, "s-web", query, now, "root-1"))
         self.assertEqual(
             fingerprints.coverage(self.conn, "s-web", tainted=True, now=now, lineage_key="root-1"),
             "present",

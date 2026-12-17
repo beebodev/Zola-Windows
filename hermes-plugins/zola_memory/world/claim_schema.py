@@ -457,6 +457,13 @@ def apply_v9(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO claim_channel (channel) VALUES ('web')")
 
 
+def apply_v10(conn: sqlite3.Connection) -> None:
+    """One keyed signature blob per fingerprint. Old shingle rows are not converted."""
+    seen_cols = {row[1] for row in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+    if "signature_blob" not in seen_cols:
+        conn.execute("ALTER TABLE fingerprint_seen ADD COLUMN signature_blob BLOB")
+
+
 def apply_v8(conn: sqlite3.Connection) -> None:
     """Notebook entries, render pairs, and bound confirms. Temporary until T7."""
     # P11-T6: notebook text stays in the store until T7 decides the leftovers.

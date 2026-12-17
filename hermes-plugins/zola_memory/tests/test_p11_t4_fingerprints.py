@@ -48,7 +48,7 @@ class FingerprintTests(unittest.TestCase):
         self._dir.cleanup()
 
     def test_empty_store_is_schema_6_and_registered(self) -> None:
-        self.assertEqual(store.meta_get(self.conn, store.META_SCHEMA_VERSION), "9")
+        self.assertEqual(store.meta_get(self.conn, store.META_SCHEMA_VERSION), "10")
         enumerate_store(self.conn, "memory")
 
     def test_migrate_from_schema_5(self) -> None:
@@ -57,7 +57,7 @@ class FingerprintTests(unittest.TestCase):
         store.meta_set(self.conn, store.META_SCHEMA_VERSION, "5")
         self.conn.commit()
         store.migrate(self.conn)
-        self.assertEqual(store.meta_get(self.conn, store.META_SCHEMA_VERSION), "9")
+        self.assertEqual(store.meta_get(self.conn, store.META_SCHEMA_VERSION), "10")
         enumerate_store(self.conn, "memory")
 
     def test_seen_row_survives_a_shingle_failure(self) -> None:
@@ -105,10 +105,10 @@ class FingerprintTests(unittest.TestCase):
             fingerprints.quotes_text("The puppy has a blue collar.", MAIL_M1)
         )
         stored = self.conn.execute(
-            "SELECT shingle_hash FROM fingerprint_shingles"
+            "SELECT signature_blob FROM fingerprint_seen WHERE state = 'present'"
         ).fetchall()
-        self.assertTrue(stored)
-        self.assertFalse(any("puppy" in row["shingle_hash"] for row in stored))
+        self.assertTrue(stored and stored[0]["signature_blob"])
+        self.assertNotIn(b"puppy", stored[0]["signature_blob"])
 
     def test_forget_item_and_session(self) -> None:
         fingerprints.capture(self.conn, "sess", "email", "m1", "h1", MAIL_M1, NOW)

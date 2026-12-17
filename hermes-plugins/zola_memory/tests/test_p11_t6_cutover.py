@@ -628,7 +628,7 @@ class CutoverTests(unittest.TestCase):
                 (mem / "USER.md").write_text("An old line from schema %s." % version, encoding="utf-8")
                 (mem / "MEMORY.md").write_text("", encoding="utf-8")
                 store.migrate(conn)
-                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "9")
+                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "10")
                 first = notebook_import.run_import(conn, folder)
                 second = notebook_import.run_import(conn, folder)
                 self.assertEqual(first["imported"], 1)
