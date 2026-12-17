@@ -70,6 +70,29 @@ def _lineage(session_id: str) -> str:
     return fingerprints.resolve_lineage(session_id)
 
 
+def _was_tainted(session_id: str) -> bool:
+    try:
+        from . import cross_plugin
+    except ImportError:
+        from world import cross_plugin
+    module = cross_plugin.resolve_workspace("taint", "is_tainted")
+    if module is None:
+        return False
+    try:
+        return bool(module.is_tainted(session_id=session_id))
+    except TypeError:
+        return bool(module.is_tainted(session_id))
+
+
+def _keep_unknown(session_id: str, lineage: str) -> None:
+    try:
+        from . import fingerprints
+    except ImportError:
+        from world import fingerprints
+    if not fingerprints.note_gap(session_id, lineage, "unaccounted"):
+        raise RuntimeError("coverage flag unavailable")
+
+
 def _mark(session_id: str, task_id: str) -> None:
     try:
         from . import cross_plugin
@@ -89,13 +112,20 @@ def before_tool(**kwargs):
     session_id = str(kwargs.get("session_id") or "")
     channel = channel_for(name)
     item_id = _item_id(kwargs)
+    was = _was_tainted(session_id)
     if name != "session_search":
         _mark(session_id, str(kwargs.get("task_id") or ""))
     try:
         from . import fingerprints
     except ImportError:
         from world import fingerprints
-    fingerprints.mark_pending(session_id, channel, item_id, lineage_key=_lineage(session_id))
+    lineage = _lineage(session_id)
+    if was and not fingerprints.has_accounted_call(session_id, lineage):
+        _keep_unknown(session_id, lineage)
+    try:
+        fingerprints.mark_pending(session_id, channel, item_id, lineage_key=lineage)
+    except Exception:
+        _keep_unknown(session_id, lineage)
     return None
 
 
@@ -202,11 +232,58 @@ def after_tool(**kwargs):
     if _FAIL:
         raise RuntimeError("capture failed")
     _remember(session_id, result)
-    fingerprints.capture_payload(
+    lineage = _lineage(session_id)
+    stored = fingerprints.capture_payload(
         session_id,
         name,
         result if result is not None else {},
-        lineage_key=_lineage(session_id),
+        lineage_key=lineage,
         pending_id=item_id,
     )
+    if not stored:
+        _keep_unknown(session_id, lineage)
     return None
+
+
+def record_surfaced(session_id: str, rows) -> None:
+    """Mail and text placed in context without a tool call.
+
+    This is the owner for that content. It uses the same pending row, lineage,
+    and durable flag as a tool result.
+    """
+    session_id = str(session_id or "")
+    lineage = _lineage(session_id)
+    was = _was_tainted(session_id)
+    _mark(session_id, "")
+    try:
+        from . import fingerprints
+    except ImportError:
+        from world import fingerprints
+    if was and not fingerprints.has_accounted_call(session_id, lineage):
+        _keep_unknown(session_id, lineage)
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        source = str(row.get("source") or "mail")
+        if source in ("mail", "email", "gmail"):
+            channel = "email"
+        elif source in ("sms", "mms", "text"):
+            channel = "text"
+        else:
+            channel = channel_for(source)
+        item_id = fingerprints.stable_item_id(row)
+        try:
+            fingerprints.mark_pending(session_id, channel, item_id, lineage_key=lineage)
+        except Exception:
+            _keep_unknown(session_id, lineage)
+            continue
+        text = str(row.get("gist") or row.get("subject") or row.get("body") or "")
+        stored = fingerprints.capture_payload(
+            session_id,
+            channel,
+            {"id": item_id, "text": text, "subject": str(row.get("subject") or "")},
+            lineage_key=lineage,
+            pending_id=item_id,
+        )
+        if not stored:
+            _keep_unknown(session_id, lineage)

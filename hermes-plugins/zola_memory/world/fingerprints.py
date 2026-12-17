@@ -513,7 +513,7 @@ def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "
     if not bodies:
         if pending_id:
             close_pending(session_id, channel, pending_id)
-        return
+        return True
     state = {"left": len(bodies), "ok": True}
     lock = threading.Lock()
 
@@ -534,6 +534,7 @@ def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "
             session_id, channel, stable_item_id(body), text, sender, message_date,
             lineage_key=lineage_key, tool_name=tool_name, on_done=on_done,
         )
+    return state["left"] == 0 and state["ok"]
 
 
 def _open_capture():
@@ -578,6 +579,131 @@ def mark_pending(session_id: str, channel: str, item_id: str, lineage_key: str =
     finally:
         if opened and conn is not None:
             conn.close()
+
+
+_GAP_ITEM = "coverage-gap"
+_GAP_CHANNEL = "gap"
+_GAP_EXPIRES = "9999-12-31T00:00:00Z"
+
+
+def _gap_home(session_id: str, lineage_key: str) -> str:
+    if lineage_key and lineage_key != LINEAGE_UNRESOLVED:
+        return lineage_key
+    return str(session_id or "")
+
+
+def _insert_gap(conn, session_id: str, lineage_key: str) -> None:
+    home = _gap_home(session_id, lineage_key)
+    if not home:
+        raise RuntimeError("coverage flag needs a lineage")
+    try:
+        from .. import time_context
+    except ImportError:
+        import time_context
+    seen_at = _stamp(time_context.capture_now())
+    conn.execute(
+        "INSERT INTO fingerprint_seen ("
+        "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at"
+        ") VALUES (?, ?, ?, '-', '', 'gap', ?, ?) "
+        "ON CONFLICT(session_id, channel, item_id) DO UPDATE SET state = 'gap'",
+        (home, _GAP_ITEM, _GAP_CHANNEL, seen_at, _GAP_EXPIRES),
+    )
+    columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+    if "lineage_key" in columns:
+        conn.execute(
+            "UPDATE fingerprint_seen SET lineage_key = ? "
+            "WHERE session_id = ? AND channel = ? AND item_id = ?",
+            (home, home, _GAP_CHANNEL, _GAP_ITEM),
+        )
+
+
+def note_gap(session_id: str, lineage_key: str, reason: str = "") -> bool:
+    """Taint we cannot account for. A later closed call does not clear it."""
+    conn, opened = _open_capture()
+    if conn is None:
+        return False
+    try:
+        with store.locked(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                _insert_gap(conn, session_id, lineage_key)
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                return False
+        return True
+    finally:
+        if opened and conn is not None:
+            conn.close()
+
+
+def has_accounted_call(session_id: str, lineage_key: str) -> bool:
+    """True when this build already has a fingerprint row for the lineage.
+
+    Pending counts: the open call can still be recorded. A gap row does not.
+    """
+    conn, opened = _open_capture()
+    if conn is None:
+        return False
+    try:
+        columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+        home = _gap_home(session_id, lineage_key)
+        if lineage_key and "lineage_key" in columns:
+            row = conn.execute(
+                "SELECT 1 FROM fingerprint_seen WHERE state != 'gap' "
+                "AND (session_id = ? OR lineage_key = ? OR session_id = ?) LIMIT 1",
+                (session_id, lineage_key, home),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT 1 FROM fingerprint_seen WHERE state != 'gap' "
+                "AND session_id = ? LIMIT 1",
+                (session_id,),
+            ).fetchone()
+        return row is not None
+    except sqlite3.Error:
+        return False
+    finally:
+        if opened and conn is not None:
+            conn.close()
+
+
+def sweep_expired(conn, now: datetime) -> None:
+    """Drop expired fingerprint rows. A swept outside row leaves the durable flag."""
+    stamp = _stamp(now)
+    with store.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+            if "lineage_key" in columns:
+                rows = conn.execute(
+                    "SELECT session_id, lineage_key, state FROM fingerprint_seen "
+                    "WHERE expires_at <= ? AND state != 'gap'",
+                    (stamp,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT session_id, state FROM fingerprint_seen "
+                    "WHERE expires_at <= ? AND state != 'gap'",
+                    (stamp,),
+                ).fetchall()
+            for row in rows:
+                if row["state"] == "closed":
+                    continue
+                lineage = row["lineage_key"] if "lineage_key" in row.keys() else ""
+                _insert_gap(conn, row["session_id"], lineage)
+            conn.execute(
+                "DELETE FROM fingerprint_shingles WHERE expires_at <= ?",
+                (stamp,),
+            )
+            conn.execute(
+                "DELETE FROM fingerprint_seen WHERE expires_at <= ? AND state != 'gap'",
+                (stamp,),
+            )
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
 
 
 def close_pending(session_id: str, channel: str, item_id: str) -> None:
@@ -775,8 +901,10 @@ def coverage(conn, session_id: str, *, tainted: bool, now: datetime, lineage_key
         return "unknown" if tainted else "none"
     if lineage_col:
         for row in rows:
-            if row["lineage_key"] == LINEAGE_UNRESOLVED:
+            if row["lineage_key"] == LINEAGE_UNRESOLVED or row["state"] == "gap":
                 return "unknown"
+    elif any(row["state"] == "gap" for row in rows):
+        return "unknown"
     # A closed row never improves coverage. Expired outside content stays unknown.
     open_rows = [row for row in rows if row["state"] != "closed"]
     if not open_rows:

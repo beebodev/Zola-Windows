@@ -38,12 +38,19 @@ class OutsideTests(unittest.TestCase):
         self.marked = []
         fake = types.ModuleType(_TAINT)
 
+        self._tainted = set()
+
         def mark_tainted(session_id, task_id=None):
             self.marked.append(session_id)
+            self._tainted.add(str(session_id or ""))
+
+        def is_tainted(session_id=None, task_id=None, *args, **kwargs):
+            sid = session_id if session_id is not None else kwargs.get("session_id")
+            return str(sid or "") in self._tainted
 
         fake.mark_tainted = mark_tainted
         fake.lineage_root = lambda session_id: "root-1"
-        fake.is_tainted = lambda *args, **kwargs: True
+        fake.is_tainted = is_tainted
         self._previous = sys.modules.get(_TAINT)
         self._bare = sys.modules.pop("taint", None)
         sys.modules[_TAINT] = fake
@@ -658,6 +665,89 @@ class OutsideTests(unittest.TestCase):
             self.assertIsNotNone(fingerprints.matching_item(self.conn, "s-web", user, now, "root-1"))
         finally:
             db.close()
+
+    def test_earlier_taint_survives_a_closed_call_and_a_restart(self) -> None:
+        now = datetime(2026, 6, 2, tzinfo=timezone.utc)
+        sys.modules[_TAINT].mark_tainted("s-web")
+        self.assertEqual(
+            fingerprints.coverage(self.conn, "s-web", tainted=True, now=now, lineage_key="root-1"),
+            "unknown",
+        )
+        outside.before_tool(
+            tool_name="terminal", session_id="s-web", tool_call_id="call-done", args={}
+        )
+        outside.after_tool(
+            tool_name="terminal", session_id="s-web", tool_call_id="call-done", result="done"
+        )
+        self.assertEqual(
+            fingerprints.coverage(self.conn, "s-web", tainted=True, now=now, lineage_key="root-1"),
+            "unknown",
+        )
+        self.conn.close()
+        again = store.open_store(self.home)
+        self.addCleanup(again.close)
+        self.conn = again
+        fingerprints.set_capture_connection_for_tests(again)
+        self.assertEqual(
+            fingerprints.coverage(again, "s-web", tainted=True, now=now, lineage_key="root-1"),
+            "unknown",
+        )
+
+    def test_a_failed_briefing_keeps_the_lineage_unknown(self) -> None:
+        now = datetime(2026, 6, 2, tzinfo=timezone.utc)
+        original = fingerprints.capture
+
+        def boom(*args, **kwargs):
+            raise RuntimeError("briefing capture failed")
+
+        fingerprints.capture = boom
+        try:
+            outside.record_surfaced(
+                "s-web",
+                [{"source": "mail", "id": "brief-1", "subject": "The ferry schedule says the early boat leaves at seven."}],
+            )
+        finally:
+            fingerprints.capture = original
+        outside.before_tool(
+            tool_name="terminal", session_id="s-web", tool_call_id="call-done", args={}
+        )
+        outside.after_tool(
+            tool_name="terminal", session_id="s-web", tool_call_id="call-done", result="done"
+        )
+        self.assertEqual(
+            fingerprints.coverage(self.conn, "s-web", tainted=True, now=now, lineage_key="root-1"),
+            "unknown",
+        )
+
+    def test_swept_outside_rows_keep_the_lineage_unknown(self) -> None:
+        page = "The ferry schedule says the early boat leaves at seven."
+        outside.before_tool(
+            tool_name="web_extract", session_id="s-web", tool_call_id="page-old", args={}
+        )
+        outside.after_tool(
+            tool_name="web_extract", session_id="s-web", tool_call_id="page-old", result=page
+        )
+        self.conn.execute(
+            "UPDATE fingerprint_seen SET expires_at = ? WHERE state = 'present'",
+            ("2020-01-01T00:00:00Z",),
+        )
+        self.conn.execute(
+            "UPDATE fingerprint_shingles SET expires_at = ?",
+            ("2020-01-01T00:00:00Z",),
+        )
+        self.conn.commit()
+        now = datetime(2026, 6, 2, tzinfo=timezone.utc)
+        fingerprints.sweep_expired(self.conn, now)
+        outside.before_tool(
+            tool_name="terminal", session_id="s-web", tool_call_id="call-done", args={}
+        )
+        outside.after_tool(
+            tool_name="terminal", session_id="s-web", tool_call_id="call-done", result="done"
+        )
+        self.assertEqual(
+            fingerprints.coverage(self.conn, "s-web", tainted=True, now=now, lineage_key="root-1"),
+            "unknown",
+        )
 
     def test_inside_tool_is_not_marked(self) -> None:
         outside.before_tool(tool_name="calculate", session_id="s-web", args={})
