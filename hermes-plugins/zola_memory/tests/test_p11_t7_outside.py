@@ -824,6 +824,36 @@ class OutsideTests(unittest.TestCase):
         self.assertEqual(self.marked, [])
         self.assertEqual(self._state(), "")
 
+    def test_a_child_of_an_older_taint_with_no_captures_stays_unknown(self) -> None:
+        parent = "parent-old"
+        child = "child-new"
+        mod = sys.modules[_TAINT]
+        mod.lineage_root = lambda session_id: parent if str(session_id) == child else str(session_id)
+        mod.session_marked = lambda session_id: str(session_id) == parent
+        mod.is_tainted = lambda session_id="", **kwargs: str(
+            session_id or kwargs.get("session_id") or ""
+        ) in {parent, child}
+        outside.before_tool(
+            tool_name="session_search", session_id=child, tool_call_id="c-close", args={}
+        )
+        outside.after_tool(
+            tool_name="session_search",
+            session_id=child,
+            tool_call_id="c-close",
+            result={"mode": "browse", "results": []},
+        )
+        now = datetime(2026, 6, 2, tzinfo=timezone.utc)
+        self.assertEqual(
+            fingerprints.coverage(self.conn, child, tainted=True, now=now, lineage_key=parent),
+            "unknown",
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM fingerprint_seen WHERE state = 'present'"
+            ).fetchone()[0],
+            0,
+        )
+
     def test_a_missing_session_row_does_not_leave_a_gap(self) -> None:
         mod = sys.modules[_TAINT]
         mod.is_tainted = lambda *args, **kwargs: True

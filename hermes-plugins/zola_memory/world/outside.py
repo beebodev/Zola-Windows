@@ -170,7 +170,12 @@ def _already_marked(session_id: str) -> bool:
     marked = getattr(module, "session_marked", None)
     if callable(marked):
         try:
-            return bool(marked(session_id))
+            if marked(session_id):
+                return True
+            root = _lineage(session_id)
+            if root and root != session_id and marked(root):
+                return True
+            return False
         except Exception:
             return True
     return _was_tainted(session_id)
