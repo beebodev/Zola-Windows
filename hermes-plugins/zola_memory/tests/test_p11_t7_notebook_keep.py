@@ -20,7 +20,7 @@ sys.path.insert(0, str(_MEMORY))
 import identity
 import log as memlog
 import store
-from world import claim_schema, notebook
+from world import claim_schema, cross_plugin, notebook, startup
 import fact_index
 
 FILE_USER = "user line stays in the notebook"
@@ -161,6 +161,92 @@ class OldSchemaKeepsLines(unittest.TestCase):
                 ).fetchone()
             )
             self.assertNotIn(line, (memories / "USER.md").read_text(encoding="utf-8"))
+            conn.close()
+            memlog.reset_log_handler_for_tests()
+
+    def test_sealed_indexed_facts_survive_boot_and_the_first_save(self) -> None:
+        """Stable's shape: its seal, facts indexed, no notebook rows.
+
+        The seal is not an import. Boot and the first save keep every file
+        line and every active fact, and they leave a forgotten line out.
+        """
+        user_line = "The shed key hangs on the nail."
+        memory_line = "The well pump was replaced in May."
+        fact_only = "The trailer stays in the barn."
+        forgotten = "The old gate code was retired."
+        saved = "The porch light stays on."
+        with tempfile.TemporaryDirectory(prefix="p11t7upgrade_", ignore_cleanup_errors=True) as tmp:
+            home = Path(tmp)
+            os.environ["HERMES_HOME"] = str(home)
+            (home / "config.yaml").write_text(
+                "agent:\n  disabled_toolsets: [memory]\n",
+                encoding="utf-8",
+            )
+            memories = home / "memories"
+            memories.mkdir()
+            (memories / "USER.md").write_text(
+                store.ENTRY_DELIMITER.join([user_line, forgotten]),
+                encoding="utf-8",
+            )
+            (memories / "MEMORY.md").write_text(memory_line, encoding="utf-8")
+            conn = store.open_store(home)
+            now = "2026-06-01T12:00:00Z"
+            conn.execute(
+                "INSERT INTO facts (id, target, text, state, indexed_at, source) VALUES "
+                "('u', 'user', ?, 'active', ?, 'file_check'),"
+                "('m', 'memory', ?, 'active', ?, 'file_check'),"
+                "('t', 'memory', ?, 'active', ?, 'file_check'),"
+                "('g', 'user', ?, 'superseded', ?, 'file_check')",
+                (user_line, now, memory_line, now, fact_only, now, forgotten, now),
+            )
+            conn.execute("DELETE FROM notebook_entries")
+            conn.commit()
+            store.write_notebook_seal(home, store.combined_files_sha256(home))
+            marker = home / "zola_memory" / "notebook.imported"
+            self.assertTrue(store.notebook_seal_present(home))
+            self.assertFalse(marker.is_file())
+            memlog.reset_log_handler_for_tests()
+            started = startup.run(home, conn)
+            self.assertTrue(started["ok"])
+            user = (memories / "USER.md").read_text(encoding="utf-8")
+            memory = (memories / "MEMORY.md").read_text(encoding="utf-8")
+            self.assertIn(user_line, user)
+            self.assertIn(memory_line, memory)
+            self.assertIn(fact_only, memory)
+            self.assertNotIn(forgotten, user)
+            self.assertNotIn(forgotten, memory)
+            self.assertTrue(marker.is_file())
+            stub = type("Guard", (), {"evaluate_memory_taint": staticmethod(lambda *a, **k: None)})()
+            previous = cross_plugin.resolve_memory_guard
+            cross_plugin.resolve_memory_guard = lambda: stub
+            try:
+                result = notebook.save_entry(
+                    conn,
+                    home,
+                    saved,
+                    "ordinary",
+                    about="brian_or_people",
+                    session_id="s-upgrade",
+                    task_id="s-upgrade",
+                )
+            finally:
+                cross_plugin.resolve_memory_guard = previous
+            self.assertEqual(result.get("state"), "complete")
+            user = (memories / "USER.md").read_text(encoding="utf-8")
+            memory = (memories / "MEMORY.md").read_text(encoding="utf-8")
+            self.assertIn(user_line, user)
+            self.assertIn(saved, user)
+            self.assertIn(memory_line, memory)
+            self.assertIn(fact_only, memory)
+            self.assertNotIn(forgotten, user)
+            self.assertNotIn(forgotten, memory)
+            stored = {
+                row["text"]
+                for row in conn.execute(
+                    "SELECT text FROM notebook_entries WHERE record_state = 'active'"
+                )
+            }
+            self.assertEqual(stored, {user_line, memory_line, fact_only, saved})
             conn.close()
             memlog.reset_log_handler_for_tests()
 

@@ -620,8 +620,19 @@ def copy_file_aside(path: Path) -> bool:
 
 
 def _import_file_lines_before_write(conn: sqlite3.Connection, hermes_home: Path) -> bool | None:
-    """Import file lines once, before the seal. After that the store is the authority."""
-    if store.notebook_seal_present(hermes_home):
+    """Import once, then the store is the authority. The seal is not the marker."""
+    if not store.notebook_import_committed(hermes_home):
+        try:
+            from . import notebook_import
+        except ImportError:
+            from world import notebook_import
+        try:
+            result = notebook_import.run_import(conn, hermes_home)
+        except sqlite3.Error:
+            return False
+        if not result or result.get("ok") is False or not store.notebook_import_committed(hermes_home):
+            return False
+    if store.notebook_import_committed(hermes_home):
         copied = 0
         for target, name in ((store.TARGET_USER, "USER.md"), (store.TARGET_MEMORY, "MEMORY.md")):
             path = store.memories_dir(hermes_home) / name
@@ -647,60 +658,8 @@ def _import_file_lines_before_write(conn: sqlite3.Connection, hermes_home: Path)
         if copied:
             memlog.write_event("zola_memory.notebook_file_aside", files=copied)
         return None
-    found = []
-    for target, name in ((store.TARGET_USER, "USER.md"), (store.TARGET_MEMORY, "MEMORY.md")):
-        path = store.memories_dir(hermes_home) / name
-        try:
-            raw = path.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        for text in store.parse_entries(raw):
-            if text == HEADER:
-                continue
-            found.append((target, text))
-    try:
-        known = {
-            (str(row["target"]), str(row["text"]))
-            for row in conn.execute("SELECT target, text FROM notebook_entries")
-        }
-    except sqlite3.Error:
-        return False
-    try:
-        from . import journal
-    except ImportError:
-        from world import journal
-    pending_keys = set()
-    for record in journal.read_records(journal.journal_path(hermes_home)):
-        for key in record.get("import_keys") or []:
-            pending_keys.add(str(key))
-    missing = [
-        item
-        for item in found
-        if item not in known and import_key(item[0], item[1]) not in pending_keys
-    ]
-    if not missing:
-        return None
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        for target, text in missing:
-            conn.execute(
-                "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
-                "subject_entity_id, name_key, source_item_hash, record_state, supersedes_id, batch_id, "
-                "indexed_at, about_time, save_session_id, save_turn_index, generation, "
-                "source_channel, source_label, source_date, topic_tag, in_file) "
-                "VALUES (?, ?, ?, ?, 'import', 'ordinary', NULL, NULL, NULL, 'active', NULL, NULL, ?, "
-                "NULL, '', NULL, 0, '', '', '', '', 1)",
-                (str(uuid.uuid4()), target, text, import_key(target, text), now),
-            )
-        conn.commit()
-    except sqlite3.Error:
-        try:
-            conn.rollback()
-        except sqlite3.Error:
-            pass
-        return False
-    return True
+    # The import did not commit a marker. Leave the files.
+    return False
 
 
 def render(

@@ -56,6 +56,9 @@ META_NOTEBOOK_REBUILD_HELD = "notebook_rebuild_held"
 # Content-free fingerprint beside the database. Survives a database rebuild.
 # Not fact text: forget must not delete it, or a wiped index would look like a first import.
 SEAL_FILENAME = "notebook.sha256"
+# Written only after a notebook import commits. The seal is not this marker:
+# builds before the import write the seal too.
+IMPORT_MARKER_FILENAME = "notebook.imported"
 META_LAST_INTERACTION_AT = "last_interaction_at"
 META_PENDING_ERASURES = "pending_erasures"
 # P6-EPISODES: cross-process consolidator lease — P6-D04
@@ -828,6 +831,28 @@ def notebook_seal_present(hermes_home: Path) -> bool:
         return path.is_file() and path.stat().st_size > 0
     except OSError:
         return False
+
+
+def notebook_import_marker_path(hermes_home: Path) -> Path:
+    return Path(hermes_home) / DB_DIRNAME / IMPORT_MARKER_FILENAME
+
+
+def notebook_import_committed(hermes_home: Path) -> bool:
+    """True only after an import of the files and the active facts has committed."""
+    path = notebook_import_marker_path(hermes_home)
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def write_notebook_import_marker(hermes_home: Path) -> None:
+    """Mark the import done. Call this only after that import has committed."""
+    path = notebook_import_marker_path(hermes_home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("1\n", encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
 
 
 def write_notebook_seal(hermes_home: Path, digest: str) -> None:

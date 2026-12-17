@@ -747,10 +747,11 @@ def run_file_check(
     a difference as an outside change: the index is written back and nothing in
     the file is indexed.
 
-    File lines are imported once, when this profile has no notebook seal.
-    The seal is the marker. After it exists the store is the authority: an
-    unknown line is copied aside and the file is written back from the store.
-    A rebuilt database leaves the seal, so it is not a first import.
+    File lines and active facts are imported once. The import marker is
+    written only after that import commits. The seal is not the marker.
+    After the marker exists the store is the authority: an unknown line is
+    copied aside and the file is written back from the store. A rebuilt
+    database leaves the seal, so it is not a first import.
     """
     # P11-T6: after cutover a file edit is put back. It is not a fact and not a forget.
     try:
@@ -843,7 +844,13 @@ def run_file_check(
                     "drift": 0,
                 }
         if not adopt:
-            if store.notebook_seal_present(hermes_home):
+            if not store.notebook_import_committed(hermes_home):
+                imported = _import_lines_the_store_never_had(
+                    conn, file_entries, had_fingerprint=had_fingerprint
+                )
+                if imported is False or not _commit_notebook_import(conn, hermes_home):
+                    return _refuse_lines_not_in_store()
+            if store.notebook_import_committed(hermes_home):
                 aside = _aside_unknown_files(conn, hermes_home, file_entries)
                 if aside is False:
                     memlog.write_event("zola_memory.notebook_file_aside", files=0, ok=False)
@@ -857,23 +864,8 @@ def run_file_check(
                         "restored": False,
                         "refused": True,
                     }
-            else:
-                imported = _import_lines_the_store_never_had(
-                    conn, file_entries, had_fingerprint=had_fingerprint
-                )
-                if imported is False:
-                    memlog.write_event("zola_memory.render_refused", reason="lines_not_in_store")
-                    return {
-                        "ran": False,
-                        "read_error": False,
-                        "skipped_hash_match": False,
-                        "added": 0,
-                        "erased": 0,
-                        "drift": 0,
-                        "restored": False,
-                        "refused": True,
-                    }
-            return _guard_notebook(conn, hermes_home, t0=t0)
+                return _guard_notebook(conn, hermes_home, t0=t0)
+            return _refuse_lines_not_in_store()
         # P6-STORE: never hash-skip while pending erasures remain — P6-D06
         if not force:
             prev = store.meta_get(conn, store.META_FILES_SHA256) or ""
@@ -954,6 +946,8 @@ def run_file_check(
         # by seal_after_tool_write or by the restore path.
         still_empty = count_active(conn) == 0 and added == 0 and erased == 0
         if erase_failures == 0 and not (still_empty and not had_fingerprint):
+            if not _commit_notebook_import(conn, hermes_home):
+                return _refuse_lines_not_in_store()
             _store_hash(conn, hermes_home, digest)
 
         drift = added + erased
@@ -1010,16 +1004,47 @@ def _aside_unknown_files(
     return True
 
 
+def _refuse_lines_not_in_store() -> Dict[str, Any]:
+    memlog.write_event("zola_memory.render_refused", reason="lines_not_in_store")
+    return {
+        "ran": False,
+        "read_error": False,
+        "skipped_hash_match": False,
+        "added": 0,
+        "erased": 0,
+        "drift": 0,
+        "restored": False,
+        "refused": True,
+    }
+
+
+def _commit_notebook_import(conn: sqlite3.Connection, hermes_home: Path) -> bool:
+    """Import files and active facts. The marker is written only after the commit."""
+    if store.notebook_import_committed(hermes_home):
+        return True
+    try:
+        from .world import notebook_import
+    except ImportError:
+        from world import notebook_import
+    try:
+        result = notebook_import.run_import(conn, hermes_home)
+    except sqlite3.Error:
+        return False
+    if not result or result.get("ok") is False:
+        return False
+    return store.notebook_import_committed(hermes_home)
+
+
 def _import_lines_the_store_never_had(
     conn: sqlite3.Connection,
     file_entries: Dict[Tuple[str, str], str],
     *,
     had_fingerprint: bool,
 ) -> bool | None:
-    """Import file lines once, before this profile's notebook has a seal.
+    """Import file lines that are not already an active or forgotten fact.
 
     None when there is nothing to import. False when the import cannot be
-    done: the caller must leave the files alone and must not write the seal.
+    done: the caller must leave the files alone and must not write the marker.
     """
     del had_fingerprint
     try:
