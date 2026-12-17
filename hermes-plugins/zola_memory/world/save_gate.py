@@ -95,7 +95,7 @@ def _matching_item(session_id: str, text: str):
     return None
 
 
-def _resolve_claim(conn, who: str, predicate: str, what: str) -> dict:
+def _resolve_claim(conn, who: str, predicate: str, what: str, new_value: bool = False) -> dict:
     """One active claim for this person, relationship and thing. Ids are not an input."""
     if conn is None:
         return {"status": "none"}
@@ -125,7 +125,9 @@ def _resolve_claim(conn, who: str, predicate: str, what: str) -> dict:
         if what_key and what_key not in hay:
             continue
         matched.append(str(row[0]))
-    chosen = matched or by_who
+    # A correction names the new thing, so the old row will not contain it.
+    # An end must name the thing. No match is not the other fact about this person.
+    chosen = by_who if new_value else matched
     if len(chosen) == 1:
         return {"status": "one", "id": chosen[0]}
     if len(chosen) > 1:
@@ -154,6 +156,7 @@ def _dispatch_op(payload: dict, ctx: dict) -> str:
         str(payload.get("who") or payload.get("subject") or ""),
         str(payload.get("predicate") or ""),
         str(payload.get("what") or ""),
+        new_value=op == "correct",
     )
     if found["status"] == "ask":
         return json.dumps(
@@ -229,7 +232,8 @@ def _attribute(payload: dict, ctx: dict):
         ):
             return {"stored": said, "his": True, "item": None}
     if item is not None:
-        return {"stored": str(item.get("text") or ""), "his": False, "item": item}
+        # The clause she asked to keep. Not the rest of the message.
+        return {"stored": offered[:240], "his": False, "item": item}
     return None
 
 
@@ -253,28 +257,39 @@ def _claim_spec(conn, payload: dict, ctx: dict) -> dict | str:
     predicate = str(payload.get("predicate") or "")
     who = str(payload.get("who") or payload.get("subject") or "")
     what = str(payload.get("what") or "")
+    said = str(payload.get("said") or payload.get("text") or "")
     if predicate in {"parent_of", "partner_of"}:
-        subject = {"status": "one", "id": "principal"}
-        obj = _entity(conn, who, "person")
-        support = who
+        subject = _entity(conn, who, "person")
+        obj = _entity(conn, what, "person")
+        object_kind = "entity"
+        object_id = obj.get("id")
     elif predicate in {"owns", "uses", "leases"}:
         subject = _entity(conn, who or "I", "person")
         obj = _entity(conn, what, "vehicle")
-        support = what
+        object_kind = "entity"
+        object_id = obj.get("id")
+    elif predicate in {"running_state", "in_shop"}:
+        subject = _entity(conn, what, "vehicle")
+        obj = {"status": "one", "id": ""}
+        object_kind = "text"
+        object_id = None
     else:
-        return "not_a_claim"
-    for side in (subject, obj):
+        return "note"
+    sides = (subject,) if object_kind == "text" else (subject, obj)
+    for side in sides:
         if side.get("status") == "ask":
             return "which_one"
-        if side.get("status") != "one" or not side.get("id"):
-            return "no_match"
+        if side.get("status") != "one" or (object_kind != "text" and not side.get("id")):
+            return "note"
+        if object_kind != "text" and not subject.get("id"):
+            return "note"
     return {
         "subject_id": subject["id"],
         "predicate": predicate,
-        "object_entity_id": obj["id"],
-        "object_kind": "entity",
-        "value_text": support,
-        "claim_kind": "relationship",
+        "object_entity_id": object_id,
+        "object_kind": object_kind,
+        "value_text": said[:240] or what or who,
+        "claim_kind": "relationship" if object_kind == "entity" else "attribute",
         "sensitivity": "ordinary",
         "channel": "conversation",
         "source_party_id": "principal",
@@ -296,7 +311,7 @@ def _store_claim(payload: dict, ctx: dict) -> str:
             {"ok": False, "state": "ask", "reason": "which_one", "guidance": "Which one do you mean?"}
         )
     if not isinstance(spec, dict):
-        return _refuse("not_kept", "Say you did not keep it.")
+        return json.dumps({"ok": False, "state": "refused", "reason": "not_written", "stored_as": ""})
     if conn.in_transaction:
         conn.commit()
     try:
@@ -399,12 +414,16 @@ def _revise(ctx: dict, target: str, payload: dict, kind: str) -> str:
     return json.dumps({"ok": True, "state": "complete", "stored_as": "claim", "op": kind})
 
 
+_CHANGES = {"confirm", "correct", "retract", "link", "resolve", "end", "dispute"}
+
+
 def handle(payload: dict, ctx: dict) -> str:
     """Every save. The note keeps his words. A claim label is still a note while the stage is off."""
+    payload = dict(payload or {})
+    payload.pop("resolved", None)
     op = str(payload.get("op") or "")
     if not op and payload.get("claims"):
         op = "propose"
-        payload = dict(payload)
         payload["op"] = op
     if ctx.get("conn") is None:
         try:
@@ -434,13 +453,46 @@ def handle(payload: dict, ctx: dict) -> str:
     text = attributed["stored"]
     proposal = dict(payload)
     proposal["said"] = text
-    decision = bound.decide(proposal, text)
+    decision = bound.decide(
+        proposal,
+        text,
+        previous=str(ctx.get("previous_user_message") or ""),
+        untrusted=not attributed.get("his"),
+    )
+    if decision.get("parts"):
+        part = decision["parts"][0]
+        proposal["who"] = part["who"]
+        proposal["what"] = part["what"]
+        payload = proposal
     label = decision["label"]
-    if op in {"propose", "confirm", "correct", "retract", "link", "resolve", "end", "dispute"}:
-        if label in ("question", "refusal"):
-            pass
-        else:
-            return _dispatch_op(payload, ctx)
+    if op in _CHANGES:
+        if not bound.parties_in_words(
+            str(payload.get("who") or ""),
+            str(payload.get("what") or ""),
+            text,
+            str(ctx.get("previous_user_message") or ""),
+        ):
+            return _refuse("not_his_words", "Say you did not change it. That was not in his words.")
+        found = _resolve_claim(
+            ctx.get("conn"),
+            str(payload.get("who") or payload.get("subject") or ""),
+            str(payload.get("predicate") or ""),
+            str(payload.get("what") or ""),
+            new_value=op == "correct",
+        )
+        if found["status"] == "ask":
+            return json.dumps(
+                {"ok": False, "state": "ask", "reason": "which_one", "guidance": "Which one do you mean?"}
+            )
+        if found["status"] != "one":
+            return json.dumps(
+                {"ok": False, "state": "none", "reason": "no_match", "guidance": "Say you did not find that."}
+            )
+        if label != "claim":
+            return _refuse("not_confirmed", "Say you did not change it.")
+        return _dispatch_op(payload, ctx)
+    if op == "propose" and label == "claim":
+        return _dispatch_op(payload, ctx)
     if label == "question":
         return json.dumps(
             {
@@ -461,7 +513,14 @@ def handle(payload: dict, ctx: dict) -> str:
         )
     predicate = str(payload.get("predicate") or "")
     if label == "claim" and predicate and stages.allows(predicate):
-        return _store_claim(payload, ctx)
+        stored = _store_claim(payload, ctx)
+        try:
+            parsed = json.loads(stored)
+        except Exception:
+            parsed = {}
+        if parsed.get("stored_as") == "claim" or parsed.get("state") == "ask":
+            return stored
+        # A fact that cannot be written is a note of his words, never nothing.
     conn = ctx.get("conn")
     if conn is None:
         return json.dumps(
@@ -483,7 +542,7 @@ def handle(payload: dict, ctx: dict) -> str:
             "Say you did not keep it. It was not in what you showed him.",
         )
     subject = str(payload.get("subject") or payload.get("who") or "").strip()
-    if subject and subject.casefold() not in text.casefold() and not payload.get("resolved"):
+    if subject and subject.casefold() not in text.casefold() and subject.casefold() != "brian":
         subject = ""
     entity_id = ""
     if subject:
@@ -521,7 +580,7 @@ def handle(payload: dict, ctx: dict) -> str:
         pending_entity = None
     sensitivity = str(payload.get("sensitivity") or "")
     if not sensitivity:
-        sensitivity = "personal" if label == "claim" else "ordinary"
+        sensitivity = "personal" if predicate in {"parent_of", "partner_of"} or label == "claim" else "ordinary"
     source_label = str(payload.get("source_label") or "")
     # Outside words stay outside. Her label can only lower that, never raise it.
     if item is not None or heard or not attributed.get("his"):

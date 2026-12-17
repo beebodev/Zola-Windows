@@ -287,13 +287,27 @@ def _mark_outside_tool(kwargs: dict) -> None:
     _mark(str(kwargs.get("session_id") or ""), str(kwargs.get("task_id") or ""))
 
 
+def _provider_ready(kwargs: dict) -> bool:
+    """True when the live provider can capture. The boot copy has no store."""
+    package = one_provider()
+    if package is None:
+        return False
+    registry = importlib.import_module(package.__name__ + ".registry")
+    session_id = str(kwargs.get("session_id") or "")
+    return registry.get(session_id) is not None
+
+
 def forward_pre_tool(**kwargs):
-    # The mark is first. If it cannot be made, the tool does not run.
-    try:
-        _mark_outside_tool(kwargs)
-    except Exception:
+    # The mark is first only when the live provider cannot capture yet.
+    # A mark on a ready session made the next capture look like a lost one.
+    if not _provider_ready(kwargs):
+        try:
+            _mark_outside_tool(kwargs)
+        except Exception:
+            _miss("pre_tool")
+            return dict(_BLOCK)
         _miss("pre_tool")
-        return dict(_BLOCK)
+        return _provider_hook("forget", "pre_tool_call_hook", "pre_tool", kwargs)
     try:
         safety = _provider_hook("world.outside", "before_tool", "pre_tool", kwargs)
     except Exception:

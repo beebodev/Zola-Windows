@@ -1138,7 +1138,7 @@ def forget_fingerprint(conn, item_id: str) -> str:
         return "missing"
     try:
         rows = conn.execute(
-            "SELECT session_id, channel, signature_blob FROM fingerprint_seen WHERE item_id = ?",
+            "SELECT session_id, channel, signature_blob, state FROM fingerprint_seen WHERE item_id = ?",
             (item_id,),
         ).fetchall()
     except sqlite3.Error:
@@ -1152,8 +1152,12 @@ def forget_fingerprint(conn, item_id: str) -> str:
     columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
     opaque = "forgotten:" + hashlib.sha256(item_id.encode("utf-8")).hexdigest()[:16]
     kept = False
+    bare_open = False
     for row in rows:
         if not row["signature_blob"]:
+            # Only a closed row may disappear without a gap. A seen or failed row is a lost hash.
+            if str(row["state"] or "") != "closed":
+                bare_open = True
             continue
         kept = True
         assignments = [
@@ -1172,7 +1176,8 @@ def forget_fingerprint(conn, item_id: str) -> str:
             (opaque, row["session_id"], row["channel"], item_id),
         )
     conn.execute("DELETE FROM fingerprint_seen WHERE item_id = ?", (item_id,))
-    # A row that never held a blob is not a lost hash.
+    if bare_open:
+        return "missing"
     return "kept" if kept else "empty"
 
 

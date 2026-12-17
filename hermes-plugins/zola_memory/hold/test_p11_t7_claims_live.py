@@ -108,13 +108,13 @@ _SCRIPT = textwrap.dedent(
     turn("t-drive", DRIVE)
     drive = call(
         "t-drive",
-        {"text": DRIVE, "said": DRIVE, "who": "Tobin", "what": "4Runner", "predicate": "uses", "resolved": True},
+        {"text": DRIVE, "said": DRIVE, "who": "Tobin", "what": "4Runner", "predicate": "uses"},
     )
     CORRECT = "He drives a Tacoma."
     turn("t-correct", CORRECT)
     corrected = call(
         "t-correct",
-        {"op": "correct", "text": CORRECT, "said": CORRECT, "who": "Tobin", "what": "Tacoma", "predicate": "uses", "resolved": True},
+        {"op": "correct", "text": CORRECT, "said": CORRECT, "who": "Tobin", "what": "Tacoma", "predicate": "uses"},
     )
     END = "Tobin is my son."
     turn("t-end", END)

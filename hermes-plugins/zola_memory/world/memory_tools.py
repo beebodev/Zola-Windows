@@ -50,6 +50,8 @@ _SCHEMAS = (
             "Also use it when he corrects something, says it's over, confirms it, or asks you "
             "to keep something you showed him, and when a text you just told him about says "
             "something lasting about his people or their vehicles. Use names and words, never ids. "
+            "said is his exact words, copied, not reworded. who is the subject and what is the object: "
+            "for a parent, who is the parent and what is the child. "
             "It was kept only if the state is complete."
         ),
         "parameters": {
@@ -66,8 +68,27 @@ _SCHEMAS = (
                 "predicate": {"type": "string"},
                 "claim_kind": {"type": "string"},
                 "value_text": {"type": "string"},
-                "who": {"type": "string"},
-                "what": {"type": "string"},
+                "said": {
+                    "type": "string",
+                    "description": (
+                        "His exact words for this save, copied from this message or the one before it. "
+                        "Do not reword them."
+                    ),
+                },
+                "who": {
+                    "type": "string",
+                    "description": (
+                        "The subject, in his words. For a parent, the parent. "
+                        "For owns, uses, or leases, the person."
+                    ),
+                },
+                "what": {
+                    "type": "string",
+                    "description": (
+                        "The object, in his words. For a parent, the child. "
+                        "For a vehicle, the vehicle."
+                    ),
+                },
                 "ask": {"type": "boolean"},
                 "text": {"type": "string"},
                 "subject": {"type": "string"},

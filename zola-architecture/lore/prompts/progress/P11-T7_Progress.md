@@ -496,7 +496,7 @@ A fingerprint written for session A with lineage `root-1` is `present` for sessi
 
 Notebook columns added, with existing rows left in the file (`in_file` default 1): `source_channel`, `source_party_id`, `source_label`, `source_date`, `topic_tag`, `in_file`. Fingerprints gained `lineage_key` and `tool_name`. A from-8 migration adds the columns and converts nothing. `claim_channel` gained `web`.
 
-Save description, UTF-8 SHA-256 `c8b81c33a1032d735fba957b173d7b5397037b60f2920eb87c6a5f1c2b914215`. The previous pin was `fe632a470a65042e683143db2ee969cb68bb53c6389387c491ed02270f94d61c`. Undo is unchanged at `ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65`. Forget is unchanged at `a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13`. The name-and-description digest is `07533a19e500b0f7b0d124192bbdbcff81455b58cd9b5fbf4ece5f94e7aba30a`. The previous digest was `a221370f5638305c80838678c99ce22091aedcc2f27cc4ad91ee5cf15b78301a`. The opening is "Remember something lasting: who people are to Brian,". The schema has no link_id, mention_id, entity_id, target_id, or subject_id.
+Save description, UTF-8 SHA-256 `e43c96d9d0e3e0513d262e53c89286dffef7efba8d846118e423343d7c537833`. The previous pin was `c8b81c33a1032d735fba957b173d7b5397037b60f2920eb87c6a5f1c2b914215`. Undo is unchanged at `ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65`. Forget is unchanged at `a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13`. The name-and-description digest is `40fd86c5e8cf939bd4378d116babf20de9463897512cde9c70ea9110f0eb80aa`. The previous digest was `07533a19e500b0f7b0d124192bbdbcff81455b58cd9b5fbf4ece5f94e7aba30a`. The opening is "Remember something lasting: who people are to Brian,". `said` is his exact words. `who` is the subject and `what` is the object. The schema has no `resolved`, and no link_id, mention_id, entity_id, target_id, or subject_id.
 
 The description text: "Keep something lasting: who people are to Brian, what they own or drive, what's wrong with it, a plan, a preference, a decision. He doesn't have to ask. Also use it when he corrects something, says it's over, confirms it, or asks you to keep something you showed him, and when a text you just told him about says something lasting about his people or their vehicles. Use names and words, never ids. It was kept only if the state is complete."
 
@@ -711,6 +711,28 @@ Answered from source. The memories folder was not opened.
 Zola's `notebook.profile_home` uses that function. No script in this worktree assigns `HERMES_HOME` to `Path.home()` or to `$env:USERPROFILE` with nothing after it.
 
 A setting can still land on `C:\Users\test`: any caller can pass that path to `set_hermes_home_override`, and any process can set `HERMES_HOME` to it. The probe did the second of those, because `$home` was already the profile. The product default does not.
+
+## Second check before a fact
+
+Brian was asked what should confirm Zola understood him before she saves a fact. He chose: "A second AI check (Recommended)", described as: "A separate AI call sees only your sentence and the proposed fact. Unless it clearly agrees, she keeps a plain note. Adds a short delay."
+
+That choice replaces C9's word table and the grammar rules added on 2026-12-17. Those rules (verbs, negation, maybe, reported speech, head nouns, and family joins) come out of `bound.py`.
+
+Code still does, and the check cannot overrule any of it: his words copied verbatim, whose words they are, who and what are named in the clause or resolved by code from this message or the one before it, a clear credential, the closed relationship list with its direction and its kinds, and every write. She does not send a resolved flag. Code resolves a pronoun only when this message and the previous one name exactly one other party.
+
+Code renders the proposed fact as one plain sentence, such as "Ruth is Brian's parent." `who` is the subject and `what` is the object. For a parent, the subject is the parent and the object is the child, so "Ruth is my mom" is Ruth parent of Brian.
+
+The check is a separate call. It sees only his clause, his previous message when a pronoun needs it, and that one sentence. No tools, no history, no other memory. An outside line is sent as untrusted data, not as his words. It answers yes, no, or unsure. Only yes allows a fact. No, unsure, a timeout, an error, or any other answer keeps a plain note in his words. The check can only lower. It never creates, widens, or re-attributes a fact. The same check covers a correction and an end. Without a yes, nothing changes and she says so. A yes on a text or an email still stores only the sender's report.
+
+The call uses the model access memory already uses (`llm_access.get_collector()` then the plugin llm `complete_structured`). No new key. The timeout is 8 seconds, registered here before the prompt is measured. Consolidation waits 30 seconds. Eight is the short delay: long enough for one short answer, short enough that a save does not wait on the nightly job. A call that passes 8 seconds is treated as unsure.
+
+The prompt, frozen before any measurement:
+
+"You check one fact. You see the words he said, and one proposed fact. Answer yes only if that fact is clearly what those words say. Answer no if the fact adds, drops, reverses, or changes who did what. Answer unsure if you cannot tell. Reply with one word: yes, no, or unsure."
+
+The 60 invented sentences, half of them wrong proposals, are frozen in `hermes-plugins/zola_memory/world/meaning_corpus.py`. They were written before that prompt is tuned. Wrong facts and missed facts are reported separately. Wrong facts matter more.
+
+A fact the engine cannot write is kept as a note. It is not dropped. A supported outside clause is stored by itself, capped, with the source code derives. The rest of that message is not stored.
 
 ## Known-issue candidates
 

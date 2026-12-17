@@ -278,6 +278,11 @@ class ZolaMemoryProvider(MemoryProvider):
             except ImportError:
                 from world import outside
             outside.note_turn(session_id, tid or str(self._save_turn_index))
+            try:
+                from .world import heard as _heard
+            except ImportError:
+                from world import heard as _heard
+            _heard.note(session_id, self._current_user_message)
             forget.on_turn_start_forget_hooks(
                 self, self._current_user_message, turn_id=tid
             )

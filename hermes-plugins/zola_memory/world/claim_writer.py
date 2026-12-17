@@ -511,11 +511,18 @@ def live_context() -> dict:
                 conn, session_id, tainted=tainted, now=now, lineage_key=lineage
             )
             sources = _sources_from_store(conn, session_id, turn_id, now, lineage)
+    try:
+        from . import heard
+    except ImportError:
+        from world import heard
+    if session_id and message:
+        heard.note(session_id, message)
     return {
         "conn": conn,
         "session_id": session_id,
         "turn_id": turn_id,
         "user_message": message,
+        "previous_user_message": heard.previous(session_id) if session_id else "",
         "zola_context": zola_context,
         "sources": sources,
         "coverage": coverage,

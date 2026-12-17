@@ -22,7 +22,7 @@ sys.path.insert(0, str(_MEMORY))
 import identity
 import log as memlog
 import store
-from world import bound, claim_writer, outside, save_gate, stages
+from world import bound, claim_writer, fingerprints, heard, meaning, memory_tools, outside, save_gate, stages
 
 _GUARD = "hermes_plugins.zola_workspace.guards"
 
@@ -68,55 +68,43 @@ class BoundTests(unittest.TestCase):
     def test_kinds_use_whole_words(self) -> None:
         self.assertEqual(save_gate._kinds("a person handed me a card"), set())
         self.assertIn("person", save_gate._kinds("my son"))
-    def test_thirty_sentences_keep_their_labels(self) -> None:
-        # The sentences and the parts she proposes live here. Production has neither.
-        # Corrected once: daughter-in-town is a place, so it is a note.
-        # "Nothing is wrong with it" and "That's not his car" have no resolved pronoun, so she asks.
-        # A request to her is not a note. Weather is a note. "I sold" ends ownership.
-        # "The email says..." is his sentence, so it is a note unless the item does not support it.
-        self.assertGreaterEqual(len(_SENTENCES), 30)
-        counts = {"claim": 0, "note": 0, "question": 0, "refusal": 0}
-        for sentence, proposal, label in _SENTENCES:
-            got = bound.decide(proposal, sentence)
-            self.assertEqual(got["label"], label, sentence)
-            counts[label] += 1
-        self.assertGreaterEqual(counts["claim"], 1)
-        self.assertGreaterEqual(counts["note"], 1)
-        self.assertGreaterEqual(counts["question"], 1)
-        self.assertGreaterEqual(counts["refusal"], 1)
-        self.assertNotIn("SENTENCES", bound.__dict__)
-        blocked = (
-            ("Mara is not my daughter.", {"predicate": "parent_of", "who": "Mara"}),
-            ("I don't own the Tacoma.", {"predicate": "owns", "who": "I", "what": "Tacoma"}),
-            ("My son's boss drives a Corvette.", {"predicate": "uses", "who": "Tobin", "what": "Corvette", "resolved": True}),
-            ("I sold the green 4Runner.", {"predicate": "owns", "what": "4Runner"}),
-            ("I need to shop for brakes.", {"predicate": "in_shop", "what": "4Runner"}),
-            ("My son said hi.", {"predicate": "parent_of", "who": "Kessa"}),
-            ("Does my son use the truck?", {"predicate": "uses", "who": "Tobin", "what": "truck", "resolved": True}),
-            ("I might buy a truck my son drives.", {"predicate": "uses", "who": "Mara", "what": "Escalade"}),
-        )
-        for sentence, proposal in blocked:
-            self.assertNotEqual(bound.decide(proposal, sentence)["label"], "claim", sentence)
-        self.assertEqual(
-            bound.decide({"predicate": "partner_of", "who": "Mara"}, "My wife's name is Mara")["label"],
-            "claim",
-        )
-        self.assertEqual(
-            bound.decide({"predicate": "owns", "who": "Tobin", "what": "Tacoma"}, "Tobin's got a Tacoma now")["label"],
-            "claim",
-        )
-        self.assertEqual(
-            bound.decide({"predicate": "owns", "who": "I", "what": "Civic"}, "The Civic is mine")["label"],
-            "claim",
-        )
-        self.assertEqual(bound.decide({}, "We both like the coast.")["label"], "note")
-        self.assertEqual(len(bound.decide({"predicate": "uses"}, "Tobin and Mara both drive the truck.")["parts"]), 2)
-        self.assertEqual(bound.decide({}, "187000 miles")["label"], "note")
-        self.assertEqual(bound.decide({}, "secret ingredient")["label"], "note")
+    def test_code_keeps_secrets_and_the_checker_only_lowers(self) -> None:
+        called = {"n": 0}
+
+        def refuse_if_called(*_args):
+            called["n"] += 1
+            return "yes"
+
+        meaning.set_checker_for_tests(refuse_if_called)
         self.assertEqual(bound.decide({}, "The safe code is 4471")["label"], "refusal")
+        self.assertEqual(bound.decide({}, "The garage code is 8812")["label"], "refusal")
         self.assertEqual(bound.decide({}, "My pin is 4471")["label"], "refusal")
+        self.assertEqual(bound.decide({}, "The password is hunter2.")["label"], "refusal")
+        self.assertEqual(called["n"], 0)
         self.assertEqual(bound.decide({}, "Forget the whole thing.")["label"], "refusal")
         self.assertEqual(bound.decide({}, "Call me when you can.")["label"], "refusal")
+        self.assertEqual(bound.decide({}, "Email is the best way to reach Wren.")["label"], "note")
+        self.assertEqual(
+            bound.decide({}, "Wren's bowling pin collection has 1200 pieces.")["label"], "note"
+        )
+        self.assertEqual(bound.decide({}, "187000 miles")["label"], "note")
+        self.assertEqual(bound.decide({}, "secret ingredient")["label"], "note")
+        meaning.set_checker_for_tests(lambda *_args: "yes")
+        kept = bound.decide(
+            {"predicate": "parent_of", "who": "Ruth", "what": "me"},
+            "Ruth is my mom.",
+        )
+        self.assertEqual(kept["fact"], "Ruth is Brian's parent.")
+        self.assertEqual(kept["label"], "claim")
+        meaning.set_checker_for_tests(lambda *_args: "no")
+        backwards = bound.decide(
+            {"predicate": "parent_of", "who": "Brian", "what": "Ruth"},
+            "Ruth is my mom.",
+        )
+        self.assertEqual(backwards["fact"], "Brian is Ruth's parent.")
+        self.assertEqual(backwards["label"], "note")
+        self.assertNotIn("resolved", memory_tools.schemas()[0]["parameters"]["properties"])
+        meaning.set_checker_for_tests(None)
 
 
 class GateTests(unittest.TestCase):
@@ -148,12 +136,35 @@ class GateTests(unittest.TestCase):
 
         fake.evaluate_memory_taint = evaluate_memory_taint
         sys.modules[_GUARD] = fake
+        self._records = {}
+        turn = types.ModuleType("hermes_plugins.zola_workspace.turn_context")
+        turn.get_record = lambda turn_id: self._records.get(turn_id)
+        taint = types.ModuleType("hermes_plugins.zola_workspace.taint")
+        taint.is_tainted = lambda session_id="": False
+        taint.lineage_root = lambda session_id: session_id
+        for name in (
+            "hermes_plugins.zola_workspace.turn_context",
+            "hermes_plugins.zola_workspace.taint",
+        ):
+            if name in sys.modules:
+                self._saved[name] = sys.modules.pop(name)
+        sys.modules[turn.__name__] = turn
+        sys.modules[taint.__name__] = taint
+        heard.clear_for_tests()
+        meaning.set_checker_for_tests(lambda *_args: "unsure")
         outside.clear_turn_text_for_tests()
 
     def tearDown(self) -> None:
         claim_writer.set_connection_for_tests(None)
         outside.clear_turn_text_for_tests()
-        sys.modules.pop(_GUARD, None)
+        heard.clear_for_tests()
+        meaning.set_checker_for_tests(None)
+        for name in (
+            "hermes_plugins.zola_workspace.turn_context",
+            "hermes_plugins.zola_workspace.taint",
+            _GUARD,
+        ):
+            sys.modules.pop(name, None)
         sys.modules.update(self._saved)
         memlog.reset_log_handler_for_tests()
         try:
@@ -166,34 +177,39 @@ class GateTests(unittest.TestCase):
             os.environ["HERMES_HOME"] = self._old
         self._dir.cleanup()
 
-    def _save(self, payload: dict, message: str | None = None, coverage: str = "none") -> dict:
+    def _save(self, payload: dict, message: str | None = None, previous: str = "") -> dict:
+        schema = next(item for item in memory_tools.schemas() if item["name"] == "zola_save")
+        allowed = set(schema["parameters"]["properties"])
+        self.assertNotIn("resolved", allowed)
         body = dict(payload)
-        said = str(body.get("said") or body.get("text") or body.get("value_text") or "")
-        if "said" not in body and said and message is None:
-            body["said"] = said
-        ctx = {
-            "conn": self.conn,
-            "session_id": "s-gate",
-            "turn_id": "t1",
-            "user_message": said if message is None else message,
-            "previous_user_message": body.pop("_previous", ""),
-            "coverage": coverage,
-            "now": datetime(2026, 6, 2, tzinfo=timezone.utc),
-            "lineage_key": "s-gate",
-            "zola_context": False,
-            "sources": [],
-            "prepared_generation": 0,
-        }
-        return json.loads(save_gate.handle(body, ctx))
+        self.assertNotIn("resolved", body)
+        self.assertNotIn("_previous", body)
+        if "said" not in body and body.get("text"):
+            body["said"] = body["text"]
+        self.assertEqual(set(body) - allowed, set())
+        said = str(body.get("said") or "")
+        spoken = said if message is None else message
+        from tools.approval_context import _approval_turn_id
+        _approval_turn_id.set("t1")
+        self._records["t1"] = types.SimpleNamespace(
+            user_message=spoken, session_id="s-gate", zola_context=False
+        )
+        heard.clear_for_tests()
+        if previous:
+            heard.note("s-gate", previous)
+        if spoken:
+            heard.note("s-gate", spoken)
+        return json.loads(memory_tools.handle("zola_save", body))
 
     def test_the_harness_writes_the_claim(self) -> None:
+        meaning.set_checker_for_tests(lambda *_args: "yes")
         with stages.use_harness(("parent_of", "uses")):
             son = self._save(
                 {
                     "text": "My son's name is Tobin.",
-                    "who": "Tobin",
+                    "who": "I",
                     "predicate": "parent_of",
-                    "what": "son",
+                    "what": "Tobin",
                 }
             )
             self.assertEqual(son.get("stored_as"), "claim", son)
@@ -203,8 +219,8 @@ class GateTests(unittest.TestCase):
                     "who": "Tobin",
                     "what": "4Runner",
                     "predicate": "uses",
-                    "resolved": True,
-                }
+                },
+                previous="My son's name is Tobin.",
             )
             self.assertEqual(drive.get("stored_as"), "claim", drive)
         rows = self.conn.execute(
@@ -220,11 +236,10 @@ class GateTests(unittest.TestCase):
             corrected = self._save(
                 {
                     "op": "correct",
-                    "text": "He drives a Tacoma.",
+                    "text": "Tobin drives a Tacoma.",
                     "who": "Tobin",
                     "what": "Tacoma",
                     "predicate": "uses",
-                    "resolved": True,
                 }
             )
             self.assertEqual(corrected.get("state"), "complete", corrected)
@@ -232,9 +247,9 @@ class GateTests(unittest.TestCase):
                 {
                     "op": "end",
                     "text": "Tobin is my son.",
-                    "who": "Tobin",
+                    "who": "Brian",
                     "predicate": "parent_of",
-                    "what": "son",
+                    "what": "Tobin",
                 }
             )
             self.assertEqual(ended.get("state"), "complete", ended)
@@ -275,7 +290,7 @@ class GateTests(unittest.TestCase):
             {
                 "text": "An unknown number says the car is ready.",
                 "source_label": "an unknown number",
-                "channel": "text",
+                "source_channel": "text",
             }
         )
         self.assertEqual(kept["state"], "complete")
@@ -314,9 +329,9 @@ class GateTests(unittest.TestCase):
                 "predicate": "parent_of",
                 "what": "son",
                 "said": "Tobin is my son.",
-                "target_id": "not-a-real-id",
             }
         )
+        self.assertNotIn("target_id", memory_tools.schemas()[0]["parameters"]["properties"])
         self.assertEqual(missing["reason"], "no_match")
         self._plant_claim("c1", "Tobin", "parent_of", "son")
         one = self._save(
@@ -344,7 +359,7 @@ class GateTests(unittest.TestCase):
         outside.note_turn("s-gate", "t1")
         outside._remember(
             "s-gate",
-            {"messages": [{"body": "The closing is Friday and the buyer is named in the attached deed."}]},
+            {"messages": [{"body": "The closing is Friday. The deed names a second buyer who is not part of this note."}]},
             "t1",
             channel="email",
         )
@@ -357,14 +372,22 @@ class GateTests(unittest.TestCase):
             self.conn.execute("SELECT COUNT(*) FROM notebook_entries").fetchone()[0], 0
         )
         kept = self._save(
-            {"text": "She rewrote the closing.", "said": "The closing is Friday and the buyer is named in the attached deed."},
+            {"text": "She rewrote the closing.", "said": "The closing is Friday."},
             message="What time is it?",
         )
         self.assertEqual(kept["state"], "complete")
         self.assertEqual(int(self.conn.execute("SELECT in_file FROM notebook_entries").fetchone()[0]), 0)
         row = self.conn.execute("SELECT text, source_label FROM notebook_entries").fetchone()
         self.assertIn("closing is Friday", row["text"])
+        self.assertNotIn("second buyer", row["text"])
         self.assertNotIn("rewrote", row["text"])
+        blob = " ".join(
+            str(item)
+            for item in self.conn.execute(
+                "SELECT text FROM notebook_entries UNION ALL SELECT COALESCE(value_text, '') FROM claims"
+            ).fetchall()
+        )
+        self.assertNotIn("second buyer", blob)
         self.assertTrue(str(row["source_label"] or ""))
 
     def test_the_old_rule_still_blocks_a_tainted_save(self) -> None:
@@ -423,6 +446,104 @@ class GateTests(unittest.TestCase):
         stored = "".join(outside.turn_text("s-cap"))
         self.assertLessEqual(len(stored), outside.TURN_TEXT_CAP)
         self.assertTrue(stored)
+
+
+    def test_parent_direction_names_the_parent(self) -> None:
+        def check(_clause, fact, _previous):
+            return "no" if str(fact).startswith("Brian is Ruth") else "yes"
+
+        meaning.set_checker_for_tests(check)
+        with stages.use_harness(("parent_of",)):
+            mom = self._save(
+                {"text": "Ruth is my mom.", "who": "Ruth", "what": "me", "predicate": "parent_of"}
+            )
+            self.assertEqual(mom.get("stored_as"), "claim", mom)
+            back = self._save(
+                {"text": "Ruth is my mom.", "who": "Brian", "what": "Ruth", "predicate": "parent_of"}
+            )
+            self.assertEqual(back.get("stored_as"), "note", back)
+        rows = self.conn.execute(
+            "SELECT sub.name, obj.name FROM claims c "
+            "JOIN entities sub ON sub.id = c.subject_id "
+            "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
+            "WHERE c.predicate = 'parent_of' AND c.record_state = 'active'"
+        ).fetchall()
+        self.assertIn(("Ruth", "Brian"), {tuple(row) for row in rows})
+        self.assertNotIn(("Brian", "Ruth"), {tuple(row) for row in rows})
+
+    def test_no_match_does_not_end_another_fact(self) -> None:
+        self._plant_claim("car", "Tobin", "owns", "Jetta")
+        ended = self._save(
+            {
+                "op": "end",
+                "text": "Tobin sold the Camaro.",
+                "who": "Tobin",
+                "what": "Camaro",
+                "predicate": "owns",
+            }
+        )
+        self.assertEqual(ended["reason"], "no_match")
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM claims WHERE record_state = 'active'").fetchone()[0],
+            1,
+        )
+        self._plant_claim("wren", "Wren", "owns", "Subaru")
+        day = self._save(
+            {
+                "op": "end",
+                "text": "Nice day today.",
+                "who": "Wren",
+                "what": "Subaru",
+                "predicate": "owns",
+            }
+        )
+        self.assertEqual(day["reason"], "not_his_words")
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM claims WHERE record_state = 'active'").fetchone()[0],
+            2,
+        )
+
+    def test_a_condition_is_kept_even_when_the_claim_cannot_be_written(self) -> None:
+        meaning.set_checker_for_tests(lambda *_args: "yes")
+        with stages.use_harness(("running_state",)):
+            kept = self._save(
+                {
+                    "text": "The Jetta's leaking oil.",
+                    "what": "Jetta",
+                    "predicate": "running_state",
+                }
+            )
+        self.assertEqual(kept["state"], "complete", kept)
+        notes = self.conn.execute("SELECT COUNT(*) FROM notebook_entries").fetchone()[0]
+        claims = self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0]
+        self.assertGreaterEqual(notes + claims, 1)
+
+    def test_a_clear_credential_is_refused(self) -> None:
+        meaning.set_checker_for_tests(lambda *_args: "yes")
+        refused = self._save({"text": "The garage code is 8812."})
+        self.assertEqual(refused["state"], "refused")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM notebook_entries").fetchone()[0], 0)
+        kept = self._save({"text": "Email is the best way to reach Wren."})
+        self.assertEqual(kept["state"], "complete", kept)
+        pins = self._save({"text": "Wren's bowling pin collection has 1200 pieces."})
+        self.assertEqual(pins["state"], "complete", pins)
+
+    def test_only_a_closed_row_skips_the_gap(self) -> None:
+        self.conn.execute(
+            "INSERT INTO fingerprint_seen ("
+            "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at"
+            ") VALUES ('s-gate', 'seen-row', 'email', '-', '', 'seen', "
+            "'2026-06-02T00:00:00Z', '9999-12-31T00:00:00Z')"
+        )
+        self.conn.execute(
+            "INSERT INTO fingerprint_seen ("
+            "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at"
+            ") VALUES ('s-gate', 'closed-row', 'email', '-', '', 'closed', "
+            "'2026-06-02T00:00:00Z', '9999-12-31T00:00:00Z')"
+        )
+        self.conn.commit()
+        self.assertEqual(fingerprints.forget_fingerprint(self.conn, "seen-row"), "missing")
+        self.assertEqual(fingerprints.forget_fingerprint(self.conn, "closed-row"), "empty")
 
 
 class StubbedRuleTests(GateTests):

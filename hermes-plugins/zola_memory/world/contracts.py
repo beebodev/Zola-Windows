@@ -51,8 +51,8 @@ def _row(
 
 def _contracts():
     rows = [
-        _row("parent_of", _PERSON, ("person",), "entity", "many", "excess_parents"),
-        _row("partner_of", _PERSON, ("person",), "entity", "one", "one_current"),
+        _row("parent_of", _PERSON, ("person", "principal"), "entity", "many", "excess_parents"),
+        _row("partner_of", _PERSON, ("person", "principal"), "entity", "one", "one_current"),
         _row("friend_of", _PERSON, ("person",), "entity", "many", "none"),
         _row("knows", _PERSON, ("person",), "entity", "many", "none"),
         _row("neighbour_of", _PERSON, ("person",), "entity", "many", "none"),

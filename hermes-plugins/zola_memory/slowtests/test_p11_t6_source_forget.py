@@ -65,6 +65,15 @@ _SCRIPT = textwrap.dedent(
         live = agent._memory_manager._providers[0]
         load_memory_provider("zola_memory", register_skills=False)
         session_id = agent.session_id or ""
+        import sqlite3 as _sql
+        import time as _time
+        _state = _sql.connect(str(Path(home) / "state.db"))
+        _state.execute(
+            "INSERT OR REPLACE INTO sessions (id, source, started_at, parent_session_id) VALUES (?, 'cli', ?, NULL)",
+            (session_id, _time.time()),
+        )
+        _state.commit()
+        _state.close()
 
         import hermes_plugins.zola_workspace.auth as auth
         import hermes_plugins.zola_workspace.gmail as gmail
@@ -204,7 +213,7 @@ _SCRIPT = textwrap.dedent(
             "INSERT INTO fingerprint_seen ("
             "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at, "
             "tool_name, lineage_key) "
-            "VALUES (?, 'search-row', 'email', '-', '', 'present', ?, ?, 'gmail_search', ?)",
+            "VALUES (?, 'search-row', 'email', '-', '', 'closed', ?, ?, 'gmail_search', ?)",
             (session_id, "2026-12-16T00:00:00Z", "9999-12-31T00:00:00Z", email_lineage),
         )
         live._conn.commit()
