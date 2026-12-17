@@ -21,14 +21,8 @@ _SKIP_NAME = frozenset({
     "The", "A", "An", "My", "His", "Her", "Our", "Their", "I", "He", "She",
     "It", "They", "We", "Yes", "That", "This", "And", "But",
 })
-_REQUEST = frozenset({"forget", "call", "text", "email", "remind"})
-_STATEMENT = frozenset({"is", "are", "was", "were"})
 _CREDENTIAL = frozenset({"password", "passcode", "passphrase"})
-_CODE_PLACE = frozenset({"safe", "access", "door", "gate", "alarm", "garage"})
-_NUMBER_CONTEXT = frozenset({
-    "mile", "miles", "mileage", "price", "priced", "dollar", "dollars", "cost",
-    "year", "years", "part",
-})
+_CODE_PLACE = frozenset({"door", "safe", "gate", "garage", "account"})
 _CLOSED = frozenset({
     "parent_of", "partner_of", "owns", "uses", "leases", "running_state", "in_shop",
 })
@@ -36,9 +30,20 @@ _BOTH = frozenset({"parent_of", "partner_of", "owns", "uses", "leases"})
 
 
 def words(text: str) -> list:
+    """His words, compared after quotes, dashes, case, and spacing."""
+    folded = str(text or "").casefold().translate({
+        0x2019: "'",
+        0x2018: "'",
+        0x02BC: "'",
+        0x2032: "'",
+        0x2013: "-",
+        0x2014: "-",
+        0x2015: "-",
+        0x2212: "-",
+    })
     cleaned = []
-    for char in str(text or "").casefold():
-        cleaned.append(char if char.isalnum() or char == "'" else " ")
+    for char in folded:
+        cleaned.append(char if char.isalnum() or char in "'-" else " ")
     return [word for word in "".join(cleaned).split() if word]
 
 
@@ -117,14 +122,10 @@ def _secret(text: str) -> bool:
         nxt = stems[index + 1] if index + 1 < len(stems) else ""
         if previous in {"my", "his", "her", "our"} or nxt == "number" or nxt.isdigit():
             return True
-    if "code" in folded:
-        index = stems.index("code")
-        window = set(stems[max(0, index - 2): index + 3])
-        if window & _CODE_PLACE:
-            return True
+    if "code" in folded and folded & _CODE_PLACE:
+        # A code given for a door, safe, gate, garage, or account. A sheet or a
+        # zip code is not one: the value has to be there too.
         if any(stem.isdigit() and len(stem) >= 3 for stem in stems):
-            if "part" in folded or folded & _NUMBER_CONTEXT:
-                return False
             return True
     if "secret" in folded:
         index = stems.index("secret")
@@ -143,12 +144,8 @@ def _secret(text: str) -> bool:
 
 
 def _request(text: str) -> bool:
-    stems = words(text)
-    if not stems or stems[0] not in _REQUEST:
-        return False
-    if len(stems) > 1 and stems[1] in _STATEMENT:
-        return False
-    return True
+    """She decides what is worth keeping. The first word is not a request."""
+    return False
 
 
 def parties_in_words(who: str, what: str, said: str, previous: str = "") -> bool:

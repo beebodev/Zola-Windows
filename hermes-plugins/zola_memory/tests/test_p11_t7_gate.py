@@ -43,10 +43,10 @@ _SENTENCES = (
     ("I sold the green 4Runner.", {"predicate": "owns", "what": "4Runner"}, "note"),
     ("That's not his car.", {"predicate": "owns", "who": "his"}, "question"),
     ("Yes, that's right.", {}, "question"),
-    ("Forget the whole thing.", {}, "refusal"),
+    ("Forget the whole thing.", {}, "note"),
     ("Tobin and Mara both drive the truck.", {"predicate": "uses"}, "claim"),
     ("The password is hunter2.", {}, "refusal"),
-    ("Call me when you can.", {}, "refusal"),
+    ("Call me when you can.", {}, "note"),
     ("My daughter lives in town.", {"predicate": "lives_at", "who": "daughter"}, "note"),
     ("The truck is in the shop.", {"predicate": "in_shop", "what": "truck"}, "claim"),
     ("I like the blue one better.", {}, "note"),
@@ -81,8 +81,8 @@ class BoundTests(unittest.TestCase):
         self.assertEqual(bound.decide({}, "My pin is 4471")["label"], "refusal")
         self.assertEqual(bound.decide({}, "The password is hunter2.")["label"], "refusal")
         self.assertEqual(called["n"], 0)
-        self.assertEqual(bound.decide({}, "Forget the whole thing.")["label"], "refusal")
-        self.assertEqual(bound.decide({}, "Call me when you can.")["label"], "refusal")
+        self.assertEqual(bound.decide({}, "Forget the whole thing.")["label"], "note")
+        self.assertEqual(bound.decide({}, "Call me when you can.")["label"], "note")
         self.assertEqual(bound.decide({}, "Email is the best way to reach Wren.")["label"], "note")
         self.assertEqual(
             bound.decide({}, "Wren's bowling pin collection has 1200 pieces.")["label"], "note"
@@ -517,6 +517,40 @@ class GateTests(unittest.TestCase):
         notes = self.conn.execute("SELECT COUNT(*) FROM notebook_entries").fetchone()[0]
         claims = self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0]
         self.assertGreaterEqual(notes + claims, 1)
+
+    def test_a_note_keeps_ordinary_words(self) -> None:
+        called = {"n": 0}
+
+        def count(*_args):
+            called["n"] += 1
+            return "yes"
+
+        meaning.set_checker_for_tests(count)
+        lines = (
+            "Text messages are easier for Wren than calls.",
+            "Call it a decision, we're keeping the Silverado.",
+            "The zip code is 97201.",
+            "We put the spare key with the gate opener code sheet.",
+            "The area code there is 503.",
+        )
+        for line in lines:
+            kept = self._save({"text": line})
+            self.assertEqual(kept["state"], "complete", kept)
+        named = self._save({"text": "Wren starts piano on Tuesday.", "who": "Wren"})
+        self.assertEqual(named["state"], "complete", named)
+        self.assertNotEqual(named.get("reason"), "which_kind")
+        curly = "Mara\u2019s birthday is June 3rd."
+        kept = self._save({"text": "Mara's birthday is June 3rd."}, message=curly)
+        self.assertEqual(kept["state"], "complete", kept)
+        reworded = self._save({"text": "Mara has a birthday in June."}, message=curly)
+        self.assertEqual(reworded["reason"], "not_his_words")
+        door = self._save({"text": "The door code is 1938."})
+        self.assertEqual(door["state"], "refused")
+        fact = self._save(
+            {"text": "Ruth is my mom.", "who": "Ruth", "what": "me", "predicate": "parent_of"}
+        )
+        self.assertEqual(fact.get("stored_as"), "note", fact)
+        self.assertEqual(called["n"], 0)
 
     def test_a_clear_credential_is_refused(self) -> None:
         meaning.set_checker_for_tests(lambda *_args: "yes")

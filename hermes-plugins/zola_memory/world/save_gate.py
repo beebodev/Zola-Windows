@@ -15,7 +15,6 @@ except ImportError:
     from world import bound, notebook, outside, stages
 
 _WHICH = "Which %s do you mean?"
-_KIND = "Is %s a person or a vehicle?"
 
 
 def _kinds(text: str) -> set:
@@ -453,6 +452,9 @@ def handle(payload: dict, ctx: dict) -> str:
     text = attributed["stored"]
     proposal = dict(payload)
     proposal["said"] = text
+    # The stage is off, so a save does not ask the second check. Part 2 owns that call.
+    if str(proposal.get("predicate") or "") and not stages.allows(str(proposal.get("predicate") or "")):
+        proposal["predicate"] = ""
     decision = bound.decide(
         proposal,
         text,
@@ -561,21 +563,12 @@ def handle(payload: dict, ctx: dict) -> str:
             pending_entity = None
         else:
             kinds = _kinds(text)
-            given = str(payload.get("kind") or "")
-            if given:
-                kind = given
-            elif len(kinds) == 1:
-                kind = next(iter(kinds))
+            if len(kinds) == 1:
+                pending_entity = (subject, next(iter(kinds)))
             else:
-                return json.dumps(
-                    {
-                        "ok": False,
-                        "state": "ask",
-                        "reason": "which_kind",
-                        "guidance": _KIND % subject,
-                    }
-                )
-            pending_entity = (subject, kind)
+                # A note does not ask what kind a name is. Leave it off the row.
+                subject = ""
+                pending_entity = None
     else:
         pending_entity = None
     sensitivity = str(payload.get("sensitivity") or "")

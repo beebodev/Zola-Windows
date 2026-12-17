@@ -748,6 +748,10 @@ A missing sessions row makes the lineage walk fail. `is_tainted` treats that as 
 
 The forget test's child coverage was `unknown` for the same missing row. The child id was never written to `sessions`, so the walk failed and coverage did not read the stored rows. A real continuation has that row. The test writes it. It failed on `child_cover` `unknown`, then passed in 10.6 s. Two unit checks failed first: a stored capture still had a gap, and a lost capture had none. Both then passed. An exception from the not-ready pre-tool hook now blocks the tool, the same as the ready path.
 
+### Step 3
+
+A note is not refused because its first word is call, text, email, forget, or remind. She decides what is worth keeping. Code still decides whose words they are. A note does not ask whether a name is a person or a vehicle. An unresolved name is left off the row. Quotes, dashes, case, and spacing are normalised before the words are compared. A reworded sentence is still refused. A PIN, a password, or a code given for a door, safe, gate, garage, or account is still refused. A zip code, an area code, and a code sheet are not. While the stage is off, a save does not call the second check. `test_a_note_keeps_ordinary_words` failed first on `not_kept`, then passed. The gate file is 34 tests, one skipped.
+
 ## Known-issue candidates
 
 - Replay R2, accepted limit, privacy page.
