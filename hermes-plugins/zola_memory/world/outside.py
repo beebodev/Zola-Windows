@@ -157,6 +157,7 @@ def _add_discover_hit(bucket: dict, hit) -> None:
         return
     role = hit.get("matched_role")
     _add_text(bucket, hit.get("snippet"), role if str(role or "").strip() else "")
+    _add_text(bucket, hit.get("title"), "")
     for key in ("messages", "bookend_start", "bookend_end"):
         _add_messages(bucket, hit.get(key))
 
@@ -169,26 +170,42 @@ def _add_browse_hit(bucket: dict, hit) -> None:
 
 
 def _session_search_outside(payload):
-    """Outside strings from a real session_search result. Unclear roles stay outside."""
-    bucket = {"his": False, "out": []}
+    """Outside strings from a real session_search result.
+
+    Returns (only_his, texts, known). An unrecognised shape is not known:
+    its text is outside, and an empty extraction must not close the call.
+    """
+    try:
+        from . import fingerprints
+    except ImportError:
+        from world import fingerprints
+    if isinstance(payload, str):
+        text = payload.strip()
+        return False, ([text] if text else []), False
     if not isinstance(payload, dict):
-        return False, []
+        return False, fingerprints._outside_strings(payload), False
+    bucket = {"his": False, "out": []}
     mode = str(payload.get("mode") or "")
     if mode == "browse":
         for hit in payload.get("results") or []:
             _add_browse_hit(bucket, hit)
-    elif mode in ("read", "scroll"):
+        return bool(bucket["his"]) and not bucket["out"], list(bucket["out"]), True
+    if mode in ("read", "scroll"):
         _add_messages(bucket, payload.get("messages"))
-    else:
-        hits = payload.get("results")
-        if isinstance(hits, list) and hits and isinstance(hits[0], dict) and (
+        return bool(bucket["his"]) and not bucket["out"], list(bucket["out"]), True
+    hits = payload.get("results")
+    if mode == "discover" or (
+        isinstance(hits, list) and hits and isinstance(hits[0], dict) and (
             "snippet" in hits[0] or "matched_role" in hits[0] or "bookend_start" in hits[0]
-        ):
-            for hit in hits:
-                _add_discover_hit(bucket, hit)
-        else:
-            _add_messages(bucket, payload.get("messages"))
-    return bool(bucket["his"]) and not bucket["out"], list(bucket["out"])
+        )
+    ):
+        for hit in hits or []:
+            _add_discover_hit(bucket, hit)
+        return bool(bucket["his"]) and not bucket["out"], list(bucket["out"]), True
+    if isinstance(payload.get("messages"), list):
+        _add_messages(bucket, payload.get("messages"))
+        return bool(bucket["his"]) and not bucket["out"], list(bucket["out"]), True
+    return False, fingerprints._outside_strings(payload), False
 
 
 def _remember(session_id: str, payload) -> None:
@@ -220,12 +237,15 @@ def after_tool(**kwargs):
         from world import fingerprints
     result = fingerprints.unwrap_tool_result(kwargs.get("result"))
     if name == "session_search":
-        only_his, texts = _session_search_outside(result)
-        if only_his or not texts:
-            if only_his:
-                fingerprints.delete_pending(session_id, channel, item_id)
-            else:
-                fingerprints.close_pending(session_id, channel, item_id)
+        only_his, texts, known = _session_search_outside(result)
+        if known and only_his:
+            fingerprints.delete_pending(session_id, channel, item_id)
+            return None
+        if known and not texts:
+            fingerprints.close_pending(session_id, channel, item_id)
+            return None
+        if not texts:
+            _keep_unknown(session_id, _lineage(session_id))
             return None
         _mark(session_id, str(kwargs.get("task_id") or ""))
         result = texts

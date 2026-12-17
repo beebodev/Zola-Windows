@@ -912,23 +912,24 @@ def _mark(session_id: str, task_id: str) -> bool:
 
 
 def _capture_rows(session_id: str, rows: List[Dict[str, Any]]) -> None:
-    # P11-T4: one memory function. The block text is not changed.
+    """Non-tool mail and text. record_surfaced is the owner."""
     try:
         from . import read_common
     except ImportError:
         import read_common
     if not rows:
         return
-    fingerprints = read_common.fingerprints_for_capture(str(rows[0].get("source") or "mail"))
-    if fingerprints is None:
+    outside = read_common.memory_outside()
+    if outside is None or not hasattr(outside, "record_surfaced"):
+        try:
+            wslog.write_event(
+                "fingerprint_capture_unavailable",
+                channel=str(rows[0].get("source") or "mail"),
+            )
+        except Exception:
+            pass
         return
-    for row in rows:
-        fingerprints.capture_shown(
-            session_id,
-            str(row.get("source") or "mail"),
-            fingerprints.stable_item_id(row),
-            str(row.get("gist") or row.get("subject") or ""),
-        )
+    outside.record_surfaced(session_id, rows)
 
 
 def _has_loop(rows: List[Dict[str, Any]]) -> bool:

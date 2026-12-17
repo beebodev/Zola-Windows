@@ -749,6 +749,81 @@ class OutsideTests(unittest.TestCase):
             "unknown",
         )
 
+    def test_an_unknown_session_search_shape_stays_outside(self) -> None:
+        sentence = "The ferry schedule says the early boat leaves at seven."
+        now = datetime(2026, 6, 2, tzinfo=timezone.utc)
+        outside.before_tool(
+            tool_name="session_search", session_id="s-web", tool_call_id="call-new", args={}
+        )
+        outside.after_tool(
+            tool_name="session_search",
+            session_id="s-web",
+            tool_call_id="call-new",
+            result={"mode": "new", "hits": [{"text": sentence}]},
+        )
+        self.assertEqual(
+            fingerprints.coverage(self.conn, "s-web", tainted=True, now=now, lineage_key="root-1"),
+            "present",
+        )
+        outside.before_tool(
+            tool_name="session_search", session_id="s-plain", tool_call_id="call-plain", args={}
+        )
+        outside.after_tool(
+            tool_name="session_search",
+            session_id="s-plain",
+            tool_call_id="call-plain",
+            result=sentence,
+        )
+        self.assertEqual(
+            fingerprints.coverage(self.conn, "s-plain", tainted=True, now=now, lineage_key="root-1"),
+            "present",
+        )
+
+    def test_discover_results_capture_the_session_title(self) -> None:
+        title = "The ferry schedule says the early boat leaves at seven."
+        outside.before_tool(
+            tool_name="session_search", session_id="s-web", tool_call_id="call-title", args={}
+        )
+        outside.after_tool(
+            tool_name="session_search",
+            session_id="s-web",
+            tool_call_id="call-title",
+            result={
+                "mode": "discover",
+                "results": [{"title": title, "snippet": "", "matched_role": "assistant"}],
+            },
+        )
+        stored = {
+            row[0]
+            for row in self.conn.execute("SELECT shingle_hash FROM fingerprint_shingles")
+        }
+        self.assertTrue(stored.intersection(fingerprints.shingle_hashes(title)), stored)
+
+    def test_a_note_beside_messages_is_captured_and_the_query_is_not(self) -> None:
+        body = "The ferry schedule says the early boat leaves at seven."
+        note = "The late boat leaves at nine from the south dock."
+        query = "The puppy lives on my street with the blue collar."
+        now = datetime(2026, 6, 2, tzinfo=timezone.utc)
+        outside.before_tool(
+            tool_name="web_extract", session_id="s-web", tool_call_id="call-note", args={}
+        )
+        outside.after_tool(
+            tool_name="web_extract",
+            session_id="s-web",
+            tool_call_id="call-note",
+            result={"messages": [{"id": "m1", "text": body}], "note": note, "query": query},
+        )
+        stored = {
+            row[0]
+            for row in self.conn.execute("SELECT shingle_hash FROM fingerprint_shingles")
+        }
+        self.assertTrue(stored.intersection(fingerprints.shingle_hashes(note)))
+        self.assertFalse(stored.intersection(fingerprints.shingle_hashes(query)))
+        self.assertEqual(
+            fingerprints.coverage(self.conn, "s-web", tainted=True, now=now, lineage_key="root-1"),
+            "present",
+        )
+
     def test_inside_tool_is_not_marked(self) -> None:
         outside.before_tool(tool_name="calculate", session_id="s-web", args={})
         self.assertEqual(self.marked, [])

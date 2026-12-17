@@ -352,6 +352,8 @@ _SKIP_FIELDS = frozenset(
         "timestamp",
         "match_message_id",
         "parent_session_id",
+        "query",
+        "q",
     }
 )
 
@@ -505,11 +507,21 @@ def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "
     payload = unwrap_tool_result(payload)
     bodies = [payload]
     if isinstance(payload, dict):
+        consumed = ""
         for key in ("messages", "items", "emails"):
             rows = payload.get(key)
             if isinstance(rows, list) and rows:
                 bodies = list(rows)
+                consumed = key
                 break
+        if consumed:
+            sibling = []
+            for key, value in payload.items():
+                if key == consumed or key in _SKIP_FIELDS:
+                    continue
+                sibling.extend(_outside_strings(value, key))
+            if sibling:
+                bodies.append({"id": (pending_id or "sibling") + ":note", "text": "\n".join(sibling)})
     if not bodies:
         if pending_id:
             close_pending(session_id, channel, pending_id)
@@ -534,7 +546,9 @@ def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "
             session_id, channel, stable_item_id(body), text, sender, message_date,
             lineage_key=lineage_key, tool_name=tool_name, on_done=on_done,
         )
-    return state["left"] == 0 and state["ok"]
+    if state["left"] > 0:
+        return True
+    return state["ok"]
 
 
 def _open_capture():
