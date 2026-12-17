@@ -175,6 +175,9 @@ class GateTests(unittest.TestCase):
             os.environ.pop("HERMES_HOME", None)
         else:
             os.environ["HERMES_HOME"] = self._old
+        from tools.approval_context import _approval_turn_id
+
+        _approval_turn_id.set("")
         self._dir.cleanup()
 
     def _save(self, payload: dict, message: str | None = None, previous: str = "", hidden: bool = False) -> dict:

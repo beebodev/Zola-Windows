@@ -153,7 +153,7 @@ def _create_key_file(path: Path) -> tuple:
     temporary = path.with_name(
         path.name + ".%s.%s.tmp" % (os.getpid(), threading.get_ident())
     )
-    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
     created = False
     try:
         fd = os.open(str(temporary), flags, 0o600)
@@ -171,6 +171,9 @@ def _create_key_file(path: Path) -> tuple:
         except FileExistsError:
             data = _read_settled_key(path)
             created = False
+        except OSError:
+            data = _read_settled_key(path) if path.is_file() else None
+            created = False
     finally:
         try:
             os.unlink(str(temporary))
@@ -181,17 +184,7 @@ def _create_key_file(path: Path) -> tuple:
     return data, created
 
 
-def read_profile_key(home: Optional[Path], create: bool = False, conn=None) -> Optional[bytes]:
-    """The per-profile key. It is never logged.
-
-    A missing file is created, including after older blobs exist. A short file
-    is moved aside and never overwritten. A failed read of a file that exists
-    raises KeyUnreadable and does not create a replacement. Two creators at
-    once share the one file that won.
-    """
-    if home is None:
-        return None
-    path = profile_key_path(home)
+def _read_profile_key_once(path: Path, create: bool, conn) -> Optional[bytes]:
     aside = False
     try:
         if path.is_file():
@@ -212,6 +205,29 @@ def read_profile_key(home: Optional[Path], create: bool = False, conn=None) -> O
     if created and isinstance(data, bytes):
         _note_replaced_key(conn, aside=aside)
     return data if isinstance(data, bytes) and len(data) == 32 else None
+
+
+def read_profile_key(home: Optional[Path], create: bool = False, conn=None) -> Optional[bytes]:
+    """The per-profile key. It is never logged.
+
+    A missing file is created, including after older blobs exist. A short file
+    is moved aside and never overwritten. A failed read of a file that exists
+    raises KeyUnreadable and does not create a replacement. Two creators at
+    once share the one file that won.
+    """
+    if home is None:
+        return None
+    path = profile_key_path(home)
+    attempts = 8 if create else 1
+    last = None
+    for _attempt in range(attempts):
+        last = _read_profile_key_once(path, create, conn)
+        if isinstance(last, bytes) and len(last) == 32:
+            return last
+        if not create:
+            return last
+        time.sleep(0.005)
+    return last
 
 
 def keyed_digest(key: bytes, digest: str) -> bytes:

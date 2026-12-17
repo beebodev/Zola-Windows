@@ -34,6 +34,7 @@ class _Home(unittest.TestCase):
         self.home = Path(self._tmpdir)
         self.memories = self.home / "memories"
         self.memories.mkdir()
+        self._old_home = os.environ.get("HERMES_HOME")
         os.environ["HERMES_HOME"] = str(self.home)
         memlog.reset_log_handler_for_tests()
         forget.set_erase_failure_hook(None)
@@ -46,6 +47,13 @@ class _Home(unittest.TestCase):
         import shutil
 
         shutil.rmtree(self._tmpdir, ignore_errors=True)
+        for name in list(sys.modules):
+            if name == "_zola_memory_pkg_init_guard" or name.startswith("_zola_memory_pkg_init_guard."):
+                sys.modules.pop(name, None)
+        if self._old_home is None:
+            os.environ.pop("HERMES_HOME", None)
+        else:
+            os.environ["HERMES_HOME"] = self._old_home
 
     def _write(self, memory) -> None:
         (self.memories / "USER.md").write_text("", encoding="utf-8")
