@@ -539,6 +539,52 @@ class GateTests(unittest.TestCase):
         kept = self._save({"text": "Text messages are easier for Wren than calls."})
         self.assertEqual(kept["state"], "complete", kept)
 
+    def test_a_fragment_keeps_his_whole_sentence(self) -> None:
+        first = self._save(
+            {"text": "I'd sell the boat."},
+            message="I never said I'd sell the boat.",
+        )
+        self.assertEqual(first["state"], "complete", first)
+        owed = self._save(
+            {"text": "I owe her money"},
+            message="Kessa wrote that I owe her money",
+        )
+        self.assertEqual(owed["state"], "complete", owed)
+        both = "I owe her money. I will pay her on Friday."
+        spanned = self._save({"text": "money. I will pay"}, message=both)
+        self.assertEqual(spanned["state"], "complete", spanned)
+        stored = [
+            row[0]
+            for row in self.conn.execute("SELECT text FROM notebook_entries ORDER BY indexed_at")
+        ]
+        self.assertEqual(
+            stored,
+            [
+                "I never said I'd sell the boat.",
+                "Kessa wrote that I owe her money",
+                both,
+            ],
+        )
+        long_sentence = ("The boat stays in the slip " * 20).strip() + "."
+        refused = self._save({"text": "boat stays"}, message=long_sentence)
+        self.assertEqual(refused["state"], "refused", refused)
+        self.assertNotIn(long_sentence[:240], [
+            row[0] for row in self.conn.execute("SELECT text FROM notebook_entries")
+        ])
+        notice = "The notice says the dock closes at nine. Bring a light."
+        outside.clear_turn_text_for_tests()
+        outside.note_turn("s-gate", "t-out")
+        outside._remember("s-gate", {"text": notice}, "t-out", "web")
+        shown = self._save(
+            {"text": "the dock closes", "heard_from": "web"},
+            message="Please keep the line about the dock.",
+        )
+        self.assertEqual(shown["state"], "complete", shown)
+        self.assertIn(
+            "The notice says the dock closes at nine.",
+            [row[0] for row in self.conn.execute("SELECT text FROM notebook_entries")],
+        )
+
     def test_a_note_keeps_ordinary_words(self) -> None:
         called = {"n": 0}
 

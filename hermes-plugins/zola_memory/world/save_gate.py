@@ -73,6 +73,47 @@ def _refers_back(message: str) -> bool:
     return any(phrase in norm for phrase in ("what i said", "like i said", "i told you", "as i said"))
 
 
+_STORED_CAP = 240
+
+
+def _split_sentences(message: str) -> list[str]:
+    parts: list[str] = []
+    start = 0
+    for index, char in enumerate(message):
+        if char in ".!?" and (index + 1 == len(message) or message[index + 1].isspace()):
+            piece = message[start : index + 1].strip()
+            if piece:
+                parts.append(piece)
+            start = index + 1
+    tail = message[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _covering_sentences(message: str, said: str) -> str | None:
+    """The sentences of his message that contain said. Empty when they exceed the cap."""
+    needle = _norm(said)
+    sentences = _split_sentences(message)
+    if not needle or not sentences:
+        return None
+    best = None
+    for start in range(len(sentences)):
+        chosen: list[str] = []
+        for end in range(start, len(sentences)):
+            chosen.append(sentences[end])
+            acc = " ".join(chosen)
+            if needle in _norm(acc):
+                if best is None or len(acc) < len(best):
+                    best = acc
+                break
+    if best is None:
+        return None
+    if len(best) > _STORED_CAP:
+        return ""
+    return best
+
+
 def _his_clause(payload: dict, ctx: dict) -> str:
     """Her `said` field, and only when those words are his this turn or the one he pointed at."""
     said = str(payload.get("said") or payload.get("text") or "").strip()
@@ -249,6 +290,14 @@ def _attribute(payload: dict, ctx: dict):
     offered = str(payload.get("said") or payload.get("text") or payload.get("value_text") or "").strip()
     item = _matching_item(session_id, offered) if offered else None
     if said:
+        source = str(ctx.get("user_message") or "")
+        if not _found(said, source):
+            source = str(ctx.get("previous_user_message") or "")
+        covered = _covering_sentences(source, said)
+        if covered == "":
+            return {"stored": "", "his": True, "item": None, "too_long": True}
+        if covered:
+            said = covered
         coverage = str(ctx.get("coverage") or "unknown")
         now = ctx.get("now")
         if now is None:
@@ -272,8 +321,11 @@ def _attribute(payload: dict, ctx: dict):
         ):
             return {"stored": said, "his": True, "item": None}
     if item is not None:
-        # The clause she asked to keep. Not the rest of the message.
-        return {"stored": offered[:240], "his": False, "item": item}
+        body = str(item.get("text") or "")
+        covered = _covering_sentences(body, offered)
+        if covered == "":
+            return {"stored": "", "his": False, "item": item, "too_long": True}
+        return {"stored": covered or offered, "his": False, "item": item}
     return None
 
 
@@ -480,6 +532,11 @@ def handle(payload: dict, ctx: dict) -> str:
             }
         )
     attributed = _attribute(payload, ctx)
+    if attributed is not None and attributed.get("too_long"):
+        return _refuse(
+            "too_long",
+            "Say you did not keep it. The sentence is too long to keep whole.",
+        )
     if attributed is None and payload.get("claims"):
         # A claim proposal is checked against his message by the writer.
         attributed = {
