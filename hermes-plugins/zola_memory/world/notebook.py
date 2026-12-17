@@ -606,8 +606,47 @@ def _try_clear(path: Path) -> bool:
         return False
 
 
+def copy_file_aside(path: Path) -> bool:
+    """Keep a copy of a changed notebook file. The log does not record its text."""
+    if not path.is_file():
+        return True
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+    dest = path.with_name("%s.aside.%s.%s" % (path.name, os.getpid(), stamp))
+    try:
+        dest.write_bytes(path.read_bytes())
+    except OSError:
+        return False
+    return True
+
+
 def _import_file_lines_before_write(conn: sqlite3.Connection, hermes_home: Path) -> bool | None:
-    """Put file lines the notebook has never held into the store. False refuses the write."""
+    """Import file lines once, before the seal. After that the store is the authority."""
+    if store.notebook_seal_present(hermes_home):
+        copied = 0
+        for target, name in ((store.TARGET_USER, "USER.md"), (store.TARGET_MEMORY, "MEMORY.md")):
+            path = store.memories_dir(hermes_home) / name
+            try:
+                raw = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            try:
+                known = {
+                    str(row["text"])
+                    for row in conn.execute(
+                        "SELECT text FROM notebook_entries WHERE target = ? AND record_state = 'active'",
+                        (target,),
+                    )
+                }
+            except sqlite3.Error:
+                return False
+            if any(text != HEADER and text not in known for text in store.parse_entries(raw)):
+                if not copy_file_aside(path):
+                    memlog.write_event("zola_memory.notebook_file_aside", files=0, ok=False)
+                    return False
+                copied += 1
+        if copied:
+            memlog.write_event("zola_memory.notebook_file_aside", files=copied)
+        return None
     found = []
     for target, name in ((store.TARGET_USER, "USER.md"), (store.TARGET_MEMORY, "MEMORY.md")):
         path = store.memories_dir(hermes_home) / name

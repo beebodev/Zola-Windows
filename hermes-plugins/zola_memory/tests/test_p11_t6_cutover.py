@@ -396,8 +396,7 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(flipped["added"], 0)
         self.assertEqual(flipped["erased"], 0)
         text = (mem / "USER.md").read_text(encoding="utf-8")
-        # A file line the store has never held is imported, not wiped.
-        self.assertIn("hand edit", text)
+        self.assertNotIn("hand edit", text)
 
     def test_torn_journal_tail_is_ignored(self) -> None:
         path = journal.journal_path(self.home)
