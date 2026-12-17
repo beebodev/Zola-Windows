@@ -215,6 +215,22 @@ class RestoreTests(_Home):
         self.assertNotIn(fact_index.NOTEBOOK_NOTICE, third["context"])
         provider.shutdown()
 
+    def test_notice_is_told_once_then_cleared(self) -> None:
+        provider = ZolaMemoryProvider()
+        provider.initialize("sid-once", hermes_home=str(self.home))
+        self._write([SYN_KEEP])
+        fact_index.run_file_check(provider._conn, self.home, force=True)
+        self._write([SYN_TAMPER])
+        fact_index.run_file_check(provider._conn, self.home, force=True)
+        registry.put("sid-once", provider)
+        registry.put("sid-next", provider)
+        first = time_context.handle_pre_llm_call(provider, session_id="sid-once", platform="tui")
+        self.assertIn(fact_index.NOTEBOOK_NOTICE, first["context"])
+        nxt = time_context.handle_pre_llm_call(provider, session_id="sid-next", platform="tui")
+        self.assertNotIn(fact_index.NOTEBOOK_NOTICE, (nxt or {}).get("context") or "")
+        self.assertEqual(store.meta_get(provider._conn, store.META_NOTEBOOK_NOTICE), "0")
+        provider.shutdown()
+
     def test_notice_stands_outside_the_time_line(self) -> None:
         provider = ZolaMemoryProvider()
         provider.initialize("sid-place", hermes_home=str(self.home))

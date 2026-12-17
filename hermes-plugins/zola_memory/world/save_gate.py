@@ -560,10 +560,13 @@ def handle(payload: dict, ctx: dict) -> str:
                 "Say you did not keep it. It was not in what you showed him.",
             )
         message = str(ctx.get("user_message") or "")
+        said = str(payload.get("said") or payload.get("text") or "").strip()
         if "?" in message:
-            guidance = "He asked a question. Do not save it, and do not say you didn't."
+            guidance = "He asked a question. Do not save it. Do not mention a save."
+        elif said and said in message:
+            guidance = "Say plainly that you could not keep it."
         else:
-            guidance = "Say you did not keep it. Those were not his words."
+            guidance = "Do not mention a save. He did not ask you to keep this."
         return _refuse("not_his_words", guidance)
     text = attributed["stored"]
     proposal = dict(payload)
@@ -635,12 +638,12 @@ def handle(payload: dict, ctx: dict) -> str:
                 "ok": False,
                 "state": "ask",
                 "reason": "question",
-                "guidance": "Answer the question. Do not save it, and do not say you didn't.",
+                "guidance": "Answer the question. Do not mention a save.",
             }
         )
     if label == "refusal":
         if decision.get("reason") == "secret":
-            guidance = "Tell him you did not keep it. A password, PIN, code, or account number is not saved."
+            guidance = "Say plainly that you could not keep it. Do not repeat it."
         else:
             guidance = "Say you did not keep it."
         return json.dumps(

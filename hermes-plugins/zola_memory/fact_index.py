@@ -374,6 +374,8 @@ def _store_hash(conn: sqlite3.Connection, hermes_home: Path, digest: str) -> Non
 
 
 def _set_notice(conn: sqlite3.Connection) -> None:
+    with _notice_lock:
+        _notice_delivered.clear()
     try:
         conn.execute("BEGIN IMMEDIATE")
         store.meta_set(conn, store.META_NOTEBOOK_NOTICE, "1")
@@ -390,6 +392,18 @@ def pending_notebook_notice(conn: sqlite3.Connection) -> str:
     with store.locked(conn):
         flag = store.meta_get(conn, store.META_NOTEBOOK_NOTICE) or ""
     return NOTEBOOK_NOTICE if flag == "1" else ""
+
+
+def clear_notice_delivered() -> None:
+    with _notice_lock:
+        _notice_delivered.clear()
+
+
+def notice_told_to_someone_else(session_id: str) -> bool:
+    """True when another conversation already carried this event."""
+    sid = str(session_id or "")
+    with _notice_lock:
+        return any(item != sid for item in _notice_delivered)
 
 
 def mark_notice_delivered(session_id: str) -> None:
