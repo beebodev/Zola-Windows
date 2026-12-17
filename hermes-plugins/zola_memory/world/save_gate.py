@@ -101,8 +101,10 @@ def _resolve_claim(conn, who: str, predicate: str, what: str) -> dict:
         return {"status": "none"}
     try:
         rows = conn.execute(
-            "SELECT c.id, e.name, c.predicate, COALESCE(c.value_text, '') "
-            "FROM claims c JOIN entities e ON e.id = c.subject_id "
+            "SELECT c.id, sub.name, c.predicate, COALESCE(c.value_text, ''), "
+            "COALESCE(obj.name, '') "
+            "FROM claims c JOIN entities sub ON sub.id = c.subject_id "
+            "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
             "WHERE c.record_state = 'active'"
         ).fetchall()
     except Exception:
@@ -110,18 +112,23 @@ def _resolve_claim(conn, who: str, predicate: str, what: str) -> dict:
     who_key = " ".join(str(who or "").split()).casefold()
     what_key = " ".join(str(what or "").split()).casefold()
     pred = str(predicate or "")
+    by_who = []
     matched = []
     for row in rows:
-        if who_key and str(row[1] or "").casefold() != who_key:
+        names = {str(row[1] or "").casefold(), str(row[4] or "").casefold()}
+        if who_key and who_key not in names:
             continue
         if pred and str(row[2] or "") != pred:
             continue
-        if what_key and what_key not in str(row[3] or "").casefold():
+        by_who.append(str(row[0]))
+        hay = " ".join((str(row[3] or ""), str(row[1] or ""), str(row[4] or ""))).casefold()
+        if what_key and what_key not in hay:
             continue
         matched.append(str(row[0]))
-    if len(matched) == 1:
-        return {"status": "one", "id": matched[0]}
-    if len(matched) > 1:
+    chosen = matched or by_who
+    if len(chosen) == 1:
+        return {"status": "one", "id": chosen[0]}
+    if len(chosen) > 1:
         return {"status": "ask"}
     return {"status": "none"}
 
@@ -170,7 +177,7 @@ def _dispatch_op(payload: dict, ctx: dict) -> str:
     if op == "confirm":
         return writes.write_confirm(target, payload.get("by_whom") or "", ctx=ctx)
     if op == "correct":
-        return writes.write_correct(target, spec, ctx=ctx)
+        return _revise(ctx, target, payload, "correct")
     if op == "retract":
         return writes.write_retract(target, spec, ctx=ctx)
     if op == "link":
@@ -178,7 +185,7 @@ def _dispatch_op(payload: dict, ctx: dict) -> str:
     if op == "resolve":
         return writes.write_resolve(target, "", payload.get("reason_text") or "", payload.get("by_whom") or "", ctx=ctx)
     if op == "end":
-        return writes.write_end(target, (), spec, ctx=ctx)
+        return _revise(ctx, target, payload, "end")
     if op == "dispute":
         return writes.write_dispute(target, spec, ctx=ctx)
     return json.dumps({"ok": False, "status": "not_saved", "reason": "unknown_op"})
@@ -226,6 +233,172 @@ def _attribute(payload: dict, ctx: dict):
     return None
 
 
+def _entity(conn, name: str, kind: str) -> dict:
+    """One person or thing. A miss creates it. Two of the name asks."""
+    cleaned = " ".join(str(name or "").split())
+    if not cleaned:
+        return {"status": "none"}
+    if cleaned.casefold() in {"i", "me", "mine", "my"}:
+        return {"status": "one", "id": "principal"}
+    found = identity.resolve_spoken(conn, cleaned)
+    if found["status"] == "one":
+        return {"status": "one", "id": str(found["id"])}
+    if found["status"] == "ask":
+        return {"status": "ask", "name": cleaned}
+    return {"status": "one", "id": identity.propose_entity(conn, cleaned, kind)}
+
+
+def _claim_spec(conn, payload: dict, ctx: dict) -> dict | str:
+    """The engine row for one claim. A string is a refusal or an ask reason."""
+    predicate = str(payload.get("predicate") or "")
+    who = str(payload.get("who") or payload.get("subject") or "")
+    what = str(payload.get("what") or "")
+    if predicate in {"parent_of", "partner_of"}:
+        subject = {"status": "one", "id": "principal"}
+        obj = _entity(conn, who, "person")
+        support = who
+    elif predicate in {"owns", "uses", "leases"}:
+        subject = _entity(conn, who or "I", "person")
+        obj = _entity(conn, what, "vehicle")
+        support = what
+    else:
+        return "not_a_claim"
+    for side in (subject, obj):
+        if side.get("status") == "ask":
+            return "which_one"
+        if side.get("status") != "one" or not side.get("id"):
+            return "no_match"
+    return {
+        "subject_id": subject["id"],
+        "predicate": predicate,
+        "object_entity_id": obj["id"],
+        "object_kind": "entity",
+        "value_text": support,
+        "claim_kind": "relationship",
+        "sensitivity": "ordinary",
+        "channel": "conversation",
+        "source_party_id": "principal",
+        "source_ref": "sess/%s/turn/%s/0" % (ctx.get("session_id") or "", ctx.get("turn_id") or ""),
+        "lineage_root": "turn/%s" % (ctx.get("turn_id") or ""),
+    }
+
+
+def _store_claim(payload: dict, ctx: dict) -> str:
+    """A real claim, only when the test harness has this predicate on."""
+    try:
+        from . import claim_writer
+    except ImportError:
+        from world import claim_writer
+    conn = ctx.get("conn")
+    spec = _claim_spec(conn, payload, ctx)
+    if spec == "which_one":
+        return json.dumps(
+            {"ok": False, "state": "ask", "reason": "which_one", "guidance": "Which one do you mean?"}
+        )
+    if not isinstance(spec, dict):
+        return _refuse("not_kept", "Say you did not keep it.")
+    if conn.in_transaction:
+        conn.commit()
+    try:
+        from .. import forget
+    except ImportError:
+        import forget
+    generation = forget.get_consolidation_generation(conn)
+    result = claim_writer.propose(
+        conn,
+        session_id=str(ctx.get("session_id") or ""),
+        turn_id=str(ctx.get("turn_id") or ""),
+        user_message=str(ctx.get("user_message") or ""),
+        claims=[spec],
+        sources=list(ctx.get("sources") or []),
+        coverage=str(ctx.get("coverage") or "unknown"),
+        prepared_generation=generation,
+        zola_context=bool(ctx.get("zola_context")),
+        now=ctx.get("now"),
+        lineage_key=str(ctx.get("lineage_key") or ""),
+    )
+    if not result.get("ok"):
+        return json.dumps(
+            {
+                "ok": False,
+                "state": "refused",
+                "reason": result.get("reason") or "not_saved",
+                "guidance": "Say you did not keep it.",
+            }
+        )
+    return json.dumps(
+        {
+            "ok": True,
+            "state": "complete",
+            "stored_as": "claim",
+            "label": "claim",
+            "predicate": spec["predicate"],
+            "claim_ids": result.get("claim_ids") or [],
+        }
+    )
+
+
+def _revise(ctx: dict, target: str, payload: dict, kind: str) -> str:
+    """Correct or end the one claim, using its row plus the words he just said."""
+    try:
+        from . import claim_writer
+    except ImportError:
+        from world import claim_writer
+    conn = ctx.get("conn")
+    row = conn.execute("SELECT * FROM claims WHERE id = ?", (target,)).fetchone()
+    if row is None:
+        return _refuse("no_match", "Say you did not find that.", state="none")
+    spec = {
+        "subject_id": row["subject_id"],
+        "predicate": row["predicate"],
+        "claim_kind": row["claim_kind"] or "relationship",
+        "object_kind": row["object_kind"],
+        "object_entity_id": row["object_entity_id"],
+        "value_text": row["value_text"],
+        "sensitivity": row["sensitivity"] or "ordinary",
+        "source_party_id": "principal",
+        "channel": "conversation",
+        "source_ref": "sess/%s/turn/%s/rev" % (ctx.get("session_id") or "", ctx.get("turn_id") or ""),
+        "lineage_root": "turn/%s" % (ctx.get("turn_id") or ""),
+        "observed_at": row["observed_at"],
+    }
+    what = str(payload.get("what") or "")
+    if kind == "correct" and what and row["object_kind"] == "entity":
+        obj_kind = "vehicle" if row["predicate"] in {"owns", "uses", "leases"} else "person"
+        found = _entity(conn, what, obj_kind)
+        if found.get("status") == "ask":
+            return json.dumps(
+                {"ok": False, "state": "ask", "reason": "which_one", "guidance": "Which one do you mean?"}
+            )
+        if found.get("status") == "one":
+            spec["object_entity_id"] = found["id"]
+    if conn.in_transaction:
+        conn.commit()
+    try:
+        from .. import forget
+    except ImportError:
+        import forget
+    generation = forget.get_consolidation_generation(conn)
+    if kind == "end":
+        result = claim_writer.end_relationship(
+            conn, "claim_writer", target, (), spec, prepared_generation=generation
+        )
+    else:
+        result = claim_writer.correct_claim(
+            conn, "claim_writer", target, spec, prepared_generation=generation
+        )
+    if not result.get("ok"):
+        return json.dumps(
+            {
+                "ok": False,
+                "state": "refused",
+                "reason": result.get("reason") or "not_saved",
+                "guidance": "Say you did not change it.",
+            }
+        )
+    return json.dumps({"ok": True, "state": "complete", "stored_as": "claim", "op": kind})
+
+
 def handle(payload: dict, ctx: dict) -> str:
     """Every save. The note keeps his words. A claim label is still a note while the stage is off."""
     op = str(payload.get("op") or "")
@@ -233,6 +406,20 @@ def handle(payload: dict, ctx: dict) -> str:
         op = "propose"
         payload = dict(payload)
         payload["op"] = op
+    if ctx.get("conn") is None:
+        try:
+            from . import claim_writer
+        except ImportError:
+            from world import claim_writer
+        claim_writer.note_tool_unavailable()
+        return json.dumps(
+            {
+                "ok": False,
+                "state": "refused",
+                "reason": "memory_unavailable",
+                "guidance": "Say you can't do that right now; nothing was saved or removed.",
+            }
+        )
     attributed = _attribute(payload, ctx)
     if attributed is None:
         if payload.get("heard_from"):
@@ -272,6 +459,9 @@ def handle(payload: dict, ctx: dict) -> str:
                 "guidance": "Say you did not keep it.",
             }
         )
+    predicate = str(payload.get("predicate") or "")
+    if label == "claim" and predicate and stages.allows(predicate):
+        return _store_claim(payload, ctx)
     conn = ctx.get("conn")
     if conn is None:
         return json.dumps(

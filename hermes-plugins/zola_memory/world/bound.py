@@ -34,7 +34,7 @@ _CONTRACTION = frozenset({
     "that", "it", "he", "she", "let", "there", "here", "what", "who", "where",
 })
 _REQUEST = frozenset({"forget", "call", "text", "email", "remind"})
-_CREDENTIAL = frozenset({"pin", "password", "passcode", "passphrase"})
+_CREDENTIAL = frozenset({"password", "passcode", "passphrase"})
 _NUMBER_CONTEXT = frozenset({
     "mile", "miles", "mileage", "price", "priced", "dollar", "dollars", "cost",
     "year", "years", "part",
@@ -95,6 +95,12 @@ def _secret(text: str) -> bool:
             return False
     if folded & _CREDENTIAL:
         return True
+    if "pin" in folded:
+        previous = stems[stems.index("pin") - 1] if stems.index("pin") else ""
+        if previous in {"my", "his", "her", "our"}:
+            return True
+        if any(stem.isdigit() and len(stem) >= 4 for stem in stems):
+            return True
     if "code" in folded and folded & {"safe", "access", "door", "gate", "alarm"}:
         return True
     if "secret" in folded:

@@ -1172,7 +1172,8 @@ def forget_fingerprint(conn, item_id: str) -> str:
             (opaque, row["session_id"], row["channel"], item_id),
         )
     conn.execute("DELETE FROM fingerprint_seen WHERE item_id = ?", (item_id,))
-    return "kept" if kept else "missing"
+    # A row that never held a blob is not a lost hash.
+    return "kept" if kept else "empty"
 
 
 def sweep_expired(conn, now: datetime) -> None:
@@ -1579,6 +1580,8 @@ class _DecisionIndex:
     def hit(self, digest: str):
         if self.failed:
             raise LookupFailed(self.failed)
+        if not self.pieces or self.key is None:
+            return None
         piece = self._hmac.get(digest)
         if piece is None:
             piece = keyed_digest(self.key, digest)
@@ -1595,6 +1598,11 @@ def _build_index(conn, session_id: str, lineage_key: str, stamp: str) -> _Decisi
     rows = _load_rows(conn, session_id, lineage_key)
     if rows is None:
         return _DecisionIndex({}, None, "store")
+    # Nothing was stored. A missing key is not outside content.
+    if not rows:
+        if _legacy_shingles(conn, session_id, lineage_key, stamp):
+            return _DecisionIndex({}, None, "legacy shingles")
+        return _DecisionIndex({}, None)
     if any(row.get("lineage_key") == LINEAGE_UNRESOLVED for row in rows):
         return _DecisionIndex({}, None, "lineage unresolved")
     try:

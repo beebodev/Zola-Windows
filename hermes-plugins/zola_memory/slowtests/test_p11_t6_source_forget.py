@@ -613,6 +613,15 @@ _NAME_SCRIPT = textwrap.dedent(
         live = agent._memory_manager._providers[0]
         load_memory_provider("zola_memory", register_skills=False)
         session_id = agent.session_id or ""
+        import sqlite3 as _sql
+        import time as _time
+        _state = _sql.connect(str(Path(home) / "state.db"))
+        _state.execute(
+            "INSERT OR REPLACE INTO sessions (id, source, started_at, parent_session_id) VALUES (?, 'cli', ?, NULL)",
+            (session_id, _time.time()),
+        )
+        _state.commit()
+        _state.close()
 
         import hermes_plugins.zola_workspace.origin as origin
         import hermes_plugins.zola_workspace.turn_context as turn_context
@@ -624,6 +633,9 @@ _NAME_SCRIPT = textwrap.dedent(
         pool = DaemonThreadPoolExecutor(max_workers=1)
 
         def call(turn_id, message, name, args):
+            if name == "zola_save" and "said" not in args:
+                args = dict(args)
+                args["said"] = str(args.get("text") or message)
             def run(tool=name, payload=args, turn=turn_id, text=message):
                 _approval_turn_id.set(turn)
                 turn_context.record_pre_llm_call(
@@ -829,6 +841,15 @@ _PROD_SCRIPT = textwrap.dedent(
         live = agent._memory_manager._providers[0]
         load_memory_provider("zola_memory", register_skills=False)
         session_id = agent.session_id or ""
+        import sqlite3 as _sql
+        import time as _time
+        _state = _sql.connect(str(Path(home) / "state.db"))
+        _state.execute(
+            "INSERT OR REPLACE INTO sessions (id, source, started_at, parent_session_id) VALUES (?, 'cli', ?, NULL)",
+            (session_id, _time.time()),
+        )
+        _state.commit()
+        _state.close()
 
         import hermes_plugins.zola_workspace.origin as origin
         import hermes_plugins.zola_workspace.turn_context as turn_context
@@ -840,6 +861,9 @@ _PROD_SCRIPT = textwrap.dedent(
         pool = DaemonThreadPoolExecutor(max_workers=1)
 
         def call(turn_id, message, name, args):
+            if name == "zola_save" and "said" not in args:
+                args = dict(args)
+                args["said"] = str(args.get("text") or message)
             def run(tool=name, payload=args, turn=turn_id, text=message):
                 _approval_turn_id.set(turn)
                 turn_context.record_pre_llm_call(

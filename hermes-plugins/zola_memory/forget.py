@@ -3496,7 +3496,7 @@ def _delete_source_memory(conn: sqlite3.Connection, item_hash: str) -> int:
             "UPDATE episode_attribution SET source_ref = NULL WHERE source_ref = ?",
             (ref,),
         )
-        if _fingerprints.forget_fingerprint(conn, ref) != "kept":
+        if _fingerprints.forget_fingerprint(conn, ref) == "missing":
             for session_id, lineage in homes:
                 _fingerprints.mark_unaccounted(conn, session_id, lineage)
     return removed
@@ -3946,7 +3946,7 @@ def _erase_entity(conn: sqlite3.Connection, entity_id: str) -> Dict[str, Any]:
             "UPDATE episode_attribution SET source_ref = NULL WHERE source_ref = ?",
             (ref,),
         )
-        if _fingerprints.forget_fingerprint(conn, ref) != "kept":
+        if _fingerprints.forget_fingerprint(conn, ref) == "missing":
             for session_id, lineage in homes:
                 _fingerprints.mark_unaccounted(conn, session_id, lineage)
     episode_ids = [
@@ -4001,7 +4001,7 @@ def _forget_source(conn: sqlite3.Connection, item_id: str) -> Dict[str, Any]:
         from .world import fingerprints as _fingerprints
     except ImportError:
         from world import fingerprints as _fingerprints
-    if _fingerprints.forget_fingerprint(conn, item_id) != "kept":
+    if _fingerprints.forget_fingerprint(conn, item_id) == "missing":
         for session_id, lineage in homes:
             _fingerprints.mark_unaccounted(conn, session_id, lineage)
     _finish_recovery(conn, recovery_id, "steps_pending", "fingerprints")

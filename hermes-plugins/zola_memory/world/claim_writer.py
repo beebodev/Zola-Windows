@@ -841,7 +841,7 @@ def undo_latest(conn, *, session_id: str, turn_id: str, party_id: str) -> dict:
     turn_prefix = f"sess/{session_id}/turn/"
     rows = conn.execute(
         "SELECT id, turn_ref FROM claim_batches WHERE undone_at IS NULL AND batch_kind != 'undo' "
-        "ORDER BY created_at DESC"
+        "ORDER BY created_at DESC, rowid DESC"
     ).fetchall()
     target = None
     for row in rows:

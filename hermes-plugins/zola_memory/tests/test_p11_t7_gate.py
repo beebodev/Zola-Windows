@@ -186,6 +186,63 @@ class GateTests(unittest.TestCase):
         }
         return json.loads(save_gate.handle(body, ctx))
 
+    def test_the_harness_writes_the_claim(self) -> None:
+        with stages.use_harness(("parent_of", "uses")):
+            son = self._save(
+                {
+                    "text": "My son's name is Tobin.",
+                    "who": "Tobin",
+                    "predicate": "parent_of",
+                    "what": "son",
+                }
+            )
+            self.assertEqual(son.get("stored_as"), "claim", son)
+            drive = self._save(
+                {
+                    "text": "He drives a green 4Runner.",
+                    "who": "Tobin",
+                    "what": "4Runner",
+                    "predicate": "uses",
+                    "resolved": True,
+                }
+            )
+            self.assertEqual(drive.get("stored_as"), "claim", drive)
+        rows = self.conn.execute(
+            "SELECT c.predicate, sub.name, obj.name FROM claims c "
+            "JOIN entities sub ON sub.id = c.subject_id "
+            "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
+            "WHERE c.record_state = 'active'"
+        ).fetchall()
+        found = {(row[0], row[1], row[2]) for row in rows}
+        self.assertIn(("parent_of", "Brian", "Tobin"), found)
+        self.assertTrue(any(row[0] in {"uses", "owns"} and row[2] == "4Runner" for row in rows), rows)
+        with stages.use_harness(("uses", "parent_of")):
+            corrected = self._save(
+                {
+                    "op": "correct",
+                    "text": "He drives a Tacoma.",
+                    "who": "Tobin",
+                    "what": "Tacoma",
+                    "predicate": "uses",
+                    "resolved": True,
+                }
+            )
+            self.assertEqual(corrected.get("state"), "complete", corrected)
+            ended = self._save(
+                {
+                    "op": "end",
+                    "text": "Tobin is my son.",
+                    "who": "Tobin",
+                    "predicate": "parent_of",
+                    "what": "son",
+                }
+            )
+            self.assertEqual(ended.get("state"), "complete", ended)
+        undone = claim_writer.undo_latest(
+            self.conn, session_id="s-gate", turn_id="t1", party_id="principal"
+        )
+        self.assertTrue(undone.get("ok"), undone)
+
     def test_a_claim_is_a_note_and_the_stage_stays_off(self) -> None:
         self.assertTrue(all(value is None for value in stages.PREDICATE_STAGE.values()))
         first = self._save({

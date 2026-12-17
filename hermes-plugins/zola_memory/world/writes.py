@@ -201,6 +201,17 @@ def write_undo(**_forged: Any) -> str:
             note = None
         if note is not None:
             return _dump(note)
+    if claim_at:
+        result = claim_writer.undo_latest(
+            ctx["conn"],
+            session_id=session_id,
+            turn_id=str(ctx.get("turn_id") or ""),
+            party_id="principal",
+        )
+        if isinstance(result, dict) and "state" not in result:
+            result = dict(result)
+            result["state"] = "complete" if result.get("ok") else "refused"
+        return _dump(result)
     bound = _bound_spec({
         "value_text": claim_writer.latest_turn_value(ctx["conn"], ctx["session_id"], ctx["turn_id"])
     })

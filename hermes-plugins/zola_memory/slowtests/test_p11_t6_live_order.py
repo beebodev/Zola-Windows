@@ -90,14 +90,34 @@ _SCRIPT = textwrap.dedent(
         parent.__path__ = []
         sys.modules[parent.__name__] = parent
     sys.modules[guard.__name__] = guard
+    taint = types.ModuleType("hermes_plugins.zola_workspace.taint")
+    taint.lineage_root = lambda session: session or None
+    taint.is_tainted = lambda *_args, **_kwargs: False
+    sys.modules[taint.__name__] = taint
+    turn_mod = types.ModuleType("hermes_plugins.zola_workspace.turn_context")
+    _turns = {}
+
+    class _Rec:
+        def __init__(self, message, session):
+            self.user_message = message
+            self.session_id = session
+            self.zola_context = 0
+
+    def _get_record(turn_id):
+        return _turns.get(turn_id)
+
+    turn_mod.get_record = _get_record
+    sys.modules[turn_mod.__name__] = turn_mod
 
     from model_tools import handle_function_call
     from tools.daemon_pool import DaemonThreadPoolExecutor
 
     session_id = agent.session_id or ""
+    latch = "cedar latch token"
+    _turns["turn-save"] = _Rec(latch, session_id)
 
-    def _call(name, args, sid):
-        return handle_function_call(name, args, session_id=sid)
+    def _call(name, args, sid, turn_id=""):
+        return handle_function_call(name, args, session_id=sid, turn_id=turn_id)
 
     def _parse(raw):
         if not isinstance(raw, str):
@@ -111,8 +131,9 @@ _SCRIPT = textwrap.dedent(
     save_raw = pool.submit(
         _call,
         "zola_save",
-        {"text": "cedar latch token", "about": "world", "sensitivity": "ordinary"},
+        {"text": latch, "said": latch, "about": "world", "sensitivity": "ordinary"},
         session_id,
+        "turn-save",
     ).result(timeout=60)
     save = _parse(save_raw)
 
@@ -233,6 +254,6 @@ class LiveOrderTests(unittest.TestCase):
         self.assertEqual(payload["active_after_forget"], 0)
         self.assertGreater(payload["renders_after_forget"], payload["renders_before_forget"])
         self.assertEqual(payload["undo_reason"], "unsupported")
-        self.assertEqual(payload["claim_reason"], "empty_batch")
+        self.assertEqual(payload["claim_reason"], "not_his_words")
         self.assertEqual(payload["missing_reason"], "memory_unavailable")
         self.assertEqual(payload["unavailable_events"], 1)

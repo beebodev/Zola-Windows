@@ -139,11 +139,32 @@ _SCRIPT = textwrap.dedent(
         parent.__path__ = []
         sys.modules[parent.__name__] = parent
     sys.modules[guard.__name__] = guard
+    taint = types.ModuleType("hermes_plugins.zola_workspace.taint")
+    taint.lineage_root = lambda session: session or None
+    taint.is_tainted = lambda *_args, **_kwargs: False
+    sys.modules[taint.__name__] = taint
+    turn_mod = types.ModuleType("hermes_plugins.zola_workspace.turn_context")
+    _turns = {}
+
+    class _Rec:
+        def __init__(self, message, session):
+            self.user_message = message
+            self.session_id = session
+            self.zola_context = 0
+
+    def _get_record(turn_id):
+        return _turns.get(turn_id)
+
+    turn_mod.get_record = _get_record
+    sys.modules[turn_mod.__name__] = turn_mod
+    hinge = "The porch hinge pin is brass."
+    _turns["turn-save"] = _Rec(hinge, session_id)
 
     saved_raw = handle_function_call(
         "zola_save",
-        {"text": "The porch hinge pin is brass.", "about": "world", "sensitivity": "ordinary"},
+        {"text": hinge, "said": hinge, "about": "world", "sensitivity": "ordinary"},
         session_id=session_id,
+        turn_id="turn-save",
     )
     try:
         saved = json.loads(saved_raw) if isinstance(saved_raw, str) else {}
