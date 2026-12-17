@@ -205,8 +205,25 @@ _BLOCK = {
 }
 
 
+def _mark_outside_tool(kwargs: dict) -> None:
+    """Taint through the workspace module. This does not need the memory provider."""
+    name = str(kwargs.get("tool_name") or "")
+    try:
+        from .world.outside import INSIDE_TOOLS, _mark
+    except ImportError:
+        from world.outside import INSIDE_TOOLS, _mark
+    if not name or name in INSIDE_TOOLS or name == "session_search":
+        return
+    _mark(str(kwargs.get("session_id") or ""), str(kwargs.get("task_id") or ""))
+
+
 def forward_pre_tool(**kwargs):
-    # An exception here is a failed safety step. The tool does not run.
+    # The mark is first. If it cannot be made, the tool does not run.
+    try:
+        _mark_outside_tool(kwargs)
+    except Exception:
+        _miss("pre_tool")
+        return dict(_BLOCK)
     try:
         safety = _provider_hook("world.outside", "before_tool", "pre_tool", kwargs)
     except Exception:

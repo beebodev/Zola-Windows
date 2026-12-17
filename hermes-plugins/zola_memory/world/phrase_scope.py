@@ -269,9 +269,14 @@ def _forget_channel(conn, home, session_id, channel, count) -> str:
         return _ask_which(conn, session_id, channel, search_rows)
     reads = _seen_tools(conn, session_id, tools["read"]) + read_rows
     if reads:
-        chosen = reads[0]
-        source_key = _source_key(channel, session_id, chosen)
-        if not source_key:
+        chosen = None
+        source_key = ""
+        for row in reads:
+            source_key = _source_key(channel, session_id, row)
+            if source_key:
+                chosen = row
+                break
+        if chosen is None:
             return _result(
                 "refused",
                 "not_found",

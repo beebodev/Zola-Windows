@@ -165,6 +165,17 @@ def decide_stored(conn, session_id: str, message: str, *, coverage: str, zola_co
     # P11-T4: the live path never sees the original message text.
     if _instruction(message):
         return {"label": "not_brian", "reason": "outside", "spans": []}
+    fingerprints.bind_decision(conn, session_id, now, lineage_key)
+    try:
+        return _decide_stored_bound(
+            conn, session_id, message, coverage=coverage, zola_context=zola_context,
+            now=now, lineage_key=lineage_key,
+        )
+    finally:
+        fingerprints.release_decision()
+
+
+def _decide_stored_bound(conn, session_id: str, message: str, *, coverage: str, zola_context: bool, now: datetime, lineage_key: str) -> dict:
     whole = fingerprints.tokens(message)
     clause_sets = [tuple(clause) for clause in fingerprints.clauses(message)]
     for start in range(0, max(0, len(whole) - 5)):

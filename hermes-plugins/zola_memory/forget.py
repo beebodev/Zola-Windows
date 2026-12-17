@@ -3474,13 +3474,25 @@ def _delete_source_memory(conn: sqlite3.Connection, item_hash: str) -> int:
         ref = str(row["item_id"] or "")
         if ref and _plain_hash(ref) == item_hash:
             clear_ids.add(ref)
+    homes = []
     for ref in clear_ids:
+        for row in conn.execute(
+            "SELECT session_id, lineage_key FROM fingerprint_seen WHERE item_id = ?",
+            (ref,),
+        ):
+            homes.append((str(row["session_id"]), str(row["lineage_key"] or "")))
         conn.execute("DELETE FROM fingerprint_shingles WHERE item_id = ?", (ref,))
         conn.execute("DELETE FROM fingerprint_seen WHERE item_id = ?", (ref,))
         conn.execute(
             "UPDATE episode_attribution SET source_ref = NULL WHERE source_ref = ?",
             (ref,),
         )
+    try:
+        from .world import fingerprints as _fingerprints
+    except ImportError:
+        from world import fingerprints as _fingerprints
+    for session_id, lineage in homes:
+        _fingerprints.mark_unaccounted(conn, session_id, lineage)
     return removed
 
 
@@ -3904,13 +3916,25 @@ def _erase_entity(conn: sqlite3.Connection, entity_id: str) -> Dict[str, Any]:
         if row["source_ref"]
     ]
     removed = _delete_claim_ids(conn, claim_ids)
+    homes = []
     for ref in source_refs:
+        for row in conn.execute(
+            "SELECT session_id, lineage_key FROM fingerprint_seen WHERE item_id = ?",
+            (ref,),
+        ):
+            homes.append((str(row["session_id"]), str(row["lineage_key"] or "")))
         conn.execute("DELETE FROM fingerprint_shingles WHERE item_id = ?", (ref,))
         conn.execute("DELETE FROM fingerprint_seen WHERE item_id = ?", (ref,))
         conn.execute(
             "UPDATE episode_attribution SET source_ref = NULL WHERE source_ref = ?",
             (ref,),
         )
+    try:
+        from .world import fingerprints as _fingerprints
+    except ImportError:
+        from world import fingerprints as _fingerprints
+    for session_id, lineage in homes:
+        _fingerprints.mark_unaccounted(conn, session_id, lineage)
     episode_ids = [
         row["episode_id"]
         for row in conn.execute(
@@ -3952,6 +3976,21 @@ def _forget_source(conn: sqlite3.Connection, item_id: str) -> Dict[str, Any]:
         for row in conn.execute("SELECT id FROM claims WHERE source_ref = ?", (item_id,))
     }
     removed = _delete_claim_ids(conn, doomed)
+    homes = [
+        (str(row["session_id"]), str(row["lineage_key"] or ""))
+        for row in conn.execute(
+            "SELECT session_id, lineage_key FROM fingerprint_seen WHERE item_id = ?",
+            (item_id,),
+        )
+    ]
+    conn.execute("DELETE FROM fingerprint_shingles WHERE item_id = ?", (item_id,))
+    conn.execute("DELETE FROM fingerprint_seen WHERE item_id = ?", (item_id,))
+    try:
+        from .world import fingerprints as _fingerprints
+    except ImportError:
+        from world import fingerprints as _fingerprints
+    for session_id, lineage in homes:
+        _fingerprints.mark_unaccounted(conn, session_id, lineage)
     _finish_recovery(conn, recovery_id, "steps_pending", "fingerprints")
     _audit(conn, "source", {"removed": removed})
     return {"ok": True, "state": "complete", "reason": "forgotten", "removed": removed, "disclosure": ""}

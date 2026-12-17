@@ -138,6 +138,7 @@ KNOWN_EXCEPTIONS = (
 # meta is registered per key. Values are ids, counts, times, or flags.
 META_KEYS = (
     {"store": "memory", "key": "schema_version", "writers": ("store",)},
+    {"store": "memory", "key": "fingerprint_key_tag", "writers": ("world.fingerprints",)},
     {"store": "memory", "key": "consolidation_generation", "writers": ("forget",)},
     {"store": "memory", "key": "notebook_notice_pending", "writers": ("fact_index",)},
     {"store": "memory", "key": "notebook_rebuild_held", "writers": ("fact_index",)},

@@ -9,6 +9,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -91,21 +92,66 @@ def profile_key_path(home: Path) -> Path:
     return Path(home) / store.DB_DIRNAME / _KEY_FILE
 
 
-def read_profile_key(home: Optional[Path], create: bool = False) -> Optional[bytes]:
-    """The per-profile key. It is never logged. A bad file is a missing key."""
+def _read_settled_key(path: Path) -> Optional[bytes]:
+    """A 32-byte key, or nothing. A short file is not replaced.
+
+    The creator writes the whole key after the file appears. A second thread
+    waits briefly for those bytes. A file that stays short is a broken key.
+    """
+    for _ in range(40):
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return None
+        if len(data) == 32:
+            return data
+        if len(data) != 0:
+            return None
+        time.sleep(0.005)
+    return None
+
+
+def read_profile_key(home: Optional[Path], create: bool = False, conn=None) -> Optional[bytes]:
+    """The per-profile key. It is never logged. A bad file is a missing key.
+
+    A key is created only when this profile has no tag and no blobs. A short
+    file is not replaced. Two creators at once share the one file that won.
+    """
     if home is None:
         return None
     path = profile_key_path(home)
     try:
         if path.is_file():
-            data = path.read_bytes()
-            return data if len(data) == 32 else None
+            return _read_settled_key(path)
         if not create:
+            return None
+        if conn is not None and _keyed_rows_exist(conn):
             return None
         path.parent.mkdir(parents=True, exist_ok=True)
         data = os.urandom(32)
-        path.write_bytes(data)
-        return data
+        temporary = path.with_name(
+            path.name + ".%s.%s.tmp" % (os.getpid(), threading.get_ident())
+        )
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+        try:
+            fd = os.open(str(temporary), flags, 0o600)
+        except FileExistsError:
+            return _read_settled_key(path)
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+        try:
+            try:
+                os.link(str(temporary), str(path))
+            except FileExistsError:
+                data = _read_settled_key(path)
+        finally:
+            try:
+                os.unlink(str(temporary))
+            except OSError:
+                pass
+        return data if isinstance(data, bytes) and len(data) == 32 else None
     except OSError:
         return None
 
@@ -137,8 +183,41 @@ def blob_contains(blob: bytes, key: bytes, digest: str) -> bool:
     return False
 
 
+def key_id(key: bytes) -> str:
+    return hashlib.sha256(key).hexdigest()[:16]
+
+
 def key_tag(key: bytes) -> str:
     return hmac.new(key, _KEY_LABEL, hashlib.sha256).hexdigest()
+
+
+def _key_id_conflict(conn, key: bytes) -> bool:
+    """True when a stored blob was signed by a different key."""
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT key_id FROM fingerprint_seen "
+            "WHERE signature_blob IS NOT NULL AND key_id != ''"
+        ).fetchall()
+    except sqlite3.Error:
+        return True
+    current = key_id(key)
+    return any(str(row["key_id"]) != current for row in rows)
+
+
+def _keyed_rows_exist(conn) -> bool:
+    try:
+        blob = conn.execute(
+            "SELECT 1 FROM fingerprint_seen WHERE signature_blob IS NOT NULL LIMIT 1"
+        ).fetchone()
+        if blob is not None:
+            return True
+        tag = conn.execute(
+            "SELECT 1 FROM meta WHERE key = ?",
+            (_KEY_TAG,),
+        ).fetchone()
+        return tag is not None
+    except sqlite3.Error:
+        return True
 
 
 def message_windows(text: str) -> list:
@@ -308,8 +387,8 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
     with store.locked(conn):
         conn.execute("BEGIN IMMEDIATE")
         try:
-            key = read_profile_key(_profile_home(), create=True)
-            if key is None:
+            key = read_profile_key(_profile_home(), create=True, conn=conn)
+            if key is None or _key_id_conflict(conn, key):
                 _insert_gap(conn, session_id, lineage_key)
                 conn.execute("COMMIT")
                 return "unknown"
@@ -319,9 +398,9 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
                 (session_id, item_id),
             )
             conn.execute(
-                "UPDATE fingerprint_seen SET state = 'present', signature_blob = ? "
+                "UPDATE fingerprint_seen SET state = 'present', signature_blob = ?, key_id = ? "
                 "WHERE session_id = ? AND channel = ? AND item_id = ?",
-                (blob, session_id, channel, item_id),
+                (blob, key_id(key), session_id, channel, item_id),
             )
             conn.execute(
                 "INSERT INTO meta (key, value) VALUES (?, ?) "
@@ -572,14 +651,34 @@ def stable_item_id(body) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
+def _workspace_attr(module_tail: str, attr: str):
+    try:
+        from . import cross_plugin
+    except ImportError:
+        from world import cross_plugin
+    module = cross_plugin.resolve_workspace(module_tail, attr)
+    if module is None:
+        return None
+    return getattr(module, attr, None)
+
+
 def _email_hash(address: str) -> str:
     """The bytes contact_index resolves. A display name is never hashed."""
-    try:
-        import address_hash
-    except ImportError:
+    fn = _workspace_attr("address_hash", "address_hash")
+    if not callable(fn):
         return "-"
     try:
-        return str(address_hash.address_hash(address))
+        return str(fn(address))
+    except Exception:
+        return "-"
+
+
+def _phone_hash(number: str) -> str:
+    fn = _workspace_attr("phone_ids", "hash")
+    if not callable(fn):
+        return "-"
+    try:
+        return str(fn(number))
     except Exception:
         return "-"
 
@@ -588,16 +687,22 @@ def _sender_and_date(body, sender_hash: str) -> tuple:
     sender = sender_hash or "-"
     message_date = ""
     if isinstance(body, dict):
-        if body.get("sender_hash"):
+        side = None
+        if body.get("id"):
+            fn = _workspace_attr("phone_tools", "sender_hash_for")
+            if callable(fn):
+                try:
+                    side = fn(str(body.get("id")))
+                except Exception:
+                    side = None
+        if side:
+            sender = str(side)
+        elif body.get("sender_hash"):
             sender = str(body["sender_hash"])
         elif body.get("from_address"):
             sender = _email_hash(str(body["from_address"]))
         elif body.get("phone"):
-            try:
-                import phone_ids
-                sender = str(phone_ids.hash(str(body["phone"])))
-            except Exception:
-                sender = "-"
+            sender = _phone_hash(str(body["phone"]))
         if body.get("when_ms") not in (None, ""):
             message_date = str(body["when_ms"])
         else:
@@ -990,42 +1095,102 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
             on_done(ok)
 
 
+def _related_ids(session_id: str, lineage_key: str):
+    """Sessions whose rows belong to this conversation. None when the walk fails."""
+    ids = []
+    if session_id:
+        ids.append(session_id)
+    if lineage_key and lineage_key not in ids and lineage_key != LINEAGE_UNRESOLVED:
+        ids.append(lineage_key)
+    fn = _workspace_attr("taint", "lineage_sessions")
+    if not callable(fn):
+        return ids
+    try:
+        for sid in fn(session_id) or []:
+            if sid and sid not in ids:
+                ids.append(str(sid))
+    except Exception:
+        return None
+    return ids
+
+
+def _load_rows(conn, session_id: str, lineage_key: str):
+    ids = _related_ids(session_id, lineage_key)
+    if ids is None:
+        return None
+    try:
+        columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+        found = {}
+        if "lineage_key" in columns and "key_id" in columns:
+            for sid in ids:
+                for row in conn.execute(
+                    "SELECT session_id, item_id, state, lineage_key, expires_at, key_id, signature_blob "
+                    "FROM fingerprint_seen WHERE session_id = ?",
+                    (sid,),
+                ):
+                    found[(row["session_id"], row["item_id"])] = {name: row[name] for name in row.keys()}
+            if lineage_key:
+                for row in conn.execute(
+                    "SELECT session_id, item_id, state, lineage_key, expires_at, key_id, signature_blob "
+                    "FROM fingerprint_seen WHERE lineage_key = ?",
+                    (lineage_key,),
+                ):
+                    found[(row["session_id"], row["item_id"])] = {name: row[name] for name in row.keys()}
+        elif "lineage_key" in columns:
+            for sid in ids:
+                for row in conn.execute(
+                    "SELECT session_id, item_id, state, lineage_key, expires_at "
+                    "FROM fingerprint_seen WHERE session_id = ?",
+                    (sid,),
+                ):
+                    item = {name: row[name] for name in row.keys()}
+                    item["key_id"] = ""
+                    item["signature_blob"] = None
+                    found[(row["session_id"], row["item_id"])] = item
+        else:
+            for row in conn.execute(
+                "SELECT session_id, item_id, state, expires_at FROM fingerprint_seen WHERE session_id = ?",
+                (session_id,),
+            ):
+                item = {name: row[name] for name in row.keys()}
+                item["lineage_key"] = ""
+                item["key_id"] = ""
+                item["signature_blob"] = None
+                found[(row["session_id"], row["item_id"])] = item
+    except sqlite3.Error:
+        return None
+    rows = list(found.values())
+    for row in rows:
+        if row.get("lineage_key") != LINEAGE_UNRESOLVED:
+            continue
+        again = resolve_lineage(row["session_id"])
+        if again == LINEAGE_UNRESOLVED:
+            continue
+        try:
+            conn.execute(
+                "UPDATE fingerprint_seen SET lineage_key = ? WHERE session_id = ? AND item_id = ?",
+                (again, row["session_id"], row["item_id"]),
+            )
+            conn.commit()
+        except sqlite3.Error:
+            return None
+        row["lineage_key"] = again
+    return rows
+
+
 def coverage(conn, session_id: str, *, tainted: bool, now: datetime, lineage_key: str = "") -> str:
     """none, present, or unknown. A store error or a missed lineage is unknown."""
     if lineage_key == LINEAGE_UNRESOLVED:
         return "unknown"
     stamp = _stamp(now)
-    try:
-        columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
-        lineage_col = "lineage_key" in columns
-        if lineage_key and lineage_col:
-            rows = conn.execute(
-                "SELECT session_id, item_id, state, lineage_key, expires_at FROM fingerprint_seen "
-                "WHERE session_id = ? OR lineage_key = ?",
-                (session_id, lineage_key),
-            ).fetchall()
-        elif lineage_col:
-            rows = conn.execute(
-                "SELECT session_id, item_id, state, lineage_key, expires_at FROM fingerprint_seen "
-                "WHERE session_id = ?",
-                (session_id,),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT session_id, item_id, state, expires_at FROM fingerprint_seen "
-                "WHERE session_id = ?",
-                (session_id,),
-            ).fetchall()
-    except sqlite3.Error:
+    rows = _load_rows(conn, session_id, lineage_key)
+    if rows is None:
         return "unknown"
     if not rows:
         return "unknown" if tainted else "none"
-    if lineage_col:
-        for row in rows:
-            if row["lineage_key"] == LINEAGE_UNRESOLVED or row["state"] == "gap":
-                return "unknown"
-    elif any(row["state"] == "gap" for row in rows):
-        return "unknown"
+    for row in rows:
+        if row.get("lineage_key") == LINEAGE_UNRESOLVED or row["state"] == "gap":
+            return "unknown"
     # A closed row never improves coverage. Expired outside content stays unknown.
     open_rows = [row for row in rows if row["state"] != "closed"]
     if not open_rows:
@@ -1038,13 +1203,9 @@ def coverage(conn, session_id: str, *, tainted: bool, now: datetime, lineage_key
     key = read_profile_key(_profile_home(), create=False)
     if not _key_matches(conn, key):
         return "unknown"
+    current = key_id(key)
     for row in open_rows:
-        blob = conn.execute(
-            "SELECT signature_blob FROM fingerprint_seen "
-            "WHERE session_id = ? AND item_id = ?",
-            (row["session_id"], row["item_id"]),
-        ).fetchone()
-        if blob is None or not blob["signature_blob"]:
+        if str(row.get("key_id") or "") != current or not row.get("signature_blob"):
             return "unknown"
     return "present"
 
@@ -1089,36 +1250,72 @@ class LookupFailed(sqlite3.Error):
     """A lineage read failed. Callers treat that as unknown, never as his words."""
 
 
-def _shingle_hit(conn, session_id: str, digest: str, stamp: str, lineage_key: str):
+class _DecisionIndex:
+    """One load of the key and the blobs for a single coverage decision."""
+
+    def __init__(self, pieces: dict, key: Optional[bytes], failed: str = ""):
+        self.pieces = pieces
+        self.key = key
+        self.failed = failed
+        self._hmac = {}
+
+    def hit(self, digest: str):
+        if self.failed:
+            raise LookupFailed(self.failed)
+        piece = self._hmac.get(digest)
+        if piece is None:
+            piece = keyed_digest(self.key, digest)
+            self._hmac[digest] = piece
+        return self.pieces.get(piece)
+
+
+_BOUND_INDEX = threading.local()
+
+
+def _build_index(conn, session_id: str, lineage_key: str, stamp: str) -> _DecisionIndex:
     if lineage_key == LINEAGE_UNRESOLVED:
-        raise LookupFailed("lineage unresolved")
+        return _DecisionIndex({}, None, "lineage unresolved")
+    rows = _load_rows(conn, session_id, lineage_key)
+    if rows is None:
+        return _DecisionIndex({}, None, "store")
+    if any(row.get("lineage_key") == LINEAGE_UNRESOLVED for row in rows):
+        return _DecisionIndex({}, None, "lineage unresolved")
     key = read_profile_key(_profile_home(), create=False)
     if not _key_matches(conn, key):
-        raise LookupFailed("fingerprint key unavailable")
+        return _DecisionIndex({}, None, "fingerprint key unavailable")
     if _legacy_shingles(conn, session_id, lineage_key, stamp):
-        raise LookupFailed("legacy shingles")
-    try:
-        if lineage_key:
-            rows = conn.execute(
-                "SELECT item_id, signature_blob FROM fingerprint_seen "
-                "WHERE expires_at > ? AND state = 'present' "
-                "AND (session_id = ? OR lineage_key = ?)",
-                (stamp, session_id, lineage_key),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT item_id, signature_blob FROM fingerprint_seen "
-                "WHERE session_id = ? AND expires_at > ? AND state = 'present'",
-                (session_id, stamp),
-            ).fetchall()
-    except sqlite3.Error as exc:
-        if lineage_key:
-            raise LookupFailed(str(exc)) from exc
-        raise
+        return _DecisionIndex({}, None, "legacy shingles")
+    current = key_id(key)
+    pieces = {}
     for row in rows:
-        if blob_contains(row["signature_blob"] or b"", key, digest):
-            return row
-    return None
+        if row["state"] != "present" or row["expires_at"] <= stamp:
+            continue
+        if str(row.get("key_id") or "") != current:
+            return _DecisionIndex({}, None, "other key")
+        blob = row.get("signature_blob") or b""
+        for offset in range(0, len(blob) - (len(blob) % 8), 8):
+            pieces.setdefault(blob[offset:offset + 8], row["item_id"])
+    return _DecisionIndex(pieces, key)
+
+
+def bind_decision(conn, session_id: str, now: datetime, lineage_key: str = "") -> None:
+    """Load the blobs once for every quote check in this decision."""
+    stamp = _stamp(now)
+    _BOUND_INDEX.value = (
+        (id(conn), session_id, lineage_key, stamp),
+        _build_index(conn, session_id, lineage_key, stamp),
+    )
+
+
+def release_decision() -> None:
+    _BOUND_INDEX.value = None
+
+
+def _index_for(conn, session_id: str, lineage_key: str, stamp: str) -> _DecisionIndex:
+    bound = getattr(_BOUND_INDEX, "value", None)
+    if bound is not None and bound[0] == (id(conn), session_id, lineage_key, stamp):
+        return bound[1]
+    return _build_index(conn, session_id, lineage_key, stamp)
 
 
 def matching_item(conn, session_id: str, message: str, now: datetime, lineage_key: str = ""):
@@ -1128,10 +1325,11 @@ def matching_item(conn, session_id: str, message: str, now: datetime, lineage_ke
     wanted = _message_signatures(message)
     if not wanted:
         return None
+    index = _index_for(conn, session_id, lineage_key, stamp)
     for digest in wanted:
-        hit = _shingle_hit(conn, session_id, digest, stamp, lineage_key)
+        hit = index.hit(digest)
         if hit is not None:
-            return hit["item_id"]
+            return hit
     return None
 
 
@@ -1140,8 +1338,7 @@ def window_stored(conn, session_id: str, words, now: datetime, lineage_key: str 
         return False
     stamp = _stamp(now)
     digest = _digest([_token_hash(word) for word in words])
-    hit = _shingle_hit(conn, session_id, digest, stamp, lineage_key)
-    return hit is not None
+    return _index_for(conn, session_id, lineage_key, stamp).hit(digest) is not None
 
 
 def quotes_stored(conn, session_id: str, message: str, now: datetime, lineage_key: str = "") -> bool:
@@ -1149,11 +1346,16 @@ def quotes_stored(conn, session_id: str, message: str, now: datetime, lineage_ke
     wanted = _message_signatures(message)
     if not wanted:
         return False
+    index = _index_for(conn, session_id, lineage_key, stamp)
     for digest in wanted:
-        hit = _shingle_hit(conn, session_id, digest, stamp, lineage_key)
-        if hit is not None:
+        if index.hit(digest) is not None:
             return True
     return False
+
+
+def mark_unaccounted(conn, session_id: str, lineage_key: str) -> None:
+    """The caller's transaction records taint that no longer has a blob."""
+    _insert_gap(conn, session_id, lineage_key)
 
 
 def forget_item(conn, item_id: str) -> None:

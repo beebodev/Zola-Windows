@@ -911,25 +911,49 @@ def _mark(session_id: str, task_id: str) -> bool:
         return False
 
 
-def _capture_rows(session_id: str, rows: List[Dict[str, Any]]) -> None:
-    """Non-tool mail and text. record_surfaced is the owner."""
+def _capture_rows(session_id: str, rows: List[Dict[str, Any]]) -> bool:
+    """Mark and record together. False means the briefing must not be shown."""
     try:
         from . import read_common
     except ImportError:
         import read_common
     if not rows:
-        return
+        return True
     outside = read_common.memory_outside()
-    if outside is None or not hasattr(outside, "record_surfaced"):
+    if outside is not None and hasattr(outside, "record_surfaced"):
         try:
-            wslog.write_event(
-                "fingerprint_capture_unavailable",
-                channel=str(rows[0].get("source") or "mail"),
-            )
+            outside.record_surfaced(session_id, rows)
         except Exception:
-            pass
-        return
-    outside.record_surfaced(session_id, rows)
+            return False
+        return True
+    marked = _mark(session_id, "")
+    fps = read_common.memory_fingerprints()
+    home = None
+    if fps is not None and callable(getattr(fps, "capture_home", None)):
+        try:
+            home = fps.capture_home()
+        except Exception:
+            home = None
+    gap_ok = True
+    if home is not None and callable(getattr(fps, "note_gap", None)):
+        lineage = session_id
+        if callable(getattr(fps, "resolve_lineage", None)):
+            try:
+                lineage = fps.resolve_lineage(session_id)
+            except Exception:
+                lineage = session_id
+        try:
+            gap_ok = bool(fps.note_gap(session_id, lineage, "unavailable"))
+        except Exception:
+            gap_ok = False
+    try:
+        wslog.write_event(
+            "fingerprint_capture_unavailable",
+            channel=str(rows[0].get("source") or "mail"),
+        )
+    except Exception:
+        pass
+    return marked and gap_ok
 
 
 def _has_loop(rows: List[Dict[str, Any]]) -> bool:
@@ -1105,11 +1129,9 @@ def _post_speech_note(conn, session_id, task_id, turn_id, now, item, speech_atte
     text = _finish_text(session_id, now, [row], {"ordinary": 0, "held": 0, "older": 0}, 0)
     if not text:
         return None
-    if _line_is_mail(row) and not _mark(session_id, task_id):
+    if _line_is_mail(row) and not _capture_rows(session_id, [row]):
         _log("taint_failed", gap=0, returned=0, items=0, chars=0, ms=_ms(started))
         return None
-    if _line_is_mail(row):
-        _capture_rows(session_id, [row])
     _attempts[session_id] = {
         "attempt_id": "",
         "turn_id": turn_id,
@@ -1218,12 +1240,12 @@ def _pre_llm(**kwargs: Any) -> Optional[str]:
             if wrote.get("ok"):
                 _log("empty", gap=1, returned=0, items=0, chars=0, ms=_ms(started), **counts)
             return None
-        if any(_line_is_mail(row) for row in kept) and not _mark(session_id, task_id):
+        if any(_line_is_mail(row) for row in kept) and not _capture_rows(
+            session_id, [row for row in kept if _line_is_mail(row)]
+        ):
             proactive_store.release_surface_attempt(conn, attempt_id)
             _log("taint_failed", gap=1, returned=0, items=0, chars=0, ms=_ms(started))
             return None
-        if any(_line_is_mail(row) for row in kept):
-            _capture_rows(session_id, [row for row in kept if _line_is_mail(row)])
         for loop_id in lapse_ids:
             noted = proactive_store.note_lapse_attempt(conn, loop_id, attempt_id, turn_id)
             if not noted.get("ok"):
@@ -1608,10 +1630,8 @@ def _pending_list(conn, session_id: str, task_id: str, now: datetime) -> str:
         held_retry=held_retry,
     )
     lines.append(sentence)
-    if mail_rows and not _mark(session_id, task_id):
+    if mail_rows and not _capture_rows(session_id, list(mail_rows)):
         return framing.frame_untrusted(TOOL_NAME, "I could not mark this conversation.")
-    if mail_rows:
-        _capture_rows(session_id, list(mail_rows))
     _listings[session_id] = {
         "issued": now,
         "items": handles,

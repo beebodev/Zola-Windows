@@ -610,7 +610,7 @@ class EraseAndHealthTests(_Home):
             if name.endswith(("_data", "_idx", "_content", "_docsize", "_config")):
                 continue
             self.assertIn(name, registered, name)
-        self.assertEqual(store.meta_get(self.conn, store.META_SCHEMA_VERSION), "10")
+        self.assertEqual(store.meta_get(self.conn, store.META_SCHEMA_VERSION), "11")
 
     def test_archive_hides_the_object_and_lift_leaves_health(self) -> None:
         forget.apply_scope(self.conn, {"scope_kind": "archive", "entity_id": "micah"})

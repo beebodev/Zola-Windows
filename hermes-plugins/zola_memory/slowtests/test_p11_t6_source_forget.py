@@ -134,21 +134,67 @@ _SCRIPT = textwrap.dedent(
         pconn.commit()
 
         import hermes_plugins.zola_workspace.read_common as read_common
+        import hermes_plugins.zola_workspace.address_hash as address_hash
+        import hermes_plugins.zola_workspace.phone_ids as phone_ids
         import sqlite3
+        from hermes_cli.plugins import _dispatch_pre_tool_call_hooks, invoke_hook
         fingerprints = read_common.memory_fingerprints()
-        read_raw = gmail.gmail_read_handler({"message_id": message_id})
+
+        def through_hooks(tool_name, args):
+            blocked, _modified = _dispatch_pre_tool_call_hooks(
+                tool_name, args, session_id=session_id, turn_id=turn_id, tool_call_id=tool_name,
+            )
+            if blocked:
+                return blocked
+            if tool_name == "gmail_read":
+                raw = gmail.gmail_read_handler(args)
+            else:
+                raw = phone_tools.phone_read_texts_handler(args)
+            invoke_hook(
+                "transform_tool_result",
+                tool_name=tool_name,
+                args=args,
+                result=raw,
+                session_id=session_id,
+                turn_id=turn_id,
+                tool_call_id=tool_name,
+                duration_ms=1,
+            )
+            return raw
+
+        read_raw = through_hooks("gmail_read", {"message_id": message_id})
         if fingerprints is not None:
             worker = fingerprints._WORKERS.get(session_id)
             if worker is not None:
                 worker.join(timeout=10)
         mem = sqlite3.connect(str(Path(home) / "zola_memory" / "zola_memory.db"))
         seen = [
-            (str(row[0]), str(row[1]))
+            (str(row[0]), str(row[1]), str(row[2]), int(len(row[3] or b"")))
             for row in mem.execute(
-                "SELECT channel, item_id FROM fingerprint_seen WHERE session_id = ?",
+                "SELECT channel, item_id, sender_hash, signature_blob FROM fingerprint_seen WHERE session_id = ?",
                 (session_id,),
             ).fetchall()
         ]
+        email_rows = [row for row in seen if row[0] == "email"]
+        sender_hash = email_rows[0][2] if email_rows else ""
+        lineage_row = mem.execute(
+            "SELECT lineage_key FROM fingerprint_seen WHERE channel = 'email' LIMIT 1"
+        ).fetchone()
+        email_lineage = str(lineage_row[0] or session_id) if lineage_row else session_id
+        expected_sender = address_hash.address_hash("sable@example.com")
+        hash_in_read = expected_sender in str(read_raw)
+        child_session = session_id + "-child"
+        if email_rows:
+            live._conn.execute(
+                "INSERT INTO fingerprint_seen ("
+                "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at, "
+                "signature_blob, lineage_key, key_id) "
+                "SELECT ?, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at, "
+                "signature_blob, lineage_key, key_id FROM fingerprint_seen "
+                "WHERE session_id = ? AND channel = 'email'",
+                (child_session, session_id),
+            )
+            live._conn.commit()
         def _call(name, args):
             return handle_function_call(name, args, session_id=session_id, turn_id=turn_id)
 
@@ -160,6 +206,29 @@ _SCRIPT = textwrap.dedent(
             email = json.loads(email_raw)
         except Exception:
             email = {"raw": str(email_raw)[:180]}
+        live._conn.commit()
+        mem.commit()
+        email_left = [
+            (str(row[0]), str(row[1]), int(len(row[2] or b"")))
+            for row in mem.execute(
+                "SELECT session_id, state, signature_blob FROM fingerprint_seen WHERE channel = 'email'"
+            ).fetchall()
+        ]
+        gap_rows = mem.execute(
+            "SELECT COUNT(*) FROM fingerprint_seen WHERE state = 'gap'"
+        ).fetchone()[0]
+        import importlib
+        fps = importlib.import_module(package_name + ".world.fingerprints")
+        writer = importlib.import_module(package_name + ".world.claim_writer")
+        from datetime import datetime, timezone
+        child_cover = fps.coverage(
+            live._conn, child_session, tainted=True, now=datetime.now(timezone.utc),
+            lineage_key=email_lineage,
+        )
+        repeated = writer.decide_stored(
+            live._conn, child_session, body, coverage=child_cover,
+            now=datetime.now(timezone.utc), lineage_key=email_lineage,
+        )
 
         gmail_key = "gmail:" + message_id
         gmail_digest = proactive_store.address_hash(gmail_key)
@@ -222,11 +291,12 @@ _SCRIPT = textwrap.dedent(
             }
 
         phone_tools.phone_call = phone_call
-        text_raw_read = phone_tools.phone_read_texts_handler({"person": "+15550001111"})
+        text_raw_read = through_hooks("phone_read_texts", {"person": "+15550001111"})
         if fingerprints is not None:
             worker = fingerprints._WORKERS.get(session_id)
             if worker is not None:
                 worker.join(timeout=10)
+        mem.commit()
         text_seen = [
             (str(row[0]), str(row[1]))
             for row in mem.execute(
@@ -284,7 +354,7 @@ _SCRIPT = textwrap.dedent(
                 user_message="Read me my newest email.",
             )
             origin.grant_turn_for_tests(read_turn, "Read me my newest email.")
-            gmail.gmail_read_handler({"message_id": next_id})
+            through_hooks("gmail_read", {"message_id": next_id})
             if fingerprints is not None:
                 worker = fingerprints._WORKERS.get(session_id)
                 if worker is not None:
@@ -359,7 +429,16 @@ _SCRIPT = textwrap.dedent(
             "ok": True,
             "planted": planted.get("result") or ("created" if planted.get("created") else planted.get("reason")),
             "read_framed": "untrusted_tool_result" in str(read_raw),
-            "seen": seen,
+            "seen": [[row[0], row[1]] for row in seen],
+            "sender_hash": sender_hash,
+            "expected_sender": expected_sender,
+            "hash_in_read": hash_in_read,
+            "email_left": email_left,
+            "gap_rows": int(gap_rows),
+            "child_cover": child_cover,
+            "repeat_label": repeated.get("label"),
+            "repeat_reason": repeated.get("reason"),
+            "phone_hash_in_read": phone_ids.hash("+15550001111") in str(text_raw_read),
             "email_state": email.get("state"),
             "email_reason": email.get("reason"),
             "gmail_digest": gmail_digest,
@@ -438,6 +517,15 @@ class SourceForgetLiveOrderTests(unittest.TestCase):
         self.assertTrue(payload["seen"], payload)
         self.assertTrue(payload["read_framed"], payload)
         self.assertTrue(any(row[0] == "email" for row in payload["seen"]), payload["seen"])
+        self.assertEqual(payload["sender_hash"], payload["expected_sender"], payload)
+        self.assertNotEqual(payload["sender_hash"], "-")
+        self.assertFalse(payload["hash_in_read"])
+        self.assertEqual(payload["email_left"], [])
+        self.assertGreater(payload["gap_rows"], 0)
+        self.assertEqual(payload["child_cover"], "unknown")
+        self.assertNotEqual(payload["repeat_label"], "brian")
+        self.assertEqual(payload["repeat_reason"], "coverage_unknown")
+        self.assertFalse(payload["phone_hash_in_read"])
         self.assertEqual(payload["email_state"], "complete", payload["email_reason"])
         self.assertTrue(payload["tomb_has_gmail"], payload)
         self.assertEqual(payload["gmail_left"], 0)

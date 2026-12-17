@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -61,8 +62,42 @@ class KeyedBlobTests(unittest.TestCase):
         self.assertTrue(key.is_file())
         key.unlink()
         self.assertEqual(self._cover(self.conn), "unknown")
-        key.write_bytes(os.urandom(32))
+        fingerprints.capture(
+            self.conn, "s-web", "web", "later", "-", "The late boat leaves at nine from the south dock.", NOW,
+            lineage_key="root-1",
+        )
+        self.assertFalse(key.is_file())
         self.assertEqual(self._cover(self.conn), "unknown")
+        with self.assertRaises(fingerprints.LookupFailed):
+            fingerprints.matching_item(self.conn, "s-web", PAGE, NOW, "root-1")
+
+    def test_a_short_key_file_is_not_replaced(self) -> None:
+        fingerprints.capture(self.conn, "s-web", "web", "page", "-", PAGE, NOW, lineage_key="root-1")
+        key = fingerprints.profile_key_path(self.home)
+        key.write_bytes(b"short")
+        fingerprints.capture(
+            self.conn, "s-web", "web", "later", "-", "The late boat leaves at nine from the south dock.", NOW,
+            lineage_key="root-1",
+        )
+        self.assertEqual(key.read_bytes(), b"short")
+        self.assertEqual(self._cover(self.conn), "unknown")
+
+    def test_two_threads_create_one_key(self) -> None:
+        barrier = threading.Barrier(2)
+        found = []
+
+        def create() -> None:
+            barrier.wait()
+            found.append(fingerprints.read_profile_key(self.home, create=True, conn=self.conn))
+
+        threads = [threading.Thread(target=create) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(len(found), 2)
+        self.assertEqual(found[0], found[1])
+        self.assertEqual(len(found[0]), 32)
 
     def test_over_the_token_cap_is_unknown(self) -> None:
         text = " ".join("word%s" % index for index in range(fingerprints.TOKEN_CAP + 1))

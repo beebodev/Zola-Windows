@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 import time
 from pathlib import Path
-from typing import Callable, Optional, Set
+from typing import Callable, List, Optional, Set
 
 
 # P8-CONNECT: content-free taint store under HERMES_HOME — P8-D09
@@ -149,6 +149,48 @@ def lineage_root(session_id: str) -> Optional[str]:
     except Exception as exc:
         # Unreadable / locked / other open failures — fail closed for readers
         raise LineageLookupError("lineage_state_db_error") from exc
+
+
+def lineage_sessions(session_id: str) -> List[str]:
+    """This session and each parent, root last. A failed walk raises."""
+    sid = str(session_id or "")
+    if not sid:
+        return []
+    if _lineage_root_fn is not None:
+        root = lineage_root(sid)
+        if root and str(root) != sid:
+            return [sid, str(root)]
+        return [sid]
+    db_path = _state_db_path()
+    if not db_path.exists():
+        return [sid]
+    uri = f"file:{db_path.as_posix()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+    try:
+        current = sid
+        seen: Set[str] = set()
+        chain: List[str] = []
+        while current and current not in seen:
+            if len(seen) >= LINEAGE_WALK_CAP:
+                raise LineageLookupError("lineage_walk_cap")
+            seen.add(current)
+            chain.append(current)
+            try:
+                row = conn.execute(
+                    "SELECT parent_session_id FROM sessions WHERE id = ?",
+                    (current,),
+                ).fetchone()
+            except Exception as exc:
+                raise LineageLookupError("lineage_query_error") from exc
+            if row is None:
+                raise LineageLookupError("lineage_missing_row")
+            parent = row[0]
+            if not parent:
+                break
+            current = str(parent)
+        return chain
+    finally:
+        conn.close()
 
 
 def _safe_lineage_root_for_mark(session_id: str) -> Optional[str]:

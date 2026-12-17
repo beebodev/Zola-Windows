@@ -457,6 +457,13 @@ def apply_v9(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO claim_channel (channel) VALUES ('web')")
 
 
+def apply_v11(conn: sqlite3.Connection) -> None:
+    """The key id that signed each blob. Old rows are not re-signed."""
+    seen_cols = {row[1] for row in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+    if "key_id" not in seen_cols:
+        conn.execute("ALTER TABLE fingerprint_seen ADD COLUMN key_id TEXT NOT NULL DEFAULT ''")
+
+
 def apply_v10(conn: sqlite3.Connection) -> None:
     """One keyed signature blob per fingerprint. Old shingle rows are not converted."""
     seen_cols = {row[1] for row in conn.execute("PRAGMA table_info(fingerprint_seen)")}
