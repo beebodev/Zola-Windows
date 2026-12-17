@@ -31,6 +31,11 @@
       "allowed_skips": [
       ]
     },
+    "zola_memory_slow_live": {
+      "min_passed": 1,
+      "allowed_skips": [
+      ]
+    },
     "zola_tools": {
       "min_passed": 44,
       "allowed_skips": [

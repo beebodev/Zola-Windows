@@ -734,6 +734,14 @@ The 60 invented sentences, half of them wrong proposals, are frozen in `hermes-p
 
 A fact the engine cannot write is kept as a note. It is not dropped. A supported outside clause is stored by itself, capped, with the source code derives. The rest of that message is not stored.
 
+## Part 1
+
+Brian approved splitting T7. Part 1 keeps what he says as a plain note. Part 2, later, turns those words into facts. The stage stays off. The old rule stays on until his go-ahead at step 6. While the stage is off, a save does not call the second check.
+
+### Step 1
+
+The slow suite was 48 tests in 111.7 s. The idle limit is about 105 s. `test_p11_t6_hook_live.py` is 1 test and took 14.7 s. It moved to `slowlive/`. New suite `zola_memory_slow_live`, floor 1, TimeoutSec 120, the same value the slow suite already has. `zola_memory_slow` floor stays 47. The two floors sum to 48. After the move: `slowtests` 47 tests in 96.3 s, one failure still open; `slowlive` 1 test in 14.5 s, passed. Both are under 105 s.
+
 ## Known-issue candidates
 
 - Replay R2, accepted limit, privacy page.

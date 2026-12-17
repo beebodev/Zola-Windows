@@ -124,7 +124,7 @@ def bare_sibling_imports():
     for package in ("zola_memory", "zola_workspace"):
         root = _PLUGINS / package
         for path in root.rglob("*.py"):
-            if "tests" in path.parts or "slowtests" in path.parts or path.name.startswith("test_"):
+            if "tests" in path.parts or "slowtests" in path.parts or "slowlive" in path.parts or path.name.startswith("test_"):
                 continue
             label = str(path.relative_to(_PLUGINS)).replace("\\", "/")
             tree = ast.parse(path.read_text(encoding="utf-8"))
