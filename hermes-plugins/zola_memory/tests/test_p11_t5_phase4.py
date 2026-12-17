@@ -346,7 +346,7 @@ class AuditAndQueueTests(_Home):
         now = datetime(2026, 10, 4, tzinfo=timezone.utc)
         self.assertEqual(
             fingerprints.capture(self.conn, "s", "email", "item-b", "h", "hello there friend", now, generation=0),
-            "present",
+            "closed",
         )
         forget._recovery(
             self.conn,

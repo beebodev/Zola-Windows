@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import json
 import sys
+import types
 
 _SOURCE_PREFIX = "_hermes_user_memory.zola_memory__source_"
 _GUIDANCE = "Say you can't do that right now; nothing was saved or removed."
@@ -84,9 +85,21 @@ def forward_time_context(**kwargs):
 _RECALLED_TURN = ""
 
 
+def _recall_box():
+    """One stamp for every loaded copy of this module."""
+    name = "_zola_memory_recalled_turn"
+    box = sys.modules.get(name)
+    if not isinstance(box, types.ModuleType):
+        box = types.ModuleType(name)
+        box.turn_id = ""
+        sys.modules[name] = box
+    return box
+
+
 def clear_recall_for_tests() -> None:
     global _RECALLED_TURN
     _RECALLED_TURN = ""
+    _recall_box().turn_id = ""
 
 
 def _origin_modules():
@@ -116,7 +129,8 @@ def recall_once(**kwargs):
     """Consume the ticket, then recall. One turn, then nothing is kept."""
     global _RECALLED_TURN
     turn_id = str(kwargs.get("turn_id") or "")
-    if turn_id and turn_id == _RECALLED_TURN:
+    box = _recall_box()
+    if turn_id and turn_id == box.turn_id:
         return None
     contexts = []
     seen_contexts = set()
@@ -163,6 +177,7 @@ def recall_once(**kwargs):
             return None
     result = _provider_hook("world.hermes_adapter", "pre_llm_call_hook", "adapter", kwargs)
     if turn_id:
+        box.turn_id = turn_id
         _RECALLED_TURN = turn_id
     return result
 

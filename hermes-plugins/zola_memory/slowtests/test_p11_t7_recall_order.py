@@ -139,9 +139,11 @@ _SCRIPT = textwrap.dedent(
         "order_workspace_first": order_workspace_first,
         "order_memory_first": order_memory_first,
         "workspace_first_alpha": "ALPHA" in workspace_first,
+        "workspace_first_alpha_count": workspace_first.count("ALPHA"),
         "followed_alpha": "ALPHA" in followed,
         "followed_beta": "BETA" in followed,
         "memory_first_alpha": "ALPHA" in memory_first,
+        "memory_first_alpha_count": memory_first.count("ALPHA"),
         "wrapped": bool(getattr(gateway._methods.get("prompt.submit"), "_p9_fix_arm_wrap", False)),
     })
     """
@@ -193,9 +195,11 @@ class RecallOrderLiveTests(unittest.TestCase):
             payload = json.loads(detail)
         self.assertTrue(payload["wrapped"], payload)
         self.assertTrue(payload["workspace_first_alpha"], payload)
+        self.assertEqual(payload["workspace_first_alpha_count"], 1, payload)
         self.assertTrue(payload["followed_beta"], payload)
         self.assertFalse(payload["followed_alpha"], payload)
         self.assertTrue(payload["memory_first_alpha"], payload)
+        self.assertEqual(payload["memory_first_alpha_count"], 1, payload)
 
 
 if __name__ == "__main__":

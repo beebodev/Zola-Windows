@@ -47,7 +47,7 @@ def channel_for(tool_name: str) -> str:
         from . import fingerprints
     except ImportError:
         from world import fingerprints
-    return fingerprints.TOOL_CHANNEL.get(tool_name, "tool_result")
+    return fingerprints.canonical_channel(tool_name)
 
 
 def _item_id(kwargs: dict) -> str:
@@ -64,16 +64,10 @@ def _item_id(kwargs: dict) -> str:
 
 def _lineage(session_id: str) -> str:
     try:
-        from . import cross_plugin
+        from . import fingerprints
     except ImportError:
-        from world import cross_plugin
-    workspace_taint = cross_plugin.resolve_workspace("taint", "lineage_root")
-    if workspace_taint is None:
-        return ""
-    try:
-        return str(workspace_taint.lineage_root(session_id) or "")
-    except Exception:
-        return ""
+        from world import fingerprints
+    return fingerprints.resolve_lineage(session_id)
 
 
 def _mark(session_id: str, task_id: str) -> None:
@@ -105,20 +99,39 @@ def before_tool(**kwargs):
     return None
 
 
-def _only_his_turns(result) -> bool:
-    rows = None
+def _his_role(row) -> bool:
+    if not isinstance(row, dict):
+        return False
+    return str(row.get("role") or "").lower() in ("user", "brian")
+
+
+def _message_rows(result):
     if isinstance(result, dict):
-        rows = result.get("messages") or result.get("results")
-    elif isinstance(result, list):
-        rows = result
+        rows = result.get("messages")
+        if not isinstance(rows, list):
+            rows = result.get("results")
+        return rows if isinstance(rows, list) else None
+    if isinstance(result, list):
+        return result
+    return None
+
+
+def _only_his_turns(result) -> bool:
+    rows = _message_rows(result)
     if not isinstance(rows, list) or not rows:
         return False
-    for row in rows:
-        if not isinstance(row, dict):
-            return False
-        if str(row.get("role") or "") not in ("user", "brian"):
-            return False
-    return True
+    return all(_his_role(row) for row in rows)
+
+
+def _without_his_turns(result):
+    rows = _message_rows(result)
+    if not isinstance(rows, list):
+        return result
+    kept = [row for row in rows if not _his_role(row)]
+    if isinstance(result, dict):
+        key = "messages" if isinstance(result.get("messages"), list) else "results"
+        return {**result, key: kept}
+    return kept
 
 
 def _remember(session_id: str, payload) -> None:
@@ -144,18 +157,17 @@ def after_tool(**kwargs):
     session_id = str(kwargs.get("session_id") or "")
     channel = channel_for(name)
     item_id = _item_id(kwargs)
-    result = kwargs.get("result")
     try:
         from . import fingerprints
     except ImportError:
         from world import fingerprints
+    result = fingerprints.unwrap_tool_result(kwargs.get("result"))
     if name == "session_search" and _only_his_turns(result):
         fingerprints.delete_pending(session_id, channel, item_id)
         return None
     if name == "session_search":
         _mark(session_id, str(kwargs.get("task_id") or ""))
-    if str(kwargs.get("status") or "") == "error":
-        return None
+        result = _without_his_turns(result)
     if _FAIL:
         raise RuntimeError("capture failed")
     _remember(session_id, result)

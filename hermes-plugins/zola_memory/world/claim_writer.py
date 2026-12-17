@@ -400,6 +400,8 @@ def _party_for_hash(conn, sender_hash: str, channel: str = ""):
 def _sources_from_store(conn, session_id: str, turn_id: str, now: datetime, lineage_key: str = "") -> list:
     # P11-T4: this turn and the one before it. An empty turn id keeps the session's rows.
     stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if lineage_key == fingerprints.LINEAGE_UNRESOLVED:
+        return []
     if lineage_key:
         rows = conn.execute(
             "SELECT item_id, channel, sender_hash, turn_id, seen_at, message_date FROM fingerprint_seen "
@@ -475,22 +477,25 @@ def live_context() -> dict:
             from . import cross_plugin
         except ImportError:
             from world import cross_plugin
-        workspace_taint = cross_plugin.resolve_workspace("taint", "is_tainted")
-        if workspace_taint is None:
-            memlog.write_event("zola_memory.safety_lookup_failed", what="taint")
-            tainted = True
-        else:
-            try:
-                tainted = bool(workspace_taint.is_tainted(session_id))
-                if hasattr(workspace_taint, "lineage_root"):
-                    lineage = str(workspace_taint.lineage_root(session_id) or "")
-            except Exception:
-                tainted = True
-        coverage = fingerprints.coverage(
-            conn, session_id, tainted=tainted, now=now, lineage_key=lineage
-        )
-        sources = _sources_from_store(conn, session_id, turn_id, now, lineage)
+        lineage = fingerprints.resolve_lineage(session_id)
         generation = forget.get_consolidation_generation(conn)
+        if lineage == fingerprints.LINEAGE_UNRESOLVED:
+            coverage = "unknown"
+            sources = []
+        else:
+            workspace_taint = cross_plugin.resolve_workspace("taint", "is_tainted")
+            if workspace_taint is None:
+                memlog.write_event("zola_memory.safety_lookup_failed", what="taint")
+                tainted = True
+            else:
+                try:
+                    tainted = bool(workspace_taint.is_tainted(session_id))
+                except Exception:
+                    tainted = True
+            coverage = fingerprints.coverage(
+                conn, session_id, tainted=tainted, now=now, lineage_key=lineage
+            )
+            sources = _sources_from_store(conn, session_id, turn_id, now, lineage)
     return {
         "conn": conn,
         "session_id": session_id,

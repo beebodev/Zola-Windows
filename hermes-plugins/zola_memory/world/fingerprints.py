@@ -205,20 +205,26 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
         hashes = shingle_hashes(text)
     except Exception:
         return "seen"
-    if not hashes and pending_id and pending_id != item_id:
+    if not hashes:
         with store.locked(conn):
             conn.execute("BEGIN IMMEDIATE")
             try:
                 conn.execute(
-                    "DELETE FROM fingerprint_seen WHERE session_id = ? AND channel = ? "
-                    "AND item_id = ? AND state = 'pending'",
-                    (session_id, channel, pending_id),
+                    "UPDATE fingerprint_seen SET state = 'closed' "
+                    "WHERE session_id = ? AND channel = ? AND item_id = ?",
+                    (session_id, channel, item_id),
                 )
+                if pending_id and pending_id != item_id:
+                    conn.execute(
+                        "DELETE FROM fingerprint_seen WHERE session_id = ? AND channel = ? "
+                        "AND item_id = ? AND state = 'pending'",
+                        (session_id, channel, pending_id),
+                    )
                 conn.execute("COMMIT")
             except Exception:
                 conn.execute("ROLLBACK")
                 raise
-        return "seen"
+        return "closed"
     with store.locked(conn):
         conn.execute("BEGIN IMMEDIATE")
         try:
@@ -268,9 +274,80 @@ TOOL_CHANNEL = {
 }
 
 
+CHANNEL_NAMES = frozenset(
+    {
+        "email",
+        "text",
+        "notification",
+        "web",
+        "tool_result",
+        "calendar",
+        "contacts",
+        "conversation",
+    }
+)
+
+# A lookup that failed. Coverage stays unknown; it is not the same as "no parent".
+LINEAGE_UNRESOLVED = "lineage-unresolved"
+
+
 def canonical_channel(name: str) -> str:
-    """A tool name becomes its channel. A channel name stays as it is."""
-    return TOOL_CHANNEL.get(name, name)
+    """One map for the pending row and the capture. Unknown tools are tool_result."""
+    if name in TOOL_CHANNEL:
+        return TOOL_CHANNEL[name]
+    if name in CHANNEL_NAMES:
+        return name
+    return "tool_result"
+
+
+def resolve_lineage(session_id: str) -> str:
+    """The conversation's root. A failed lookup is LINEAGE_UNRESOLVED, never blank."""
+    try:
+        from . import cross_plugin
+    except ImportError:
+        from world import cross_plugin
+    workspace_taint = cross_plugin.resolve_workspace("taint", "lineage_root")
+    if workspace_taint is None or not hasattr(workspace_taint, "lineage_root"):
+        return LINEAGE_UNRESOLVED
+    try:
+        root = workspace_taint.lineage_root(session_id)
+    except Exception:
+        return LINEAGE_UNRESOLVED
+    if root is None:
+        return str(session_id or "") or LINEAGE_UNRESOLVED
+    text = str(root).strip()
+    if not text:
+        return LINEAGE_UNRESOLVED
+    return text
+
+
+def unwrap_tool_result(payload):
+    """Hermes passes a JSON string. Workspace wraps that string in a frame."""
+    if not isinstance(payload, str):
+        return payload
+    text = payload.strip()
+    if text.startswith("<untrusted_tool_result"):
+        end = text.rfind("</untrusted_tool_result>")
+        start = text.find("\n\n")
+        if start != -1 and end > start:
+            text = text[start + 2:end].strip()
+    if text[:1] in "{[":
+        try:
+            return json.loads(text)
+        except Exception:
+            return text
+    return text
+
+
+def _body_text(body) -> str:
+    if isinstance(body, str):
+        return body
+    if isinstance(body, dict):
+        for key in ("body", "text", "content", "snippet"):
+            value = body.get(key)
+            if isinstance(value, str) and value.strip():
+                return value
+    return json.dumps(body, ensure_ascii=False, default=str)
 
 
 _CAPTURE_HOME: Optional[Path] = None
@@ -388,21 +465,37 @@ def _sender_and_date(body, sender_hash: str) -> tuple:
 def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "-", lineage_key: str = "", pending_id: str = "") -> None:
     tool_name = channel if channel in TOOL_CHANNEL else ""
     channel = canonical_channel(channel)
+    payload = unwrap_tool_result(payload)
     bodies = [payload]
     if isinstance(payload, dict):
         for key in ("messages", "items", "emails"):
             rows = payload.get(key)
-            if isinstance(rows, list) and rows:
+            if isinstance(rows, list):
                 bodies = list(rows)
                 break
-    last = len(bodies) - 1
-    for index, body in enumerate(bodies):
-        text = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False, default=str)
+    if not bodies:
+        if pending_id:
+            close_pending(session_id, channel, pending_id)
+        return
+    state = {"left": len(bodies), "ok": True}
+    lock = threading.Lock()
+
+    def on_done(ok: bool) -> None:
+        with lock:
+            state["ok"] = state["ok"] and bool(ok)
+            state["left"] -= 1
+            if state["left"] > 0:
+                return
+            finished = state["ok"]
+        if finished and pending_id:
+            delete_pending(session_id, channel, pending_id)
+
+    for body in bodies:
+        text = _body_text(body)
         sender, message_date = _sender_and_date(body, sender_hash)
         capture_shown(
             session_id, channel, stable_item_id(body), text, sender, message_date,
-            lineage_key=lineage_key, tool_name=tool_name,
-            pending_id=pending_id if index == last else "",
+            lineage_key=lineage_key, tool_name=tool_name, on_done=on_done,
         )
 
 
@@ -444,6 +537,25 @@ def mark_pending(session_id: str, channel: str, item_id: str, lineage_key: str =
                     "WHERE session_id = ? AND channel = ? AND item_id = ?",
                     (lineage_key, session_id, channel, item_id),
                 )
+            conn.execute("COMMIT")
+    finally:
+        if opened and conn is not None:
+            conn.close()
+
+
+def close_pending(session_id: str, channel: str, item_id: str) -> None:
+    """Nothing quotable. The call is finished and does not block his words."""
+    conn, opened = _open_capture()
+    if conn is None:
+        return
+    try:
+        with store.locked(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "UPDATE fingerprint_seen SET state = 'closed' "
+                "WHERE session_id = ? AND channel = ? AND item_id = ? AND state = 'pending'",
+                (session_id, channel, item_id),
+            )
             conn.execute("COMMIT")
     finally:
         if opened and conn is not None:
@@ -512,13 +624,20 @@ def _drain(session_id: str) -> None:
                 _WORKERS.pop(session_id, None)
                 return
             job = queue.pop(0)
+        args, on_done = job if isinstance(job, tuple) and len(job) == 2 and isinstance(job[0], tuple) else (job, None)
         try:
-            _capture_once(*job)
+            _capture_once(*args)
+            ok = True
         except Exception:
-            pass
+            ok = False
+        if on_done is not None:
+            try:
+                on_done(ok)
+            except Exception:
+                pass
 
 
-def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender_hash: str = "-", message_date: str = "", lineage_key: str = "", tool_name: str = "", pending_id: str = "") -> None:
+def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender_hash: str = "-", message_date: str = "", lineage_key: str = "", tool_name: str = "", pending_id: str = "", on_done=None) -> None:
     """Workspace entry. A failure or a slow store does not change the tool result."""
     # P11-T4: one worker per session. Over the cap, the item is seen and not shingled.
     # P11-T4: read the turn id here. The worker thread does not see the tool context.
@@ -534,55 +653,71 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
             generation = int(forget.get_consolidation_generation(probe))
         except Exception:
             generation = -1
+    args = (
+        session_id, channel, item_id, text, sender_hash, turn_id, generation,
+        message_date, lineage_key, tool_name, pending_id,
+    )
     if _CAPTURE_CONN is not None:
         try:
-            _capture_once(
-                session_id, channel, item_id, text, sender_hash, turn_id, generation,
-                message_date, lineage_key, tool_name, pending_id,
-            )
+            _capture_once(*args)
+            ok = True
         except Exception:
-            return
+            ok = False
+        if on_done is not None:
+            on_done(ok)
         return
     if _CAPTURE_HOME is None:
+        if on_done is not None:
+            on_done(False)
         return
     start = False
+    worker = None
     with _QUEUE_LOCK:
         queue = _QUEUES.setdefault(session_id, [])
         if len(queue) >= _CAPTURE_CAP:
             over = True
         else:
-            queue.append((
-                session_id, channel, item_id, text, sender_hash, turn_id, generation,
-                message_date, lineage_key, tool_name, pending_id,
-            ))
+            queue.append((args, on_done))
             over = False
             worker = _WORKERS.get(session_id)
             if not _HOLD_DRAIN and (worker is None or not worker.is_alive()):
                 worker = threading.Thread(target=_drain, args=(session_id,), daemon=True)
                 _WORKERS[session_id] = worker
                 start = True
-    if start:
+    if start and worker is not None:
         try:
             worker.start()
         except Exception:
-            return
+            pass
     if over:
         try:
             _mark_seen_only(session_id, channel, item_id, sender_hash, turn_id)
+            ok = True
         except Exception:
-            return
+            ok = False
+        if on_done is not None:
+            on_done(ok)
 
 
 def coverage(conn, session_id: str, *, tainted: bool, now: datetime, lineage_key: str = "") -> str:
-    """none, present, or unknown. A store error is unknown."""
+    """none, present, or unknown. A store error or a missed lineage is unknown."""
+    if lineage_key == LINEAGE_UNRESOLVED:
+        return "unknown"
     stamp = _stamp(now)
     try:
         columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
-        if lineage_key and "lineage_key" in columns:
+        lineage_col = "lineage_key" in columns
+        if lineage_key and lineage_col:
             rows = conn.execute(
-                "SELECT session_id, item_id, state FROM fingerprint_seen "
+                "SELECT session_id, item_id, state, lineage_key FROM fingerprint_seen "
                 "WHERE expires_at > ? AND (session_id = ? OR lineage_key = ?)",
                 (stamp, session_id, lineage_key),
+            ).fetchall()
+        elif lineage_col:
+            rows = conn.execute(
+                "SELECT session_id, item_id, state, lineage_key FROM fingerprint_seen "
+                "WHERE session_id = ? AND expires_at > ?",
+                (session_id, stamp),
             ).fetchall()
         else:
             rows = conn.execute(
@@ -594,7 +729,14 @@ def coverage(conn, session_id: str, *, tainted: bool, now: datetime, lineage_key
         return "unknown"
     if not rows:
         return "unknown" if tainted else "none"
-    for row in rows:
+    if lineage_col:
+        for row in rows:
+            if row["lineage_key"] == LINEAGE_UNRESOLVED:
+                return "unknown"
+    open_rows = [row for row in rows if row["state"] != "closed"]
+    if not open_rows:
+        return "none"
+    for row in open_rows:
         if row["state"] != "present":
             return "unknown"
         live = conn.execute(
@@ -612,6 +754,8 @@ class LookupFailed(sqlite3.Error):
 
 
 def _shingle_hit(conn, session_id: str, digest: str, stamp: str, lineage_key: str):
+    if lineage_key == LINEAGE_UNRESOLVED:
+        raise LookupFailed("lineage unresolved")
     try:
         if lineage_key:
             return conn.execute(

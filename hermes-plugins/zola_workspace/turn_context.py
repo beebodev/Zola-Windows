@@ -206,7 +206,6 @@ RECALL_OWNER = True
 
 def _recall_once(kwargs):
     """The same owner the memory hook calls. Nothing is kept for the next turn."""
-    parts = []
     for name, mod in list(sys.modules.items()):
         if str(name).split(".")[-1] != "command_forward":
             continue
@@ -224,10 +223,8 @@ def _recall_once(kwargs):
         else:
             text = ""
         if text.strip():
-            parts.append(text)
-    if not parts:
-        return None
-    return {"context": "\n\n".join(parts)}
+            return {"context": text}
+    return None
 
 
 def is_brian_turn(turn_id: Optional[str] = None) -> bool:
