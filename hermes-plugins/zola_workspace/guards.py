@@ -771,40 +771,8 @@ def evaluate_memory_taint(
     if name == TOOL_SKILL_MANAGE:
         return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_SKILL_MANAGE}
 
-    user_message = _user_message_for_turn(**kwargs)
-    if user_message is None:
-        # P8-CONNECT: missing turn when tainted → block — P8-D09
-        return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_MEMORY_TAINT}
-
-    # P8-CONNECT-FIX: phrase and lead-ins, then exact words after the phrase — P8-D09
-    try:
-        suffix = _save_request_suffix(user_message)
-    except Exception:
-        return {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_MEMORY_TAINT}
-    if suffix is None:
-        _count_memory_decision(
-            wslog.LOG_EVENT_SAVE_BLOCKED, session_id, name, "block", "save_phrase"
-        )
-        decision = {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_MEMORY_SAVE_REQUEST}
-        _shadow_observe("block", session_id, kwargs.get("turn_id"))
-        return decision
-
-    # P8-CONNECT: operations[] — block WHOLE batch if any op fails — P8-D09
-    # MEMFILE-GUARD: a tainted add or replace must equal his words.
-    for op in ops:
-        fact = _fact_text_from_op(op)
-        fact_key = _fact_compare_key(fact)
-        if not tainted_add_matches(fact_key, suffix):
-            _count_memory_decision(
-                wslog.LOG_EVENT_EXACT_WORDS_BLOCKED, session_id, name, "block", "exact_words"
-            )
-            decision = {"action": ACTION_BLOCK, "message": BLOCK_MESSAGE_MEMORY_TAINT}
-            _shadow_observe("block", session_id, kwargs.get("turn_id"))
-            return decision
-    _count_memory_decision(
-        wslog.LOG_EVENT_SAVE_ALLOWED_TAINTED, session_id, name, "allow", "exact_words"
-    )
-    _shadow_observe("allow", session_id, kwargs.get("turn_id"))
+    # The save-phrase rule and the exact-words check are off for a memory save.
+    # Whose words they are is decided when the save is stored. skill_manage stays blocked.
     return None
 
 

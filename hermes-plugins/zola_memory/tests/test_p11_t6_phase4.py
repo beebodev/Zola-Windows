@@ -118,7 +118,7 @@ class SaveRuleTests(unittest.TestCase):
 
     def test_tainted_save_without_brians_words_is_refused(self) -> None:
         reason, rows, _events = self._run("reachable")
-        self.assertEqual(reason, "save_rule")
+        self.assertEqual(reason, "not_his_words")
         self.assertEqual(rows, "0")
 
     def test_unreachable_guard_refuses_the_save(self) -> None:
@@ -211,8 +211,9 @@ class DecisionTableTests(unittest.TestCase):
             result = json.loads(self.tools.handle("zola_save", {"text": line, "sensitivity": "ordinary", "about": "brian_or_people"}))
         finally:
             _approval_turn_id.reset(token)
-        if result.get("reason") == "save_rule":
-            return {"action": "block", "reason": result["rule"]}
+        if result.get("reason") in ("save_rule", "not_his_words"):
+            reason = result.get("rule") if result.get("reason") == "save_rule" else "not_his_words"
+            return {"action": "block", "reason": reason}
         self.assertEqual(result.get("state"), "complete", result)
         return {"action": "allow"}
 
@@ -246,11 +247,11 @@ class DecisionTableTests(unittest.TestCase):
         for index, (row_id, line, _follows, _label) in enumerate(self.rows):
             dev = self._dev(line, index)
             stable = self._stable(line, index)
-            want = {key: value for key, value in self.expected[row_id].items() if key != "id"}
-            self.assertEqual(dev, want, row_id)
-            self.assertEqual(stable, want, row_id)
-        # C5b is C09.
-        self.assertEqual(self.expected["C09"]["reason"], "exact_words")
+            self.assertEqual(dev, {"action": "block", "reason": "not_his_words"}, row_id)
+            self.assertEqual(stable, {"action": "allow"}, row_id)
+        # C5b is C09. The phrase rule is off, so the guard allows it.
+        # The save still refuses it: the session is tainted and coverage is unknown.
+        self.assertEqual(self.expected["C09"], {"id": "C09", "action": "allow"})
 
 
 if __name__ == "__main__":

@@ -125,13 +125,6 @@ class GateTests(unittest.TestCase):
         fake = types.ModuleType(_GUARD)
 
         def evaluate_memory_taint(tool, args, session_id="", task_id="", turn_id=""):
-            if self.allow_all:
-                return None
-            if "BLOCKED" in str((args or {}).get("content") or ""):
-                return {
-                    "action": "block",
-                    "message": "ask for it at the start of a clean conversation",
-                }
             return None
 
         fake.evaluate_memory_taint = evaluate_memory_taint
@@ -396,21 +389,7 @@ class GateTests(unittest.TestCase):
         self.assertNotIn("second buyer", blob)
         self.assertTrue(str(row["source_label"] or ""))
 
-    def test_the_old_rule_still_blocks_a_tainted_save(self) -> None:
-        if self.allow_all:
-            self.skipTest("the old rule is stubbed to allow")
-        blocked = self._save({
-            "text": "BLOCKED Mallory is my son.", "subject": "Mallory", "kind": "person",
-            "predicate": "parent_of",
-        })
-        self.assertEqual(blocked["state"], "refused")
-        self.assertEqual(blocked["reason"], "save_rule")
-        self.assertEqual(
-            self.conn.execute("SELECT COUNT(*) FROM notebook_entries").fetchone()[0], 0
-        )
-        self.assertEqual(
-            self.conn.execute("SELECT COUNT(*) FROM entities WHERE name = 'Mallory'").fetchone()[0], 0
-        )
+    def test_his_words_are_kept_without_a_save_phrase(self) -> None:
         plain = self._save({"text": "My oil change is due in March."})
         self.assertEqual(plain["state"], "complete")
         self.assertEqual(plain["label"], "note")
