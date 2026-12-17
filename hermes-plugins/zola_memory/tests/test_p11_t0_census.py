@@ -95,31 +95,41 @@ def _bare_sibling(node, siblings) -> bool:
     return False
 
 
+def _scan_bare(body, siblings, found, fallback: bool, file_label: str) -> None:
+    for node in body:
+        if isinstance(node, ast.Try):
+            relative = _body_has_relative_import(node.body)
+            _scan_bare(node.body, siblings, found, fallback, file_label)
+            for handler in node.handlers:
+                _scan_bare(
+                    handler.body,
+                    siblings,
+                    found,
+                    fallback or (relative and _import_error_handler(handler)),
+                    file_label,
+                )
+            _scan_bare(node.orelse, siblings, found, fallback, file_label)
+            _scan_bare(node.finalbody, siblings, found, fallback, file_label)
+            continue
+        if not fallback and _bare_sibling(node, siblings):
+            found.append("%s:%s" % (file_label, node.lineno))
+        for child_name in ("body", "orelse", "finalbody"):
+            child = getattr(node, child_name, None)
+            if isinstance(child, list):
+                _scan_bare(child, siblings, found, fallback, file_label)
+
+
+def bare_imports_from_source(source: str, siblings) -> list:
+    """Bare sibling imports in one snippet. A return of None is not a fallback."""
+    found = []
+    _scan_bare(ast.parse(source).body, set(siblings), found, False, "snippet")
+    return found
+
+
 def bare_sibling_imports():
     """Absolute imports of a plugin sibling that are not the fallback for a relative import."""
     siblings = _sibling_names()
     found = []
-
-    def scan(body, fallback: bool, file_label: str):
-        for node in body:
-            if isinstance(node, ast.Try):
-                relative = _body_has_relative_import(node.body)
-                scan(node.body, fallback, file_label)
-                for handler in node.handlers:
-                    scan(
-                        handler.body,
-                        fallback or (relative and _import_error_handler(handler)),
-                        file_label,
-                    )
-                scan(node.orelse, fallback, file_label)
-                scan(node.finalbody, fallback, file_label)
-                continue
-            if not fallback and _bare_sibling(node, siblings):
-                found.append("%s:%s" % (file_label, node.lineno))
-            for child_name in ("body", "orelse", "finalbody"):
-                child = getattr(node, child_name, None)
-                if isinstance(child, list):
-                    scan(child, fallback, file_label)
 
     for package in ("zola_memory", "zola_workspace"):
         root = _PLUGINS / package
@@ -128,7 +138,7 @@ def bare_sibling_imports():
                 continue
             label = str(path.relative_to(_PLUGINS)).replace("\\", "/")
             tree = ast.parse(path.read_text(encoding="utf-8"))
-            scan(tree.body, False, label)
+            _scan_bare(tree.body, siblings, found, False, label)
     return found
 
 
@@ -858,6 +868,13 @@ class CensusTests(unittest.TestCase):
     def test_no_bare_sibling_import(self) -> None:
         found = bare_sibling_imports()
         self.assertEqual(found, [], "\n".join(found))
+
+    def test_return_none_is_not_a_relative_fallback(self) -> None:
+        siblings = {"llm_access"}
+        hidden = "try:\n    import llm_access\nexcept ImportError:\n    return None\n"
+        allowed = "try:\n    from . import llm_access\nexcept ImportError:\n    import llm_access\n"
+        self.assertEqual(bare_imports_from_source(hidden, siblings), ["snippet:2"])
+        self.assertEqual(bare_imports_from_source(allowed, siblings), [])
 
     def test_guard_rules_have_a_production_caller(self) -> None:
         reachable = reachable_functions()

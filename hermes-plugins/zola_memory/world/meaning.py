@@ -32,9 +32,9 @@ def set_checker_for_tests(checker) -> None:
 def _llm():
     """The same bridge consolidation uses. No separate key."""
     try:
-        import llm_access
+        from .. import llm_access
     except ImportError:
-        return None
+        import llm_access
     ctx = llm_access.get_collector()
     if ctx is None:
         return None

@@ -63,8 +63,12 @@ def main() -> int:
     load_memory_provider("zola_memory", register_skills=False)
     package = type(live).__module__.rsplit(".", 1)[0]
     import importlib
+    import importlib.util
     meaning = importlib.import_module(package + ".world.meaning")
-    corpus = importlib.import_module(package + ".world.meaning_corpus")
+    corpus_file = Path(__file__).resolve().parent / "meaning_corpus.py"
+    spec = importlib.util.spec_from_file_location("meaning_corpus", corpus_file)
+    corpus = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(corpus)
     tools = importlib.import_module(package + ".world.memory_tools")
     meaning.set_checker_for_tests(None)
     started = time.perf_counter()

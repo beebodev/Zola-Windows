@@ -752,6 +752,10 @@ The forget test's child coverage was `unknown` for the same missing row. The chi
 
 A note is not refused because its first word is call, text, email, forget, or remind. She decides what is worth keeping. Code still decides whose words they are. A note does not ask whether a name is a person or a vehicle. An unresolved name is left off the row. Quotes, dashes, case, and spacing are normalised before the words are compared. A reworded sentence is still refused. A PIN, a password, or a code given for a door, safe, gate, garage, or account is still refused. A zip code, an area code, and a code sheet are not. While the stage is off, a save does not call the second check. `test_a_note_keeps_ordinary_words` failed first on `not_kept`, then passed. The gate file is 34 tests, one skipped.
 
+### Step 4
+
+`world/meaning.py` imported `llm_access` by a bare name, and a failed import returned none, which the check treats as unsure. The import is now relative, with the bare name only in the import-error fallback. Nothing else in that file changed. The census test already failed on `zola_memory/world/meaning.py:35`. A snippet test now fails a bare import whose handler only returns none, and allows one that follows a relative import. Both pass. `meaning_corpus.py` moved from `world/` to `hold/`.
+
 ## Known-issue candidates
 
 - Replay R2, accepted limit, privacy page.
