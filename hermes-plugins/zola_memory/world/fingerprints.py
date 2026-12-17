@@ -341,7 +341,7 @@ def _drop_for_forget(conn, session_id: str, item_id: str, generation: int) -> bo
     return forget.forget_touches(conn, item_id, session_id, generation)
 
 
-def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime, turn_id: str = "", generation: int = -1, message_date: str = "", lineage_key: str = "", tool_name: str = "", pending_id: str = ""):
+def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime, turn_id: str = "", generation: int = -1, message_date: str = "", lineage_key: str = "", tool_name: str = "", pending_id: str = "", key_home: Optional[Path] = None):
     """Write the seen row, then shingles. A shingle failure leaves state seen."""
     seen_at = _stamp(now)
     expires = _expires(now if now.tzinfo else now.replace(tzinfo=timezone.utc))
@@ -435,7 +435,7 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
         conn.execute("BEGIN IMMEDIATE")
         try:
             try:
-                key = read_profile_key(_profile_home(), create=True, conn=conn)
+                key = read_profile_key(key_home or _profile_home(), create=True, conn=conn)
             except KeyUnreadable:
                 conn.execute("ROLLBACK")
                 return "unknown"
@@ -651,12 +651,14 @@ def _capture_once(
     lineage_key: str = "",
     tool_name: str = "",
     pending_id: str = "",
+    bound_home: Optional[Path] = None,
 ) -> None:
-    conn = _CAPTURE_CONN
+    conn = None if bound_home is not None else _CAPTURE_CONN
     opened = False
+    home = Path(bound_home) if bound_home is not None else _CAPTURE_HOME
     try:
-        if conn is None and _CAPTURE_HOME is not None:
-            conn = store.open_store(_CAPTURE_HOME)
+        if conn is None and home is not None:
+            conn = store.open_store(home)
             opened = True
         if conn is None:
             return "seen"
@@ -678,6 +680,7 @@ def _capture_once(
             lineage_key,
             tool_name,
             pending_id,
+            key_home=home,
         )
     finally:
         if opened and conn is not None:
@@ -1312,9 +1315,15 @@ def _drain(session_id: str) -> None:
                 _WORKERS.pop(session_id, None)
                 return
             job = queue.pop(0)
-        args, on_done = job if isinstance(job, tuple) and len(job) == 2 and isinstance(job[0], tuple) else (job, None)
+        if isinstance(job, tuple) and len(job) == 3 and isinstance(job[0], tuple):
+            args, on_done, bound_home = job
+        elif isinstance(job, tuple) and len(job) == 2 and isinstance(job[0], tuple):
+            args, on_done = job
+            bound_home = None
+        else:
+            args, on_done, bound_home = job, None, None
         try:
-            ok = _capture_once(*args) in ("present", "closed")
+            ok = _capture_once(*args, bound_home=bound_home) in ("present", "closed")
         except Exception:
             ok = False
         if on_done is not None:
@@ -1363,7 +1372,7 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
         if len(queue) >= _CAPTURE_CAP:
             over = True
         else:
-            queue.append((args, on_done))
+            queue.append((args, on_done, _CAPTURE_HOME))
             over = False
             worker = _WORKERS.get(session_id)
             if not _HOLD_DRAIN and (worker is None or not worker.is_alive()):

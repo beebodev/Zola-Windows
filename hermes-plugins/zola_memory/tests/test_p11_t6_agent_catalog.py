@@ -184,21 +184,45 @@ _SCRIPT = textwrap.dedent(
     save_state = ""
     save_reason = ""
     if agent_enabled:
-        turn = sys.modules.get("hermes_plugins.zola_workspace.turn_context")
         session = getattr(agent, "session_id", "") or "sess-probe"
-        if turn is not None:
-            turn.record_pre_llm_call(
-                turn_id="turn-probe",
-                task_id=session,
-                session_id=session,
-                platform="tui",
-                user_message="probe",
-            )
-        from tools.approval_context import _approval_turn_id
-        _approval_turn_id.set("turn-probe")
+        loaded = [
+            (name, mod)
+            for name, mod in list(sys.modules.items())
+            if name.endswith(".turn_context") and "zola_workspace" in name
+            and callable(getattr(mod, "record_pre_llm_call", None))
+        ]
+        for name, _mod in loaded[1:]:
+            sys.modules.pop(name, None)
+        loaded = loaded[:1]
+        if not loaded:
+            turn = types.ModuleType("hermes_plugins.zola_workspace.turn_context")
+            turn._records = {}
+            def _record(**kwargs):
+                turn._records[str(kwargs.get("turn_id") or "")] = types.SimpleNamespace(**kwargs)
+            def _get(turn_id):
+                return turn._records.get(str(turn_id or ""))
+            turn.record_pre_llm_call = _record
+            turn.get_record = _get
+            sys.modules[turn.__name__] = turn
+            loaded = [(turn.__name__, turn)]
+        loaded[0][1].record_pre_llm_call(
+            turn_id="turn-probe",
+            task_id=session,
+            session_id=session,
+            platform="tui",
+            user_message="probe",
+        )
+        if not any(
+            _name.endswith(".taint") and "zola_workspace" in _name
+            for _name in sys.modules
+        ):
+            taint = types.ModuleType("hermes_plugins.zola_workspace.taint")
+            taint.is_tainted = lambda _session_id: False
+            taint.lineage_root = lambda _session_id: None
+            sys.modules[taint.__name__] = taint
         bridged = _dispatch_bridge_tool(
             "tool_call",
-            {"name": "zola_save", "arguments": {"text": "probe", "about": "world", "sensitivity": "ordinary"}},
+            {"name": "zola_save", "arguments": {"said": "probe", "about": "world", "sensitivity": "ordinary"}},
             agent_enabled,
             ["memory"],
         )
@@ -209,6 +233,7 @@ _SCRIPT = textwrap.dedent(
                 tool_name,
                 tool_args,
                 session_id=getattr(agent, "session_id", "") or "",
+                turn_id="turn-probe",
             )
             if isinstance(result, str):
                 try:

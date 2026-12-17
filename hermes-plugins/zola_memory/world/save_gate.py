@@ -116,7 +116,7 @@ def _covering_sentences(message: str, said: str) -> str | None:
 
 def _his_clause(payload: dict, ctx: dict) -> str:
     """Her `said` field, and only when those words are his this turn or the one he pointed at."""
-    said = str(payload.get("said") or payload.get("text") or "").strip()
+    said = str(payload.get("said") or payload.get("text") or payload.get("value_text") or "").strip()
     if not said:
         return ""
     if _found(said, str(ctx.get("user_message") or "")):
@@ -461,7 +461,11 @@ def _revise(ctx: dict, target: str, payload: dict, kind: str) -> str:
         "claim_kind": row["claim_kind"] or "relationship",
         "object_kind": row["object_kind"],
         "object_entity_id": row["object_entity_id"],
-        "value_text": row["value_text"],
+        "value_text": (
+            str(payload.get("value_text") or payload.get("said") or row["value_text"])
+            if kind == "correct"
+            else row["value_text"]
+        ),
         "sensitivity": row["sensitivity"] or "ordinary",
         "source_party_id": "principal",
         "channel": "conversation",
@@ -503,7 +507,9 @@ def _revise(ctx: dict, target: str, payload: dict, kind: str) -> str:
                 "guidance": "Say you did not change it.",
             }
         )
-    return json.dumps({"ok": True, "state": "complete", "stored_as": "claim", "op": kind})
+    return json.dumps(
+        {"ok": True, "state": "complete", "status": "saved", "stored_as": "claim", "op": kind}
+    )
 
 
 _CHANGES = {"confirm", "correct", "retract", "link", "resolve", "end", "dispute"}
@@ -600,6 +606,18 @@ def handle(payload: dict, ctx: dict) -> str:
             return json.dumps(
                 {"ok": False, "state": "none", "reason": "no_match", "guidance": "Say you did not find that."}
             )
+        if op == "correct":
+            try:
+                from . import meaning
+            except ImportError:
+                from world import meaning
+            if meaning.agrees(
+                text,
+                str(payload.get("value_text") or text),
+                str(ctx.get("previous_user_message") or ""),
+                not attributed.get("his"),
+            ) == "yes":
+                return _dispatch_op(payload, ctx)
         if label != "claim":
             return _refuse("not_confirmed", "Say you did not change it.")
         return _dispatch_op(payload, ctx)

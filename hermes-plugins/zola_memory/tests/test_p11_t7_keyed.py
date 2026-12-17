@@ -56,6 +56,35 @@ class KeyedBlobTests(unittest.TestCase):
     def _cover(self, conn, session="s-web", lineage="root-1") -> str:
         return fingerprints.coverage(conn, session, tainted=True, now=NOW, lineage_key=lineage)
 
+    def test_a_queued_capture_does_not_follow_the_next_home(self) -> None:
+        fingerprints.set_capture_connection_for_tests(None)
+        fingerprints.set_capture_hold_for_tests(True)
+        other = Path(tempfile.mkdtemp(prefix="p11t7keyb_"))
+        try:
+            fingerprints.set_capture_home(self.home)
+            fingerprints.capture_shown("s-held", "web", "page", PAGE)
+            os.environ["HERMES_HOME"] = str(other)
+            fingerprints.set_capture_home(other)
+            store.open_store(other).close()
+            fingerprints._drain("s-held")
+            other_conn = store.open_store(other)
+            try:
+                count = other_conn.execute("SELECT COUNT(*) FROM fingerprint_seen").fetchone()[0]
+            finally:
+                other_conn.close()
+            self.assertEqual(count, 0)
+            own = self.conn.execute(
+                "SELECT COUNT(*) FROM fingerprint_seen WHERE session_id = ?",
+                ("s-held",),
+            ).fetchone()[0]
+            self.assertEqual(own, 1)
+        finally:
+            fingerprints.set_capture_hold_for_tests(False)
+            fingerprints.set_capture_home(None)
+            fingerprints.set_capture_connection_for_tests(self.conn)
+            os.environ["HERMES_HOME"] = str(self.home)
+            shutil.rmtree(other, ignore_errors=True)
+
     def test_a_missing_key_starts_a_new_lineage(self) -> None:
         fingerprints.capture(self.conn, "s-web", "web", "page", "-", PAGE, NOW, lineage_key="root-1")
         rows = list(self.conn.execute(

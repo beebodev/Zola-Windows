@@ -710,7 +710,7 @@ class ProofTests(unittest.TestCase):
 
     def test_production_bump_stale_context(self) -> None:
         from tools.approval_context import _approval_turn_id
-        from world import generation, interface, memory_tools, stages
+        from world import generation, interface, meaning, memory_tools, stages
         saved = self._propose("I left the garage door up", "garage door up", [])
         self.assertEqual(saved["status"], "saved")
         claim_id = saved["claim_ids"][0]
@@ -724,6 +724,7 @@ class ProofTests(unittest.TestCase):
             platform="tui",
             user_message="I left the garage door down",
         )
+        meaning.set_checker_for_tests(lambda *_args: "yes")
         try:
             with stages.use_harness(("running_state",)):
                 raw = memory_tools.handle(
@@ -742,6 +743,7 @@ class ProofTests(unittest.TestCase):
                     self.conn, "background", "judgment", "garage", session_id="sess-bump"
                 )
         finally:
+            meaning.set_checker_for_tests(None)
             _approval_turn_id.reset(token)
             turn_context.clear_all_for_tests()
         self.assertEqual(json.loads(raw)["status"], "saved")
