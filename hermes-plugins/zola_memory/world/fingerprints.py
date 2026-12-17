@@ -22,6 +22,9 @@ except ImportError:
     import store
 
 RETENTION_DAYS = 7
+# Raw content stays at RETENTION_DAYS. A fingerprint hash stays while any
+# session in its capture membership can still be resumed.
+HASH_KEPT_UNTIL = "9999-12-31T00:00:00Z"
 TOKEN_CAP = 20000
 _KEY_FILE = "fingerprint.key"
 _KEY_TAG = "fingerprint_key_tag"
@@ -276,7 +279,8 @@ def quotes_text(message: str, *sources: str) -> bool:
 
 
 def _expires(seen_at: datetime) -> str:
-    return (seen_at + timedelta(days=RETENTION_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    del seen_at
+    return HASH_KEPT_UNTIL
 
 
 def _stamp(now: datetime) -> str:
@@ -379,6 +383,7 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
                         "AND item_id = ? AND state = 'pending'",
                         (session_id, channel, pending_id),
                     )
+                _remember_member(conn, session_id, lineage_key, _stamp(now))
                 conn.execute("COMMIT")
             except Exception:
                 conn.execute("ROLLBACK")
@@ -413,6 +418,7 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
                     "AND item_id = ? AND state = 'pending'",
                     (session_id, channel, pending_id),
                 )
+            _remember_member(conn, session_id, lineage_key, seen_at)
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")
@@ -894,6 +900,80 @@ def has_accounted_call(session_id: str, lineage_key: str) -> bool:
             conn.close()
 
 
+def _remember_member(conn, session_id: str, lineage_key: str, seen_at: str) -> None:
+    """Record the root seen at this capture. A real root is not replaced later."""
+    session_id = str(session_id or "")
+    if not session_id:
+        return
+    root = str(lineage_key or "") or session_id
+    try:
+        conn.execute(
+            "INSERT INTO fingerprint_membership (session_id, root_at_capture, captured_at) "
+            "VALUES (?, ?, ?) ON CONFLICT(session_id) DO NOTHING",
+            (session_id, root, seen_at),
+        )
+        if root != LINEAGE_UNRESOLVED:
+            conn.execute(
+                "UPDATE fingerprint_membership SET root_at_capture = ? "
+                "WHERE session_id = ? AND root_at_capture = ?",
+                (root, session_id, LINEAGE_UNRESOLVED),
+            )
+    except sqlite3.OperationalError:
+        return
+
+
+def release_unresumable(conn, state_db: Path) -> str:
+    """Delete hashes only when every session in the membership is gone.
+
+    A session row with ended_at still set can be resumed, so it keeps the hashes.
+    An unreadable state.db deletes nothing.
+    """
+    try:
+        if not Path(state_db).is_file():
+            return "unreadable"
+        source = sqlite3.connect(str(state_db), timeout=0.2)
+        try:
+            live = {str(row[0]) for row in source.execute("SELECT id FROM sessions")}
+        finally:
+            source.close()
+    except (sqlite3.Error, OSError):
+        return "unreadable"
+    try:
+        members = conn.execute(
+            "SELECT session_id, root_at_capture FROM fingerprint_membership"
+        ).fetchall()
+    except sqlite3.Error:
+        return "unreadable"
+    grouped: dict = {}
+    for row in members:
+        grouped.setdefault(str(row["root_at_capture"]), []).append(str(row["session_id"]))
+    with store.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            for root, sessions in grouped.items():
+                keepers = list(sessions)
+                if root and root != LINEAGE_UNRESOLVED:
+                    keepers.append(root)
+                if any(sid in live for sid in keepers):
+                    continue
+                gone = list(sessions)
+                if root and root != LINEAGE_UNRESOLVED:
+                    gone.append(root)
+                for sid in gone:
+                    conn.execute("DELETE FROM fingerprint_shingles WHERE session_id = ?", (sid,))
+                    conn.execute("DELETE FROM fingerprint_seen WHERE session_id = ?", (sid,))
+                for sid in sessions:
+                    conn.execute(
+                        "DELETE FROM fingerprint_membership WHERE session_id = ?",
+                        (sid,),
+                    )
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    return "released"
+
+
 def sweep_expired(conn, now: datetime) -> None:
     """Drop expired fingerprint rows. A swept outside row leaves the durable flag."""
     stamp = _stamp(now)
@@ -1114,10 +1194,32 @@ def _related_ids(session_id: str, lineage_key: str):
     return ids
 
 
+def _membership_roots(conn, session_id: str):
+    """Roots recorded at capture. Empty when the table is absent."""
+    try:
+        rows = conn.execute(
+            "SELECT root_at_capture FROM fingerprint_membership WHERE session_id = ?",
+            (session_id,),
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    return [
+        str(row[0]) for row in rows
+        if row[0] and str(row[0]) != LINEAGE_UNRESOLVED
+    ]
+
+
 def _load_rows(conn, session_id: str, lineage_key: str):
     ids = _related_ids(session_id, lineage_key)
     if ids is None:
         return None
+    roots = []
+    for sid in list(ids):
+        for root in _membership_roots(conn, sid):
+            if root not in roots:
+                roots.append(root)
+    if lineage_key and lineage_key != LINEAGE_UNRESOLVED and lineage_key not in roots:
+        roots.append(lineage_key)
     try:
         columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
         found = {}
@@ -1129,11 +1231,11 @@ def _load_rows(conn, session_id: str, lineage_key: str):
                     (sid,),
                 ):
                     found[(row["session_id"], row["item_id"])] = {name: row[name] for name in row.keys()}
-            if lineage_key:
+            for root in roots:
                 for row in conn.execute(
                     "SELECT session_id, item_id, state, lineage_key, expires_at, key_id, signature_blob "
                     "FROM fingerprint_seen WHERE lineage_key = ?",
-                    (lineage_key,),
+                    (root,),
                 ):
                     found[(row["session_id"], row["item_id"])] = {name: row[name] for name in row.keys()}
         elif "lineage_key" in columns:

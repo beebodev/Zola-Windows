@@ -44,7 +44,7 @@ class Schema7Tests(unittest.TestCase):
         folder = Path(tempfile.mkdtemp())
         try:
             conn = store.open_store(folder)
-            self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "11")
+            self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "12")
             cols = {row[1] for row in conn.execute("PRAGMA table_info(facts)")}
             self.assertIn("save_session_id", cols)
             self.assertIn("save_turn_index", cols)
@@ -61,7 +61,7 @@ class Schema7Tests(unittest.TestCase):
             store.meta_set(conn, store.META_SCHEMA_VERSION, "6")
             conn.commit()
             store.migrate(conn)
-            self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "11")
+            self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "12")
             cols = {row[1] for row in conn.execute("PRAGMA table_info(facts)")}
             self.assertIn("save_session_id", cols)
             self.assertIn("save_turn_index", cols)

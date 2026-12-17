@@ -457,6 +457,19 @@ def apply_v9(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO claim_channel (channel) VALUES ('web')")
 
 
+def apply_v12(conn: sqlite3.Connection) -> None:
+    """Which sessions shared a lineage when the hash was captured.
+
+    root_at_capture is not rewritten when a later read sees a different parent.
+    """
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS fingerprint_membership ("
+        "session_id TEXT PRIMARY KEY, "
+        "root_at_capture TEXT NOT NULL, "
+        "captured_at TEXT NOT NULL)"
+    )
+
+
 def apply_v11(conn: sqlite3.Connection) -> None:
     """The key id that signed each blob. Old rows are not re-signed."""
     seen_cols = {row[1] for row in conn.execute("PRAGMA table_info(fingerprint_seen)")}

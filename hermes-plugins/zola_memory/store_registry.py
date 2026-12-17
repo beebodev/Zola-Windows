@@ -335,6 +335,14 @@ OBJECTS = (
     _obj("taint", "session_taint", "table", writers=("taint",), note="session id and a timestamp; forget does not clear it"),
     _obj(
         "memory",
+        "fingerprint_membership",
+        "table",
+        forget_key="session id",
+        writers=("world.fingerprints", "forget"),
+        note="session and the lineage root at capture; no message text",
+    ),
+    _obj(
+        "memory",
         "fingerprint_seen",
         "table",
         forget_key="session id or item id",
