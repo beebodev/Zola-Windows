@@ -1,7 +1,8 @@
 """P11-T7 phase 3A: the live-order gaps, failing until the matching fix.
 
-Recall goes through the forwarder with a real client ticket. The reversed
-call returns nothing. A loaded workspace taint module is not a bare import.
+Recall goes through one owner with a real client ticket, in either order.
+The next turn does not receive the previous recall. A loaded workspace
+taint module is not a bare import.
 A gmail capture is an email, with a sender and a date.
 """
 
@@ -146,14 +147,28 @@ class RecallGapTests(unittest.TestCase):
     def test_owner_sends_the_episode_and_the_reversed_call_does_not(self) -> None:
         import command_forward
 
+        command_forward.clear_recall_for_tests()
         early = command_forward.forward_adapter(**self.kwargs)
         early_text = ""
         if isinstance(early, dict):
             early_text = str(early.get("context") or "")
         elif isinstance(early, str):
             early_text = early
-        self.assertNotIn(SUMMARY, early_text)
-        block = turn_context.pre_llm_call_hook(**self.kwargs)
+        self.assertIn(SUMMARY, early_text)
+        origin.mint(self.session, "unrelated weather")
+        command_forward.clear_recall_for_tests()
+        later = command_forward.forward_adapter(
+            **dict(self.kwargs, turn_id="turn-later", user_message="unrelated weather")
+        )
+        later_text = ""
+        if isinstance(later, dict):
+            later_text = str(later.get("context") or "")
+        elif isinstance(later, str):
+            later_text = later
+        self.assertNotIn(SUMMARY, later_text)
+        origin.mint(self.session, QUERY)
+        command_forward.clear_recall_for_tests()
+        block = turn_context.pre_llm_call_hook(**dict(self.kwargs, turn_id="turn-ws"))
         if isinstance(block, dict):
             text = str(block.get("context") or "")
         else:

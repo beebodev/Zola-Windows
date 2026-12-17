@@ -204,16 +204,17 @@ def brian_turn_block_reason(turn_id: Optional[str] = None) -> str:
 RECALL_OWNER = True
 
 
-def _flush_memory_recall():
+def _recall_once(kwargs):
+    """The same owner the memory hook calls. Nothing is kept for the next turn."""
     parts = []
     for name, mod in list(sys.modules.items()):
         if str(name).split(".")[-1] != "command_forward":
             continue
-        flush = getattr(mod, "flush_recall", None)
-        if not callable(flush):
+        recall = getattr(mod, "recall_once", None)
+        if not callable(recall):
             continue
         try:
-            result = flush()
+            result = recall(**kwargs)
         except Exception:
             continue
         if isinstance(result, dict):
@@ -325,7 +326,7 @@ def pre_llm_call_hook(**kwargs: Any) -> None:
                 created_at=rec.created_at,
                 zola_context=1,
             )
-    recalled = _flush_memory_recall()
+    recalled = _recall_once(kwargs)
     extra = ""
     if isinstance(recalled, dict):
         extra = str(recalled.get("context") or "")

@@ -9,7 +9,6 @@ from __future__ import annotations
 import importlib
 import json
 import sys
-import threading
 
 _SOURCE_PREFIX = "_hermes_user_memory.zola_memory__source_"
 _GUIDANCE = "Say you can't do that right now; nothing was saved or removed."
@@ -82,56 +81,99 @@ def forward_time_context(**kwargs):
     return _provider_hook("time_context", "pre_llm_call_hook", "time", kwargs)
 
 
-_RECALL_LOCK = threading.Lock()
-_RECALL_STASH: list = []
-
-
-def _recall_owner_loaded() -> bool:
-    """Workspace owns the turn. Directory sort is not the order."""
-    for name, mod in list(sys.modules.items()):
-        if str(name).split(".")[-1] != "turn_context":
-            continue
-        if getattr(mod, "RECALL_OWNER", False):
-            return True
-    return False
+_RECALLED_TURN = ""
 
 
 def clear_recall_for_tests() -> None:
-    with _RECALL_LOCK:
-        _RECALL_STASH.clear()
+    global _RECALLED_TURN
+    _RECALLED_TURN = ""
+
+
+def _origin_modules():
+    """Loaded workspace origin modules. Never imports one."""
+    found = []
+    seen = set()
+    for name, mod in list(sys.modules.items()):
+        if not hasattr(mod, "consume_for_hook"):
+            continue
+        matched = name == "origin" or (name.endswith(".origin") and "zola_workspace" in name)
+        if not matched or id(mod) in seen:
+            continue
+        seen.add(id(mod))
+        found.append(mod)
+    return found
+
+
+def _log_recall(reason: str) -> None:
+    try:
+        from . import log as memlog
+    except ImportError:
+        import log as memlog
+    memlog.write_event("zola_memory.recall", reason=reason)
+
+
+def recall_once(**kwargs):
+    """Consume the ticket, then recall. One turn, then nothing is kept."""
+    global _RECALLED_TURN
+    turn_id = str(kwargs.get("turn_id") or "")
+    if turn_id and turn_id == _RECALLED_TURN:
+        return None
+    contexts = []
+    seen_contexts = set()
+    for name, mod in list(sys.modules.items()):
+        if not hasattr(mod, "record_pre_llm_call"):
+            continue
+        matched = name == "turn_context" or (
+            name.endswith(".turn_context") and "zola_workspace" in name
+        )
+        if not matched or id(mod) in seen_contexts:
+            continue
+        seen_contexts.add(id(mod))
+        contexts.append(mod)
+    if len(contexts) > 1:
+        _log_recall("ticket_not_consumed")
+        return None
+    if len(contexts) == 1:
+        message = kwargs.get("user_message") if isinstance(kwargs.get("user_message"), str) else ""
+        try:
+            contexts[0].record_pre_llm_call(
+                turn_id=turn_id,
+                task_id=str(kwargs.get("task_id") or ""),
+                session_id=str(kwargs.get("session_id") or ""),
+                platform=str(kwargs.get("platform") or ""),
+                parent_session_id=str(kwargs.get("parent_session_id") or ""),
+                user_message=message,
+            )
+        except Exception:
+            _log_recall("ticket_not_consumed")
+            return None
+    found = _origin_modules()
+    if len(found) > 1:
+        _log_recall("ticket_not_consumed")
+        return None
+    if len(found) == 1:
+        message = kwargs.get("user_message") if isinstance(kwargs.get("user_message"), str) else ""
+        try:
+            reason = found[0].consume_for_hook(turn_id, message)
+        except Exception:
+            _log_recall("ticket_not_consumed")
+            return None
+        if reason:
+            _log_recall("ticket_not_consumed")
+            return None
+    result = _provider_hook("world.hermes_adapter", "pre_llm_call_hook", "adapter", kwargs)
+    if turn_id:
+        _RECALLED_TURN = turn_id
+    return result
 
 
 def flush_recall():
-    """Run the stashed adapter after the ticket has been consumed."""
-    with _RECALL_LOCK:
-        pending = list(_RECALL_STASH)
-        _RECALL_STASH.clear()
-    parts = []
-    for kwargs in pending:
-        result = _provider_hook(
-            "world.hermes_adapter", "pre_llm_call_hook", "adapter", kwargs
-        )
-        if isinstance(result, dict):
-            text = str(result.get("context") or "")
-        elif isinstance(result, str):
-            text = result
-        else:
-            text = ""
-        if text.strip():
-            parts.append(text)
-    if not parts:
-        return None
-    return {"context": "\n\n".join(parts)}
+    """Old stash entry. It no longer replays a previous turn."""
+    return None
 
 
 def forward_adapter(**kwargs):
-    # The workspace hook consumes the ticket, then flushes this stash.
-    # Memory-only turns have no owner, so the adapter runs here.
-    if _recall_owner_loaded():
-        with _RECALL_LOCK:
-            _RECALL_STASH.append(dict(kwargs))
-        return None
-    return _provider_hook("world.hermes_adapter", "pre_llm_call_hook", "adapter", kwargs)
+    return recall_once(**kwargs)
 
 
 def forward_session_end(**kwargs):
