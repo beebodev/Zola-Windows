@@ -747,6 +747,29 @@ def _guard_notebook(
     }
 
 
+class _RendererOwnsFiles(Exception):
+    """The import marker is set. Release the file-check lock, then render."""
+
+
+def _render_owned(conn: sqlite3.Connection, hermes_home: Path) -> Dict[str, Any]:
+    """The notebook store writes the files. The fact index does not."""
+    try:
+        from .world import notebook as _notebook
+    except ImportError:
+        from world import notebook as _notebook
+    rendered = _notebook.render(conn, hermes_home)
+    return {
+        "ran": True,
+        "skipped_hash_match": False,
+        "added": 0,
+        "erased": 0,
+        "erase_failures": 0,
+        "drift": 0,
+        "restored": 1 if rendered.get("ok") else 0,
+        "ready": bool(rendered.get("ready")),
+    }
+
+
 def run_file_check(
     conn: sqlite3.Connection,
     hermes_home: Path,
@@ -773,217 +796,197 @@ def run_file_check(
     except ImportError:
         from world import notebook as _notebook
     if _notebook.cutover_enabled(hermes_home):
-        rendered = _notebook.render(conn, hermes_home)
-        return {
-            "ran": True,
-            "skipped_hash_match": False,
-            "added": 0,
-            "erased": 0,
-            "erase_failures": 0,
-            "drift": 0,
-            "restored": 1 if rendered.get("ok") else 0,
-            "ready": bool(rendered.get("ready")),
-        }
+        return _render_owned(conn, hermes_home)
     import time
 
-    with store.locked(conn):
-        t0 = time.perf_counter()
-        # P6-EPISODES: retry deferred G-ERASE WAL TRUNCATE — P6-D04
-        try:
-            store.try_pending_sanitize(conn, trigger="file_check")
-        except Exception:
-            pass
+    try:
+        with store.locked(conn):
+            t0 = time.perf_counter()
+            # P6-EPISODES: retry deferred G-ERASE WAL TRUNCATE — P6-D04
+            try:
+                store.try_pending_sanitize(conn, trigger="file_check")
+            except Exception:
+                pass
 
-        # P6-STORE: abort on unreadable existing file — no erases/adds/hash — P6-D01
-        file_entries, read_ok = _load_file_entry_set(hermes_home)
-        if not read_ok:
-            elapsed = int((time.perf_counter() - t0) * 1000)
-            memlog.write_event(
-                memlog.LOG_EVENT_FILE_CHECK_READ_ERROR,
-                elapsed_ms=elapsed,
-                active_count=count_active(conn),
-            )
-            return {
-                "ran": False,
-                "read_error": True,
-                "skipped_hash_match": False,
-                "added": 0,
-                "erased": 0,
-                "drift": 0,
-            }
-
-        digest = store.combined_files_sha256(hermes_home)
-        pending = forget._load_pending(conn)
-        had_fingerprint = bool(store.meta_get(conn, store.META_FILES_SHA256) or "")
-        # A new database beside an existing seal has nothing to restore from.
-        # Do not index the files, and do not wipe them.
-        if (
-            not adopt
-            and not pending
-            and count_active(conn) == 0
-            and not _store_has_history(conn)
-            and store.notebook_seal_present(hermes_home)
-        ):
-            return _hold_rebuilt_store(conn, hermes_home, t0=t0)
-        # First import: never sealed, and no earlier row of any kind.
-        if (
-            not adopt
-            and not pending
-            and not had_fingerprint
-            and count_active(conn) == 0
-            and not _store_has_history(conn)
-            and not store.notebook_seal_present(hermes_home)
-        ):
-            adopt = True
-        # Same shortcut for both paths: the stored hash is a fingerprint of a
-        # file that already matched the index (or a memory-tool write).
-        if not force:
-            prev = store.meta_get(conn, store.META_FILES_SHA256) or ""
-            if prev and prev == digest and not pending:
+            # P6-STORE: abort on unreadable existing file — no erases/adds/hash — P6-D01
+            file_entries, read_ok = _load_file_entry_set(hermes_home)
+            if not read_ok:
                 elapsed = int((time.perf_counter() - t0) * 1000)
                 memlog.write_event(
-                    memlog.LOG_EVENT_FILE_CHECK,
-                    ran=False,
-                    drift=0,
-                    added=0,
-                    erased=0,
-                    skipped_hash_match=True,
+                    memlog.LOG_EVENT_FILE_CHECK_READ_ERROR,
                     elapsed_ms=elapsed,
+                    active_count=count_active(conn),
                 )
                 return {
                     "ran": False,
-                    "skipped_hash_match": True,
+                    "read_error": True,
+                    "skipped_hash_match": False,
                     "added": 0,
                     "erased": 0,
                     "drift": 0,
                 }
-        if not adopt:
-            if not store.notebook_import_committed(hermes_home):
-                imported = _import_lines_the_store_never_had(
-                    conn, file_entries, had_fingerprint=had_fingerprint
-                )
-                if imported is False or not _commit_notebook_import(conn, hermes_home):
-                    return _refuse_lines_not_in_store()
-            if store.notebook_import_committed(hermes_home):
-                aside = _aside_unknown_files(conn, hermes_home, file_entries)
-                if aside is False:
-                    memlog.write_event("zola_memory.notebook_file_aside", files=0, ok=False)
+
+            digest = store.combined_files_sha256(hermes_home)
+            pending = forget._load_pending(conn)
+            had_fingerprint = bool(store.meta_get(conn, store.META_FILES_SHA256) or "")
+            # A new database beside an existing seal has nothing to restore from.
+            # Do not index the files, and do not wipe them.
+            if (
+                not adopt
+                and not pending
+                and count_active(conn) == 0
+                and not _store_has_history(conn)
+                and store.notebook_seal_present(hermes_home)
+            ):
+                return _hold_rebuilt_store(conn, hermes_home, t0=t0)
+            # First import: never sealed, and no earlier row of any kind.
+            if (
+                not adopt
+                and not pending
+                and not had_fingerprint
+                and count_active(conn) == 0
+                and not _store_has_history(conn)
+                and not store.notebook_seal_present(hermes_home)
+            ):
+                adopt = True
+            # Same shortcut for both paths: the stored hash is a fingerprint of a
+            # file that already matched the index (or a memory-tool write).
+            if not force:
+                prev = store.meta_get(conn, store.META_FILES_SHA256) or ""
+                if prev and prev == digest and not pending:
+                    elapsed = int((time.perf_counter() - t0) * 1000)
+                    memlog.write_event(
+                        memlog.LOG_EVENT_FILE_CHECK,
+                        ran=False,
+                        drift=0,
+                        added=0,
+                        erased=0,
+                        skipped_hash_match=True,
+                        elapsed_ms=elapsed,
+                    )
                     return {
                         "ran": False,
-                        "read_error": False,
-                        "skipped_hash_match": False,
+                        "skipped_hash_match": True,
                         "added": 0,
                         "erased": 0,
                         "drift": 0,
-                        "restored": False,
-                        "refused": True,
                     }
-                return _guard_notebook(conn, hermes_home, t0=t0)
-            return _refuse_lines_not_in_store()
-        # P6-STORE: never hash-skip while pending erasures remain — P6-D06
-        if not force:
-            prev = store.meta_get(conn, store.META_FILES_SHA256) or ""
-            if prev and prev == digest and not pending:
-                elapsed = int((time.perf_counter() - t0) * 1000)
-                memlog.write_event(
-                    memlog.LOG_EVENT_FILE_CHECK,
-                    ran=False,
-                    drift=0,
-                    added=0,
-                    erased=0,
-                    skipped_hash_match=True,
-                    elapsed_ms=elapsed,
-                )
-                return {
-                    "ran": False,
-                    "skipped_hash_match": True,
-                    "added": 0,
-                    "erased": 0,
-                    "drift": 0,
-                }
+            if not adopt:
+                if not store.notebook_import_committed(hermes_home):
+                    imported = _import_lines_the_store_never_had(
+                        conn, file_entries, had_fingerprint=had_fingerprint
+                    )
+                    if imported is False or not _commit_notebook_import(conn, hermes_home):
+                        return _refuse_lines_not_in_store()
+                if store.notebook_import_committed(hermes_home):
+                    raise _RendererOwnsFiles()
+                return _refuse_lines_not_in_store()
+            # P6-STORE: never hash-skip while pending erasures remain — P6-D06
+            if not force:
+                prev = store.meta_get(conn, store.META_FILES_SHA256) or ""
+                if prev and prev == digest and not pending:
+                    elapsed = int((time.perf_counter() - t0) * 1000)
+                    memlog.write_event(
+                        memlog.LOG_EVENT_FILE_CHECK,
+                        ran=False,
+                        drift=0,
+                        added=0,
+                        erased=0,
+                        skipped_hash_match=True,
+                        elapsed_ms=elapsed,
+                    )
+                    return {
+                        "ran": False,
+                        "skipped_hash_match": True,
+                        "added": 0,
+                        "erased": 0,
+                        "drift": 0,
+                    }
 
-        active = conn.execute(
-            "SELECT id, target, text FROM facts WHERE state = ?",
-            (store.STATE_ACTIVE,),
-        ).fetchall()
+            active = conn.execute(
+                "SELECT id, target, text FROM facts WHERE state = ?",
+                (store.STATE_ACTIVE,),
+            ).fetchall()
 
-        added = 0
-        erased = 0
-        erase_failures = 0
-        file_keys = set(file_entries.keys())
-        active_keys = {(r["target"], r["text"]) for r in active}
+            added = 0
+            erased = 0
+            erase_failures = 0
+            file_keys = set(file_entries.keys())
+            active_keys = {(r["target"], r["text"]) for r in active}
 
-        for row in active:
-            key = (row["target"], row["text"])
-            if key not in file_keys:
-                if forget.erase_fact(conn, row["id"], reason=REASON_FILE_CHECK):
+            for row in active:
+                key = (row["target"], row["text"])
+                if key not in file_keys:
+                    if forget.erase_fact(conn, row["id"], reason=REASON_FILE_CHECK):
+                        erased += 1
+                    else:
+                        erase_failures += 1
+
+            for fact_id in list(forget._load_pending(conn)):
+                row = conn.execute(
+                    "SELECT id FROM facts WHERE id = ?", (fact_id,)
+                ).fetchone()
+                if row is None:
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                        forget._remove_pending_erasure(conn, fact_id)
+                        conn.execute("COMMIT")
+                    except Exception:
+                        try:
+                            conn.execute("ROLLBACK")
+                        except Exception:
+                            pass
+                    continue
+                if forget.erase_fact(conn, fact_id, reason=REASON_PENDING_RETRY):
                     erased += 1
                 else:
                     erase_failures += 1
 
-        for fact_id in list(forget._load_pending(conn)):
-            row = conn.execute(
-                "SELECT id FROM facts WHERE id = ?", (fact_id,)
-            ).fetchone()
-            if row is None:
-                try:
-                    conn.execute("BEGIN IMMEDIATE")
-                    forget._remove_pending_erasure(conn, fact_id)
-                    conn.execute("COMMIT")
-                except Exception:
-                    try:
-                        conn.execute("ROLLBACK")
-                    except Exception:
-                        pass
-                continue
-            if forget.erase_fact(conn, fact_id, reason=REASON_PENDING_RETRY):
-                erased += 1
-            else:
-                erase_failures += 1
+            # Recompute active keys after erases for adds
+            still_active = {
+                (r["target"], r["text"])
+                for r in conn.execute(
+                    "SELECT target, text FROM facts WHERE state = ?",
+                    (store.STATE_ACTIVE,),
+                ).fetchall()
+            }
+            for target, text in file_keys - still_active:
+                if _insert_file_check_fact(conn, target, text):
+                    added += 1
 
-        # Recompute active keys after erases for adds
-        still_active = {
-            (r["target"], r["text"])
-            for r in conn.execute(
-                "SELECT target, text FROM facts WHERE state = ?",
-                (store.STATE_ACTIVE,),
-            ).fetchall()
-        }
-        for target, text in file_keys - still_active:
-            if _insert_file_check_fact(conn, target, text):
-                added += 1
+            # P6-STORE: do not advance files_sha256 if any erase failed — P6-D06
+            # An empty notebook on a store that has never had a fingerprint is not
+            # a legitimate write yet. Leaving the hash blank lets the first real
+            # population import. A later empty file, after a real write, is sealed
+            # by seal_after_tool_write or by the restore path.
+            still_empty = count_active(conn) == 0 and added == 0 and erased == 0
+            if erase_failures == 0 and not (still_empty and not had_fingerprint):
+                if not _commit_notebook_import(conn, hermes_home):
+                    return _refuse_lines_not_in_store()
+                _store_hash(conn, hermes_home, digest)
 
-        # P6-STORE: do not advance files_sha256 if any erase failed — P6-D06
-        # An empty notebook on a store that has never had a fingerprint is not
-        # a legitimate write yet. Leaving the hash blank lets the first real
-        # population import. A later empty file, after a real write, is sealed
-        # by seal_after_tool_write or by the restore path.
-        still_empty = count_active(conn) == 0 and added == 0 and erased == 0
-        if erase_failures == 0 and not (still_empty and not had_fingerprint):
-            if not _commit_notebook_import(conn, hermes_home):
-                return _refuse_lines_not_in_store()
-            _store_hash(conn, hermes_home, digest)
-
-        drift = added + erased
-        elapsed = int((time.perf_counter() - t0) * 1000)
-        memlog.write_event(
-            memlog.LOG_EVENT_FILE_CHECK,
-            ran=True,
-            drift=drift,
-            added=added,
-            erased=erased,
-            erase_failures=erase_failures,
-            skipped_hash_match=False,
-            elapsed_ms=elapsed,
-        )
-        return {
-            "ran": True,
-            "skipped_hash_match": False,
-            "added": added,
-            "erased": erased,
-            "erase_failures": erase_failures,
-            "drift": drift,
-        }
+            drift = added + erased
+            elapsed = int((time.perf_counter() - t0) * 1000)
+            memlog.write_event(
+                memlog.LOG_EVENT_FILE_CHECK,
+                ran=True,
+                drift=drift,
+                added=added,
+                erased=erased,
+                erase_failures=erase_failures,
+                skipped_hash_match=False,
+                elapsed_ms=elapsed,
+            )
+            return {
+                "ran": True,
+                "skipped_hash_match": False,
+                "added": added,
+                "erased": erased,
+                "erase_failures": erase_failures,
+                "drift": drift,
+            }
+    except _RendererOwnsFiles:
+        return _render_owned(conn, hermes_home)
 
 
 def _aside_unknown_files(

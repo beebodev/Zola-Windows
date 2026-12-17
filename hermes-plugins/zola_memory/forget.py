@@ -855,12 +855,18 @@ def forget_cascade(
             save_links: List[Tuple[str, int]] = []
             for fact_id in list(fact_ids):
                 row = conn.execute(
-                    "SELECT id, text, save_session_id, save_turn_index FROM facts WHERE id = ?",
+                    "SELECT id, text, target, save_session_id, save_turn_index FROM facts WHERE id = ?",
                     (fact_id,),
                 ).fetchone()
                 if row is None:
                     continue
                 source_texts.append(row["text"] or "")
+                conn.execute(
+                    "UPDATE notebook_entries SET record_state = 'forgotten' "
+                    "WHERE target = ? AND text = ? AND origin_class != 'save' "
+                    "AND record_state = 'active'",
+                    (row["target"], row["text"]),
+                )
                 # P11-T5: facts saved before the link existed have both columns null.
                 if row["save_session_id"] and row["save_turn_index"] is not None:
                     save_links.append((str(row["save_session_id"]), int(row["save_turn_index"])))

@@ -250,6 +250,82 @@ class OldSchemaKeepsLines(unittest.TestCase):
             conn.close()
             memlog.reset_log_handler_for_tests()
 
+    def test_after_the_import_marker_a_save_is_not_cut_back(self) -> None:
+        """The fact-index guard does not own the files once the import committed.
+
+        Config does not disable the built-in memory toolset. A saved line that
+        is not in the fact index stays. A save does not arm the notice. An
+        outside line is put back and the notice fires once.
+        """
+        kept = "The shed key hangs on the nail."
+        saved = "The porch light stays on."
+        outside = "The spare key was taped to the frame."
+        with tempfile.TemporaryDirectory(prefix="p11t7owner_", ignore_cleanup_errors=True) as tmp:
+            home = Path(tmp)
+            os.environ["HERMES_HOME"] = str(home)
+            (home / "config.yaml").write_text("agent:\n  disabled_toolsets: []\n", encoding="utf-8")
+            memories = home / "memories"
+            memories.mkdir()
+            conn = store.open_store(home)
+            now = "2026-06-01T12:00:00Z"
+            conn.execute(
+                "INSERT INTO facts (id, target, text, state, indexed_at, source) "
+                "VALUES ('u', 'user', ?, 'active', ?, 'file_check')",
+                (kept, now),
+            )
+            conn.execute(
+                "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, "
+                "sensitivity, record_state, indexed_at, in_file) VALUES "
+                "('n1', 'user', ?, 'k1', 'unknown', 'ordinary', 'active', ?, 1),"
+                "('n2', 'user', ?, 'k2', 'save', 'ordinary', 'active', ?, 1)",
+                (kept, now, saved, now),
+            )
+            conn.commit()
+            store.write_notebook_import_marker(home)
+            notebook.render(conn, home)
+            store.meta_set(conn, store.META_NOTEBOOK_NOTICE, "0")
+            conn.commit()
+            fact_index.clear_notice_delivered()
+            fact_index.run_file_check(conn, home, force=True)
+            user = (memories / "USER.md").read_text(encoding="utf-8")
+            self.assertIn(kept, user)
+            self.assertIn(saved, user)
+            self.assertEqual(store.meta_get(conn, store.META_NOTEBOOK_NOTICE), "0")
+            (memories / "USER.md").write_text(
+                user + store.ENTRY_DELIMITER + outside,
+                encoding="utf-8",
+            )
+            fact_index.run_file_check(conn, home, force=True)
+            user = (memories / "USER.md").read_text(encoding="utf-8")
+            self.assertIn(kept, user)
+            self.assertIn(saved, user)
+            self.assertNotIn(outside, user)
+            self.assertEqual(store.meta_get(conn, store.META_NOTEBOOK_NOTICE), "1")
+            fact_index.mark_notice_delivered("sid-told")
+            stub = type("Guard", (), {"evaluate_memory_taint": staticmethod(lambda *a, **k: None)})()
+            previous = cross_plugin.resolve_memory_guard
+            cross_plugin.resolve_memory_guard = lambda: stub
+            try:
+                result = notebook.save_entry(
+                    conn,
+                    home,
+                    "The gate sticks in the cold.",
+                    "ordinary",
+                    about="brian_or_people",
+                    session_id="s-owner",
+                    task_id="s-owner",
+                )
+            finally:
+                cross_plugin.resolve_memory_guard = previous
+            self.assertEqual(result.get("state"), "complete")
+            user = (memories / "USER.md").read_text(encoding="utf-8")
+            self.assertIn(saved, user)
+            self.assertIn("The gate sticks in the cold.", user)
+            self.assertTrue(fact_index.notice_told_to_someone_else("sid-next"))
+            self.assertEqual(store.meta_get(conn, store.META_NOTEBOOK_NOTICE), "1")
+            conn.close()
+            memlog.reset_log_handler_for_tests()
+
     def test_builtin_memory_tool_is_logged_when_still_offered(self) -> None:
         with tempfile.TemporaryDirectory(prefix="p11t7memtool_", ignore_cleanup_errors=True) as tmp:
             home = Path(tmp)

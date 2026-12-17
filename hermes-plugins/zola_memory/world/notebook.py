@@ -657,6 +657,11 @@ def _import_file_lines_before_write(conn: sqlite3.Connection, hermes_home: Path)
                 copied += 1
         if copied:
             memlog.write_event("zola_memory.notebook_file_aside", files=copied)
+            try:
+                from .. import fact_index
+            except ImportError:
+                import fact_index
+            fact_index._set_notice(conn)
         return None
     # The import did not commit a marker. Leave the files.
     return False

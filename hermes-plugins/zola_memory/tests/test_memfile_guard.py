@@ -55,6 +55,11 @@ class _Home(unittest.TestCase):
         else:
             os.environ["HERMES_HOME"] = self._old_home
 
+    def _rendered(self, line: str) -> str:
+        from world import notebook
+
+        return store.ENTRY_DELIMITER.join([notebook.HEADER, line])
+
     def _write(self, memory) -> None:
         (self.memories / "USER.md").write_text("", encoding="utf-8")
         (self.memories / "MEMORY.md").write_text(
@@ -93,10 +98,10 @@ class RestoreTests(_Home):
                 "SELECT id FROM facts WHERE text = ?", (SYN_TAMPER,)
             ).fetchone()
         )
-        self.assertEqual((self.memories / "MEMORY.md").read_text(encoding="utf-8"), SYN_KEEP)
+        self.assertEqual((self.memories / "MEMORY.md").read_text(encoding="utf-8"), self._rendered(SYN_KEEP))
         log = self._log()
-        self.assertIn(memlog.LOG_EVENT_NOTEBOOK_UNEXPECTED, log)
-        self.assertIn("restored=true", log)
+        self.assertIn("zola_memory.notebook_file_aside", log)
+        self.assertNotIn(memlog.LOG_EVENT_NOTEBOOK_UNEXPECTED, log)
         self.assertNotIn(SYN_TAMPER, log)
         self.assertNotIn("ZQX-MG-TAMPER", log)
         conn.close()
@@ -185,7 +190,7 @@ class RestoreTests(_Home):
             sys.modules["_zola_memory_pkg_init_guard"] = mod
             spec.loader.exec_module(mod)
         mod._reconcile_before_sessions()
-        self.assertEqual((self.memories / "MEMORY.md").read_text(encoding="utf-8"), SYN_KEEP)
+        self.assertEqual((self.memories / "MEMORY.md").read_text(encoding="utf-8"), self._rendered(SYN_KEEP))
         self.assertNotIn(SYN_TAMPER, self._log())
 
     def test_notice_is_in_the_turn_context_once(self) -> None:
@@ -348,7 +353,7 @@ class Phase3Tests(_Home):
         result = fact_index.run_file_check(conn, self.home, force=True)
         self.assertEqual(result["added"], 0)
         self.assertTrue(result["restored"])
-        self.assertEqual((self.memories / "MEMORY.md").read_text(encoding="utf-8"), SYN_KEEP)
+        self.assertEqual((self.memories / "MEMORY.md").read_text(encoding="utf-8"), self._rendered(SYN_KEEP))
         conn.close()
 
     def test_hooked_write_then_post_tool_does_not_duplicate(self) -> None:
@@ -468,7 +473,7 @@ class Phase3Tests(_Home):
         self._write([SYN_KEEP, SYN_TAMPER])
         result = fact_index.run_file_check(conn, self.home, force=True)
         self.assertTrue(result["restored"])
-        self.assertEqual((self.memories / "MEMORY.md").read_text(encoding="utf-8"), SYN_KEEP)
+        self.assertEqual((self.memories / "MEMORY.md").read_text(encoding="utf-8"), self._rendered(SYN_KEEP))
         self.assertNotIn("ZQX-MG-TAMPER", self._log())
         provider = ZolaMemoryProvider()
         provider._conn = conn
