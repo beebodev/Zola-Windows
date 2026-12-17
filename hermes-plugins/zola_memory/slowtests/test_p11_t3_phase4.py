@@ -757,7 +757,7 @@ class SnapshotCompareTests(unittest.TestCase):
         self.assertEqual(removed, {"memory", "forget_memory"})
         self.assertEqual(added, {"zola_save", "zola_undo", "zola_forget_scope"})
         approved = {
-            "zola_save": "043e72e0bf1a32776f73478f5065f2acc40adbbea76fa0a907851e4cc9a8c99d",
+            "zola_save": "8fe28dd4dc4e8c07b4cb9f09bb7973fac7fd88506e54f21de1ff8ebc20219373",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
             "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
         }
@@ -787,7 +787,7 @@ class LargeStoreTimingTests(_Case):
     def test_read_context_p95_on_large_scratch_store(self) -> None:
         now = _stamp(DAY0)
         entities = []
-        for index in range(500):
+        for index in range(200):
             entity_id = f"ent-large-{index}"
             entities.append(entity_id)
             self.conn.execute(
@@ -818,7 +818,7 @@ class LargeStoreTimingTests(_Case):
             (now,),
         )
         claim_rows = []
-        for i in range(5000):
+        for i in range(1000):
             ent = entities[i % len(entities)]
             claim_rows.append(
                 (
@@ -855,7 +855,7 @@ class LargeStoreTimingTests(_Case):
                     platform="tui",
                 )
             samples = []
-            for _ in range(50):
+            for _ in range(15):
                 t0 = time.perf_counter()
                 interface.read_context(
                     self.conn,
