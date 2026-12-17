@@ -177,16 +177,19 @@ class GateTests(unittest.TestCase):
             os.environ["HERMES_HOME"] = self._old
         self._dir.cleanup()
 
-    def _save(self, payload: dict, message: str | None = None, previous: str = "") -> dict:
-        schema = next(item for item in memory_tools.schemas() if item["name"] == "zola_save")
+    def _save(self, payload: dict, message: str | None = None, previous: str = "", hidden: bool = False) -> dict:
+        schema = next(item for item in memory_tools._SCHEMAS if item["name"] == "zola_save")
         allowed = set(schema["parameters"]["properties"])
         self.assertNotIn("resolved", allowed)
         body = dict(payload)
         self.assertNotIn("resolved", body)
         self.assertNotIn("_previous", body)
         if "said" not in body and body.get("text"):
-            body["said"] = body["text"]
-        self.assertEqual(set(body) - allowed, set())
+            body["said"] = body.pop("text")
+        else:
+            body.pop("text", None)
+        if not hidden:
+            self.assertEqual(set(body) - allowed, set())
         said = str(body.get("said") or "")
         spoken = said if message is None else message
         from tools.approval_context import _approval_turn_id
@@ -585,6 +588,21 @@ class GateTests(unittest.TestCase):
             [row[0] for row in self.conn.execute("SELECT text FROM notebook_entries")],
         )
 
+    def test_the_offered_save_is_only_a_note_while_the_stage_is_off(self) -> None:
+        schema = next(item for item in memory_tools.schemas() if item["name"] == "zola_save")
+        self.assertEqual(
+            set(schema["parameters"]["properties"]),
+            {"said", "about", "sensitivity", "topic"},
+        )
+        self.assertNotIn("confirm", schema["description"])
+        asked = self._save(
+            {"said": "My oil change is due in March."},
+            message="When's my oil change due?",
+            previous="My oil change is due in March.",
+        )
+        self.assertNotEqual(asked["state"], "complete")
+        self.assertNotIn("Say you did not", asked.get("guidance") or "")
+
     def test_a_note_keeps_ordinary_words(self) -> None:
         called = {"n": 0}
 
@@ -603,7 +621,7 @@ class GateTests(unittest.TestCase):
         for line in lines:
             kept = self._save({"text": line})
             self.assertEqual(kept["state"], "complete", kept)
-        named = self._save({"text": "Wren starts piano on Tuesday.", "who": "Wren"})
+        named = self._save({"text": "Wren starts piano on Tuesday."})
         self.assertEqual(named["state"], "complete", named)
         self.assertNotEqual(named.get("reason"), "which_kind")
         curly = "Mara\u2019s birthday is June 3rd."
@@ -614,7 +632,8 @@ class GateTests(unittest.TestCase):
         door = self._save({"text": "The door code is 1938."})
         self.assertEqual(door["state"], "refused")
         fact = self._save(
-            {"text": "Ruth is my mom.", "who": "Ruth", "what": "me", "predicate": "parent_of"}
+            {"text": "Ruth is my mom.", "who": "Ruth", "what": "me", "predicate": "parent_of"},
+            hidden=True,
         )
         self.assertEqual(fact.get("stored_as"), "note", fact)
         self.assertEqual(called["n"], 0)

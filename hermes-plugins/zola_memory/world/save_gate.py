@@ -553,10 +553,12 @@ def handle(payload: dict, ctx: dict) -> str:
                 "not_in_item",
                 "Say you did not keep it. It was not in what you showed him.",
             )
-        return _refuse(
-            "not_his_words",
-            "Say you did not keep it. Those were not his words.",
-        )
+        message = str(ctx.get("user_message") or "")
+        if "?" in message:
+            guidance = "He asked a question. Do not save it, and do not say you didn't."
+        else:
+            guidance = "Say you did not keep it. Those were not his words."
+        return _refuse("not_his_words", guidance)
     text = attributed["stored"]
     proposal = dict(payload)
     proposal["said"] = text
@@ -615,7 +617,7 @@ def handle(payload: dict, ctx: dict) -> str:
                 "ok": False,
                 "state": "ask",
                 "reason": "question",
-                "guidance": "Ask. Do not keep it.",
+                "guidance": "Answer the question. Do not save it, and do not say you didn't.",
             }
         )
     if label == "refusal":

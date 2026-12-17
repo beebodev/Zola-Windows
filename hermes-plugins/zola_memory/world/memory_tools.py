@@ -47,9 +47,9 @@ _SCHEMAS = (
         "description": (
             "Save something lasting that Brian just told you. He does not have to say remember. "
             "This is the only tool for that. Do not write it with the memory file tool. "
-            "said is his exact words, copied, not reworded. who is the subject and what is the object: "
-            "for a parent, who is the parent and what is the child. "
-            "Also use it when he corrects something, says it is over, or tells you to keep a line you showed him. "
+            "said is his exact words, copied, not reworded. "
+            "Do not save a question. "
+            "If you do not keep it, say so only when he asked you to keep it. "
             "It was kept only if the state is complete."
         ),
         "parameters": {
@@ -150,8 +150,38 @@ _SCHEMAS = (
 )
 
 
+_NOTE_FIELDS = ("said", "about", "sensitivity", "topic")
+
+
+def _stage_off() -> bool:
+    try:
+        from . import stages
+    except ImportError:
+        from world import stages
+    return all(value is None for value in stages.PREDICATE_STAGE.values())
+
+
 def schemas() -> tuple[Dict[str, Any], ...]:
-    return _SCHEMAS
+    """While the stage is off, a save offers only what a note needs."""
+    if not _stage_off():
+        return _SCHEMAS
+    offered = []
+    for item in _SCHEMAS:
+        if item["name"] != "zola_save":
+            offered.append(item)
+            continue
+        props = item["parameters"]["properties"]
+        offered.append(
+            {
+                **item,
+                "parameters": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {key: props[key] for key in _NOTE_FIELDS},
+                },
+            }
+        )
+    return tuple(offered)
 
 
 def handle(name: str, args: dict | None = None, **kwargs: Any) -> str:
