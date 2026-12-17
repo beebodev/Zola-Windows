@@ -25,6 +25,52 @@ _SENSITIVITY = frozenset({"ordinary", "personal", "sensitive"})
 _STATUS_NAME = "memory_status.json"
 
 
+def _yaml_list_has(raw: str, key: str, item: str) -> bool:
+    capture = False
+    key_indent = 0
+    for line in raw.splitlines():
+        stripped = line.split("#", 1)[0].rstrip()
+        if not stripped.strip():
+            continue
+        indent = len(stripped) - len(stripped.lstrip(" "))
+        text = stripped.strip().strip("\"'")
+        if text.startswith(key + ":"):
+            capture = True
+            key_indent = indent
+            continue
+        if capture and indent <= key_indent:
+            capture = False
+        if capture and text in (f"- {item}", item):
+            return True
+    return False
+
+
+def note_builtin_memory_tool(hermes_home: Path) -> None:
+    """Startup only. Say so when zola_memory is on and the built-in tool still is."""
+    path = Path(hermes_home) / "config.yaml"
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        return
+    provider = ""
+    for line in raw.splitlines():
+        stripped = line.split("#", 1)[0].strip()
+        if stripped.startswith("provider:"):
+            provider = stripped.split(":", 1)[1].strip().strip("\"'")
+            break
+    if provider != "zola_memory":
+        return
+    if not _yaml_list_has(raw, "platform_toolsets", "memory"):
+        return
+    if _yaml_list_has(raw, "disabled_toolsets", "memory"):
+        return
+    try:
+        from .. import log as memlog
+    except ImportError:
+        import log as memlog
+    memlog.write_event("zola_memory.builtin_memory_offered", offered=1)
+
+
 def cutover_enabled(hermes_home: Path) -> bool:
     """True when this profile's config disables the memory toolset."""
     path = Path(hermes_home) / "config.yaml"
@@ -560,6 +606,64 @@ def _try_clear(path: Path) -> bool:
         return False
 
 
+def _import_file_lines_before_write(conn: sqlite3.Connection, hermes_home: Path) -> bool | None:
+    """Put file lines the notebook has never held into the store. False refuses the write."""
+    found = []
+    for target, name in ((store.TARGET_USER, "USER.md"), (store.TARGET_MEMORY, "MEMORY.md")):
+        path = store.memories_dir(hermes_home) / name
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for text in store.parse_entries(raw):
+            if text == HEADER:
+                continue
+            found.append((target, text))
+    try:
+        known = {
+            (str(row["target"]), str(row["text"]))
+            for row in conn.execute("SELECT target, text FROM notebook_entries")
+        }
+    except sqlite3.Error:
+        return False
+    try:
+        from . import journal
+    except ImportError:
+        from world import journal
+    pending_keys = set()
+    for record in journal.read_records(journal.journal_path(hermes_home)):
+        for key in record.get("import_keys") or []:
+            pending_keys.add(str(key))
+    missing = [
+        item
+        for item in found
+        if item not in known and import_key(item[0], item[1]) not in pending_keys
+    ]
+    if not missing:
+        return None
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        for target, text in missing:
+            conn.execute(
+                "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
+                "subject_entity_id, name_key, source_item_hash, record_state, supersedes_id, batch_id, "
+                "indexed_at, about_time, save_session_id, save_turn_index, generation, "
+                "source_channel, source_label, source_date, topic_tag, in_file) "
+                "VALUES (?, ?, ?, ?, 'import', 'ordinary', NULL, NULL, NULL, 'active', NULL, NULL, ?, "
+                "NULL, '', NULL, 0, '', '', '', '', 1)",
+                (str(uuid.uuid4()), target, text, import_key(target, text), now),
+            )
+        conn.commit()
+    except sqlite3.Error:
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            pass
+        return False
+    return True
+
+
 def render(
     conn: sqlite3.Connection,
     hermes_home: Path,
@@ -572,6 +676,11 @@ def render(
     """Write both notebook files from the store. Never drops a stored entry."""
     # P11-T6: the renderer is the only production writer of the two files.
     home = Path(hermes_home)
+    kept = _import_file_lines_before_write(conn, home)
+    if kept is False:
+        write_status(home, ready=False, startup_id=startup_id or str(os.getpid()), reason="lines_not_in_store")
+        memlog.write_event("zola_memory.render_refused", reason="lines_not_in_store")
+        return {"ok": False, "status": "lines_not_in_store", "ready": False}
     moment = clock or datetime.now(timezone.utc)
     user_limit, memory_limit = limits or char_limits(home)
     rows = rendered_rows(conn)

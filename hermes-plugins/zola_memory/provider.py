@@ -111,6 +111,11 @@ class ZolaMemoryProvider(MemoryProvider):
         except ImportError:
             from world import fingerprints as _fingerprints
         _fingerprints.set_capture_home(hermes_home)
+        try:
+            from .world import notebook as _notebook
+        except ImportError:
+            from world import notebook as _notebook
+        _notebook.note_builtin_memory_tool(hermes_home)
         # P6-FORGET: platform/parent for schema omit + tool refuse — P6-D06
         self._platform = str(kwargs.get("platform") or "")
         self._parent_session_id = str(kwargs.get("parent_session_id") or "")

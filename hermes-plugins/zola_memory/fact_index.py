@@ -843,6 +843,21 @@ def run_file_check(
                     "drift": 0,
                 }
         if not adopt:
+            imported = _import_lines_the_store_never_had(
+                conn, file_entries, had_fingerprint=had_fingerprint
+            )
+            if imported is False:
+                memlog.write_event("zola_memory.render_refused", reason="lines_not_in_store")
+                return {
+                    "ran": False,
+                    "read_error": False,
+                    "skipped_hash_match": False,
+                    "added": 0,
+                    "erased": 0,
+                    "drift": 0,
+                    "restored": False,
+                    "refused": True,
+                }
             return _guard_notebook(conn, hermes_home, t0=t0)
         # P6-STORE: never hash-skip while pending erasures remain — P6-D06
         if not force:
@@ -946,6 +961,46 @@ def run_file_check(
             "erase_failures": erase_failures,
             "drift": drift,
         }
+
+
+def _import_lines_the_store_never_had(
+    conn: sqlite3.Connection,
+    file_entries: Dict[Tuple[str, str], str],
+    *,
+    had_fingerprint: bool,
+) -> bool | None:
+    """Import file lines the store has never held, before any rewrite.
+
+    None when there is nothing to import. False when the import cannot be
+    done: the caller must leave the files alone. A sealed store that still
+    shares a line with the index is an outside edit, not an unimported notebook.
+    """
+    try:
+        active = {
+            (row["target"], row["text"])
+            for row in conn.execute(
+                "SELECT target, text FROM facts WHERE state = ?",
+                (store.STATE_ACTIVE,),
+            )
+        }
+        erased = {
+            (row["target"], row["text"])
+            for row in conn.execute(
+                "SELECT target, text FROM facts WHERE state != ?",
+                (store.STATE_ACTIVE,),
+            )
+        }
+    except sqlite3.Error:
+        return False
+    missing = [key for key in file_entries if key not in active and key not in erased]
+    if not missing:
+        return None
+    if had_fingerprint and active.intersection(file_entries):
+        return None
+    for key in missing:
+        if not _insert_file_check_fact(conn, key[0], file_entries[key]):
+            return False
+    return True
 
 
 def _load_file_entry_set(

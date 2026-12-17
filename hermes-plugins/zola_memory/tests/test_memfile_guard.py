@@ -537,14 +537,23 @@ class Phase3Tests(_Home):
         conn.execute("COMMIT")
         self._write([SYN_TAMPER])
         result = fact_index.run_file_check(conn, self.home, force=True)
-        self.assertEqual(result["added"], 0)
+        self.assertFalse(result.get("refused"))
         self.assertIsNone(
             conn.execute(
-                "SELECT id FROM facts WHERE text = ?", (SYN_TAMPER,)
+                "SELECT id FROM facts WHERE text = ? AND state = ?",
+                (SYN_KEEP, store.STATE_ACTIVE),
             ).fetchone()
         )
-        self.assertNotIn(SYN_TAMPER, (self.memories / "MEMORY.md").read_text(encoding="utf-8"))
-        self.assertNotIn("ZQX-MG-TAMPER", self._log())
+        # The forgotten line stays forgotten. A line the store never held is
+        # imported, so an empty index cannot wipe the file.
+        self.assertIsNotNone(
+            conn.execute(
+                "SELECT id FROM facts WHERE text = ? AND state = ?",
+                (SYN_TAMPER, store.STATE_ACTIVE),
+            ).fetchone()
+        )
+        self.assertIn(SYN_TAMPER, (self.memories / "MEMORY.md").read_text(encoding="utf-8"))
+        self.assertNotIn(SYN_KEEP, (self.memories / "MEMORY.md").read_text(encoding="utf-8"))
         conn.close()
 
     def test_rebuilt_store_does_not_adopt_the_notebook(self) -> None:
