@@ -388,6 +388,17 @@ class ZolaMemoryProvider(MemoryProvider):
             from world import interface as mem_interface  # type: ignore
         if self._conn is not None and parent_session_id:
             mem_interface.note_session_open(new, self._conn)
+            try:
+                from .world import fingerprints as _fingerprints
+            except ImportError:
+                from world import fingerprints as _fingerprints  # type: ignore
+            try:
+                from . import time_context as _time_context
+            except ImportError:
+                import time_context as _time_context  # type: ignore
+            _fingerprints.note_continued(
+                self._conn, new, parent_session_id, _time_context.capture_now()
+            )
         with self._lock:
             # P6-FORGET: E1 — disposition drops survive switch; E3 — hold ends — P6-D06
             forget.on_session_switch_forget_hooks(self)

@@ -209,9 +209,10 @@ _SCRIPT = textwrap.dedent(
         live._conn.commit()
         mem.commit()
         email_left = [
-            (str(row[0]), str(row[1]), int(len(row[2] or b"")))
+            (str(row[0]), str(row[1]), int(len(row[2] or b"")), str(row[3]))
             for row in mem.execute(
-                "SELECT session_id, state, signature_blob FROM fingerprint_seen WHERE channel = 'email'"
+                "SELECT session_id, state, signature_blob, sender_hash "
+                "FROM fingerprint_seen WHERE channel = 'email'"
             ).fetchall()
         ]
         gap_rows = mem.execute(
@@ -227,6 +228,10 @@ _SCRIPT = textwrap.dedent(
         )
         repeated = writer.decide_stored(
             live._conn, child_session, body, coverage=child_cover,
+            now=datetime.now(timezone.utc), lineage_key=email_lineage,
+        )
+        own = writer.decide_stored(
+            live._conn, child_session, "My oil change is due in March", coverage=child_cover,
             now=datetime.now(timezone.utc), lineage_key=email_lineage,
         )
 
@@ -438,6 +443,8 @@ _SCRIPT = textwrap.dedent(
             "child_cover": child_cover,
             "repeat_label": repeated.get("label"),
             "repeat_reason": repeated.get("reason"),
+            "own_label": own.get("label"),
+            "own_reason": own.get("reason"),
             "phone_hash_in_read": phone_ids.hash("+15550001111") in str(text_raw_read),
             "email_state": email.get("state"),
             "email_reason": email.get("reason"),
@@ -520,11 +527,16 @@ class SourceForgetLiveOrderTests(unittest.TestCase):
         self.assertEqual(payload["sender_hash"], payload["expected_sender"], payload)
         self.assertNotEqual(payload["sender_hash"], "-")
         self.assertFalse(payload["hash_in_read"])
-        self.assertEqual(payload["email_left"], [])
-        self.assertGreater(payload["gap_rows"], 0)
-        self.assertEqual(payload["child_cover"], "unknown")
+        self.assertTrue(payload["email_left"], payload)
+        for row in payload["email_left"]:
+            self.assertEqual(row[1], "forgotten", payload)
+            self.assertGreater(row[2], 0, payload)
+            self.assertEqual(row[3], "-", payload)
+        self.assertEqual(payload["gap_rows"], 0)
+        self.assertEqual(payload["child_cover"], "none")
         self.assertNotEqual(payload["repeat_label"], "brian")
-        self.assertEqual(payload["repeat_reason"], "coverage_unknown")
+        self.assertIn(payload["repeat_reason"], ("forgotten", "outside"))
+        self.assertEqual(payload["own_label"], "brian", payload)
         self.assertFalse(payload["phone_hash_in_read"])
         self.assertEqual(payload["email_state"], "complete", payload["email_reason"])
         self.assertTrue(payload["tomb_has_gmail"], payload)

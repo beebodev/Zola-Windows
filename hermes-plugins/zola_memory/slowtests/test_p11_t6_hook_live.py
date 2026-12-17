@@ -194,6 +194,7 @@ _SCRIPT = textwrap.dedent(
         "missing_hooks": [key for key in registered if key not in invoked],
         "no_provider_context": LINE not in missing and "[Time:" not in missing and MARKER not in missing,
         "unavailable_events": after.count("zola_memory.hook_unavailable") - before_count,
+        "maintain": "fingerprint_maintain" in before,
     })
     """
 )
@@ -255,6 +256,7 @@ class HookLiveOrderTests(unittest.TestCase):
         self.assertFalse(full["line_has_secret"], full)
         self.assertTrue(full["no_provider_context"], full)
         self.assertGreaterEqual(full["unavailable_events"], 1, full)
+        self.assertTrue(full["maintain"], full)
         self.assertTrue(restart["has_line"], restart)
         self.assertTrue(restart["has_time"], restart)
         self.assertFalse(restart["line_has_secret"], restart)

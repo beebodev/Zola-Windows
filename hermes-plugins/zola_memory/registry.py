@@ -36,6 +36,11 @@ def remove(sid: str, p: "ZolaMemoryProvider") -> None:
             del _PROVIDER_BY_SESSION[sid]
 
 
+def session_ids() -> set:
+    with _REGISTRY_LOCK:
+        return set(_PROVIDER_BY_SESSION)
+
+
 def get(sid: str) -> Optional["ZolaMemoryProvider"]:
     with _REGISTRY_LOCK:
         return _PROVIDER_BY_SESSION.get(sid or "")

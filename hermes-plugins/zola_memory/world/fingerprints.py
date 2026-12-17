@@ -25,6 +25,11 @@ RETENTION_DAYS = 7
 # Raw content stays at RETENTION_DAYS. A fingerprint hash stays while any
 # session in its capture membership can still be resumed.
 HASH_KEPT_UNTIL = "9999-12-31T00:00:00Z"
+# Hermes writes the session row separately from the capture. A conversation can
+# be captured and the process can exit before that row exists. Twenty-four
+# hours covers a restart the same day. Inside that window the conversation
+# might still be reopened, so the pass deletes nothing for it.
+RESUME_GRACE = timedelta(hours=24)
 TOKEN_CAP = 20000
 _KEY_FILE = "fingerprint.key"
 _KEY_TAG = "fingerprint_key_tag"
@@ -95,17 +100,20 @@ def profile_key_path(home: Path) -> Path:
     return Path(home) / store.DB_DIRNAME / _KEY_FILE
 
 
-def _read_settled_key(path: Path) -> Optional[bytes]:
-    """A 32-byte key, or nothing. A short file is not replaced.
+class KeyUnreadable(Exception):
+    """The key file is there and could not be read. That is not a missing key."""
 
-    The creator writes the whole key after the file appears. A second thread
-    waits briefly for those bytes. A file that stays short is a broken key.
+
+def _read_settled_key(path: Path) -> Optional[bytes]:
+    """32 bytes, or None when the file is still empty or the wrong length.
+
+    A read error is KeyUnreadable. The caller must not treat that as absence.
     """
     for _ in range(40):
         try:
             data = path.read_bytes()
-        except OSError:
-            return None
+        except OSError as exc:
+            raise KeyUnreadable("key file could not be read") from exc
         if len(data) == 32:
             return data
         if len(data) != 0:
@@ -114,49 +122,94 @@ def _read_settled_key(path: Path) -> Optional[bytes]:
     return None
 
 
-def read_profile_key(home: Optional[Path], create: bool = False, conn=None) -> Optional[bytes]:
-    """The per-profile key. It is never logged. A bad file is a missing key.
+def _set_aside_key(path: Path) -> None:
+    """Move a short key aside. The original path is not overwritten."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    dest = path.with_name("%s.aside.%s.%s" % (path.name, os.getpid(), stamp))
+    try:
+        os.replace(str(path), str(dest))
+    except OSError as exc:
+        raise KeyUnreadable("key file could not be set aside") from exc
 
-    A key is created only when this profile has no tag and no blobs. A short
-    file is not replaced. Two creators at once share the one file that won.
+
+def _note_replaced_key(conn, *, aside: bool) -> None:
+    """One content-free event when a lost or unusable key is replaced."""
+    try:
+        from .. import log as memlog
+    except ImportError:
+        import log as memlog
+    if conn is None or not _keyed_rows_exist(conn):
+        if not aside:
+            return
+    memlog.write_event("fingerprint_key", reason="aside" if aside else "missing")
+
+
+def _create_key_file(path: Path) -> tuple:
+    """Return (key, created_here). The loser of a race reads the winner."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = os.urandom(32)
+    temporary = path.with_name(
+        path.name + ".%s.%s.tmp" % (os.getpid(), threading.get_ident())
+    )
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    created = False
+    try:
+        fd = os.open(str(temporary), flags, 0o600)
+    except FileExistsError:
+        found = _read_settled_key(path) if path.is_file() else None
+        return found, False
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
+    try:
+        try:
+            os.link(str(temporary), str(path))
+            created = True
+        except FileExistsError:
+            data = _read_settled_key(path)
+            created = False
+    finally:
+        try:
+            os.unlink(str(temporary))
+        except OSError:
+            pass
+    if not isinstance(data, bytes) or len(data) != 32:
+        return None, False
+    return data, created
+
+
+def read_profile_key(home: Optional[Path], create: bool = False, conn=None) -> Optional[bytes]:
+    """The per-profile key. It is never logged.
+
+    A missing file is created, including after older blobs exist. A short file
+    is moved aside and never overwritten. A failed read of a file that exists
+    raises KeyUnreadable and does not create a replacement. Two creators at
+    once share the one file that won.
     """
     if home is None:
         return None
     path = profile_key_path(home)
+    aside = False
     try:
         if path.is_file():
-            return _read_settled_key(path)
-        if not create:
+            data = _read_settled_key(path)
+            if isinstance(data, bytes) and len(data) == 32:
+                return data
+            if not create or not path.is_file():
+                return None
+            _set_aside_key(path)
+            aside = True
+        elif not create:
             return None
-        if conn is not None and _keyed_rows_exist(conn):
-            return None
-        path.parent.mkdir(parents=True, exist_ok=True)
-        data = os.urandom(32)
-        temporary = path.with_name(
-            path.name + ".%s.%s.tmp" % (os.getpid(), threading.get_ident())
-        )
-        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
-        try:
-            fd = os.open(str(temporary), flags, 0o600)
-        except FileExistsError:
-            return _read_settled_key(path)
-        try:
-            os.write(fd, data)
-        finally:
-            os.close(fd)
-        try:
-            try:
-                os.link(str(temporary), str(path))
-            except FileExistsError:
-                data = _read_settled_key(path)
-        finally:
-            try:
-                os.unlink(str(temporary))
-            except OSError:
-                pass
-        return data if isinstance(data, bytes) and len(data) == 32 else None
+        data, created = _create_key_file(path)
+    except KeyUnreadable:
+        raise
     except OSError:
         return None
+    if created and isinstance(data, bytes):
+        _note_replaced_key(conn, aside=aside)
+    return data if isinstance(data, bytes) and len(data) == 32 else None
 
 
 def keyed_digest(key: bytes, digest: str) -> bytes:
@@ -192,19 +245,6 @@ def key_id(key: bytes) -> str:
 
 def key_tag(key: bytes) -> str:
     return hmac.new(key, _KEY_LABEL, hashlib.sha256).hexdigest()
-
-
-def _key_id_conflict(conn, key: bytes) -> bool:
-    """True when a stored blob was signed by a different key."""
-    try:
-        rows = conn.execute(
-            "SELECT DISTINCT key_id FROM fingerprint_seen "
-            "WHERE signature_blob IS NOT NULL AND key_id != ''"
-        ).fetchall()
-    except sqlite3.Error:
-        return True
-    current = key_id(key)
-    return any(str(row["key_id"]) != current for row in rows)
 
 
 def _keyed_rows_exist(conn) -> bool:
@@ -392,8 +432,12 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
     with store.locked(conn):
         conn.execute("BEGIN IMMEDIATE")
         try:
-            key = read_profile_key(_profile_home(), create=True, conn=conn)
-            if key is None or _key_id_conflict(conn, key):
+            try:
+                key = read_profile_key(_profile_home(), create=True, conn=conn)
+            except KeyUnreadable:
+                conn.execute("ROLLBACK")
+                return "unknown"
+            if key is None:
                 _insert_gap(conn, session_id, lineage_key)
                 conn.execute("COMMIT")
                 return "unknown"
@@ -922,16 +966,93 @@ def _remember_member(conn, session_id: str, lineage_key: str, seen_at: str) -> N
         return
 
 
-def release_unresumable(conn, state_db: Path) -> str:
+def _active_session_ids() -> set:
+    try:
+        from .. import registry
+    except ImportError:
+        import registry
+    return set(registry.session_ids())
+
+
+def _open_state_readonly(state_db: Path):
+    """Open state.db so this pass cannot write it. Missing or unreadable raises."""
+    path = Path(state_db)
+    if not path.is_file():
+        raise OSError("state.db is not a file")
+    uri = path.resolve().as_uri() + "?mode=ro"
+    return sqlite3.connect(uri, uri=True, timeout=0.2)
+
+
+def _within_grace(captured_at: str, now: datetime) -> bool:
+    """True when the capture is recent, or the timestamp cannot be read."""
+    try:
+        seen = datetime.strptime(str(captured_at or ""), "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc
+        )
+    except ValueError:
+        return True
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return now - seen < RESUME_GRACE
+
+
+def note_continued(conn, child_id: str, parent_id: str, now: datetime) -> None:
+    """A child of a tainted lineage keeps the parent's membership.
+
+    Capture is not the only time a session joins. A compression child that
+    stored nothing still has to keep the parent's hashes while it can be resumed.
+    """
+    child_id = str(child_id or "")
+    parent_id = str(parent_id or "")
+    if conn is None or not child_id or not parent_id:
+        return
+    outer = conn.in_transaction
+    try:
+        try:
+            row = conn.execute(
+                "SELECT root_at_capture FROM fingerprint_membership WHERE session_id = ?",
+                (parent_id,),
+            ).fetchone()
+            seen = conn.execute(
+                "SELECT 1 FROM fingerprint_seen WHERE session_id = ? OR lineage_key = ? LIMIT 1",
+                (parent_id, parent_id),
+            ).fetchone()
+        except sqlite3.Error:
+            return
+        tainted = seen is not None or row is not None
+        if not tainted:
+            fn = _workspace_attr("taint", "is_tainted")
+            if callable(fn):
+                try:
+                    tainted = bool(fn(parent_id))
+                except Exception:
+                    tainted = True
+        if not tainted:
+            return
+        root = parent_id
+        if row is not None and str(row["root_at_capture"] or "") not in ("", LINEAGE_UNRESOLVED):
+            root = str(row["root_at_capture"])
+        _remember_member(conn, child_id, root, _stamp(now))
+    finally:
+        if not outer and conn.in_transaction:
+            conn.commit()
+
+
+def release_unresumable(conn, state_db: Path, now: Optional[datetime] = None) -> str:
     """Delete hashes only when every session in the membership is gone.
 
     A session row with ended_at still set can be resumed, so it keeps the hashes.
-    An unreadable state.db deletes nothing.
+    An active session in this process, or one captured inside RESUME_GRACE, is
+    kept even when state.db has no row yet. state.db is opened read-only.
+    Anything unreadable deletes nothing.
     """
+    stamp_now = now or datetime.now(timezone.utc)
     try:
-        if not Path(state_db).is_file():
-            return "unreadable"
-        source = sqlite3.connect(str(state_db), timeout=0.2)
+        active = _active_session_ids()
+    except Exception:
+        return "unreadable"
+    try:
+        source = _open_state_readonly(state_db)
         try:
             live = {str(row[0]) for row in source.execute("SELECT id FROM sessions")}
         finally:
@@ -940,29 +1061,34 @@ def release_unresumable(conn, state_db: Path) -> str:
         return "unreadable"
     try:
         members = conn.execute(
-            "SELECT session_id, root_at_capture FROM fingerprint_membership"
+            "SELECT session_id, root_at_capture, captured_at FROM fingerprint_membership"
         ).fetchall()
     except sqlite3.Error:
         return "unreadable"
     grouped: dict = {}
     for row in members:
-        grouped.setdefault(str(row["root_at_capture"]), []).append(str(row["session_id"]))
+        grouped.setdefault(str(row["root_at_capture"]), []).append(
+            (str(row["session_id"]), str(row["captured_at"] or ""))
+        )
     with store.locked(conn):
         conn.execute("BEGIN IMMEDIATE")
         try:
             for root, sessions in grouped.items():
-                keepers = list(sessions)
+                ids = [sid for sid, _seen in sessions]
+                keepers = list(ids)
                 if root and root != LINEAGE_UNRESOLVED:
                     keepers.append(root)
-                if any(sid in live for sid in keepers):
+                if any(sid in live or sid in active for sid in keepers):
                     continue
-                gone = list(sessions)
+                if any(_within_grace(seen, stamp_now) for _sid, seen in sessions):
+                    continue
+                gone = list(ids)
                 if root and root != LINEAGE_UNRESOLVED:
                     gone.append(root)
                 for sid in gone:
                     conn.execute("DELETE FROM fingerprint_shingles WHERE session_id = ?", (sid,))
                     conn.execute("DELETE FROM fingerprint_seen WHERE session_id = ?", (sid,))
-                for sid in sessions:
+                for sid in ids:
                     conn.execute(
                         "DELETE FROM fingerprint_membership WHERE session_id = ?",
                         (sid,),
@@ -972,6 +1098,81 @@ def release_unresumable(conn, state_db: Path) -> str:
             conn.execute("ROLLBACK")
             raise
     return "released"
+
+
+def maintain_off_turn(now: Optional[datetime] = None) -> None:
+    """Sweep expired rows and release finished conversations. Off the turn path."""
+    try:
+        from .. import log as memlog
+    except ImportError:
+        import log as memlog
+    conn = None
+    opened = False
+    try:
+        home = _profile_home()
+        if home is None:
+            memlog.write_event("fingerprint_maintain", reason="no_home")
+            return
+        conn = store.open_store(home)
+        opened = True
+        stamp = now or datetime.now(timezone.utc)
+        sweep_expired(conn, stamp)
+        released = release_unresumable(conn, Path(home) / "state.db", now=stamp)
+        memlog.write_event("fingerprint_maintain", released=released)
+    except Exception:
+        memlog.write_event("fingerprint_maintain", reason="failed")
+    finally:
+        if opened and conn is not None:
+            conn.close()
+
+
+def forget_fingerprint(conn, item_id: str) -> str:
+    """Keep the blob as forgotten, or report that the hash is already gone.
+
+    A kept row holds the blob, key id, lineage, and state forgotten. The sender
+    hash, message date, and every link to the content are removed. Returns
+    "kept" or "missing". Does not open its own transaction.
+    """
+    item_id = str(item_id or "")
+    if not item_id:
+        return "missing"
+    try:
+        rows = conn.execute(
+            "SELECT session_id, channel, signature_blob FROM fingerprint_seen WHERE item_id = ?",
+            (item_id,),
+        ).fetchall()
+    except sqlite3.Error:
+        return "missing"
+    try:
+        conn.execute("DELETE FROM fingerprint_shingles WHERE item_id = ?", (item_id,))
+    except sqlite3.Error:
+        return "missing"
+    if not rows:
+        return "missing"
+    columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+    opaque = "forgotten:" + hashlib.sha256(item_id.encode("utf-8")).hexdigest()[:16]
+    kept = False
+    for row in rows:
+        if not row["signature_blob"]:
+            continue
+        kept = True
+        assignments = [
+            "item_id = ?",
+            "state = 'forgotten'",
+            "sender_hash = '-'",
+            "turn_id = ''",
+        ]
+        if "message_date" in columns:
+            assignments.append("message_date = ''")
+        if "tool_name" in columns:
+            assignments.append("tool_name = ''")
+        conn.execute(
+            "UPDATE fingerprint_seen SET " + ", ".join(assignments) + " "
+            "WHERE session_id = ? AND channel = ? AND item_id = ?",
+            (opaque, row["session_id"], row["channel"], item_id),
+        )
+    conn.execute("DELETE FROM fingerprint_seen WHERE item_id = ?", (item_id,))
+    return "kept" if kept else "missing"
 
 
 def sweep_expired(conn, now: datetime) -> None:
@@ -1294,21 +1495,35 @@ def coverage(conn, session_id: str, *, tainted: bool, now: datetime, lineage_key
         if row.get("lineage_key") == LINEAGE_UNRESOLVED or row["state"] == "gap":
             return "unknown"
     # A closed row never improves coverage. Expired outside content stays unknown.
-    open_rows = [row for row in rows if row["state"] != "closed"]
-    if not open_rows:
-        return "none"
+    # A forgotten row blocks quotes while its key still matches. It does not
+    # by itself make the conversation unknown. A different key does.
+    open_rows = [row for row in rows if row["state"] not in ("closed", "forgotten")]
+    forgotten = [
+        row for row in rows
+        if row["state"] == "forgotten" and row["expires_at"] > stamp
+    ]
     for row in open_rows:
         if row["expires_at"] <= stamp or row["state"] != "present":
             return "unknown"
+    if not open_rows and not forgotten:
+        return "none"
     if _legacy_shingles(conn, session_id, lineage_key, stamp):
         return "unknown"
-    key = read_profile_key(_profile_home(), create=False)
+    try:
+        key = read_profile_key(_profile_home(), create=False)
+    except KeyUnreadable:
+        return "unknown"
     if not _key_matches(conn, key):
         return "unknown"
     current = key_id(key)
     for row in open_rows:
         if str(row.get("key_id") or "") != current or not row.get("signature_blob"):
             return "unknown"
+    for row in forgotten:
+        if str(row.get("key_id") or "") != current or not row.get("signature_blob"):
+            return "unknown"
+    if not open_rows:
+        return "none"
     return "present"
 
 
@@ -1382,7 +1597,10 @@ def _build_index(conn, session_id: str, lineage_key: str, stamp: str) -> _Decisi
         return _DecisionIndex({}, None, "store")
     if any(row.get("lineage_key") == LINEAGE_UNRESOLVED for row in rows):
         return _DecisionIndex({}, None, "lineage unresolved")
-    key = read_profile_key(_profile_home(), create=False)
+    try:
+        key = read_profile_key(_profile_home(), create=False)
+    except KeyUnreadable:
+        return _DecisionIndex({}, None, "fingerprint key unavailable")
     if not _key_matches(conn, key):
         return _DecisionIndex({}, None, "fingerprint key unavailable")
     if _legacy_shingles(conn, session_id, lineage_key, stamp):
@@ -1390,13 +1608,18 @@ def _build_index(conn, session_id: str, lineage_key: str, stamp: str) -> _Decisi
     current = key_id(key)
     pieces = {}
     for row in rows:
-        if row["state"] != "present" or row["expires_at"] <= stamp:
+        if row["expires_at"] <= stamp or row["state"] not in ("present", "forgotten"):
             continue
         if str(row.get("key_id") or "") != current:
             return _DecisionIndex({}, None, "other key")
+    for row in rows:
+        if row["expires_at"] <= stamp or row["state"] not in ("present", "forgotten"):
+            continue
+        if str(row.get("key_id") or "") != current:
+            continue
         blob = row.get("signature_blob") or b""
         for offset in range(0, len(blob) - (len(blob) % 8), 8):
-            pieces.setdefault(blob[offset:offset + 8], row["item_id"])
+            pieces.setdefault(blob[offset:offset + 8], (row["state"], row["item_id"]))
     return _DecisionIndex(pieces, key)
 
 
@@ -1430,9 +1653,28 @@ def matching_item(conn, session_id: str, message: str, now: datetime, lineage_ke
     index = _index_for(conn, session_id, lineage_key, stamp)
     for digest in wanted:
         hit = index.hit(digest)
-        if hit is not None:
-            return hit
+        if hit is not None and hit[0] == "present":
+            return hit[1]
     return None
+
+
+def quote_kind(conn, session_id: str, message: str, now: datetime, lineage_key: str = "") -> str:
+    """present, forgotten, or empty. A forgotten hit is not a source id."""
+    stamp = _stamp(now)
+    wanted = _message_signatures(message)
+    if not wanted:
+        return ""
+    index = _index_for(conn, session_id, lineage_key, stamp)
+    found = set()
+    for digest in wanted:
+        hit = index.hit(digest)
+        if hit is not None:
+            found.add(hit[0])
+    if "present" in found:
+        return "present"
+    if "forgotten" in found:
+        return "forgotten"
+    return ""
 
 
 def window_stored(conn, session_id: str, words, now: datetime, lineage_key: str = "") -> bool:

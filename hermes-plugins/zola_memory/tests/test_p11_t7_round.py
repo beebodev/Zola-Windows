@@ -300,16 +300,31 @@ class ForgetTests(unittest.TestCase):
         fingerprints.capture(self.conn, "s-child", "email", "mail-1", "-", PAGE, NOW, lineage_key="root-1")
         forget._forget_source(self.conn, "mail-1")
         left = self.conn.execute(
-            "SELECT session_id, signature_blob, state FROM fingerprint_seen WHERE item_id = 'mail-1'"
+            "SELECT item_id, sender_hash, message_date, state, length(signature_blob) "
+            "FROM fingerprint_seen WHERE channel = 'email'"
         ).fetchall()
-        self.assertEqual(list(left), [])
+        self.assertTrue(left)
+        for row in left:
+            self.assertTrue(str(row["item_id"]).startswith("forgotten:"))
+            self.assertEqual(row["sender_hash"], "-")
+            self.assertEqual(row["message_date"], "")
+            self.assertEqual(row["state"], "forgotten")
+            self.assertGreater(row[4], 0)
         cover = fingerprints.coverage(self.conn, "s-child", tainted=True, now=NOW, lineage_key="root-1")
-        self.assertEqual(cover, "unknown")
-        decision = claim_writer.decide_stored(
+        detail = list(self.conn.execute(
+            "SELECT channel, state, key_id, lineage_key FROM fingerprint_seen"
+        ))
+        self.assertEqual(cover, "none", detail)
+        quoted = claim_writer.decide_stored(
             self.conn, "s-child", PAGE, coverage=cover, now=NOW, lineage_key="root-1",
         )
-        self.assertNotEqual(decision["label"], "brian")
-        self.assertEqual(decision["reason"], "coverage_unknown")
+        self.assertEqual(quoted["label"], "not_brian")
+        self.assertEqual(quoted["reason"], "forgotten")
+        own = claim_writer.decide_stored(
+            self.conn, "s-child", "My oil change is due in March", coverage=cover,
+            now=NOW, lineage_key="root-1",
+        )
+        self.assertEqual(own["label"], "brian")
 
 
 if __name__ == "__main__":

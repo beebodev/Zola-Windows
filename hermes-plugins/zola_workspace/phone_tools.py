@@ -11,6 +11,7 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -31,12 +32,24 @@ TOOLSET_NAME = "zola_workspace"
 TOOL_TEXTS = "phone_read_texts"
 TOOL_NOTIFICATIONS = "phone_read_notifications"
 TOOL_STATUS = "phone_status"
-_SENDER_BY_ITEM: Dict[str, str] = {}
+# One phone read is at most 50 messages. 64 holds that read until capture pops each id.
+_SENDER_CAP = 64
+_SENDER_BY_ITEM: "OrderedDict[str, str]" = OrderedDict()
+
+
+def _remember_sender(item_id: str, digest: str) -> None:
+    key = str(item_id or "")
+    if not key:
+        return
+    _SENDER_BY_ITEM[key] = str(digest)
+    _SENDER_BY_ITEM.move_to_end(key)
+    while len(_SENDER_BY_ITEM) > _SENDER_CAP:
+        _SENDER_BY_ITEM.popitem(last=False)
 
 
 def sender_hash_for(item_id: str) -> str:
-    """The number hash for a shaped text, kept off the tool result."""
-    return _SENDER_BY_ITEM.get(str(item_id or ""), "")
+    """The number hash for a shaped text. Capture clears the entry."""
+    return _SENDER_BY_ITEM.pop(str(item_id or ""), "")
 
 # P10-READ: one overall bound for every number of one person. The phone's own per-read timeout is
 # longer, so a slow first number must not eat the second one's turn silently.
@@ -359,7 +372,7 @@ def _shape_message(item: Dict[str, Any], who: str) -> Dict[str, Any]:
     if identity:
         shaped["id"] = identity
         if item.get("sender_hash"):
-            _SENDER_BY_ITEM[identity] = str(item["sender_hash"])
+            _remember_sender(identity, str(item["sender_hash"]))
     return shaped
 
 

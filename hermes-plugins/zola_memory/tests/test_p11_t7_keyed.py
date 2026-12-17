@@ -9,6 +9,7 @@ import sys
 import threading
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -52,35 +53,62 @@ class KeyedBlobTests(unittest.TestCase):
             os.environ["HERMES_HOME"] = self._old
         self._dir.cleanup()
 
-    def _cover(self, conn, session="s-web") -> str:
-        return fingerprints.coverage(conn, session, tainted=True, now=NOW, lineage_key="root-1")
+    def _cover(self, conn, session="s-web", lineage="root-1") -> str:
+        return fingerprints.coverage(conn, session, tainted=True, now=NOW, lineage_key=lineage)
 
-    def test_a_missing_or_changed_key_stays_unknown(self) -> None:
+    def test_a_missing_key_starts_a_new_lineage(self) -> None:
         fingerprints.capture(self.conn, "s-web", "web", "page", "-", PAGE, NOW, lineage_key="root-1")
-        self.assertEqual(self._cover(self.conn), "present")
+        rows = list(self.conn.execute(
+            "SELECT state, key_id, length(COALESCE(signature_blob, X'')) FROM fingerprint_seen"
+        ))
+        self.assertEqual(self._cover(self.conn), "present", rows)
         key = fingerprints.profile_key_path(self.home)
-        self.assertTrue(key.is_file())
         key.unlink()
         self.assertEqual(self._cover(self.conn), "unknown")
         fingerprints.capture(
-            self.conn, "s-web", "web", "later", "-", "The late boat leaves at nine from the south dock.", NOW,
-            lineage_key="root-1",
+            self.conn, "s-new", "web", "later", "-", "The late boat leaves at nine from the south dock.", NOW,
+            lineage_key="root-2",
         )
-        self.assertFalse(key.is_file())
+        self.assertTrue(key.is_file())
+        self.assertEqual(len(key.read_bytes()), 32)
         self.assertEqual(self._cover(self.conn), "unknown")
+        self.assertEqual(self._cover(self.conn, "s-new", "root-2"), "present")
+        log_path = self.home / "logs" / "zola_memory.log"
+        self.assertIn("fingerprint_key", log_path.read_text(encoding="utf-8"))
         with self.assertRaises(fingerprints.LookupFailed):
             fingerprints.matching_item(self.conn, "s-web", PAGE, NOW, "root-1")
 
-    def test_a_short_key_file_is_not_replaced(self) -> None:
+    def test_a_short_key_file_is_set_aside(self) -> None:
         fingerprints.capture(self.conn, "s-web", "web", "page", "-", PAGE, NOW, lineage_key="root-1")
         key = fingerprints.profile_key_path(self.home)
         key.write_bytes(b"short")
         fingerprints.capture(
-            self.conn, "s-web", "web", "later", "-", "The late boat leaves at nine from the south dock.", NOW,
-            lineage_key="root-1",
+            self.conn, "s-new", "web", "later", "-", "The late boat leaves at nine from the south dock.", NOW,
+            lineage_key="root-2",
         )
-        self.assertEqual(key.read_bytes(), b"short")
+        aside = list(key.parent.glob("fingerprint.key.aside.*"))
+        self.assertEqual([item.read_bytes() for item in aside], [b"short"])
+        self.assertEqual(len(key.read_bytes()), 32)
         self.assertEqual(self._cover(self.conn), "unknown")
+        self.assertEqual(self._cover(self.conn, "s-new", "root-2"), "present")
+
+    def test_a_failed_read_does_not_replace_the_key(self) -> None:
+        fingerprints.capture(self.conn, "s-web", "web", "page", "-", PAGE, NOW, lineage_key="root-1")
+        key = fingerprints.profile_key_path(self.home)
+        original = key.read_bytes()
+        real = Path.read_bytes
+
+        def boom(self):
+            if self == key:
+                raise OSError("busy")
+            return real(self)
+
+        with mock.patch.object(Path, "read_bytes", boom):
+            with self.assertRaises(fingerprints.KeyUnreadable):
+                fingerprints.read_profile_key(self.home, create=True, conn=self.conn)
+        self.assertEqual(key.read_bytes(), original)
+        self.assertEqual(list(key.parent.glob("fingerprint.key.aside.*")), [])
+        self.assertEqual(self._cover(self.conn), "present")
 
     def test_two_threads_create_one_key(self) -> None:
         barrier = threading.Barrier(2)

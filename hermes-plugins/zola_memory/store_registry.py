@@ -92,6 +92,12 @@ MIGRATION_SCRATCH = (
 
 # Guard functions pre_tool_call_hook calls. An empty production caller fails
 # the zero-caller check.
+# Off the turn path. An empty production caller fails the zero-caller check.
+FINGERPRINT_MAINTAIN = (
+    ("world.fingerprints", "sweep_expired"),
+    ("world.fingerprints", "release_unresumable"),
+)
+
 GUARD_RULES = (
     ("guards", "evaluate_memory_taint"),
     ("guards", "evaluate_notebook"),

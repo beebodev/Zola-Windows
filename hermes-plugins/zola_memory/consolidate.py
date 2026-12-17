@@ -1145,12 +1145,12 @@ def _write_episode_attribution(conn, episode_id: str, session_id: str, until: st
     if tainted:
         if until:
             rows = conn.execute(
-                "SELECT channel, item_id FROM fingerprint_seen WHERE session_id = ? AND seen_at <= ?",
+                "SELECT channel, item_id FROM fingerprint_seen WHERE session_id = ? AND seen_at <= ? AND state = 'present'",
                 (session_id, until),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT channel, item_id FROM fingerprint_seen WHERE session_id = ?",
+                "SELECT channel, item_id FROM fingerprint_seen WHERE session_id = ? AND state = 'present'",
                 (session_id,),
             ).fetchall()
     if not rows:

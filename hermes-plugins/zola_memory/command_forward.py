@@ -1,7 +1,8 @@
 """Dispatch memory commands and plugin hooks onto the provider copy.
 
-This module imports nothing from the store, the world package, forget, the
-journal, or the notebook. Discovery registers it. The boot copy is never called.
+Module-level imports stay off the store, the world package, forget, the
+journal, and the notebook. Session end calls fingerprint maintenance.
+Discovery registers it. The boot copy is never called.
 """
 
 from __future__ import annotations
@@ -192,7 +193,13 @@ def forward_adapter(**kwargs):
 
 
 def forward_session_end(**kwargs):
-    return _provider_hook("time_context", "on_session_end_hook", "session_end", kwargs)
+    ended = _provider_hook("time_context", "on_session_end_hook", "session_end", kwargs)
+    try:
+        from world import fingerprints
+        fingerprints.maintain_off_turn()
+    except Exception:
+        pass
+    return ended
 
 
 def forward_post_tool(**kwargs):

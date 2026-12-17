@@ -761,7 +761,9 @@ class CensusTests(unittest.TestCase):
 
     def test_guard_rules_have_a_production_caller(self) -> None:
         reachable = reachable_functions()
-        problems = zero_caller_problems(store_registry.GUARD_RULES, reachable)
+        problems = zero_caller_problems(
+            store_registry.GUARD_RULES + store_registry.FINGERPRINT_MAINTAIN, reachable
+        )
         self.assertEqual(problems, [], "\n".join(problems))
 
     def test_planted_zero_caller_fails(self) -> None:

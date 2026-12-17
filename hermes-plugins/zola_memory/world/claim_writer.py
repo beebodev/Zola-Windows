@@ -116,7 +116,9 @@ def _span_list(message: str, quote, *, zola_context: bool) -> list:
             spans.append({"text": text, "label": "not_brian", "reason": "reported_speech", "item_id": None})
         else:
             item_id = quote(text)
-            if item_id:
+            if isinstance(item_id, tuple) and item_id and item_id[0] == "forgotten":
+                spans.append({"text": text, "label": "not_brian", "reason": "forgotten", "item_id": None})
+            elif item_id:
                 spans.append({"text": text, "label": "not_brian", "reason": "outside", "item_id": item_id})
             elif zola_context and tuple(clause) in OPENER_AGREEMENT:
                 spans.append({"text": text, "label": "not_brian", "reason": "opener_source", "item_id": item_id})
@@ -193,11 +195,19 @@ def _decide_stored_bound(conn, session_id: str, message: str, *, coverage: str, 
             return {"label": "not_brian", "reason": "outside", "spans": []}
 
     def _quote(text: str):
-        return fingerprints.matching_item(conn, session_id, text, now, lineage_key)
+        kind = fingerprints.quote_kind(conn, session_id, text, now, lineage_key)
+        if kind == "forgotten":
+            return ("forgotten", None)
+        if kind == "present":
+            return fingerprints.matching_item(conn, session_id, text, now, lineage_key)
+        return None
 
-    decision = _finish_decision(
-        message, _span_list(message, _quote, zola_context=zola_context), coverage=coverage, zola_context=zola_context
-    )
+    try:
+        decision = _finish_decision(
+            message, _span_list(message, _quote, zola_context=zola_context), coverage=coverage, zola_context=zola_context
+        )
+    except fingerprints.LookupFailed:
+        return {"label": "not_brian", "reason": "coverage_unknown", "spans": []}
     only = _only_seen_item(conn, session_id, now, lineage_key)
     if only:
         for span in decision["spans"]:
@@ -211,12 +221,12 @@ def _only_seen_item(conn, session_id: str, now: datetime, lineage_key: str = "")
     if lineage_key:
         rows = conn.execute(
             "SELECT item_id FROM fingerprint_seen "
-            "WHERE expires_at > ? AND (session_id = ? OR lineage_key = ?)",
+            "WHERE state = 'present' AND expires_at > ? AND (session_id = ? OR lineage_key = ?)",
             (stamp, session_id, lineage_key),
         ).fetchall()
     else:
         rows = conn.execute(
-            "SELECT item_id FROM fingerprint_seen WHERE session_id = ? AND expires_at > ?",
+            "SELECT item_id FROM fingerprint_seen WHERE session_id = ? AND state = 'present' AND expires_at > ?",
             (session_id, stamp),
         ).fetchall()
     ids = {row["item_id"] for row in rows}
@@ -416,13 +426,13 @@ def _sources_from_store(conn, session_id: str, turn_id: str, now: datetime, line
     if lineage_key:
         rows = conn.execute(
             "SELECT item_id, channel, sender_hash, turn_id, seen_at, message_date FROM fingerprint_seen "
-            "WHERE expires_at > ? AND (session_id = ? OR lineage_key = ?) ORDER BY seen_at",
+            "WHERE state = 'present' AND expires_at > ? AND (session_id = ? OR lineage_key = ?) ORDER BY seen_at",
             (stamp, session_id, lineage_key),
         ).fetchall()
     else:
         rows = conn.execute(
             "SELECT item_id, channel, sender_hash, turn_id, seen_at, message_date FROM fingerprint_seen "
-            "WHERE session_id = ? AND expires_at > ? ORDER BY seen_at",
+            "WHERE session_id = ? AND state = 'present' AND expires_at > ? ORDER BY seen_at",
             (session_id, stamp),
         ).fetchall()
     turn_ids = []
