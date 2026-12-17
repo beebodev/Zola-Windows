@@ -11,7 +11,8 @@ Phase 2 is a proposal. Nothing in it is approved until Brian sends his own words
 |---|---|---|
 | 1 Setup | done | `9e19b68` |
 | 2 Investigate and propose | approved with Claude's changes | `9e19b68` |
-| 3A Live path, stage off | at the STOP | `cc37ff8` through `3bcce87` |
+| 3A Live path, stage off | not accepted | `cc37ff8` through `5648883` |
+| 3A-b Fix round | in progress | report and the temp-home guard |
 | 3B | not started | |
 | 3 Build the live path | not started | |
 | 4 Stage 1 on | not started | |
@@ -607,6 +608,65 @@ Confirming promote gate on `146331d`, load samples 13, 13, 10, no Zola process. 
 Diff: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Phase3A.diff` from `9e19b68`.
 
 Proceed message for the next step: proceed to phase 3B.
+
+## Phase 3A-b
+
+3A is not accepted. 3B is not started. The stage stays off and the old rule stays on.
+
+Brian, word for word, on keeping the hashes for as long as a conversation can be reopened: "Yes".
+
+Brian, word for word, on the two blanked files: "I don't recognize those files".
+
+That answer is not permission to restore, delete, or write anything. `C:\Users\test\memories` was not opened in this round.
+
+### The two files
+
+The command that blanked them, run from `hermes-plugins\zola_memory` on 2026-12-16:
+
+```
+$home = Join-Path $env:TEMP "p11t7-harness-probe"
+if (Test-Path $home) { Remove-Item -Recurse -Force $home }
+New-Item -ItemType Directory -Path "$home\plugins"
+New-Item -ItemType Directory -Path "$home\memories"
+Copy-Item the two plugins into "$home\plugins"
+Set-Content -Encoding utf8 "$home\config.yaml"  (the four-key probe yaml)
+Set-Content -Encoding utf8 "$home\memories\USER.md" ""
+Set-Content -Encoding utf8 "$home\memories\MEMORY.md" ""
+# then probe.py, with HERMES_HOME set to that same path, called discover_plugins
+Remove-Item -Recurse -Force $home
+```
+
+PowerShell refused the assignment. `$HOME` is a read-only automatic variable and was already `C:\Users\test`, so every later `$home` was the Windows profile. The probe was trying to build a scratch Hermes home to see plugin hook order. It was not trying to open the profile.
+
+`C:\Users\test\memories` already existed. `New-Item` reported that. Whether `USER.md` and `MEMORY.md` existed before `Set-Content` is UNKNOWN. Their earlier size and content are UNKNOWN. No shadow copy was available (`vssadmin` needs an elevated process). Other `USER.md` files under AppData and `Zola\stable\backups` were listed and none was shown to be the previous content of these two. After the write, each file was 5 bytes at 2026-12-16 15:13:25 local (23:13:25 UTC). `Set-Content -Encoding utf8` of an empty string is what produced that write. This round did not read the bytes.
+
+The same command also wrote, outside the worktree and outside `%TEMP%`:
+
+| Path | What happened |
+|---|---|
+| `plugins\zola_memory`, `plugins\zola_workspace` | copied in, then the tree was deleted in the cleanup |
+| `probe.py` | 757 bytes, written 15:13:25, then deleted |
+| `config.yaml` | 129 bytes, written 15:13:25, then deleted |
+| `backups\config\config.yaml.good.20261216-151326` | 129 bytes, same minute as the probe file, then the `backups` tree was deleted. Earlier content of any config that was already there is UNKNOWN |
+| `zola_memory\zola_memory.db` | 462848 bytes, created 15:13:27, then the tree was deleted |
+| `zola_memory\memory_status.json` | 64 bytes, then the tree was deleted |
+| `proactive\proactive.db` | 110592 bytes, created 15:13:28, then the tree was deleted |
+| `logs\zola_memory.log` | 196 bytes, then deleted. `logs\curator` was already there (12/10) and was left |
+| `logs\zola_workspace.log` | 42 bytes, then deleted |
+
+`Remove-Item` of the profile itself failed because the folder was in use. `SOUL.md` (667 bytes) and `state.db` (167936 bytes) were already on disk at 2026-12-10 08:23 and were not deleted. Their timestamps did not move. No other 3A command is recorded as writing outside the worktree and `%TEMP%`.
+
+From now on a probe creates a new folder under `%TEMP%`, sets `HERMES_HOME` to that folder, checks the resolved path is inside `%TEMP%`, and stops if it is not. It never uses PowerShell's `$HOME` as a variable. `tests/temp_home.py` is that check. A memory test that opens a store outside the temp folder raises before `open_store` creates a directory.
+
+### Can home resolve to the Windows profile?
+
+Answered from source. The memories folder was not opened.
+
+`get_hermes_home` (`hermes-agent/hermes_constants.py`) returns, in order, the context-local override, then `HERMES_HOME` when that variable is non-empty, then the platform default. On Windows the default is `%LOCALAPPDATA%\hermes`, or `Path.home() / "AppData" / "Local" / "hermes"` when `LOCALAPPDATA` is empty. `Path.home()` is the user profile, and the default appends `AppData\Local\hermes`. It does not return the profile root.
+
+Zola's `notebook.profile_home` uses that function. No script in this worktree assigns `HERMES_HOME` to `Path.home()` or to `$env:USERPROFILE` with nothing after it.
+
+A setting can still land on `C:\Users\test`: any caller can pass that path to `set_hermes_home_override`, and any process can set `HERMES_HOME` to it. The probe did the second of those, because `$home` was already the profile. The product default does not.
 
 ## Known-issue candidates
 
