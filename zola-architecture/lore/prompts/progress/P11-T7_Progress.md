@@ -788,3 +788,13 @@ Gate on `92e83a0`: `zola_memory` 569 passed, 57 failed, 1 skipped, 90.2 s, resul
 - Notes that wait for later stages, by kind, once an import count exists (T8–T11).
 - Promotion checklist, privacy approval, stable checks S1–S3, sidecar fix, old-tag rollback: `P11-T7-PROMOTE`.
 - C11 as decided in item 23.
+
+## Part 1 STOP 3
+
+Step 6 stays (`2be8537`). Nothing pushed. Dev model on the exam sessions: `gpt-5.6-terra`. Stable's `config.yaml` `model.default` is the same model and provider. Stable was not started.
+
+Commits after `2be8537`: `60923ef` import marker, `31de439` recall banner, `88d944c` rejected batch is not a coverage gap, `0a811e6` notice once and plainer save guidance, `f446fbd` snapshot expects the banner.
+
+The notice is still said in later conversations. Each save's file check logs `notebook_unexpected_change restored=true`, and the removed count climbed from 8 to 20 across the exam. That sets the notice again and clears the told-once set. She said it on A3, A7, A8, A9, and D.
+
+Second exam, dev, real model, after those commits. No code change after the results. Clean durable lines kept word for word: 7 of 8 (the refinancing line was never sent). After the email: 4 of 4 of his statements kept word for word. The deed request stored his instruction, not the email line, and she said she had kept the email line. Credential not stored. Recall of stored notes: trailer, mushrooms, and tires found; Salem was not. Suites after the commits: fast 645 in 89.344 s, slow 47 in 111.529 s, live 1 in 15.988 s. Floors unchanged. The slow run is over the about-105 s idle figure. TimeoutSec was not changed.
