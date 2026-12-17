@@ -202,7 +202,7 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
             conn.execute("ROLLBACK")
             raise
     try:
-        hashes = shingle_hashes(text)
+        hashes = _collect_hashes(text)
     except Exception:
         return "seen"
     if not hashes:
@@ -339,15 +339,52 @@ def unwrap_tool_result(payload):
     return text
 
 
-def _body_text(body) -> str:
-    if isinstance(body, str):
-        return body
-    if isinstance(body, dict):
-        for key in ("body", "text", "content", "snippet"):
-            value = body.get(key)
-            if isinstance(value, str) and value.strip():
-                return value
-    return json.dumps(body, ensure_ascii=False, default=str)
+_SKIP_FIELDS = frozenset(
+    {
+        "id",
+        "thread_id",
+        "message_id",
+        "item_id",
+        "handle",
+        "tool_call_id",
+        "session_id",
+        "link",
+        "timestamp",
+        "match_message_id",
+        "parent_session_id",
+    }
+)
+
+
+def _outside_strings(value, key: str = "") -> list:
+    """Every outside string, as itself. JSON text is not a substitute."""
+    if isinstance(value, str):
+        if key in _SKIP_FIELDS or not value.strip():
+            return []
+        return [value]
+    if isinstance(value, dict):
+        found = []
+        for name, item in value.items():
+            found.extend(_outside_strings(item, str(name)))
+        return found
+    if isinstance(value, (list, tuple)):
+        found = []
+        for item in value:
+            found.extend(_outside_strings(item, key))
+        return found
+    return []
+
+
+def _collect_hashes(text) -> list:
+    pieces = _outside_strings(text)
+    found = []
+    seen = set()
+    for piece in pieces:
+        for digest in shingle_hashes(piece):
+            if digest not in seen:
+                seen.add(digest)
+                found.append(digest)
+    return found
 
 
 _CAPTURE_HOME: Optional[Path] = None
@@ -403,12 +440,12 @@ def _capture_once(
             conn = store.open_store(_CAPTURE_HOME)
             opened = True
         if conn is None:
-            return
+            return "seen"
         try:
             from .. import time_context
         except ImportError:
             import time_context
-        capture(
+        return capture(
             conn,
             session_id,
             channel,
@@ -470,7 +507,7 @@ def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "
     if isinstance(payload, dict):
         for key in ("messages", "items", "emails"):
             rows = payload.get(key)
-            if isinstance(rows, list):
+            if isinstance(rows, list) and rows:
                 bodies = list(rows)
                 break
     if not bodies:
@@ -491,7 +528,7 @@ def capture_payload(session_id: str, channel: str, payload, sender_hash: str = "
             delete_pending(session_id, channel, pending_id)
 
     for body in bodies:
-        text = _body_text(body)
+        text = _outside_strings(body)
         sender, message_date = _sender_and_date(body, sender_hash)
         capture_shown(
             session_id, channel, stable_item_id(body), text, sender, message_date,
@@ -580,7 +617,7 @@ def delete_pending(session_id: str, channel: str, item_id: str) -> None:
             conn.close()
 
 
-def _mark_seen_only(session_id: str, channel: str, item_id: str, sender_hash: str, turn_id: str = "") -> None:
+def _mark_seen_only(session_id: str, channel: str, item_id: str, sender_hash: str, turn_id: str = "", lineage_key: str = "") -> None:
     conn = _CAPTURE_CONN
     opened = False
     try:
@@ -605,6 +642,13 @@ def _mark_seen_only(session_id: str, channel: str, item_id: str, sender_hash: st
                 "ON CONFLICT(session_id, channel, item_id) DO UPDATE SET state = 'seen'",
                 (session_id, item_id, channel, sender_hash or "-", turn_id or "", seen_at, expires),
             )
+            columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+            if lineage_key and "lineage_key" in columns:
+                conn.execute(
+                    "UPDATE fingerprint_seen SET lineage_key = ? "
+                    "WHERE session_id = ? AND channel = ? AND item_id = ?",
+                    (lineage_key, session_id, channel, item_id),
+                )
             conn.execute("COMMIT")
         try:
             from .. import log as memlog
@@ -626,8 +670,7 @@ def _drain(session_id: str) -> None:
             job = queue.pop(0)
         args, on_done = job if isinstance(job, tuple) and len(job) == 2 and isinstance(job[0], tuple) else (job, None)
         try:
-            _capture_once(*args)
-            ok = True
+            ok = _capture_once(*args) in ("present", "closed")
         except Exception:
             ok = False
         if on_done is not None:
@@ -659,8 +702,7 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
     )
     if _CAPTURE_CONN is not None:
         try:
-            _capture_once(*args)
-            ok = True
+            ok = _capture_once(*args) in ("present", "closed")
         except Exception:
             ok = False
         if on_done is not None:
@@ -691,10 +733,12 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
             pass
     if over:
         try:
-            _mark_seen_only(session_id, channel, item_id, sender_hash, turn_id)
-            ok = True
+            _mark_seen_only(
+                session_id, channel, item_id, sender_hash, turn_id, lineage_key=lineage_key
+            )
         except Exception:
-            ok = False
+            pass
+        ok = False
         if on_done is not None:
             on_done(ok)
 
@@ -709,21 +753,21 @@ def coverage(conn, session_id: str, *, tainted: bool, now: datetime, lineage_key
         lineage_col = "lineage_key" in columns
         if lineage_key and lineage_col:
             rows = conn.execute(
-                "SELECT session_id, item_id, state, lineage_key FROM fingerprint_seen "
-                "WHERE expires_at > ? AND (session_id = ? OR lineage_key = ?)",
-                (stamp, session_id, lineage_key),
+                "SELECT session_id, item_id, state, lineage_key, expires_at FROM fingerprint_seen "
+                "WHERE session_id = ? OR lineage_key = ?",
+                (session_id, lineage_key),
             ).fetchall()
         elif lineage_col:
             rows = conn.execute(
-                "SELECT session_id, item_id, state, lineage_key FROM fingerprint_seen "
-                "WHERE session_id = ? AND expires_at > ?",
-                (session_id, stamp),
+                "SELECT session_id, item_id, state, lineage_key, expires_at FROM fingerprint_seen "
+                "WHERE session_id = ?",
+                (session_id,),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT session_id, item_id, state FROM fingerprint_seen "
-                "WHERE session_id = ? AND expires_at > ?",
-                (session_id, stamp),
+                "SELECT session_id, item_id, state, expires_at FROM fingerprint_seen "
+                "WHERE session_id = ?",
+                (session_id,),
             ).fetchall()
     except sqlite3.Error:
         return "unknown"
@@ -733,11 +777,12 @@ def coverage(conn, session_id: str, *, tainted: bool, now: datetime, lineage_key
         for row in rows:
             if row["lineage_key"] == LINEAGE_UNRESOLVED:
                 return "unknown"
+    # A closed row never improves coverage. Expired outside content stays unknown.
     open_rows = [row for row in rows if row["state"] != "closed"]
     if not open_rows:
         return "none"
     for row in open_rows:
-        if row["state"] != "present":
+        if row["expires_at"] <= stamp or row["state"] != "present":
             return "unknown"
         live = conn.execute(
             "SELECT 1 FROM fingerprint_shingles "

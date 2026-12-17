@@ -99,39 +99,66 @@ def before_tool(**kwargs):
     return None
 
 
-def _his_role(row) -> bool:
-    if not isinstance(row, dict):
-        return False
-    return str(row.get("role") or "").lower() in ("user", "brian")
+def _his_name(role) -> bool:
+    return str(role or "").strip().lower() in ("user", "brian")
 
 
-def _message_rows(result):
-    if isinstance(result, dict):
-        rows = result.get("messages")
-        if not isinstance(rows, list):
-            rows = result.get("results")
-        return rows if isinstance(rows, list) else None
-    if isinstance(result, list):
-        return result
-    return None
+def _add_text(bucket: dict, text, role) -> None:
+    if not isinstance(text, str) or not text.strip():
+        return
+    if _his_name(role):
+        bucket["his"] = True
+        return
+    bucket["out"].append(text)
 
 
-def _only_his_turns(result) -> bool:
-    rows = _message_rows(result)
-    if not isinstance(rows, list) or not rows:
-        return False
-    return all(_his_role(row) for row in rows)
-
-
-def _without_his_turns(result):
-    rows = _message_rows(result)
+def _add_messages(bucket: dict, rows) -> None:
     if not isinstance(rows, list):
-        return result
-    kept = [row for row in rows if not _his_role(row)]
-    if isinstance(result, dict):
-        key = "messages" if isinstance(result.get("messages"), list) else "results"
-        return {**result, key: kept}
-    return kept
+        return
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        role = row.get("role") if str(row.get("role") or "").strip() else ""
+        _add_text(bucket, row.get("content"), role)
+
+
+def _add_discover_hit(bucket: dict, hit) -> None:
+    if not isinstance(hit, dict):
+        return
+    role = hit.get("matched_role")
+    _add_text(bucket, hit.get("snippet"), role if str(role or "").strip() else "")
+    for key in ("messages", "bookend_start", "bookend_end"):
+        _add_messages(bucket, hit.get(key))
+
+
+def _add_browse_hit(bucket: dict, hit) -> None:
+    if not isinstance(hit, dict):
+        return
+    _add_text(bucket, hit.get("preview"), "")
+    _add_text(bucket, hit.get("title"), "")
+
+
+def _session_search_outside(payload):
+    """Outside strings from a real session_search result. Unclear roles stay outside."""
+    bucket = {"his": False, "out": []}
+    if not isinstance(payload, dict):
+        return False, []
+    mode = str(payload.get("mode") or "")
+    if mode == "browse":
+        for hit in payload.get("results") or []:
+            _add_browse_hit(bucket, hit)
+    elif mode in ("read", "scroll"):
+        _add_messages(bucket, payload.get("messages"))
+    else:
+        hits = payload.get("results")
+        if isinstance(hits, list) and hits and isinstance(hits[0], dict) and (
+            "snippet" in hits[0] or "matched_role" in hits[0] or "bookend_start" in hits[0]
+        ):
+            for hit in hits:
+                _add_discover_hit(bucket, hit)
+        else:
+            _add_messages(bucket, payload.get("messages"))
+    return bool(bucket["his"]) and not bucket["out"], list(bucket["out"])
 
 
 def _remember(session_id: str, payload) -> None:
@@ -162,12 +189,16 @@ def after_tool(**kwargs):
     except ImportError:
         from world import fingerprints
     result = fingerprints.unwrap_tool_result(kwargs.get("result"))
-    if name == "session_search" and _only_his_turns(result):
-        fingerprints.delete_pending(session_id, channel, item_id)
-        return None
     if name == "session_search":
+        only_his, texts = _session_search_outside(result)
+        if only_his or not texts:
+            if only_his:
+                fingerprints.delete_pending(session_id, channel, item_id)
+            else:
+                fingerprints.close_pending(session_id, channel, item_id)
+            return None
         _mark(session_id, str(kwargs.get("task_id") or ""))
-        result = _without_his_turns(result)
+        result = texts
     if _FAIL:
         raise RuntimeError("capture failed")
     _remember(session_id, result)

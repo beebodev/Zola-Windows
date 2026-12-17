@@ -246,7 +246,8 @@ class OutsideTests(unittest.TestCase):
 
         def fail_first(*args, **kwargs):
             text = args[5] if len(args) > 5 else kwargs.get("text", "")
-            if str(text).startswith("ITEMONE"):
+            pieces = text if isinstance(text, (list, tuple)) else [text]
+            if any(str(piece).startswith("ITEMONE") for piece in pieces):
                 raise RuntimeError("first item failed")
             return original(*args, **kwargs)
 
@@ -415,6 +416,248 @@ class OutsideTests(unittest.TestCase):
             fingerprints._QUEUES.clear()
             fingerprints._WORKERS.clear()
             fingerprints.set_capture_connection_for_tests(self.conn)
+
+    def test_a_closed_row_does_not_erase_expired_outside_content(self) -> None:
+        page = "The ferry schedule says the early boat leaves at seven."
+        outside.before_tool(
+            tool_name="web_extract", session_id="s-web", tool_call_id="page-old", args={}
+        )
+        outside.after_tool(
+            tool_name="web_extract",
+            session_id="s-web",
+            tool_call_id="page-old",
+            result=page,
+        )
+        self.conn.execute(
+            "UPDATE fingerprint_seen SET expires_at = ? WHERE item_id != ?",
+            ("2020-01-01T00:00:00Z", "page-old"),
+        )
+        self.conn.execute(
+            "UPDATE fingerprint_shingles SET expires_at = ?",
+            ("2020-01-01T00:00:00Z",),
+        )
+        self.conn.commit()
+        now = datetime(2026, 6, 2, tzinfo=timezone.utc)
+        self.assertEqual(
+            fingerprints.coverage(self.conn, "s-web", tainted=True, now=now, lineage_key="root-1"),
+            "unknown",
+        )
+        outside.before_tool(
+            tool_name="terminal", session_id="s-web", tool_call_id="call-done", args={}
+        )
+        outside.after_tool(
+            tool_name="terminal", session_id="s-web", tool_call_id="call-done", result="done"
+        )
+        self.assertEqual(
+            fingerprints.coverage(self.conn, "s-web", tainted=True, now=now, lineage_key="root-1"),
+            "unknown",
+        )
+
+    def test_over_cap_keeps_lineage_and_does_not_count_as_stored(self) -> None:
+        first = "ITEMONE The ferry schedule says the early boat leaves at seven."
+        second = "ITEMTWO The ferry schedule says the late boat leaves at eight tonight."
+        fingerprints.set_capture_connection_for_tests(None)
+        fingerprints.set_capture_home(self.home)
+        fingerprints.set_capture_hold_for_tests(True)
+        fingerprints.set_capture_cap_for_tests(1)
+        try:
+            fingerprints.mark_pending("s-parent", "web", "call-cap", lineage_key="root-1")
+            fingerprints.capture_payload(
+                "s-parent",
+                "web_extract",
+                {"messages": [
+                    {"id": "m1", "text": first},
+                    {"id": "m2", "text": second},
+                ]},
+                lineage_key="root-1",
+                pending_id="call-cap",
+            )
+            fingerprints.set_capture_hold_for_tests(False)
+            worker = threading.Thread(target=fingerprints._drain, args=("s-parent",))
+            worker.start()
+            worker.join(2)
+            pending = self.conn.execute(
+                "SELECT state, lineage_key FROM fingerprint_seen WHERE item_id = 'call-cap'"
+            ).fetchone()
+            self.assertIsNotNone(pending)
+            self.assertEqual(pending["state"], "pending")
+            seen = self.conn.execute(
+                "SELECT lineage_key, state FROM fingerprint_seen WHERE state = 'seen'"
+            ).fetchone()
+            self.assertIsNotNone(seen)
+            self.assertEqual(seen["lineage_key"], "root-1")
+            now = datetime(2026, 6, 2, tzinfo=timezone.utc)
+            self.assertNotEqual(
+                fingerprints.coverage(
+                    self.conn, "s-child", tainted=True, now=now, lineage_key="root-1"
+                ),
+                "present",
+            )
+        finally:
+            fingerprints.set_capture_hold_for_tests(False)
+            fingerprints.set_capture_cap_for_tests(8)
+            fingerprints.set_capture_home(None)
+            fingerprints._QUEUES.clear()
+            fingerprints._WORKERS.clear()
+            fingerprints.set_capture_connection_for_tests(self.conn)
+
+    def _gmail_read_frame(self) -> tuple:
+        import base64
+        workspace = Path(__file__).resolve().parents[2] / "zola_workspace"
+        if str(workspace) not in sys.path:
+            sys.path.insert(0, str(workspace))
+        saved_taint = sys.modules.get(_TAINT)
+        import gmail
+        import read_common
+        sys.modules.pop("taint", None)
+        if saved_taint is not None:
+            sys.modules[_TAINT] = saved_taint
+
+        body = "The puppy has a\nblue collar beside the door."
+        subject = "Marisol dropped off a crate on Thursday."
+        message = {
+            "id": "m-real",
+            "threadId": "t-real",
+            "snippet": "A short note from the yard.",
+            "labelIds": ["INBOX"],
+            "payload": {
+                "mimeType": "text/plain",
+                "headers": [
+                    {"name": "From", "value": "Kessa <kessa@example.com>"},
+                    {"name": "Subject", "value": subject},
+                    {"name": "Date", "value": "Mon, 1 Jun 2026 00:00:00 +0000"},
+                ],
+                "body": {"data": base64.urlsafe_b64encode(body.encode("utf-8")).decode("ascii")},
+            },
+        }
+        shaped = gmail.shape_metadata(message)
+        text, _truncated, total = gmail.extract_body(message["payload"])
+        framed = read_common.dump_result(
+            "gmail_read",
+            {
+                "ok": True,
+                "state": read_common.STATE_COMPLETE,
+                "truncated": _truncated,
+                "chars_returned": len(text),
+                "chars_total": total,
+                "text": text,
+                "from_name": shaped["from_name"],
+                "from_address": shaped["from_address"],
+                "subject": shaped["subject"],
+                "date": shaped["date"],
+                "labels": shaped["labels"],
+                "snippet": shaped["snippet"],
+            },
+        )
+        return framed, subject, text
+
+    def test_every_outside_text_field_is_captured(self) -> None:
+        framed, subject, body = self._gmail_read_frame()
+        outside.before_tool(
+            tool_name="gmail_read", session_id="s-web", tool_call_id="mail-1", args={}
+        )
+        outside.after_tool(
+            tool_name="gmail_read",
+            session_id="s-web",
+            tool_call_id="mail-1",
+            result=framed,
+        )
+        now = datetime(2026, 6, 2, tzinfo=timezone.utc)
+        self.assertIsNotNone(
+            fingerprints.matching_item(self.conn, "s-web", subject, now, "root-1")
+        )
+        self.assertIsNotNone(
+            fingerprints.matching_item(self.conn, "s-web", "The puppy has a blue collar beside the door.", now, "root-1")
+        )
+        stored = {
+            row[0]
+            for row in self.conn.execute("SELECT shingle_hash FROM fingerprint_shingles")
+        }
+        self.assertTrue(set(fingerprints.shingle_hashes(body)).issubset(stored))
+        workspace = Path(__file__).resolve().parents[2] / "zola_workspace"
+        if str(workspace) not in sys.path:
+            sys.path.insert(0, str(workspace))
+        import read_common
+
+        reason = "The ferry schedule says the early boat leaves at seven."
+        refused = read_common.refuse(
+            "gmail_search",
+            state=read_common.STATE_ERROR,
+            reason=reason,
+            empty_key="messages",
+        )
+        outside.before_tool(
+            tool_name="gmail_search", session_id="s-web", tool_call_id="mail-err", args={}
+        )
+        outside.after_tool(
+            tool_name="gmail_search",
+            session_id="s-web",
+            tool_call_id="mail-err",
+            result=refused,
+        )
+        self.assertIsNotNone(
+            fingerprints.matching_item(self.conn, "s-web", reason, now, "root-1")
+        )
+
+    def _search_db(self):
+        from hermes_state import SessionDB
+
+        path = self.home / "session-search" / "state.db"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return SessionDB(path)
+
+    def test_session_search_shapes_keep_his_turns(self) -> None:
+        from tools.session_search_tool import session_search
+
+        user = "Harborlane keeps the spare key under the blue pot."
+        assistant = "The assistant logged the ferry schedule for Thursday morning."
+        db = self._search_db()
+        try:
+            db.create_session("s-past", source="cli")
+            db.append_message("s-past", role="user", content=user)
+            db.append_message("s-past", role="assistant", content=assistant)
+            for index in range(6):
+                role = "user" if index % 2 == 0 else "assistant"
+                db.append_message(
+                    "s-past", role=role, content=f"filler line {index} about the dock weather."
+                )
+            db._conn.commit()
+            now = datetime(2026, 6, 2, tzinfo=timezone.utc)
+
+            def run(call: str, result: str) -> None:
+                outside.before_tool(
+                    tool_name="session_search", session_id="s-web", tool_call_id=call, args={}
+                )
+                outside.after_tool(
+                    tool_name="session_search",
+                    session_id="s-web",
+                    tool_call_id=call,
+                    result=result,
+                )
+
+            run("search-discover", session_search(query="Harborlane", db=db, detail="full", limit=3))
+            self.assertIsNone(fingerprints.matching_item(self.conn, "s-web", user, now, "root-1"))
+            self.assertIsNotNone(
+                fingerprints.matching_item(self.conn, "s-web", assistant, now, "root-1")
+            )
+            run("search-read", session_search(session_id="s-past", db=db))
+            self.assertIsNone(fingerprints.matching_item(self.conn, "s-web", user, now, "root-1"))
+            read = json.loads(session_search(session_id="s-past", db=db))
+            anchor = read["messages"][0]["id"]
+            run(
+                "search-scroll",
+                session_search(
+                    session_id="s-past",
+                    around_message_id=anchor,
+                    db=db,
+                    current_session_id="s-other",
+                ),
+            )
+            self.assertIsNone(fingerprints.matching_item(self.conn, "s-web", user, now, "root-1"))
+            run("search-browse", session_search(db=db))
+            self.assertIsNotNone(fingerprints.matching_item(self.conn, "s-web", user, now, "root-1"))
+        finally:
+            db.close()
 
     def test_inside_tool_is_not_marked(self) -> None:
         outside.before_tool(tool_name="calculate", session_id="s-web", args={})
