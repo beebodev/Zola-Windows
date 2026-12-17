@@ -265,8 +265,6 @@ def _forget_channel(conn, home, session_id, channel, count) -> str:
             search_rows.append(row)
         else:
             read_rows.append(row)
-    if search_rows:
-        return _ask_which(conn, session_id, channel, search_rows)
     reads = _seen_tools(conn, session_id, tools["read"]) + read_rows
     if reads:
         chosen = None
@@ -283,7 +281,7 @@ def _forget_channel(conn, home, session_id, channel, count) -> str:
                 "Say you couldn't find it. Do not say anything was removed.",
             )
         return json.dumps(_forget_one(conn, home, chosen, source_key, channel))
-    listed = _seen_tools(conn, session_id, tools["list"])
+    listed = search_rows + _seen_tools(conn, session_id, tools["list"])
     if listed:
         return _ask_which(conn, session_id, channel, listed)
     return _result(

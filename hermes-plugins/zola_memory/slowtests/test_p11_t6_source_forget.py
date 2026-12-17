@@ -200,6 +200,13 @@ _SCRIPT = textwrap.dedent(
 
         pool = DaemonThreadPoolExecutor(max_workers=1)
         package_name = type(live).__module__.rsplit(".", 1)[0]
+        live._conn.execute(
+            "INSERT INTO fingerprint_seen ("
+            "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at, "
+            "tool_name, lineage_key) "
+            "VALUES (?, 'search-row', 'email', '-', '', 'present', ?, ?, 'gmail_search', ?)",
+            (session_id, "2026-12-16T00:00:00Z", "9999-12-31T00:00:00Z", email_lineage),
+        )
         live._conn.commit()
         email_raw = pool.submit(_call, "zola_forget_scope", {"scope": "email", "count": 1}).result(timeout=60)
         try:
@@ -527,9 +534,9 @@ class SourceForgetLiveOrderTests(unittest.TestCase):
         self.assertEqual(payload["sender_hash"], payload["expected_sender"], payload)
         self.assertNotEqual(payload["sender_hash"], "-")
         self.assertFalse(payload["hash_in_read"])
-        self.assertTrue(payload["email_left"], payload)
-        for row in payload["email_left"]:
-            self.assertEqual(row[1], "forgotten", payload)
+        forgotten = [row for row in payload["email_left"] if row[1] == "forgotten"]
+        self.assertTrue(forgotten, payload)
+        for row in forgotten:
             self.assertGreater(row[2], 0, payload)
             self.assertEqual(row[3], "-", payload)
         self.assertEqual(payload["gap_rows"], 0)

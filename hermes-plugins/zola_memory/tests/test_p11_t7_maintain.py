@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import sys
@@ -189,6 +190,64 @@ class MaintainTests(unittest.TestCase):
             self.conn, "parent", tainted=True, now=NOW, lineage_key="parent",
         )
         self.assertEqual(cover, "unknown")
+
+
+class SearchForgetTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._dir = tempfile.TemporaryDirectory(prefix="p11t7ask_")
+        self.home = Path(self._dir.name)
+        self._old = os.environ.get("HERMES_HOME")
+        os.environ["HERMES_HOME"] = str(self.home)
+        self.conn = store.open_store(self.home)
+
+    def tearDown(self) -> None:
+        try:
+            self.conn.close()
+        except Exception:
+            pass
+        memlog.close_file_handler()
+        if self._old is None:
+            os.environ.pop("HERMES_HOME", None)
+        else:
+            os.environ["HERMES_HOME"] = self._old
+        self._dir.cleanup()
+
+    def _row(self, item_id: str, tool: str) -> None:
+        self.conn.execute(
+            "INSERT INTO fingerprint_seen ("
+            "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at, "
+            "tool_name, lineage_key) "
+            "VALUES ('s-mail', ?, 'email', '-', '', 'present', ?, ?, ?, 'root-1')",
+            (item_id, fingerprints._stamp(NOW), fingerprints.HASH_KEPT_UNTIL, tool),
+        )
+        self.conn.commit()
+
+    def test_a_read_is_forgotten_even_when_a_search_is_in_the_list(self) -> None:
+        from world import phrase_scope
+
+        self._row("mail-read", "gmail_read")
+        self._row("mail-search", "gmail_search")
+        seen = []
+        original = phrase_scope._forget_one
+
+        def _forget_one(conn, home, row, source_key, channel):
+            seen.append(str(row["item_id"]))
+            return {"state": "complete", "reason": "forgotten"}
+
+        phrase_scope._forget_one = _forget_one
+        try:
+            result = json.loads(phrase_scope._forget_channel(self.conn, self.home, "s-mail", "email", 1))
+        finally:
+            phrase_scope._forget_one = original
+        self.assertEqual(seen, ["mail-read"])
+        self.assertEqual(result["state"], "complete")
+
+    def test_a_search_with_no_read_still_asks(self) -> None:
+        from world import phrase_scope
+
+        self._row("mail-search", "gmail_search")
+        result = json.loads(phrase_scope._forget_channel(self.conn, self.home, "s-mail", "email", 1))
+        self.assertEqual(result["state"], "ask")
 
 
 class SenderCapTests(unittest.TestCase):
