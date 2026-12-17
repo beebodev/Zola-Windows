@@ -28,9 +28,9 @@ def _unavailable(status: str) -> str:
     )
 
 
-def write_propose(claims=(), **_forged: Any) -> str:
+def write_propose(claims=(), ctx=None, **_forged: Any) -> str:
     # P11-T4: session, message and sources come from the turn and the store.
-    ctx = claim_writer.live_context()
+    ctx = ctx or claim_writer.live_context()
     if ctx["conn"] is None:
         return _unavailable("not_saved")
     result = claim_writer.propose(
@@ -50,8 +50,8 @@ def write_propose(claims=(), **_forged: Any) -> str:
     return _dump(result)
 
 
-def _bound_spec(spec: dict) -> dict | str:
-    ctx = claim_writer.live_context()
+def _bound_spec(spec: dict, ctx=None) -> dict | str:
+    ctx = ctx or claim_writer.live_context()
     if ctx["conn"] is None:
         return "memory_unavailable"
     value = str((spec or {}).get("value_text") or "")
@@ -103,39 +103,39 @@ def _bound_spec(spec: dict) -> dict | str:
     return bound
 
 
-def write_confirm(link_id: str = "", by_whom: str = "", **_forged: Any) -> str:
-    ctx = claim_writer.live_context()
+def write_confirm(link_id: str = "", by_whom: str = "", ctx=None, **_forged: Any) -> str:
+    ctx = ctx or claim_writer.live_context()
     if ctx["conn"] is None or not link_id:
         return _unavailable("not_saved")
     return _dump(claim_writer.confirm_link(ctx["conn"], link_id, by_whom or "brian"))
 
 
-def write_correct(target_id: str = "", spec: dict | None = None, **_forged: Any) -> str:
-    ctx = claim_writer.live_context()
-    bound = _bound_spec(spec or {})
+def write_correct(target_id: str = "", spec: dict | None = None, ctx=None, **_forged: Any) -> str:
+    ctx = ctx or claim_writer.live_context()
+    bound = _bound_spec(spec or {}, ctx)
     if isinstance(bound, str):
-        return _dump({"ok": False, "status": "not_saved", "reason": bound})
+        return _dump({"ok": False, "state": "refused", "status": "not_saved", "reason": bound})
     if ctx["conn"] is None or not target_id:
         return _unavailable("not_saved")
     return _dump(claim_writer.correct_claim(ctx["conn"], "claim_writer", target_id, bound))
 
 
-def write_retract(target_id: str = "", spec: dict | None = None, **_forged: Any) -> str:
-    ctx = claim_writer.live_context()
-    bound = _bound_spec(spec or {})
+def write_retract(target_id: str = "", spec: dict | None = None, ctx=None, **_forged: Any) -> str:
+    ctx = ctx or claim_writer.live_context()
+    bound = _bound_spec(spec or {}, ctx)
     if isinstance(bound, str):
-        return _dump({"ok": False, "status": "not_saved", "reason": bound})
+        return _dump({"ok": False, "state": "refused", "status": "not_saved", "reason": bound})
     if not target_id:
         return _unavailable("not_saved")
     return _dump(claim_writer.retract_claim(ctx["conn"], "claim_writer", target_id, bound))
 
 
-def write_link(target_id: str = "", spec: dict | None = None, **_forged: Any) -> str:
+def write_link(target_id: str = "", spec: dict | None = None, ctx=None, **_forged: Any) -> str:
     """A subject or object change. The engine bumps generation when the row commits."""
-    ctx = claim_writer.live_context()
-    bound = _bound_spec(spec or {})
+    ctx = ctx or claim_writer.live_context()
+    bound = _bound_spec(spec or {}, ctx)
     if isinstance(bound, str):
-        return _dump({"ok": False, "status": "not_saved", "reason": bound})
+        return _dump({"ok": False, "state": "refused", "status": "not_saved", "reason": bound})
     if not target_id:
         return _unavailable("not_saved")
     return _dump(claim_writer.correct_claim(ctx["conn"], "claim_writer", target_id, bound))
@@ -146,9 +146,10 @@ def write_resolve(
     entity_id: str = "",
     reason: str = "",
     by_whom: str = "",
+    ctx=None,
     **_forged: Any,
 ) -> str:
-    ctx = claim_writer.live_context()
+    ctx = ctx or claim_writer.live_context()
     if ctx["conn"] is None or not mention_id or not entity_id:
         return _unavailable("not_saved")
     return _dump(
@@ -156,21 +157,21 @@ def write_resolve(
     )
 
 
-def write_end(target_id: str = "", events=(), revision: dict | None = None, **_forged: Any) -> str:
-    ctx = claim_writer.live_context()
-    bound = _bound_spec(revision or {})
+def write_end(target_id: str = "", events=(), revision: dict | None = None, ctx=None, **_forged: Any) -> str:
+    ctx = ctx or claim_writer.live_context()
+    bound = _bound_spec(revision or {}, ctx)
     if isinstance(bound, str):
-        return _dump({"ok": False, "status": "not_saved", "reason": bound})
+        return _dump({"ok": False, "state": "refused", "status": "not_saved", "reason": bound})
     if not target_id:
         return _unavailable("not_saved")
     return _dump(claim_writer.end_relationship(ctx["conn"], "claim_writer", target_id, events, bound))
 
 
-def write_dispute(target_id: str = "", spec: dict | None = None, **_forged: Any) -> str:
-    ctx = claim_writer.live_context()
-    bound = _bound_spec(spec or {})
+def write_dispute(target_id: str = "", spec: dict | None = None, ctx=None, **_forged: Any) -> str:
+    ctx = ctx or claim_writer.live_context()
+    bound = _bound_spec(spec or {}, ctx)
     if isinstance(bound, str):
-        return _dump({"ok": False, "status": "not_saved", "reason": bound})
+        return _dump({"ok": False, "state": "refused", "status": "not_saved", "reason": bound})
     if not target_id:
         return _unavailable("not_saved")
     return _dump(claim_writer.record_dispute(ctx["conn"], "claim_writer", target_id, bound))

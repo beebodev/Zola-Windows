@@ -19,11 +19,11 @@ _KIND = "Is %s a person or a vehicle?"
 
 
 def _kinds(text: str) -> set:
-    folded = text.casefold()
+    found_words = set(bound.words(text))
     found = set()
-    if any(word in folded for word in ("son", "daughter", "neighbor")):
+    if found_words & {"son", "daughter", "neighbor"}:
         found.add("person")
-    if any(word in folded for word in ("4runner", "truck", "car", "brakes")):
+    if found_words & {"4runner", "truck", "car", "brakes"}:
         found.add("vehicle")
     return found
 
@@ -58,56 +58,202 @@ def _in_shown(value: str, shown: list) -> bool:
     return False
 
 
-def _dispatch_op(payload: dict) -> str:
-    """Claim operations come through this gate. The writer still does the work."""
+def _norm(text: str) -> str:
+    return " ".join(bound.words(text))
+
+
+def _found(clause: str, message: str) -> bool:
+    needle = _norm(clause)
+    return bool(needle) and needle in _norm(message)
+
+
+def _refers_back(message: str) -> bool:
+    norm = _norm(message)
+    if norm in {"yes", "yeah", "right", "that's right", "thats right", "correct"}:
+        return True
+    return any(phrase in norm for phrase in ("what i said", "like i said", "i told you", "as i said"))
+
+
+def _his_clause(payload: dict, ctx: dict) -> str:
+    """Her `said` field, and only when those words are his this turn or the one he pointed at."""
+    said = str(payload.get("said") or "").strip()
+    if not said:
+        return ""
+    if _found(said, str(ctx.get("user_message") or "")):
+        return said
+    if _refers_back(str(ctx.get("user_message") or "")) and _found(
+        said, str(ctx.get("previous_user_message") or "")
+    ):
+        return said
+    return ""
+
+
+def _matching_item(session_id: str, text: str):
+    for item in outside.turn_sources(session_id):
+        if _in_shown(text, [item.get("text") or ""]):
+            return item
+    return None
+
+
+def _resolve_claim(conn, who: str, predicate: str, what: str) -> dict:
+    """One active claim for this person, relationship and thing. Ids are not an input."""
+    if conn is None:
+        return {"status": "none"}
+    try:
+        rows = conn.execute(
+            "SELECT c.id, e.name, c.predicate, COALESCE(c.value_text, '') "
+            "FROM claims c JOIN entities e ON e.id = c.subject_id "
+            "WHERE c.record_state = 'active'"
+        ).fetchall()
+    except Exception:
+        return {"status": "none"}
+    who_key = " ".join(str(who or "").split()).casefold()
+    what_key = " ".join(str(what or "").split()).casefold()
+    pred = str(predicate or "")
+    matched = []
+    for row in rows:
+        if who_key and str(row[1] or "").casefold() != who_key:
+            continue
+        if pred and str(row[2] or "") != pred:
+            continue
+        if what_key and what_key not in str(row[3] or "").casefold():
+            continue
+        matched.append(str(row[0]))
+    if len(matched) == 1:
+        return {"status": "one", "id": matched[0]}
+    if len(matched) > 1:
+        return {"status": "ask"}
+    return {"status": "none"}
+
+
+def _dispatch_op(payload: dict, ctx: dict) -> str:
+    """Claim operations come through this gate. The target is a name, not an id she sent."""
     try:
         from . import writes
     except ImportError:
         from world import writes
     op = str(payload.get("op") or "propose")
     spec = {
-        "subject_id": payload.get("subject_id"),
         "predicate": payload.get("predicate"),
         "claim_kind": payload.get("claim_kind") or "statement",
-        "value_text": payload.get("value_text") or payload.get("text") or "",
+        "value_text": payload.get("said") or payload.get("value_text") or payload.get("text") or "",
         "who": payload.get("who") or payload.get("subject") or "",
+        "what": payload.get("what") or "",
     }
     if op == "propose":
-        return writes.write_propose(payload.get("claims") or [])
-    if op == "confirm":
-        return writes.write_confirm(payload.get("link_id") or "", payload.get("by_whom") or "")
-    if op == "correct":
-        return writes.write_correct(payload.get("target_id") or "", spec)
-    if op == "retract":
-        return writes.write_retract(payload.get("target_id") or "", spec)
-    if op == "link":
-        return writes.write_link(payload.get("target_id") or "", spec)
-    if op == "resolve":
-        return writes.write_resolve(
-            payload.get("mention_id") or "",
-            payload.get("entity_id") or "",
-            payload.get("reason_text") or "",
-            payload.get("by_whom") or "",
+        return writes.write_propose(payload.get("claims") or [], ctx=ctx)
+    found = _resolve_claim(
+        ctx.get("conn"),
+        str(payload.get("who") or payload.get("subject") or ""),
+        str(payload.get("predicate") or ""),
+        str(payload.get("what") or ""),
+    )
+    if found["status"] == "ask":
+        return json.dumps(
+            {
+                "ok": False,
+                "state": "ask",
+                "reason": "which_one",
+                "guidance": "Which one do you mean?",
+            }
         )
+    if found["status"] != "one":
+        return json.dumps(
+            {
+                "ok": False,
+                "state": "none",
+                "reason": "no_match",
+                "guidance": "Say you did not find that.",
+            }
+        )
+    target = found["id"]
+    if op == "confirm":
+        return writes.write_confirm(target, payload.get("by_whom") or "", ctx=ctx)
+    if op == "correct":
+        return writes.write_correct(target, spec, ctx=ctx)
+    if op == "retract":
+        return writes.write_retract(target, spec, ctx=ctx)
+    if op == "link":
+        return writes.write_link(target, spec, ctx=ctx)
+    if op == "resolve":
+        return writes.write_resolve(target, "", payload.get("reason_text") or "", payload.get("by_whom") or "", ctx=ctx)
     if op == "end":
-        return writes.write_end(payload.get("target_id") or "", (), spec)
+        return writes.write_end(target, (), spec, ctx=ctx)
     if op == "dispute":
-        return writes.write_dispute(payload.get("target_id") or "", spec)
+        return writes.write_dispute(target, spec, ctx=ctx)
     return json.dumps({"ok": False, "status": "not_saved", "reason": "unknown_op"})
 
 
+def _refuse(reason: str, guidance: str, state: str = "refused") -> str:
+    return json.dumps({"ok": False, "state": state, "reason": reason, "guidance": guidance})
+
+
+def _attribute(payload: dict, ctx: dict):
+    """His clause, or the shown item's words. Never her sentence by default."""
+    try:
+        from . import claim_writer
+    except ImportError:
+        from world import claim_writer
+    said = _his_clause(payload, ctx)
+    session_id = str(ctx.get("session_id") or "")
+    offered = str(payload.get("said") or payload.get("text") or payload.get("value_text") or "").strip()
+    item = _matching_item(session_id, offered) if offered else None
+    if said:
+        coverage = str(ctx.get("coverage") or "unknown")
+        now = ctx.get("now")
+        if now is None:
+            try:
+                from .. import time_context
+            except ImportError:
+                import time_context
+            now = time_context.capture_now()
+        stored = claim_writer.decide_stored(
+            ctx.get("conn"),
+            session_id,
+            said,
+            coverage=coverage,
+            zola_context=bool(ctx.get("zola_context")),
+            now=now,
+            lineage_key=str(ctx.get("lineage_key") or ""),
+        )
+        # A store with no outside rows has coverage none. A missing key is not outside content.
+        if stored.get("label") == "brian" or (
+            coverage == "none" and stored.get("reason") == "coverage_unknown"
+        ):
+            return {"stored": said, "his": True, "item": None}
+    if item is not None:
+        return {"stored": str(item.get("text") or ""), "his": False, "item": item}
+    return None
+
+
 def handle(payload: dict, ctx: dict) -> str:
-    """Every save. A claim label is still a note while the stage is off."""
+    """Every save. The note keeps his words. A claim label is still a note while the stage is off."""
     op = str(payload.get("op") or "")
     if not op and payload.get("claims"):
         op = "propose"
         payload = dict(payload)
         payload["op"] = op
-    if op in {"propose", "confirm", "correct", "retract", "link", "resolve", "end", "dispute"}:
-        return _dispatch_op(payload)
-    text = str(payload.get("text") or payload.get("value_text") or "").strip()
-    decision = bound.decide(payload, text)
+    attributed = _attribute(payload, ctx)
+    if attributed is None:
+        if payload.get("heard_from"):
+            return _refuse(
+                "not_in_item",
+                "Say you did not keep it. It was not in what you showed him.",
+            )
+        return _refuse(
+            "not_his_words",
+            "Say you did not keep it. Those were not his words.",
+        )
+    text = attributed["stored"]
+    proposal = dict(payload)
+    proposal["said"] = text
+    decision = bound.decide(proposal, text)
     label = decision["label"]
+    if op in {"propose", "confirm", "correct", "retract", "link", "resolve", "end", "dispute"}:
+        if label in ("question", "refusal"):
+            pass
+        else:
+            return _dispatch_op(payload, ctx)
     if label == "question":
         return json.dumps(
             {
@@ -137,19 +283,18 @@ def handle(payload: dict, ctx: dict) -> str:
             }
         )
     session_id = str(ctx.get("session_id") or "")
-    shown = outside.turn_text(session_id)
     heard = str(payload.get("heard_from") or "")
-    if heard or (shown and _in_shown(text, shown)):
-        if heard and not _in_shown(text, shown):
-            return json.dumps(
-                {
-                    "ok": False,
-                    "state": "refused",
-                    "reason": "not_in_item",
-                    "guidance": "Say you did not keep it. It was not in what you showed him.",
-                }
-            )
-    subject = str(payload.get("subject") or "").strip()
+    item = attributed.get("item")
+    if heard and item is None:
+        item = _matching_item(session_id, text)
+    if heard and item is None:
+        return _refuse(
+            "not_in_item",
+            "Say you did not keep it. It was not in what you showed him.",
+        )
+    subject = str(payload.get("subject") or payload.get("who") or "").strip()
+    if subject and subject.casefold() not in text.casefold() and not payload.get("resolved"):
+        subject = ""
     entity_id = ""
     if subject:
         found = identity.resolve_spoken(conn, subject)
@@ -188,11 +333,13 @@ def handle(payload: dict, ctx: dict) -> str:
     if not sensitivity:
         sensitivity = "personal" if label == "claim" else "ordinary"
     source_label = str(payload.get("source_label") or "")
-    # Her label can only lower authority. Shown outside text is outside even with no label.
-    lowered = bool(source_label or heard or (shown and _in_shown(text, shown)))
-    in_file = 0 if lowered else 1
-    if heard and not source_label:
-        source_label = heard
+    # Outside words stay outside. Her label can only lower that, never raise it.
+    if item is not None or heard or not attributed.get("his"):
+        in_file = 0
+        if not source_label:
+            source_label = str((item or {}).get("channel") or heard or "outside")
+    else:
+        in_file = 0 if source_label else 1
     # The stage table is off. This does not write a claim.
     if any(value is not None for value in stages.PREDICATE_STAGE.values()):
         raise RuntimeError("stage switched on during phase 3A")
@@ -205,7 +352,9 @@ def handle(payload: dict, ctx: dict) -> str:
         session_id=session_id,
         task_id=str(ctx.get("task_id") or session_id),
         turn_id=str(ctx.get("turn_id") or ""),
-        source_channel=str(payload.get("source_channel") or payload.get("channel") or ""),
+        source_channel=str(
+            (item or {}).get("channel") or payload.get("source_channel") or payload.get("channel") or ""
+        ),
         source_label=source_label,
         source_date=str(payload.get("source_date") or ""),
         topic_tag=str(payload.get("topic") or ""),
@@ -218,4 +367,7 @@ def handle(payload: dict, ctx: dict) -> str:
     )
     result["label"] = label
     result["stored_as"] = "note"
+    alongside = str(payload.get("text") or "").strip()
+    if alongside and alongside != text:
+        result["alongside"] = alongside
     return json.dumps(result)
