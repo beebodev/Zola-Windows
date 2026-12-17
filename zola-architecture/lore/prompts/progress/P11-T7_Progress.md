@@ -371,7 +371,7 @@ Without reading stable's profile. From T6's recorded shape: `disabled_toolsets` 
 
 Not for approval now. Draft:
 
-She can keep what comes up while you are talking: who people are to you, what they drive, and what is wrong with it. Words from a text or an email stay that person's words. A web page is not anyone's word about you. If she is not sure whose words they are, she does not keep them. The message itself is kept for 7 days so she can tell a quote from your words. What she learned stays until you forget it. Each kept line is short (300 characters). She will not keep a code or a secret. Things that are not about a person or a vehicle stay as ordinary notes. You can forget one thing, the trouble with a car, a text, or an email. You can set a person aside, and you can erase only when you confirm that. Forgotten words stay in that same conversation and in old chats. She can bring set-aside things back only when you ask.
+She can keep what comes up while you are talking: who people are to you, what they drive, and what is wrong with it. Words from a text or an email stay that person's words. A web page is not anyone's word about you. If she is not sure whose words they are, she does not keep them. The message text itself is not kept past 7 days. The hashes that tell a quote from your words stay while that conversation can still be reopened, and they go when the conversation is gone or when you forget it. A conversation whose hashes already expired stays unknown. What she learned stays until you forget it. Each kept line is short (300 characters). She will not keep a code or a secret. Things that are not about a person or a vehicle stay as ordinary notes. You can forget one thing, the trouble with a car, a text, or an email. You can set a person aside, and you can erase only when you confirm that. Forgotten words stay in that same conversation and in old chats. She can bring set-aside things back only when you ask.
 
 ### 21. Pins, tests, files, dev check
 
@@ -657,6 +657,24 @@ The same command also wrote, outside the worktree and outside `%TEMP%`:
 `Remove-Item` of the profile itself failed because the folder was in use. `SOUL.md` (667 bytes) and `state.db` (167936 bytes) were already on disk at 2026-12-10 08:23 and were not deleted. Their timestamps did not move. No other 3A command is recorded as writing outside the worktree and `%TEMP%`.
 
 From now on a probe creates a new folder under `%TEMP%`, sets `HERMES_HOME` to that folder, checks the resolved path is inside `%TEMP%`, and stops if it is not. It never uses PowerShell's `$HOME` as a variable. `tests/temp_home.py` is that check. A memory test that opens a store outside the temp folder raises before `open_store` creates a directory.
+
+### Capture design, before the build
+
+This is the design for R1, R2, R3, R4, R9, and fingerprint retention. Nothing in it is built yet.
+
+**R1 and R3 together.** `before_tool` writes the pending row under the tool-call id. `after_tool` captures under a hash of the result, so the pending row never meets the present row and coverage stays `unknown`. The fix finishes that pending row in the same transaction as the capture. One call may produce several items. The pending row ends only when every item is captured. A lineage lookup that fails returns `unknown`, never `none` or `present`.
+
+**R2.** One capture owner per call: the memory hook in `transform_tool_result`. It is the only writer that sees both the pending call id and the result. Workspace's own capture during the tool stays for tests that call the tool with no hook. When the hook marked the call, the tool path does not write a second row.
+
+**R4.** Taint is marked through the workspace taint module, before any memory-provider check. If that mark cannot be made, the tool is blocked. If the mark succeeded and the pending row cannot be written, the tool still runs, and a durable flag on that taint lineage forces coverage `unknown` after a restart. Email, calendar, and web do not all stop because the memory store is down. The flag is what makes the unknown survive the restart. If that flag cannot be written either, the tool is blocked, because unknown could not be guaranteed.
+
+**R9.** A Gmail result is read as `from_address` and `date`. A text is read as `when_ms`, and its sender hash is `phone_ids.hash` of the number, never the display name. An email sender hash is `address_hash.address_hash`, the same bytes `contact_index` resolves.
+
+**Retention.** Brian, word for word: "Yes". Fingerprint rows are already hashes, ids, and times. They stay while any session in the same lineage can still be resumed, and no longer. Raw message text stays at 7 days at most. `P9-D07` is unchanged. A forget deletes the matching rows and hashes at once, across the whole lineage. Hermes deletes a conversation by `SessionDB.delete_session` and `prune_sessions` (`hermes_state_sessions.py`, `hermes_state_maintenance.py`): the session row and its messages go, and compression children are orphaned rather than deleted with the parent. `sweep_orphaned_sessions` only sets `ended_at`. A session is gone when its row is absent. We learn that by reading `state.db`. If `state.db` cannot be read, that pass deletes nothing and tries again later. Hashes that have already expired cannot be rebuilt. Those conversations stay `unknown`. A lookup never turns a missing expired hash into `none` or `present`.
+
+Expected growth: one hash row per captured item, plus up to 8 shingle hashes, kept for the life of the lineage instead of 7 days. A lookup is an index read on `lineage_key` or `session_id`. It stays one indexed query. The cost grows with how many conversations are still resumable, not with a 7-day window.
+
+Privacy draft, not published. Added to section 20: the hashes that tell a quote from his words stay while that conversation can still be reopened, and they go when the conversation is gone or when he forgets. The message text itself is not kept past 7 days. A conversation whose hashes already expired stays unknown.
 
 ### Can home resolve to the Windows profile?
 
