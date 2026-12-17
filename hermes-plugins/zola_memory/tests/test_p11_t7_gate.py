@@ -639,6 +639,8 @@ class GateTests(unittest.TestCase):
         self.assertEqual(called["n"], 0)
 
     def test_a_credential_needs_a_noun_and_a_value(self) -> None:
+        description = next(item["description"] for item in memory_tools.schemas() if item["name"] == "zola_save")
+        self.assertIn("Never save a password", description)
         refused = (
             "My debit PIN is 3391.",
             "The alarm code is 5520.",
@@ -650,6 +652,11 @@ class GateTests(unittest.TestCase):
             "The door code is 1938.",
             "The garage code is 8812.",
             "The safe code is 4471.",
+            "My passcode is eight six two four.",
+            "The router password's still hunterlake.",
+            "The safe combo is 12-34-9.",
+            "The lockbox is set to 0407.",
+            "My driver's license number is D4483920.",
         )
         for line in refused:
             result = self._save({"text": line})
@@ -673,6 +680,7 @@ class GateTests(unittest.TestCase):
             "The price is 240.",
             "The locker number is 18.",
             "The lot number is 42.",
+            "Our PIN number policy at work changed in 2025.",
         )
         for line in kept:
             result = self._save({"text": line})

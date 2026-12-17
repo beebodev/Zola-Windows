@@ -110,10 +110,15 @@ def render_fact(predicate: str, subject: str, obj: str, said: str = "") -> str:
 
 _NOUNS = frozenset({
     "password", "passcode", "passphrase", "pin", "code", "combination",
-    "social", "login", "ssn", "username",
+    "combo", "lockbox", "social", "login", "ssn", "username",
 })
 _NOT_THIS_CODE = frozenset({"zip", "area", "part", "paint", "promo"})
 _KEY_WORDS = frozenset({"wifi", "wi-fi", "wireless", "network", "wpa"})
+_DIGIT_WORDS = {
+    "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4",
+    "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
+}
+_ASSIGNING = frozenset({"is", "was", "are", "still", "to", "set"})
 
 
 def _stem(token: str) -> str:
@@ -131,8 +136,9 @@ def _value_token(token: str) -> bool:
         return False
     if re.fullmatch(r"\d{3,}", token):
         return True
-    if re.fullmatch(r"\d{2,4}(?:-\d{2,4})+", token):
-        return True
+    if re.fullmatch(r"\d{1,4}(?:-\d{1,4})+", token):
+        digits = re.sub(r"\D", "", token)
+        return len(digits) >= 3
     if len(token) >= 6 and any(char.isalpha() for char in token) and any(char.isdigit() for char in token):
         return True
     return False
@@ -142,13 +148,16 @@ def _value_after(stems: list, index: int) -> bool:
     """A value given for the noun: digits, a dashed number, or a mixed token."""
     group = ""
     for token in stems[index + 1:]:
-        if token.isdigit() and len(token) <= 4:
-            group += token
+        digit = _DIGIT_WORDS.get(token, "")
+        if digit or (token.isdigit() and len(token) <= 4):
+            group += digit or token
             if len(group) >= 3:
                 return True
             continue
         group = ""
         if _value_token(token):
+            return True
+        if token.isalpha() and len(token) >= 8:
             return True
     return False
 
@@ -181,11 +190,19 @@ def _secret(text: str) -> bool:
             return True
     for index, token in enumerate(stems):
         previous = stems[index - 1] if index else ""
-        if token == "key":
+        if token == "license":
+            nxt = stems[index + 1] if index + 1 < len(stems) else ""
+            if previous != "driver" and nxt != "number":
+                continue
+        elif token == "key":
             if previous not in _KEY_WORDS:
                 continue
         elif token not in _NOUNS:
             continue
+        if token == "pin" and index + 1 < len(stems) and stems[index + 1] == "number":
+            after = stems[index + 2] if index + 2 < len(stems) else ""
+            if after not in _ASSIGNING and after not in _DIGIT_WORDS and not _value_token(after):
+                continue
         if token == "code" and previous in _NOT_THIS_CODE:
             continue
         if token == "pin" and index + 1 < len(stems) and stems[index + 1] in {"pad", "collection"}:

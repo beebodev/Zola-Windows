@@ -621,12 +621,16 @@ def handle(payload: dict, ctx: dict) -> str:
             }
         )
     if label == "refusal":
+        if decision.get("reason") == "secret":
+            guidance = "Tell him you did not keep it. A password, PIN, code, or account number is not saved."
+        else:
+            guidance = "Say you did not keep it."
         return json.dumps(
             {
                 "ok": False,
                 "state": "refused",
                 "reason": "not_kept",
-                "guidance": "Say you did not keep it.",
+                "guidance": guidance,
             }
         )
     predicate = str(payload.get("predicate") or "")

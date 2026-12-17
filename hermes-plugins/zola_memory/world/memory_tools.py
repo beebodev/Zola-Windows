@@ -49,6 +49,7 @@ _SCHEMAS = (
             "This is the only tool for that. Do not write it with the memory file tool. "
             "said is his exact words, copied, not reworded. "
             "Do not save a question. "
+            "Never save a password, PIN, code for a lock or alarm, or an account, card or ID number, and tell him so. "
             "If you do not keep it, say so only when he asked you to keep it. "
             "It was kept only if the state is complete."
         ),
