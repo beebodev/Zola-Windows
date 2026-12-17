@@ -243,6 +243,11 @@ class ZolaMemoryProvider(MemoryProvider):
         )
         self._last_forget_result = forget.last_forget_result()
         if action in ("remove", "replace") and self._last_forget_result.get("ok"):
+            try:
+                from .world import outside
+            except ImportError:
+                from world import outside
+            outside.clear_shown(self._session_id or "")
             spoken = str(meta.get("old_text") or content or "that")
             extra = str(self._last_forget_result.get("disclosure") or "")
             forget.note_forget(self._session_id or "", forget.same_turn_notice(spoken, extra))
@@ -268,6 +273,11 @@ class ZolaMemoryProvider(MemoryProvider):
             )
             # P9-STORE: Hermes does not pass turn_id; the permit lookup is inside the hook — P8-D02
             tid = str(kwargs.get("turn_id") or "")
+            try:
+                from .world import outside
+            except ImportError:
+                from world import outside
+            outside.note_turn(session_id, tid or str(self._save_turn_index))
             forget.on_turn_start_forget_hooks(
                 self, self._current_user_message, turn_id=tid
             )

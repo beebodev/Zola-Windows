@@ -20,7 +20,11 @@ INSIDE_TOOLS = frozenset(
 
 _TIMEOUT = False
 _FAIL = False
+# One turn of message bodies, keyed by conversation and turn. Not the JSON wrapper.
 _TURN_TEXT: dict = {}
+_CURRENT_TURN: dict = {}
+TURN_TEXT_CAP = 32000
+_BODY_KEYS = frozenset({"body", "text", "snippet", "content", "message", "plain"})
 
 
 def set_timeout_for_tests(flag: bool) -> None:
@@ -35,11 +39,71 @@ def set_fail_for_tests(flag: bool) -> None:
 
 def clear_turn_text_for_tests() -> None:
     _TURN_TEXT.clear()
+    _CURRENT_TURN.clear()
+
+
+def note_turn(session_id: str, turn_id: str) -> None:
+    """The turn that is open now. Earlier turns of this conversation are dropped."""
+    session_id = str(session_id or "")
+    turn_id = str(turn_id or "")
+    _CURRENT_TURN[session_id] = turn_id
+    for key in [key for key in _TURN_TEXT if key[0] == session_id and key[1] != turn_id]:
+        _TURN_TEXT.pop(key, None)
+
+
+def end_turn(session_id: str, turn_id: str = "") -> None:
+    """The turn is over. Its message text does not stay for a later turn."""
+    session_id = str(session_id or "")
+    turn_id = str(turn_id or "")
+    if turn_id:
+        _TURN_TEXT.pop((session_id, turn_id), None)
+        if _CURRENT_TURN.get(session_id) == turn_id:
+            _CURRENT_TURN.pop(session_id, None)
+        return
+    for key in [key for key in _TURN_TEXT if key[0] == session_id]:
+        _TURN_TEXT.pop(key, None)
+    _CURRENT_TURN.pop(session_id, None)
+
+
+def clear_shown(session_id: str = "") -> None:
+    """A forget drops the message text held for that conversation."""
+    if not session_id:
+        _TURN_TEXT.clear()
+        _CURRENT_TURN.clear()
+        return
+    end_turn(str(session_id), "")
 
 
 def turn_text(session_id: str) -> list:
-    """Text shown this turn. It is not written to the store."""
-    return list(_TURN_TEXT.get(session_id) or [])
+    """Message bodies for the open turn. They are not written to the store."""
+    session_id = str(session_id or "")
+    turn_id = _CURRENT_TURN.get(session_id, "")
+    return list(_TURN_TEXT.get((session_id, turn_id)) or [])
+
+
+def _message_bodies(payload) -> list:
+    """Strings that are a message body. A status field is not one."""
+    found = []
+
+    def walk(node, key: str) -> None:
+        if isinstance(node, str):
+            if key in _BODY_KEYS or key == "":
+                text = node.strip()
+                if text:
+                    found.append(text)
+            return
+        if isinstance(node, dict):
+            for name, value in node.items():
+                walk(value, str(name))
+        elif isinstance(node, list):
+            for item in node:
+                walk(item, key)
+
+    if isinstance(payload, str):
+        walk(payload, "")
+    else:
+        walk(payload, "skip")
+    return found
 
 
 def channel_for(tool_name: str) -> str:
@@ -208,17 +272,25 @@ def _session_search_outside(payload):
     return False, fingerprints._outside_strings(payload), False
 
 
-def _remember(session_id: str, payload) -> None:
-    if isinstance(payload, str):
-        text = payload
-    else:
-        try:
-            import json
-            text = json.dumps(payload, ensure_ascii=False, default=str)
-        except Exception:
-            text = ""
-    if text:
-        _TURN_TEXT.setdefault(session_id, []).append(text)
+def _remember(session_id: str, payload, turn_id: str = "") -> None:
+    session_id = str(session_id or "")
+    turn_id = str(turn_id or "")
+    current = _CURRENT_TURN.get(session_id)
+    if current is None:
+        _CURRENT_TURN[session_id] = turn_id
+        current = turn_id
+    elif turn_id and turn_id != current:
+        return
+    key = (session_id, current)
+    bucket = _TURN_TEXT.setdefault(key, [])
+    used = sum(len(item) for item in bucket)
+    for text in _message_bodies(payload):
+        room = TURN_TEXT_CAP - used
+        if room <= 0:
+            return
+        piece = text[:room]
+        bucket.append(piece)
+        used += len(piece)
 
 
 def after_tool(**kwargs):
@@ -251,7 +323,7 @@ def after_tool(**kwargs):
         result = texts
     if _FAIL:
         raise RuntimeError("capture failed")
-    _remember(session_id, result)
+    _remember(session_id, result, str(kwargs.get("turn_id") or ""))
     lineage = _lineage(session_id)
     stored = fingerprints.capture_payload(
         session_id,

@@ -141,6 +141,34 @@ class GateTests(unittest.TestCase):
         self.assertEqual(kept["state"], "complete")
         self.assertEqual(int(self.conn.execute("SELECT in_file FROM notebook_entries").fetchone()[0]), 0)
 
+    def test_shown_text_is_the_message_body_for_this_turn(self) -> None:
+        body = "The early ferry leaves at seven and the late boat leaves at nine."
+        outside.note_turn("s-mail", "turn-1")
+        outside._remember(
+            "s-mail",
+            {"messages": [{"body": body, "status": "unread"}]},
+            "turn-1",
+        )
+        distilled = "the early ferry leaves at seven and the late boat"
+        self.assertTrue(save_gate._in_shown(distilled, outside.turn_text("s-mail")))
+        self.assertFalse(save_gate._in_shown("the shop opens Monday morning", outside.turn_text("s-mail")))
+        self.assertFalse(save_gate._in_shown("unread", outside.turn_text("s-mail")))
+        outside.note_turn("s-mail", "turn-2")
+        self.assertEqual(outside.turn_text("s-mail"), [])
+        outside._remember("s-mail", {"messages": [{"body": body}]}, "turn-1")
+        self.assertEqual(outside.turn_text("s-mail"), [])
+        outside.end_turn("s-mail", "turn-2")
+        outside.note_turn("s-other", "turn-9")
+        outside._remember("s-other", "The spare key is under the mat.", "turn-9")
+        outside.clear_shown("s-other")
+        self.assertEqual(outside.turn_text("s-other"), [])
+        outside.note_turn("s-cap", "turn-c")
+        for index in range(20):
+            outside._remember("s-cap", "word " * 4000, "turn-c")
+        stored = "".join(outside.turn_text("s-cap"))
+        self.assertLessEqual(len(stored), outside.TURN_TEXT_CAP)
+        self.assertTrue(stored)
+
 
 if __name__ == "__main__":
     unittest.main()

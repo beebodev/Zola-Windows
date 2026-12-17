@@ -3744,6 +3744,14 @@ def apply_scope(conn: sqlite3.Connection, spec: Dict[str, Any], *, skip_render: 
     if kind == "not_in_store":
         return _empty("not_in_store")
     try:
+        try:
+            from .world import outside as _outside
+        except ImportError:
+            from world import outside as _outside
+        _outside.clear_shown(str(spec.get("session_id") or ""))
+    except Exception:
+        pass
+    try:
         resume_recovery(conn)
     except Exception:
         pass

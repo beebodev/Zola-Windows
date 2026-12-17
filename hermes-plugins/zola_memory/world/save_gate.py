@@ -28,13 +28,33 @@ def _kinds(text: str) -> set:
     return found
 
 
+def _words(text: str) -> list:
+    cleaned = []
+    for char in str(text or "").casefold():
+        cleaned.append(char if char.isalnum() or char == "'" else " ")
+    return [word for word in "".join(cleaned).split() if word]
+
+
 def _in_shown(value: str, shown: list) -> bool:
-    folded = " ".join(value.split()).casefold()
-    if not folded:
+    """C9: an eight-word run of the value is in one message body.
+
+    A shorter value has to appear in full. A JSON key is not a body.
+    """
+    words = _words(value)
+    if not words:
         return False
     for item in shown:
-        if folded in " ".join(str(item).split()).casefold():
-            return True
+        body = _words(item)
+        if len(body) < len(words) and len(words) < 8:
+            continue
+        joined = " ".join(body)
+        if len(words) < 8:
+            if " ".join(words) in joined:
+                return True
+            continue
+        for start in range(0, len(words) - 7):
+            if " ".join(words[start:start + 8]) in joined:
+                return True
     return False
 
 

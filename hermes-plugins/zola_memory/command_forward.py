@@ -251,6 +251,17 @@ def _schedule_maintain() -> None:
 def forward_session_end(**kwargs):
     ended = _provider_hook("time_context", "on_session_end_hook", "session_end", kwargs)
     _schedule_maintain()
+    try:
+        try:
+            from .world import outside
+        except ImportError:
+            from world import outside
+        outside.end_turn(
+            str(kwargs.get("session_id") or ""),
+            str(kwargs.get("turn_id") or ""),
+        )
+    except Exception:
+        _maintain_failed("turn_text")
     return ended
 
 
