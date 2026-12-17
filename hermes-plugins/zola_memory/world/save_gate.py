@@ -609,6 +609,8 @@ def handle(payload: dict, ctx: dict) -> str:
     )
     result["label"] = label
     result["stored_as"] = "note"
+    if result.get("state") == "complete":
+        result["guidance"] = "Kept as a note. Quote stored_text. Do not say you kept it unless state is complete."
     alongside = str(payload.get("text") or "").strip()
     if alongside and alongside != text:
         result["alongside"] = alongside

@@ -45,13 +45,11 @@ _SCHEMAS = (
     {
         "name": "zola_save",
         "description": (
-            "Remember something lasting: who people are to Brian, what they own or drive, "
-            "what's wrong with it, a plan, a preference, a decision. He doesn't have to ask. "
-            "Also use it when he corrects something, says it's over, confirms it, or asks you "
-            "to keep something you showed him, and when a text you just told him about says "
-            "something lasting about his people or their vehicles. Use names and words, never ids. "
+            "Save something lasting that Brian just told you. He does not have to say remember. "
+            "This is the only tool for that. Do not write it with the memory file tool. "
             "said is his exact words, copied, not reworded. who is the subject and what is the object: "
             "for a parent, who is the parent and what is the child. "
+            "Also use it when he corrects something, says it is over, or tells you to keep a line you showed him. "
             "It was kept only if the state is complete."
         ),
         "parameters": {

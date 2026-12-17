@@ -23,7 +23,7 @@ _HERMES = Path(r"C:\Users\test\Dev\hermes-agent")
 _PYTHON = _HERMES / ".venv" / "Scripts" / "python.exe"
 
 _APPROVED = {
-    "zola_save": "e43c96d9d0e3e0513d262e53c89286dffef7efba8d846118e423343d7c537833",
+    "zola_save": "7014cb956346ee21423454f35a0185e47cadec507e5a49d57ce2717bf239848f",
     "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
     "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
 }

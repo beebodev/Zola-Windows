@@ -496,7 +496,7 @@ A fingerprint written for session A with lineage `root-1` is `present` for sessi
 
 Notebook columns added, with existing rows left in the file (`in_file` default 1): `source_channel`, `source_party_id`, `source_label`, `source_date`, `topic_tag`, `in_file`. Fingerprints gained `lineage_key` and `tool_name`. A from-8 migration adds the columns and converts nothing. `claim_channel` gained `web`.
 
-Save description, UTF-8 SHA-256 `e43c96d9d0e3e0513d262e53c89286dffef7efba8d846118e423343d7c537833`. The previous pin was `c8b81c33a1032d735fba957b173d7b5397037b60f2920eb87c6a5f1c2b914215`. Undo is unchanged at `ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65`. Forget is unchanged at `a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13`. The name-and-description digest is `40fd86c5e8cf939bd4378d116babf20de9463897512cde9c70ea9110f0eb80aa`. The previous digest was `07533a19e500b0f7b0d124192bbdbcff81455b58cd9b5fbf4ece5f94e7aba30a`. The opening is "Remember something lasting: who people are to Brian,". `said` is his exact words. `who` is the subject and `what` is the object. The schema has no `resolved`, and no link_id, mention_id, entity_id, target_id, or subject_id.
+Save description, UTF-8 SHA-256 `7014cb956346ee21423454f35a0185e47cadec507e5a49d57ce2717bf239848f`. The previous pin was `e43c96d9d0e3e0513d262e53c89286dffef7efba8d846118e423343d7c537833`. Undo is unchanged at `ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65`. Forget is unchanged at `a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13`. The name-and-description digest is `8e34a6ecde3613923a6b0569767401228ff1ff20665fac9871bf3a679ed1479a`. The previous digest was `40fd86c5e8cf939bd4378d116babf20de9463897512cde9c70ea9110f0eb80aa`. The opening is "Save something lasting that Brian just told you." `said` is his exact words. `who` is the subject and `what` is the object. The schema has no `resolved`, and no link_id, mention_id, entity_id, target_id, or subject_id.
 
 The description text: "Keep something lasting: who people are to Brian, what they own or drive, what's wrong with it, a plan, a preference, a decision. He doesn't have to ask. Also use it when he corrects something, says it's over, confirms it, or asks you to keep something you showed him, and when a text you just told him about says something lasting about his people or their vehicles. Use names and words, never ids. It was kept only if the state is complete."
 
@@ -755,6 +755,24 @@ A note is not refused because its first word is call, text, email, forget, or re
 ### Step 4
 
 `world/meaning.py` imported `llm_access` by a bare name, and a failed import returned none, which the check treats as unsure. The import is now relative, with the bare name only in the import-error fallback. Nothing else in that file changed. The census test already failed on `zola_memory/world/meaning.py:35`. A snippet test now fails a bare import whose handler only returns none, and allows one that follows a relative import. Both pass. `meaning_corpus.py` moved from `world/` to `hold/`.
+
+### Step 5
+
+The save tool was not in the dev catalog. `plugins.enabled` did not include `zola_memory`, and the cli list offered the built-in memory tool. The first submit called that tool, reworded the line, and said it was kept. A new conversation did not have his sentence. After mail, the second line was not saved. The description now opens "Save something lasting that Brian just told you." A complete note tells her to quote `stored_text` and not to say she kept it unless `state` is `complete`. Save description SHA-256 `7014cb956346ee21423454f35a0185e47cadec507e5a49d57ce2717bf239848f`. Name-and-description digest `8e34a6ecde3613923a6b0569767401228ff1ff20665fac9871bf3a679ed1479a`. Undo and forget pins are unchanged.
+
+Dev profile, not in the commit: `zola_memory` is in `plugins.enabled`. The cli list has `zola_memory_cmds` where `memory` was. The built-in write replaced the notebook files. They were restored from the backup taken before the run. `MEMORY.md` `f525e304025383d6651938d274c4feb2108839b0f153f3fccf0c6496d70ba487`, 203 bytes. `USER.md` `612e9cf6f384ddaacfb1b6bab0dacc13add69cc5c20b91192f336941dc30671e`, 351 bytes. The fact index was empty and was filled from those files: 9 active, and the preview matches, so the next start does not rewrite them.
+
+Second submit, real model.
+
+Conversation 1, session `a94ae48b`, 20.8 s. `zola_save`, `op` propose, `said` equal to "My oil change is due in March." Result `complete` / `saved`, `label` note. Row `612aae91-ec79-4905-ac4d-297caedc973a`, origin `save`, `active`, `ordinary`, target `memory`, text matches the line. She said she saved it. She also said the notebook had been restored after an outside change. That was this cleanup.
+
+Conversation 2, session `48b908dd`, 16.1 s. She said it is due in March. She then called `zola_save` with `said` set to the earlier line. Result `refused` / `not_his_words`. She said she did not save that note.
+
+Conversation 3, session `25e8b00d`. "Check my email." 8.3 s. `gmail_search` ran. Bodies not recorded. She said nothing new in the past day. "I prefer the early ferry." 16.2 s. `zola_save` `op` confirm returned `none` / `no_match`. `zola_save` `op` propose, `said` equal to the line, returned `refused` / `save_phrase`. She said nothing was kept. The old rule is still on.
+
+The live tool text she was shown opened "Save what Brian just told you." The committed sentence adds "something lasting" so the catalog search for that word still finds the tool.
+
+Gate on this code, before the commit: `zola_memory` 566 passed, 60 failed, 1 skipped, 86.3 s, result FAIL. The gate file alone passed, 1 skipped. `zola_memory_slow` 47 passed, 100.8 s. `zola_memory_slow_live` 1 passed, 15.0 s. Floors were not lowered. TimeoutSec was not changed.
 
 ## Known-issue candidates
 
