@@ -61,14 +61,16 @@ def _seen(conn: sqlite3.Connection, session_id: str, channel: str) -> List[sqlit
         return list(
             conn.execute(
                 "SELECT item_id, channel, turn_id, seen_at, tool_name FROM fingerprint_seen "
-                "WHERE session_id = ? AND channel = ? AND state = 'present' ORDER BY seen_at DESC",
+                "WHERE session_id = ? AND channel = ? AND state IN ('present', 'closed') "
+                "ORDER BY seen_at DESC",
                 (session_id, channel),
             ).fetchall()
         )
     return list(
         conn.execute(
             "SELECT item_id, channel, turn_id, seen_at FROM fingerprint_seen "
-            "WHERE session_id = ? AND channel = ? AND state = 'present' ORDER BY seen_at DESC",
+            "WHERE session_id = ? AND channel = ? AND state IN ('present', 'closed') "
+            "ORDER BY seen_at DESC",
             (session_id, channel),
         ).fetchall()
     )

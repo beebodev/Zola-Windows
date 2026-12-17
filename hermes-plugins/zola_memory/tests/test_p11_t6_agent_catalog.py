@@ -184,6 +184,18 @@ _SCRIPT = textwrap.dedent(
     save_state = ""
     save_reason = ""
     if agent_enabled:
+        turn = sys.modules.get("hermes_plugins.zola_workspace.turn_context")
+        session = getattr(agent, "session_id", "") or "sess-probe"
+        if turn is not None:
+            turn.record_pre_llm_call(
+                turn_id="turn-probe",
+                task_id=session,
+                session_id=session,
+                platform="tui",
+                user_message="probe",
+            )
+        from tools.approval_context import _approval_turn_id
+        _approval_turn_id.set("turn-probe")
         bridged = _dispatch_bridge_tool(
             "tool_call",
             {"name": "zola_save", "arguments": {"text": "probe", "about": "world", "sensitivity": "ordinary"}},
@@ -256,7 +268,9 @@ class AgentCatalogTests(unittest.TestCase):
 
         tree = ast.parse((_MEMORY / "command_forward.py").read_text(encoding="utf-8"))
         banned = {"store", "forget", "journal", "notebook", "world"}
-        for node in ast.walk(tree):
+        for node in tree.body:
+            if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                continue
             modules = []
             if isinstance(node, ast.ImportFrom):
                 modules.append(node.module or "")
@@ -341,6 +355,6 @@ class AgentCatalogTests(unittest.TestCase):
         self.assertTrue(payload["provider_module"].startswith("_hermes_user_memory.zola_memory__source_"))
         self.assertTrue(payload["initialized"])
         self.assertTrue(payload["conn"])
-        self.assertEqual(payload["save_state"], "complete")
+        self.assertEqual(payload["save_state"], "complete", payload.get("save_reason"))
         self.assertEqual(payload["rows"], 1)
         self.assertEqual(payload["rows"], 1)

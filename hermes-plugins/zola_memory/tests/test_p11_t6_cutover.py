@@ -883,7 +883,7 @@ class CutoverTests(unittest.TestCase):
     def test_wording_rows_26_through_35(self) -> None:
         self._capture("s-ask", "gmail_read", {"id": "mail-1", "text": "one"}, "2026-06-01T12:00:00Z")
         email = json.loads(phrase_scope.handle(self.conn, self.home, scope="email", count=1, session_id="s-ask"))
-        self.assertEqual(email["state"], "complete")
+        self.assertEqual(email["state"], "complete", email)
         self._capture(
             "s-ask", "phone_read_texts",
             {"id": "v1\x1fdev\x1fsms\x1ftext-1", "body": "one"},
@@ -1446,7 +1446,10 @@ class CutoverTests(unittest.TestCase):
             "zola_save",
             {"op": "propose", "text": pear, "about": "world", "sensitivity": "ordinary"},
         ))
-        self.assertEqual(saved["guidance"], "Describe only what is in stored_text.")
+        self.assertEqual(
+            saved["guidance"],
+            "Kept as a note. Quote stored_text. Do not say you kept it unless state is complete.",
+        )
         row = self.conn.execute(
             "SELECT text FROM notebook_entries WHERE origin_class = 'save' AND record_state = 'active'"
         ).fetchone()

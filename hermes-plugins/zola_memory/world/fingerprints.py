@@ -88,12 +88,14 @@ def shingle_hashes(text: str) -> list:
 
 
 def _profile_home() -> Optional[Path]:
-    if _CAPTURE_HOME is not None:
-        return Path(_CAPTURE_HOME)
+    """The profile that owns the key. A stale capture home does not outlive its directory."""
     env = os.environ.get("HERMES_HOME")
-    if env:
-        return Path(env)
-    return None
+    env_path = Path(env) if env else None
+    if _CAPTURE_HOME is not None:
+        home = Path(_CAPTURE_HOME)
+        if home.is_dir() and (env_path is None or home == env_path):
+            return home
+    return env_path
 
 
 def profile_key_path(home: Path) -> Path:
@@ -1160,21 +1162,24 @@ def forget_fingerprint(conn, item_id: str) -> str:
                 bare_open = True
             continue
         kept = True
-        assignments = [
-            "item_id = ?",
-            "state = 'forgotten'",
-            "sender_hash = '-'",
-            "turn_id = ''",
-        ]
-        if "message_date" in columns:
-            assignments.append("message_date = ''")
-        if "tool_name" in columns:
-            assignments.append("tool_name = ''")
         conn.execute(
-            "UPDATE fingerprint_seen SET " + ", ".join(assignments) + " "
+            "UPDATE fingerprint_seen SET item_id = ?, state = 'forgotten', "
+            "sender_hash = '-', turn_id = '' "
             "WHERE session_id = ? AND channel = ? AND item_id = ?",
             (opaque, row["session_id"], row["channel"], item_id),
         )
+        if "message_date" in columns:
+            conn.execute(
+                "UPDATE fingerprint_seen SET message_date = '' "
+                "WHERE session_id = ? AND channel = ? AND item_id = ?",
+                (row["session_id"], row["channel"], opaque),
+            )
+        if "tool_name" in columns:
+            conn.execute(
+                "UPDATE fingerprint_seen SET tool_name = '' "
+                "WHERE session_id = ? AND channel = ? AND item_id = ?",
+                (row["session_id"], row["channel"], opaque),
+            )
     conn.execute("DELETE FROM fingerprint_seen WHERE item_id = ?", (item_id,))
     if bare_open:
         return "missing"

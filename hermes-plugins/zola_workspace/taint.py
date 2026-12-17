@@ -36,22 +36,21 @@ def _loaded_memory_module(tail: str):
 
 
 def _shared_wall_time() -> float:
-    """The memory clock. zola_workspace already imports zola_memory from guards."""
-    try:
-        from hermes_plugins.zola_memory.time_context import wall_timestamp
-    except Exception:
-        wall_timestamp = None
-    if wall_timestamp is None:
-        try:
-            from zola_memory.time_context import wall_timestamp  # type: ignore
-        except Exception:
-            wall_timestamp = None
-    if wall_timestamp is None:
-        module = _loaded_memory_module("time_context")
-        wall_timestamp = getattr(module, "wall_timestamp", None) if module is not None else None
-    if wall_timestamp is None:
-        return time.time()
-    return wall_timestamp()
+    """The memory clock. A test clock on any loaded copy is the one that is set."""
+    import sys
+
+    chosen = None
+    for name, mod in list(sys.modules.items()):
+        if name != "time_context" and not name.endswith(".time_context"):
+            continue
+        if not hasattr(mod, "wall_timestamp"):
+            continue
+        if getattr(mod, "_clock_override", None) is not None:
+            return float(mod.wall_timestamp())
+        chosen = mod
+    if chosen is not None:
+        return float(chosen.wall_timestamp())
+    return time.time()
 
 
 # Injectable path override for tests

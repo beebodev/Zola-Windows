@@ -518,6 +518,27 @@ class GateTests(unittest.TestCase):
         claims = self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0]
         self.assertGreaterEqual(notes + claims, 1)
 
+    def test_a_second_conversation_does_not_see_the_first(self) -> None:
+        heard.clear_for_tests()
+        outside.clear_turn_text_for_tests()
+        heard.note("conv-a", "The ferry leaves at seven.")
+        heard.note("conv-a", "We are keeping the Silverado.")
+        heard.note("conv-b", "The truck needs an oil change in March.")
+        self.assertEqual(heard.previous("conv-b"), "")
+        self.assertEqual(heard.previous("conv-a"), "The ferry leaves at seven.")
+        outside.note_turn("conv-a", "turn-a")
+        outside._remember("conv-a", {"text": "The ferry leaves at seven."}, "turn-a", "")
+        outside.note_turn("conv-b", "turn-b")
+        self.assertEqual(outside.turn_text("conv-b"), [])
+        self.assertEqual(outside.turn_text("conv-a"), ["The ferry leaves at seven."])
+        workspace = str(Path(__file__).resolve().parents[2] / "zola_workspace")
+        if workspace not in sys.path:
+            sys.path.insert(0, workspace)
+        import turn_context
+        self.assertIn("turn_context", sys.modules)
+        kept = self._save({"text": "Text messages are easier for Wren than calls."})
+        self.assertEqual(kept["state"], "complete", kept)
+
     def test_a_note_keeps_ordinary_words(self) -> None:
         called = {"n": 0}
 

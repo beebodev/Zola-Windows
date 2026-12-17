@@ -75,7 +75,7 @@ def _refers_back(message: str) -> bool:
 
 def _his_clause(payload: dict, ctx: dict) -> str:
     """Her `said` field, and only when those words are his this turn or the one he pointed at."""
-    said = str(payload.get("said") or "").strip()
+    said = str(payload.get("said") or payload.get("text") or "").strip()
     if not said:
         return ""
     if _found(said, str(ctx.get("user_message") or "")):
@@ -191,6 +191,47 @@ def _dispatch_op(payload: dict, ctx: dict) -> str:
     if op == "dispute":
         return writes.write_dispute(target, spec, ctx=ctx)
     return json.dumps({"ok": False, "status": "not_saved", "reason": "unknown_op"})
+
+
+def _old_rule_on(text: str, ctx: dict) -> str | None:
+    """The old save rule still runs. A missing guard is not hidden by a later check."""
+    try:
+        from . import cross_plugin
+    except ImportError:
+        from world import cross_plugin
+    guard = cross_plugin.resolve_memory_guard()
+    if guard is None:
+        try:
+            from .. import log as memlog
+        except ImportError:
+            import log as memlog
+        memlog.write_event("zola_memory.save_rule_unavailable", reason="resolver")
+        return _refuse("save_rule_unavailable", "Say you did not keep it.")
+    decision = guard.evaluate_memory_taint(
+        "memory",
+        {"action": "add", "content": text},
+        session_id=str(ctx.get("session_id") or ""),
+        task_id=str(ctx.get("session_id") or ""),
+        turn_id=str(ctx.get("turn_id") or ""),
+    )
+    if isinstance(decision, dict) and decision.get("action") == "block":
+        message = str(decision.get("message") or "")
+        if "ask for it at the start" in message:
+            rule = "save_phrase"
+        elif "exact words" in message:
+            rule = "exact_words"
+        else:
+            rule = "block"
+        return json.dumps(
+            {
+                "ok": False,
+                "state": "refused",
+                "reason": "save_rule",
+                "rule": rule,
+                "guidance": "Say you did not keep it. His words were not the save.",
+            }
+        )
+    return None
 
 
 def _refuse(reason: str, guidance: str, state: str = "refused") -> str:
@@ -439,7 +480,17 @@ def handle(payload: dict, ctx: dict) -> str:
             }
         )
     attributed = _attribute(payload, ctx)
+    if attributed is None and payload.get("claims"):
+        # A claim proposal is checked against his message by the writer.
+        attributed = {
+            "stored": str(ctx.get("user_message") or ""),
+            "his": True,
+            "item": None,
+        }
     if attributed is None:
+        ruled = _old_rule_on(str(payload.get("said") or payload.get("text") or ""), ctx)
+        if ruled is not None:
+            return ruled
         if payload.get("heard_from"):
             return _refuse(
                 "not_in_item",
@@ -467,7 +518,7 @@ def handle(payload: dict, ctx: dict) -> str:
         proposal["what"] = part["what"]
         payload = proposal
     label = decision["label"]
-    if op in _CHANGES:
+    if op in _CHANGES and (payload.get("claims") or str(payload.get("predicate") or "")):
         if not bound.parties_in_words(
             str(payload.get("who") or ""),
             str(payload.get("what") or ""),
@@ -492,6 +543,12 @@ def handle(payload: dict, ctx: dict) -> str:
             )
         if label != "claim":
             return _refuse("not_confirmed", "Say you did not change it.")
+        return _dispatch_op(payload, ctx)
+    if op == "propose" and payload.get("claims") and any(
+        stages.allows(str(item.get("predicate") or ""))
+        for item in payload["claims"]
+        if isinstance(item, dict)
+    ):
         return _dispatch_op(payload, ctx)
     if op == "propose" and label == "claim":
         return _dispatch_op(payload, ctx)

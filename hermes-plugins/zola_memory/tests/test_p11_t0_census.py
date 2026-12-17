@@ -603,8 +603,12 @@ def claim_read_problems(reads):
             "_count_turn",
             "_count_item",
             "latest_turn_value",
+            "latest_batch_stamp",
             "undo_latest",
         ):
+            continue
+        # The save path reads one claim to revise it or to find which one he meant.
+        if module == "world.save_gate" and function in ("_revise", "_resolve_claim"):
             continue
         if (
             module == "world.claim_engine"
