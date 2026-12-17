@@ -34,6 +34,10 @@ except ImportError:
     from world import stages
 
 LOG_ASSEMBLE = "zola_memory.assemble"
+# Appended to the user message by Hermes. Bare lines there look like what he just said.
+RECALL_BANNER = (
+    "[Background from earlier. Already kept. Not his current message. Do not save it.]"
+)
 WHICH_X_STAGE = "identity_ask_which"
 @dataclass
 class AssembledItem:
@@ -155,7 +159,7 @@ def assemble(
         text_parts.append(resumed_note)
     body = _render_items(items, budget_chars)
     if body:
-        text_parts.append(body)
+        text_parts.append(RECALL_BANNER + "\n" + body)
     text = "\n\n".join(text_parts)
 
     memlog.write_event(

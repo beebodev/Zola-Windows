@@ -164,6 +164,25 @@ class CutoverTests(unittest.TestCase):
         )
         self.assertFalse(any("cedar latch" in item.text for item in volunteered.items))
 
+    def test_recalled_notebook_line_is_marked_as_earlier_background(self) -> None:
+        line = "The porch light stays on."
+        saved = notebook.save_entry(
+            self.conn, self.home, line, "ordinary", about="world",
+            session_id="s-clean", task_id="s-clean",
+        )
+        self.assertEqual(saved["state"], "complete")
+        result = assembler.assemble(
+            self.conn, caller="hermes_turn", purpose="conversation", query="porch light",
+            budget_chars=2000,
+        )
+        self.assertIn(line, result.text)
+        self.assertNotEqual(result.text.strip(), line)
+        self.assertIn("Background from earlier", result.text)
+        self.assertIn("Not his current message", result.text)
+        self.assertIn("Do not save it", result.text)
+        self.assertIn("Already kept", result.text)
+        self.assertTrue(result.text.index("Background from earlier") < result.text.index(line))
+
     def test_about_chooses_the_file_and_a_forgotten_line_saves_again(self) -> None:
         before = forget.get_consolidation_generation(self.conn)
         saved = notebook.save_entry(
