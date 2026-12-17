@@ -227,14 +227,17 @@ class CaptureGapTests(unittest.TestCase):
         self._dir.cleanup()
 
     def test_gmail_capture_is_an_email_with_sender_and_date(self) -> None:
+        import address_hash
+
         fingerprints.capture_payload(
             "s-mail",
             "gmail_read",
             {
                 "id": "mail-1",
                 "text": "The alternator is bad.",
-                "from": "kessa@example.com",
-                "internalDate": "2026-06-01T00:00:00Z",
+                "from_name": "Kessa",
+                "from_address": "Kessa@Example.com",
+                "date": "Mon, 1 Jun 2026 00:00:00 +0000",
             },
         )
         row = self.conn.execute(
@@ -242,8 +245,33 @@ class CaptureGapTests(unittest.TestCase):
         ).fetchone()
         self.assertIsNotNone(row)
         self.assertEqual(row["channel"], "email")
-        self.assertNotEqual(row["sender_hash"], "-")
-        self.assertEqual(row["message_date"], "2026-06-01T00:00:00Z")
+        self.assertEqual(row["sender_hash"], address_hash.address_hash("Kessa@Example.com"))
+        self.assertNotEqual(row["sender_hash"], address_hash.address_hash("Kessa"))
+        self.assertEqual(row["message_date"], "Mon, 1 Jun 2026 00:00:00 +0000")
+
+    def test_text_capture_uses_the_number_hash_and_when_ms(self) -> None:
+        import address_hash
+        import phone_ids
+
+        number = "+15551239999"
+        fingerprints.capture_payload(
+            "s-text",
+            "phone_read_texts",
+            {
+                "id": "text-1",
+                "body": "The alternator is bad.",
+                "from": "Kessa",
+                "when_ms": 1780272000000,
+                "sender_hash": phone_ids.hash(number),
+            },
+        )
+        row = self.conn.execute(
+            "SELECT channel, sender_hash, message_date FROM fingerprint_seen"
+        ).fetchone()
+        self.assertEqual(row["channel"], "text")
+        self.assertEqual(row["sender_hash"], phone_ids.hash(number))
+        self.assertNotEqual(row["sender_hash"], address_hash.address_hash("Kessa"))
+        self.assertEqual(row["message_date"], "1780272000000")
 
 
 if __name__ == "__main__":

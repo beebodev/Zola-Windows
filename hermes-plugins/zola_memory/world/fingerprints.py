@@ -354,6 +354,8 @@ _SKIP_FIELDS = frozenset(
         "parent_session_id",
         "query",
         "q",
+        "sender_hash",
+        "from_address",
     }
 )
 
@@ -486,18 +488,39 @@ def stable_item_id(body) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
+def _email_hash(address: str) -> str:
+    """The bytes contact_index resolves. A display name is never hashed."""
+    try:
+        import address_hash
+    except ImportError:
+        return "-"
+    try:
+        return str(address_hash.address_hash(address))
+    except Exception:
+        return "-"
+
+
 def _sender_and_date(body, sender_hash: str) -> tuple:
     sender = sender_hash or "-"
     message_date = ""
     if isinstance(body, dict):
-        for key in ("from", "sender", "address", "phone"):
-            if body.get(key):
-                sender = hashlib.sha256(str(body[key]).encode("utf-8")).hexdigest()[:32]
-                break
-        for key in ("internalDate", "message_date", "date"):
-            if body.get(key):
-                message_date = str(body[key])
-                break
+        if body.get("sender_hash"):
+            sender = str(body["sender_hash"])
+        elif body.get("from_address"):
+            sender = _email_hash(str(body["from_address"]))
+        elif body.get("phone"):
+            try:
+                import phone_ids
+                sender = str(phone_ids.hash(str(body["phone"])))
+            except Exception:
+                sender = "-"
+        if body.get("when_ms") not in (None, ""):
+            message_date = str(body["when_ms"])
+        else:
+            for key in ("date", "message_date", "internalDate"):
+                if body.get(key):
+                    message_date = str(body[key])
+                    break
     return sender, message_date
 
 

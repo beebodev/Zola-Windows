@@ -336,6 +336,8 @@ def _shape_message(item: Dict[str, Any], who: str) -> Dict[str, Any]:
         shaped["note"] = note
     if direction == "in" and not group and who:
         shaped["from"] = who
+    if item.get("sender_hash"):
+        shaped["sender_hash"] = str(item["sender_hash"])
     # The proactive tombstone key. Absent unless kind, device, and provider id are all present,
     # so a fixture that omits them keeps the payload capture already hashes.
     try:
@@ -451,12 +453,14 @@ def _read_texts(args: Dict[str, Any], started: float) -> str:
             first_failure = first_failure or reason
             continue
         device_id = str(result.get("device_id") or "")
+        digest = phone_ids.hash(number)
         items = []
         for row in result["items"]:
             if not isinstance(row, dict):
                 continue
+            row = dict(row)
+            row["sender_hash"] = digest
             if device_id and not row.get("device_id"):
-                row = dict(row)
                 row["device_id"] = device_id
             items.append(row)
         leg_items.append(items)
