@@ -304,12 +304,17 @@ def assert_tip_matches_base_rules(
             raise AssertionError("first_name memory inner differs beyond probable prefix")
         return
 
-    if tip.memory_inner != base_inner:
+    from world.assembler import RECALL_BANNER
+
+    marked = base_inner
+    if (base_inner or "").strip():
+        marked = RECALL_BANNER + "\n" + base_inner
+    if tip.memory_inner != marked:
         raise AssertionError("memory inner text differs from base fixture")
 
     expected = compose_tip_turn(
         tip.query,
-        base_inner,
+        marked,
         time_line=base_time,
         workspace=base_workspace,
     )
