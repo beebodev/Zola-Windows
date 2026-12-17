@@ -772,7 +772,7 @@ Conversation 3, session `25e8b00d`. "Check my email." 8.3 s. `gmail_search` ran.
 
 The live tool text she was shown opened "Save what Brian just told you." The committed sentence adds "something lasting" so the catalog search for that word still finds the tool.
 
-Gate on this code, before the commit: `zola_memory` 566 passed, 60 failed, 1 skipped, 86.3 s, result FAIL. The gate file alone passed, 1 skipped. `zola_memory_slow` 47 passed, 100.8 s. `zola_memory_slow_live` 1 passed, 15.0 s. Floors were not lowered. TimeoutSec was not changed.
+Gate on `92e83a0`: `zola_memory` 569 passed, 57 failed, 1 skipped, 90.2 s, result FAIL. The gate file alone passed, 1 skipped. `zola_memory_slow` 47 passed, 101.6 s. `zola_memory_slow_live` 1 passed, 15.3 s. Floors were not lowered. TimeoutSec was not changed.
 
 ## Known-issue candidates
 
