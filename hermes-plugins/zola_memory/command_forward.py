@@ -10,6 +10,8 @@ from __future__ import annotations
 import importlib
 import json
 import sys
+import threading
+import time
 import types
 
 _SOURCE_PREFIX = "_hermes_user_memory.zola_memory__source_"
@@ -192,13 +194,63 @@ def forward_adapter(**kwargs):
     return recall_once(**kwargs)
 
 
+# Hermes pin 345cd2b fires the plugin hook on_session_end from finalize_turn
+# (agent/turn_finalizer.py), once per turn. The memory provider's own
+# on_session_end is not called there. Cleanup is off that return path.
+_MAINTAIN_INTERVAL_S = 60.0
+_MAINTAIN_LOCK = threading.Lock()
+_MAINTAIN_THREAD = None
+_MAINTAIN_LAST = 0.0
+
+
+def _maintain_failed(reason: str) -> None:
+    """One content-free event. A missed cleanup is not silent."""
+    try:
+        from . import log as memlog
+    except ImportError:
+        import log as memlog
+    memlog.write_event("fingerprint_maintain", reason=reason)
+
+
+def _run_maintain() -> None:
+    try:
+        package = one_provider()
+        if package is None:
+            _maintain_failed("no_provider")
+            return
+        module = importlib.import_module(package.__name__ + ".world.fingerprints")
+        module.maintain_off_turn()
+    except Exception:
+        _maintain_failed("failed")
+
+
+def _schedule_maintain() -> None:
+    """Start one cleanup if none is running and the last one was not recent.
+
+    The hook returns as soon as the thread is started. A scan cannot hold the
+    next turn. A turn a moment later does not start a second scan.
+    """
+    global _MAINTAIN_THREAD, _MAINTAIN_LAST
+    now = time.monotonic()
+    with _MAINTAIN_LOCK:
+        if _MAINTAIN_THREAD is not None and _MAINTAIN_THREAD.is_alive():
+            return
+        if _MAINTAIN_LAST and now - _MAINTAIN_LAST < _MAINTAIN_INTERVAL_S:
+            return
+        _MAINTAIN_LAST = now
+        thread = threading.Thread(
+            target=_run_maintain, name="zola_fingerprint_maintain", daemon=True,
+        )
+        _MAINTAIN_THREAD = thread
+        try:
+            thread.start()
+        except Exception:
+            _maintain_failed("failed")
+
+
 def forward_session_end(**kwargs):
     ended = _provider_hook("time_context", "on_session_end_hook", "session_end", kwargs)
-    try:
-        from world import fingerprints
-        fingerprints.maintain_off_turn()
-    except Exception:
-        pass
+    _schedule_maintain()
     return ended
 
 

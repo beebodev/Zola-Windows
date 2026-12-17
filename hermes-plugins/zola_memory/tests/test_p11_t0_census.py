@@ -614,6 +614,17 @@ def reachable_functions():
                 world_callee = _world_callee(node.func, world_modules, world_aliases, world_functions)
                 if world_callee is not None:
                     graph[caller].add(world_callee)
+                # The live provider copy is loaded by name. The call is still
+                # world.fingerprints.maintain_off_turn, which calls the sweep.
+                if isinstance(node.func, ast.Attribute) and node.func.attr == "maintain_off_turn":
+                    graph[caller].add(("world.fingerprints", "maintain_off_turn"))
+                if cname == "Thread":
+                    for kw in node.keywords:
+                        if kw.arg != "target":
+                            continue
+                        target = _ref(kw.value, module, local_functions, imports)
+                        if target is not None and target[1]:
+                            graph[caller].add(target)
                 self.generic_visit(node)
 
         Visitor().visit(tree)

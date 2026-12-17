@@ -82,7 +82,11 @@ class MaintainTests(unittest.TestCase):
 
         _sessions(self.state, [("parent", None, None)])
         self._capture("parent", "parent")
+        command_forward._MAINTAIN_LAST = 0.0
         command_forward.forward_session_end(session_id="parent")
+        thread = command_forward._MAINTAIN_THREAD
+        if thread is not None:
+            thread.join(timeout=2)
         text = (self.home / "logs" / "zola_memory.log").read_text(encoding="utf-8")
         self.assertIn("fingerprint_maintain", text)
         self.assertEqual(self._blobs(), 1)
