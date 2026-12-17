@@ -619,6 +619,46 @@ class GateTests(unittest.TestCase):
         self.assertEqual(fact.get("stored_as"), "note", fact)
         self.assertEqual(called["n"], 0)
 
+    def test_a_credential_needs_a_noun_and_a_value(self) -> None:
+        refused = (
+            "My debit PIN is 3391.",
+            "The alarm code is 5520.",
+            "The door code's 4410 if you need it.",
+            "The combination to the safe is 12 34 9.",
+            "My social is 512-44-9087.",
+            "Wren's login is wren and bluebird22.",
+            "The wifi key is bluefish99.",
+            "The door code is 1938.",
+            "The garage code is 8812.",
+            "The safe code is 4471.",
+        )
+        for line in refused:
+            result = self._save({"text": line})
+            self.assertEqual(result["state"], "refused", line)
+            self.assertEqual(
+                self.conn.execute(
+                    "SELECT COUNT(*) FROM notebook_entries WHERE text = ?", (line,)
+                ).fetchone()[0],
+                0,
+                line,
+            )
+        kept = (
+            "My PIN pad at work is broken.",
+            "The check engine code is P0420.",
+            "The zip code is 97201.",
+            "The area code there is 503.",
+            "The part code is 44819.",
+            "The paint code is NH-731P.",
+            "The promo code is SAVE10.",
+            "The mileage is 84210.",
+            "The price is 240.",
+            "The locker number is 18.",
+            "The lot number is 42.",
+        )
+        for line in kept:
+            result = self._save({"text": line})
+            self.assertEqual(result["state"], "complete", result)
+
     def test_a_clear_credential_is_refused(self) -> None:
         meaning.set_checker_for_tests(lambda *_args: "yes")
         refused = self._save({"text": "The garage code is 8812."})

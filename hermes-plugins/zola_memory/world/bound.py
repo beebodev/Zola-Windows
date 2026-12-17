@@ -21,8 +21,6 @@ _SKIP_NAME = frozenset({
     "The", "A", "An", "My", "His", "Her", "Our", "Their", "I", "He", "She",
     "It", "They", "We", "Yes", "That", "This", "And", "But",
 })
-_CREDENTIAL = frozenset({"password", "passcode", "passphrase"})
-_CODE_PLACE = frozenset({"door", "safe", "gate", "garage", "account"})
 _CLOSED = frozenset({
     "parent_of", "partner_of", "owns", "uses", "leases", "running_state", "in_shop",
 })
@@ -110,35 +108,95 @@ def render_fact(predicate: str, subject: str, obj: str, said: str = "") -> str:
     return ""
 
 
-def _secret(text: str) -> bool:
-    """A clear credential. A count, a part number, or the word pin alone is not one."""
-    stems = words(text)
-    folded = set(stems)
-    if folded & _CREDENTIAL:
+_NOUNS = frozenset({
+    "password", "passcode", "passphrase", "pin", "code", "combination",
+    "social", "login", "ssn", "username",
+})
+_NOT_THIS_CODE = frozenset({"zip", "area", "part", "paint", "promo"})
+_KEY_WORDS = frozenset({"wifi", "wi-fi", "wireless", "network", "wpa"})
+
+
+def _stem(token: str) -> str:
+    if token.endswith("'s"):
+        return token[:-2]
+    return token
+
+
+def _trouble_code(token: str) -> bool:
+    return re.fullmatch(r"[a-z]\d{3,4}", token) is not None
+
+
+def _value_token(token: str) -> bool:
+    if _trouble_code(token):
+        return False
+    if re.fullmatch(r"\d{3,}", token):
         return True
-    if "pin" in folded:
-        index = stems.index("pin")
-        previous = stems[index - 1] if index else ""
-        nxt = stems[index + 1] if index + 1 < len(stems) else ""
-        if previous in {"my", "his", "her", "our"} or nxt == "number" or nxt.isdigit():
+    if re.fullmatch(r"\d{2,4}(?:-\d{2,4})+", token):
+        return True
+    if len(token) >= 6 and any(char.isalpha() for char in token) and any(char.isdigit() for char in token):
+        return True
+    return False
+
+
+def _value_after(stems: list, index: int) -> bool:
+    """A value given for the noun: digits, a dashed number, or a mixed token."""
+    group = ""
+    for token in stems[index + 1:]:
+        if token.isdigit() and len(token) <= 4:
+            group += token
+            if len(group) >= 3:
+                return True
+            continue
+        group = ""
+        if _value_token(token):
             return True
-    if "code" in folded and folded & _CODE_PLACE:
-        # A code given for a door, safe, gate, garage, or account. A sheet or a
-        # zip code is not one: the value has to be there too.
-        if any(stem.isdigit() and len(stem) >= 3 for stem in stems):
-            return True
+    return False
+
+
+def _redactor_hits(text: str) -> bool:
+    try:
+        from . import cross_plugin
+    except ImportError:
+        from world import cross_plugin
+    ranker = cross_plugin.resolve_workspace("ranker", "_redact")
+    if ranker is None:
+        return False
+    try:
+        redacted = ranker._redact(text)
+    except Exception:
+        return False
+    return str(redacted or "") != str(text or "")
+
+
+def _secret(text: str) -> bool:
+    """A credential noun and a value being given for it. No value: keep it."""
+    if _redactor_hits(text):
+        return True
+    stems = [_stem(token) for token in words(text)]
+    folded = set(stems)
     if "secret" in folded:
         index = stems.index("secret")
         after = stems[index + 1: index + 2]
-        if after and after[0] in {"code", "pin", "password", "number"}:
+        if after and after[0] in {"code", "pin", "password", "number"} and _value_after(stems, index):
             return True
-    if "card" in folded and "number" in folded:
+    for index, token in enumerate(stems):
+        previous = stems[index - 1] if index else ""
+        if token == "key":
+            if previous not in _KEY_WORDS:
+                continue
+        elif token not in _NOUNS:
+            continue
+        if token == "code" and previous in _NOT_THIS_CODE:
+            continue
+        if token == "pin" and index + 1 < len(stems) and stems[index + 1] in {"pad", "collection"}:
+            continue
+        if _value_after(stems, index):
+            return True
+    if "card" in folded and "number" in folded and any(_value_token(token) for token in stems):
         return True
-    if "account" in folded and (
-        "number" in folded or any(stem.isdigit() and len(stem) >= 4 for stem in stems)
-    ):
+    if "account" in folded and any(_value_token(token) for token in stems):
         return True
-    if "id" in folded and "number" in folded:
+    if "id" in folded and "number" in folded and any(_value_token(token) for token in stems):
         return True
     return False
 
