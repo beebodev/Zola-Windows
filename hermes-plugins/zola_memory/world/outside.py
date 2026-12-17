@@ -404,7 +404,10 @@ def _remember(session_id: str, payload, turn_id: str = "", channel: str = "", la
             _TURN_ORDER[session_id].append(turn_id)
         current = turn_id
     elif turn_id and turn_id != current:
-        return
+        # The tool hook's id is not the turn index. A result for a turn we
+        # already opened belongs to that turn, not this one.
+        if turn_id in set(_kept_turns(session_id)):
+            return
     key = (session_id, current)
     bucket = _TURN_TEXT.setdefault(key, [])
     channels = _TURN_CHANNEL.setdefault(key, [])

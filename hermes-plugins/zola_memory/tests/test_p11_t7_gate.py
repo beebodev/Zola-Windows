@@ -536,6 +536,30 @@ class GateTests(unittest.TestCase):
         self.assertEqual(kept["stored_text"], "The buyer is nervous about the roof.")
         self.assertNotEqual(kept.get("reason"), "not_his_words")
 
+    def test_a_tool_result_uses_a_different_turn_id_than_the_open_turn(self) -> None:
+        outside.clear_turn_text_for_tests()
+        outside.note_turn("s-gate", "1")
+        outside._remember(
+            "s-gate",
+            {"text": "The buyer is nervous about the roof."},
+            turn_id="sess:task:abcd",
+            channel="email",
+        )
+        self.assertIn("The buyer is nervous about the roof.", outside.turn_text("s-gate"))
+        outside.note_turn("s-gate", "2")
+        outside._remember(
+            "s-gate",
+            {"text": "A stale line from the turn that already ended."},
+            turn_id="1",
+            channel="email",
+        )
+        self.assertNotIn("A stale line from the turn that already ended.", outside.turn_text("s-gate"))
+        kept = self._save(
+            {"said": "The buyer is nervous about the roof."},
+            message="And keep the bit about the roof.",
+        )
+        self.assertEqual(kept["state"], "complete", kept)
+
     def test_parent_direction_names_the_parent(self) -> None:
         def check(_clause, fact, _previous):
             return "no" if str(fact).startswith("Brian is Ruth") else "yes"
