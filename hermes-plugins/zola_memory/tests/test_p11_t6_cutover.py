@@ -179,9 +179,35 @@ class CutoverTests(unittest.TestCase):
         self.assertNotEqual(result.text.strip(), line)
         self.assertIn("Background from earlier", result.text)
         self.assertIn("Not his current message", result.text)
-        self.assertIn("Do not save it", result.text)
+        self.assertNotIn("Do not save it", result.text)
         self.assertIn("Already kept", result.text)
         self.assertTrue(result.text.index("Background from earlier") < result.text.index(line))
+
+    def test_an_episode_is_not_called_a_kept_note(self) -> None:
+        line = "The porch light stays on."
+        notebook.save_entry(
+            self.conn, self.home, line, "ordinary", about="world",
+            session_id="s-ep", task_id="s-ep",
+        )
+        original = assembler.retrieve.retrieve_episodes_for_assembler
+
+        def both(conn, query, **kwargs):
+            return "She mentioned a cashier's check.", set()
+
+        assembler.retrieve.retrieve_episodes_for_assembler = both
+        try:
+            result = assembler.assemble(
+                self.conn, caller="hermes_turn", purpose="conversation", query="porch light",
+                budget_chars=2000,
+            )
+        finally:
+            assembler.retrieve.retrieve_episodes_for_assembler = original
+        self.assertIn("cashier", result.text)
+        self.assertLess(result.text.index("cashier"), result.text.index("Already kept"))
+        before = result.text.split("Already kept", 1)[0]
+        self.assertIn("Past conversation", before)
+        self.assertNotIn("Do not save it", before)
+        self.assertNotIn("Already kept", before)
 
     def test_a_saved_note_keeps_the_day_he_said_it(self) -> None:
         line = "Thursday's no good, I'm in Salem until Friday."

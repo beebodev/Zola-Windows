@@ -144,6 +144,45 @@ def _address(payload) -> str:
     return found[0] if found else ""
 
 
+SHOWN_NAME_CAP = 80
+_SHOWN_PREFIX = "shown:"
+
+
+def clean_shown_name(value: str) -> str:
+    """A name from the message, not a confirmed contact. Capped like other outside text."""
+    cleaned = " ".join(
+        "".join(ch if ch.isprintable() and ch not in "\r\n\t" else " " for ch in str(value or "")).split()
+    )
+    return cleaned[:SHOWN_NAME_CAP].strip()
+
+
+def shown_name(payload, channel: str) -> str:
+    """The name already on an email or a text. Nothing is looked up."""
+    channel = str(channel or "")
+    if channel in {"email", "gmail", "mail"}:
+        keys = ("from_name",)
+    elif channel in {"text", "sms"}:
+        keys = ("sender_display_name", "from_name")
+    else:
+        return ""
+    found = []
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            for key in keys:
+                value = node.get(key)
+                if isinstance(value, str) and value.strip():
+                    found.append(value)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(payload)
+    return clean_shown_name(found[0]) if found else ""
+
+
 def sender_name(payload, channel: str) -> str:
     """The sender's name when one contact owns that address. Otherwise nothing."""
     if str(channel or "") not in {"email", "gmail", "mail"}:
@@ -416,6 +455,10 @@ def _remember(session_id: str, payload, turn_id: str = "", channel: str = "", la
     resolved = str(label or "")
     if not resolved:
         resolved = sender_name(payload, channel)
+    if not resolved:
+        shown = shown_name(payload, channel)
+        if shown:
+            resolved = _SHOWN_PREFIX + shown
     for text in _message_bodies(payload):
         room = TURN_TEXT_CAP - used
         if room <= 0:

@@ -416,6 +416,73 @@ class GateTests(unittest.TestCase):
         shown = notebook.recalled_line(row)
         self.assertIn("Kessa's email:", shown)
         self.assertNotIn("Said ", shown)
+        self.assertNotIn("name as shown", shown)
+
+    def test_an_unresolved_from_name_is_kept_as_shown(self) -> None:
+        body = "The buyer is nervous about the roof."
+        outside.note_turn("s-gate", "t1")
+        outside._remember(
+            "s-gate",
+            {"from_name": "Kessa\nVale", "from_address": "nobody@example.com", "text": body},
+            turn_id="t1",
+            channel="email",
+        )
+        kept = self._save({"said": body}, message="Keep the line about the roof.")
+        self.assertEqual(kept["state"], "complete", kept)
+        row = self.conn.execute(
+            "SELECT text, source_label, source_channel, subject_entity_id FROM notebook_entries"
+        ).fetchone()
+        shown = notebook.recalled_line(row)
+        self.assertTrue(shown.startswith("Kessa Vale's email (name as shown): "))
+        self.assertIn(body, shown)
+        self.assertEqual(len(outside.clean_shown_name("N" * 200)), 80)
+        self.assertEqual(outside.shown_name({"sender_display_name": "Nia Cole"}, "text"), "Nia Cole")
+        self.assertEqual(outside.shown_name({"from_address": "nia@example.com"}, "text"), "")
+        self.assertFalse(row["subject_entity_id"])
+        names = [item[0] for item in self.conn.execute("SELECT name FROM entities")]
+        self.assertNotIn("Kessa Vale", names)
+        self.assertNotIn("Kessa", names)
+
+    def test_a_question_about_her_finds_both_lines(self) -> None:
+        from world import assembler
+        first = "The buyer is nervous about the roof."
+        second = "Bring the signed deed and a cashier's check."
+        outside.note_turn("s-gate", "t1")
+        outside._remember(
+            "s-gate",
+            {"from_name": "Kessa Vale", "text": first + " " + second},
+            turn_id="t1",
+            channel="email",
+        )
+        self.assertEqual(
+            self._save({"said": first}, message="Keep the line about the roof.")["state"],
+            "complete",
+        )
+        self.assertEqual(
+            self._save({"said": second}, message="And keep the bit about the check.")["state"],
+            "complete",
+        )
+        result = assembler.assemble(
+            self.conn, caller="hermes_turn", purpose="conversation",
+            query="What did Kessa say?", budget_chars=2000,
+        )
+        self.assertIn(first, result.text)
+        self.assertIn(second, result.text)
+
+    def test_an_outside_line_needs_his_request(self) -> None:
+        body = "The buyer is nervous about the roof."
+        outside.note_turn("s-gate", "t1")
+        outside._remember("s-gate", {"text": body}, turn_id="t1", channel="email")
+        pasta = self._save({"said": body}, message="I had pasta tonight.")
+        self.assertNotEqual(pasta["state"], "complete", pasta)
+        self.assertIn("ask him", pasta.get("guidance", "").lower())
+        clock = self._save({"said": body}, message="What time is it?")
+        self.assertNotEqual(clock["state"], "complete", clock)
+        his = self._save(
+            {"said": "The porch swing is already fixed."},
+            message="The porch swing is already fixed.",
+        )
+        self.assertEqual(his["state"], "complete", his)
 
     def test_his_words_are_kept_without_a_save_phrase(self) -> None:
         plain = self._save({"text": "My oil change is due in March."})

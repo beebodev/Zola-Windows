@@ -367,7 +367,12 @@ def recalled_line(row: Any) -> str:
     text = str(row["text"] or "")
     label = _field(row, "source_label")
     channel = _field(row, "source_channel")
+    shown = label.startswith("shown:")
+    if shown:
+        label = label[len("shown:"):]
     if label and channel and label != channel:
+        if shown:
+            return "%s's %s (name as shown): %s" % (label, channel, text)
         return "%s's %s: %s" % (label, channel, text)
     if channel:
         return "%s: %s" % (channel, text)

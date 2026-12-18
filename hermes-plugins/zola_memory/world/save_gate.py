@@ -538,6 +538,21 @@ def _revise(ctx: dict, target: str, payload: dict, kind: str) -> str:
 
 
 _CHANGES = {"confirm", "correct", "retract", "link", "resolve", "end", "dispute"}
+_KEEP_ASK = (
+    "keep", "save", "remember", "note", "write down", "hold on to", "don't forget", "dont forget",
+)
+
+
+def _asks_to_keep(message: str) -> bool:
+    """A plain word check. His own sentence does not need one of these."""
+    words = _norm(message)
+    if not words:
+        return False
+    for phrase in ("write down", "hold on to", "don't forget", "dont forget"):
+        if phrase in words:
+            return True
+    tokens = set(words.split())
+    return bool(tokens.intersection({"keep", "save", "remember", "note"}))
 
 
 def handle(payload: dict, ctx: dict) -> str:
@@ -599,6 +614,11 @@ def handle(payload: dict, ctx: dict) -> str:
         return _refuse(
             "too_long",
             "Say you did not keep it. The sentence is too long to keep whole.",
+        )
+    if attributed is not None and not attributed.get("his") and not _asks_to_keep(message):
+        return _refuse(
+            "ask_him",
+            "Ask him if he wants it kept. Do not say you kept it.",
         )
     if attributed is None and payload.get("claims"):
         # A claim proposal is checked against his message by the writer.
@@ -742,6 +762,9 @@ def handle(payload: dict, ctx: dict) -> str:
             "Say you did not keep it. It was not in what you showed him.",
         )
     subject = str(payload.get("subject") or payload.get("who") or "").strip()
+    if str((item or {}).get("label") or "").startswith("shown:"):
+        # The name on the message is not a confirmed person, and it is not linked.
+        subject = ""
     if subject and subject.casefold() not in text.casefold() and subject.casefold() != "brian":
         subject = ""
     entity_id = ""

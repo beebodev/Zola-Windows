@@ -369,7 +369,9 @@ def handle_pre_llm_call(provider: Any, **kwargs: Any) -> Optional[dict]:
         rule = (
             "\n\nSay \"I'll remember\" or \"I've kept it\" only after a save in this turn "
             "returned complete. For a password, PIN, lock code, or account number, "
-            "say you won't keep it."
+            "say you won't keep it. Say it is already in your notes only when a note "
+            "shown this turn has those words. If he asks to keep something, call zola_save. "
+            "A repeat is safe and returns already."
         )
         return {"context": block + notice + rule}
     except Exception:

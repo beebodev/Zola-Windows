@@ -304,11 +304,11 @@ def assert_tip_matches_base_rules(
             raise AssertionError("first_name memory inner differs beyond probable prefix")
         return
 
-    from world.assembler import RECALL_BANNER
+    from world.assembler import EPISODE_HEADING
 
     marked = base_inner
     if (base_inner or "").strip():
-        marked = RECALL_BANNER + "\n" + base_inner
+        marked = EPISODE_HEADING + "\n" + base_inner
     if tip.memory_inner != marked:
         raise AssertionError("memory inner text differs from base fixture")
 
