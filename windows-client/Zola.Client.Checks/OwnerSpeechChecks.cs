@@ -351,6 +351,23 @@ internal sealed partial class CheckRunner
                 && !owner.DeltaTexts.Contains("too late");
         });
 
+        Speech("interim waits for the tool name and drops a save line", () =>
+        {
+            var hold = new InterimHold();
+            var beforeTool = hold.TakeForTool(null);
+            hold.Hold("I'll remember that", alreadyStreamed: false);
+            var saved = hold.TakeForTool("zola_save");
+            hold.Hold("Let me look at your calendar", alreadyStreamed: false);
+            var calendar = hold.TakeForTool("calendar_query");
+            hold.Hold("Looking that up", alreadyStreamed: false);
+            var search = hold.TakeForTool("tool_search");
+            return beforeTool is null
+                && saved is null
+                && calendar == "Let me look at your calendar"
+                && search == "Looking that up"
+                && hold.SaveTurnInterimCount == 1;
+        });
+
         Speech("interim empty and duplicate decisions", () =>
         {
             var state = new InterimReply();

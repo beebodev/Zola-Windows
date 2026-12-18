@@ -68,7 +68,8 @@ def save_rule() -> str:
     )["parameters"].get("required") or []
     return (
         _SAVE_RULE
-        + " Call zola_save directly with tool_call. "
+        + " Do not write a line before you save. "
+        + "Call zola_save directly with tool_call. "
         + "tool_describe is only when a tool's parameters are unknown. "
         + "Use this shape: "
         + shape
