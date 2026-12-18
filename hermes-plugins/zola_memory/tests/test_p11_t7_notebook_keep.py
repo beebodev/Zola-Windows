@@ -94,7 +94,7 @@ class OldSchemaKeepsLines(unittest.TestCase):
                     (STORE_LINE,),
                 ).fetchone()
                 self.assertIsNotNone(still, version)
-                self.assertEqual(store.meta_get(live, store.META_SCHEMA_VERSION), "12")
+                self.assertEqual(store.meta_get(live, store.META_SCHEMA_VERSION), "13")
                 live.close()
                 memlog.reset_log_handler_for_tests()
 

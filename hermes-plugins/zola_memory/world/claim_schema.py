@@ -457,6 +457,15 @@ def apply_v9(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO claim_channel (channel) VALUES ('web')")
 
 
+def apply_v13(conn: sqlite3.Connection) -> None:
+    """Whether the outside check ran for this note. Old rows count as checked."""
+    note_cols = {row[1] for row in conn.execute("PRAGMA table_info(notebook_entries)")}
+    if "check_ran" not in note_cols:
+        conn.execute(
+            "ALTER TABLE notebook_entries ADD COLUMN check_ran INTEGER NOT NULL DEFAULT 1"
+        )
+
+
 def apply_v12(conn: sqlite3.Connection) -> None:
     """Which sessions shared a lineage when the hash was captured.
 

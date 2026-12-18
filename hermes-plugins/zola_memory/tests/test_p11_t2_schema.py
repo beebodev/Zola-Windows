@@ -96,7 +96,7 @@ class MigrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             conn = store.open_store(Path(folder))
             try:
-                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "12")
+                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "13")
                 classes = {
                     row["predicate"]: row["class"]
                     for row in conn.execute(
@@ -128,7 +128,7 @@ class MigrationTests(unittest.TestCase):
                         self.assertNotIn("claims", names)
                         store.migrate(conn)
                         self.assertEqual(
-                            store.meta_get(conn, store.META_SCHEMA_VERSION), "12"
+                            store.meta_get(conn, store.META_SCHEMA_VERSION), "13"
                         )
                         fact_cols = {
                             row[1] for row in conn.execute("PRAGMA table_info(facts)")
@@ -209,7 +209,7 @@ class Schema9Tests(unittest.TestCase):
                 conn.commit()
                 self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "8")
                 store.migrate(conn)
-                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "12")
+                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "13")
                 cols = {row[1] for row in conn.execute("PRAGMA table_info(notebook_entries)")}
                 self.assertIn("source_label", cols)
                 self.assertIn("topic_tag", cols)

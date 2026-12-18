@@ -316,6 +316,7 @@ def _attribute(payload: dict, ctx: dict):
     session_id = str(ctx.get("session_id") or "")
     offered = str(payload.get("said") or payload.get("text") or payload.get("value_text") or "").strip()
     item = _matching_item(session_id, offered) if offered else None
+    matched_outside = False
     if said:
         source = str(ctx.get("user_message") or "")
         if not _found(said, source):
@@ -347,12 +348,35 @@ def _attribute(payload: dict, ctx: dict):
             coverage == "none" and stored.get("reason") == "coverage_unknown"
         ):
             return {"stored": said, "his": True, "item": None}
+        # The only block is that the outside check could not run. Keep his sentence,
+        # marked unchecked. A match with outside or forgotten text is never his.
+        if stored.get("reason") == "coverage_unknown" and _found(said, str(ctx.get("user_message") or "")):
+            try:
+                from . import fingerprints
+            except ImportError:
+                from world import fingerprints
+            kind = ""
+            try:
+                kind = fingerprints.quote_kind(
+                    ctx.get("conn"),
+                    session_id,
+                    said,
+                    now,
+                    str(ctx.get("lineage_key") or ""),
+                )
+            except Exception:
+                kind = ""
+            if kind not in ("present", "forgotten"):
+                return {"stored": said, "his": True, "item": None, "unchecked": True}
+            matched_outside = True
     if item is not None:
         body = str(item.get("text") or "")
         covered = _covering_sentences(body, offered)
         if covered == "":
             return {"stored": "", "his": False, "item": item, "too_long": True}
         return {"stored": covered or offered, "his": False, "item": item}
+    if matched_outside:
+        return {"stored": "", "his": True, "item": None, "check_failed": True}
     return None
 
 
@@ -655,6 +679,11 @@ def handle(payload: dict, ctx: dict) -> str:
         attributed = _attribute(payload, ctx)
     else:
         attributed = forced
+    if attributed is not None and attributed.get("check_failed"):
+        return _refuse(
+            "coverage_unknown",
+            "Say plainly that you could not keep it.",
+        )
     if attributed is not None and attributed.get("too_long"):
         return _refuse(
             "too_long",
@@ -759,6 +788,9 @@ def handle(payload: dict, ctx: dict) -> str:
         if isinstance(item, dict)
     ):
         return _dispatch_op(payload, ctx)
+    if attributed.get("unchecked") and label not in ("question", "refusal"):
+        label = "note"
+        payload["predicate"] = ""
     if op == "propose" and label == "claim":
         return _dispatch_op(payload, ctx)
     if label == "question":
@@ -875,6 +907,7 @@ def handle(payload: dict, ctx: dict) -> str:
         source_date=str(payload.get("source_date") or ""),
         topic_tag=str(payload.get("topic") or ""),
         in_file=in_file,
+        check_ran=0 if attributed.get("unchecked") else 1,
         subject_entity_id=entity_id,
         ensure_entity=(
             (lambda live, name=pending_entity[0], kind=pending_entity[1]: identity.propose_entity(live, name, kind))
@@ -888,6 +921,12 @@ def handle(payload: dict, ctx: dict) -> str:
             "Kept as a note. Quote stored_text and nothing else. "
             "Do not say you kept it unless state is complete."
         )
+        if attributed.get("unchecked"):
+            try:
+                from .. import log as memlog
+            except ImportError:
+                import log as memlog
+            memlog.write_event("zola_memory.save_unchecked", session_id=session_id or "-")
         if source_label:
             result["source_label"] = source_label
         if source_channel:

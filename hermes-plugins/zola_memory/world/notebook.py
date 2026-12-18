@@ -441,6 +441,7 @@ def save_entry(
     in_file: int = 1,
     subject_entity_id: str = "",
     ensure_entity=None,
+    check_ran: int = 1,
 ) -> Dict[str, Any]:
     """One notebook save. Sensitivity is required. A full notebook is refused."""
     # P11-T6: the old save rule runs on this text, then the store, then the renderer.
@@ -515,9 +516,9 @@ def save_entry(
             "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
             "subject_entity_id, name_key, source_item_hash, record_state, supersedes_id, batch_id, "
             "indexed_at, about_time, save_session_id, save_turn_index, generation, "
-            "source_channel, source_label, source_date, topic_tag, in_file) "
+            "source_channel, source_label, source_date, topic_tag, in_file, check_ran) "
             "VALUES (?, ?, ?, ?, 'save', ?, ?, NULL, NULL, 'active', NULL, NULL, ?, NULL, ?, NULL, 0, "
-            "?, ?, ?, ?, ?)",
+            "?, ?, ?, ?, ?, ?)",
             (
                 str(uuid.uuid4()),
                 target,
@@ -532,6 +533,7 @@ def save_entry(
                 source_date or "",
                 topic_tag or "",
                 0 if int(in_file) == 0 else 1,
+                0 if int(check_ran) == 0 else 1,
             ),
         )
         _forget._bump_consolidation_generation(conn)

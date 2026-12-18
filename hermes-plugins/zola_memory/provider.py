@@ -106,9 +106,13 @@ class ZolaMemoryProvider(MemoryProvider):
             hermes_home = Path(get_hermes_home())
         self._hermes_home = hermes_home
         # P11-T4: read tools capture into this store. They do not open it themselves.
+        # The first turn surfaces mail in pre_llm_call, before on_turn_start.
+        # world.outside has to be loaded here, or that briefing writes a gap.
         try:
+            from .world import outside as _outside
             from .world import fingerprints as _fingerprints
         except ImportError:
+            from world import outside as _outside
             from world import fingerprints as _fingerprints
         _fingerprints.set_capture_home(hermes_home)
         try:
