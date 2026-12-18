@@ -247,11 +247,11 @@ class DecisionTableTests(unittest.TestCase):
         for index, (row_id, line, _follows, _label) in enumerate(self.rows):
             dev = self._dev(line, index)
             stable = self._stable(line, index)
+            want = {key: value for key, value in self.expected[row_id].items() if key != "id"}
+            self.assertEqual(stable, want, row_id)
             self.assertEqual(dev, {"action": "block", "reason": "not_his_words"}, row_id)
-            self.assertEqual(stable, {"action": "allow"}, row_id)
-        # C5b is C09. The phrase rule is off, so the guard allows it.
-        # The save still refuses it: the session is tainted and coverage is unknown.
-        self.assertEqual(self.expected["C09"], {"id": "C09", "action": "allow"})
+        # C5b is C09. The built-in tool still wants his exact words after Remember.
+        self.assertEqual(self.expected["C09"]["reason"], "exact_words")
 
 
 if __name__ == "__main__":

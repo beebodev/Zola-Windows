@@ -829,5 +829,119 @@ class StubbedRuleTests(GateTests):
     allow_all = True
 
 
+class TaintedToolTests(unittest.TestCase):
+    """The built-in memory tool keeps the old taint check. zola_save does not."""
+
+    def test_save_entry_is_only_called_from_the_gate(self) -> None:
+        callers = []
+        for path in _MEMORY.rglob("*.py"):
+            if "tests" in path.parts or "hold" in path.parts or path.name.startswith("test_"):
+                continue
+            text = path.read_text(encoding="utf-8")
+            if ".save_entry(" in text:
+                callers.append(path.name)
+        self.assertEqual(callers, ["save_gate.py"])
+
+    def test_a_tainted_conversation_blocks_memory_and_keeps_his_sentence(self) -> None:
+        import importlib.util
+        from datetime import datetime, timezone
+
+        workspace = _MEMORY.parent / "zola_workspace"
+        if "hermes_plugins" not in sys.modules:
+            package = types.ModuleType("hermes_plugins")
+            package.__path__ = [str(_MEMORY.parent)]
+            package.__package__ = "hermes_plugins"
+            sys.modules["hermes_plugins"] = package
+        parent_name = "hermes_plugins.zola_workspace"
+        if parent_name not in sys.modules:
+            parent = types.ModuleType(parent_name)
+            parent.__path__ = [str(workspace)]
+            parent.__package__ = parent_name
+            sys.modules[parent_name] = parent
+
+        def load(leaf: str):
+            full = parent_name + "." + leaf
+            spec = importlib.util.spec_from_file_location(
+                full, workspace / (leaf + ".py"), submodule_search_locations=[str(workspace)]
+            )
+            module = importlib.util.module_from_spec(spec)
+            module.__package__ = parent_name
+            sys.modules[full] = module
+            spec.loader.exec_module(module)
+            return module
+
+        taint = load("taint")
+        guards = load("guards")
+        turn_context = load("turn_context")
+        folder = tempfile.TemporaryDirectory(prefix="p11t7taint_", ignore_cleanup_errors=True)
+        old = os.environ.get("HERMES_HOME")
+        os.environ["HERMES_HOME"] = folder.name
+        conn = store.open_store(Path(folder.name))
+        claim_writer.set_connection_for_tests(conn)
+        fingerprints.set_capture_connection_for_tests(conn)
+        try:
+            taint.set_store_path_for_tests(Path(folder.name) / "taint.sqlite")
+            taint.set_lineage_root_fn_for_tests(lambda _key: "root-1")
+            taint.mark_tainted("sess-both")
+            now = datetime(2026, 6, 2, tzinfo=timezone.utc)
+            fingerprints.capture(
+                conn, "sess-both", "web", "page", "-",
+                "The ferry schedule says the early boat leaves at seven.",
+                now, lineage_key="root-1",
+            )
+            sentence = "The porch swing is already fixed."
+            turn_context.record_pre_llm_call(
+                turn_id="turn-both",
+                task_id="sess-both",
+                session_id="sess-both",
+                platform="tui",
+                user_message=sentence,
+            )
+            blocked = guards.evaluate_memory_taint(
+                tool_name="memory",
+                args={"action": "add", "content": sentence},
+                session_id="sess-both",
+                turn_id="turn-both",
+            )
+            self.assertIsNotNone(blocked)
+            missing = guards.evaluate_memory_taint(
+                tool_name="memory",
+                args={"action": "add", "content": sentence},
+            )
+            self.assertIsNotNone(missing)
+            from tools.approval_context import _approval_turn_id
+
+            token = _approval_turn_id.set("turn-both")
+            try:
+                saved = json.loads(
+                    memory_tools.handle(
+                        "zola_save",
+                        {"said": sentence, "about": "world", "sensitivity": "ordinary"},
+                    )
+                )
+            finally:
+                _approval_turn_id.reset(token)
+            self.assertEqual(saved.get("state"), "complete", saved)
+            self.assertNotIn("remember", sentence.lower())
+            row = conn.execute("SELECT text FROM notebook_entries").fetchone()
+            self.assertEqual(row["text"], sentence)
+        finally:
+            claim_writer.set_connection_for_tests(None)
+            fingerprints.set_capture_connection_for_tests(None)
+            taint.reset_store_path_for_tests()
+            taint.set_lineage_root_fn_for_tests(None)
+            turn_context.clear_all_for_tests()
+            try:
+                conn.close()
+            except Exception:
+                pass
+            memlog.reset_log_handler_for_tests()
+            if old is None:
+                os.environ.pop("HERMES_HOME", None)
+            else:
+                os.environ["HERMES_HOME"] = old
+            folder.cleanup()
+
+
 if __name__ == "__main__":
     unittest.main()

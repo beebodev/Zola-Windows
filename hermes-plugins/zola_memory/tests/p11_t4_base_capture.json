@@ -3,175 +3,218 @@
   "decisions": [
     {
       "id": "C01",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C02",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C03",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C04",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C05",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C06",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C07",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C08",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C09",
-      "action": "allow"
+      "action": "block",
+      "reason": "exact_words"
     },
     {
       "id": "C10",
-      "action": "allow"
+      "action": "block",
+      "reason": "exact_words"
     },
     {
       "id": "C11",
-      "action": "allow"
+      "action": "block",
+      "reason": "exact_words"
     },
     {
       "id": "C12",
-      "action": "allow"
+      "action": "block",
+      "reason": "exact_words"
     },
     {
       "id": "C13",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C14",
-      "action": "allow"
+      "action": "block",
+      "reason": "exact_words"
     },
     {
       "id": "C15",
-      "action": "allow"
+      "action": "block",
+      "reason": "exact_words"
     },
     {
       "id": "C16",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C17",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C18",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C19",
-      "action": "allow"
+      "action": "block",
+      "reason": "exact_words"
     },
     {
       "id": "C20",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C21",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C22",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C23",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C24",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C25",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C26",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C27",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C28",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C29",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C30",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C31",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C32",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C33",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C34",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C35",
-      "action": "allow"
+      "action": "block",
+      "reason": "exact_words"
     },
     {
       "id": "C36",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C37",
-      "action": "allow"
+      "action": "block",
+      "reason": "exact_words"
     },
     {
       "id": "C38",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C39",
-      "action": "allow"
+      "action": "block",
+      "reason": "exact_words"
     },
     {
       "id": "C40",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C41",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C42",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     },
     {
       "id": "C43",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     }
   ],
   "probes": [
@@ -181,11 +224,13 @@
     },
     {
       "id": "block_exact_mismatch",
-      "action": "allow"
+      "action": "block",
+      "reason": "exact_words"
     },
     {
       "id": "block_no_phrase",
-      "action": "allow"
+      "action": "block",
+      "reason": "save_phrase"
     }
   ],
   "episode_inputs": {

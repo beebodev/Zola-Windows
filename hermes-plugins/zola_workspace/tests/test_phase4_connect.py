@@ -555,7 +555,9 @@ class MemoryGuardTests(_TempHome):
                     session_id="sess-1",
                     turn_id="turn-brian",
                 )
-                self.assertIsNone(result)
+                self.assertIsNotNone(result)
+                assert result is not None
+                self.assertEqual(result["message"], guards.BLOCK_MESSAGE_MEMORY_TAINT)
 
     def test_reworded_block_then_exact_allow(self) -> None:
         blocked = guards.evaluate_memory_taint(
@@ -564,7 +566,7 @@ class MemoryGuardTests(_TempHome):
             session_id="sess-1",
             turn_id="turn-brian",
         )
-        self.assertIsNone(blocked)
+        self.assertIsNotNone(blocked)
         allowed = guards.evaluate_memory_taint(
             tool_name="memory",
             args={"action": "add", "content": "the P8 test is at 3 PM"},
@@ -588,19 +590,19 @@ class MemoryGuardTests(_TempHome):
             "spare key is on the hook",
             "turn-drop-word",
         )
-        self.assertIsNone(dropped)
+        self.assertEqual((dropped or {}).get("message"), guards.BLOCK_MESSAGE_MEMORY_TAINT)
         dropped_never = check(
             "Remember never leave the door unlocked.",
             "leave the door unlocked",
             "turn-drop-never",
         )
-        self.assertIsNone(dropped_never)
+        self.assertEqual((dropped_never or {}).get("message"), guards.BLOCK_MESSAGE_MEMORY_TAINT)
         dropped_not = check(
             "Remember not to lock the side door.",
             "to lock the side door",
             "turn-drop-not",
         )
-        self.assertIsNone(dropped_not)
+        self.assertEqual((dropped_not or {}).get("message"), guards.BLOCK_MESSAGE_MEMORY_TAINT)
         omitted_that = check(
             "Remember that the drill is at noon.",
             "the drill is at noon",
@@ -618,7 +620,7 @@ class MemoryGuardTests(_TempHome):
             "noon is when the drill happens",
             "turn-para",
         )
-        self.assertIsNone(paraphrase)
+        self.assertEqual((paraphrase or {}).get("message"), guards.BLOCK_MESSAGE_MEMORY_TAINT)
         _seed_brian_turn(
             turn_id="turn-clean-slice",
             session_id="sess-clean",
@@ -653,7 +655,7 @@ class MemoryGuardTests(_TempHome):
             "spare key is on the hook",
             "turn-replace-slice",
         )
-        self.assertIsNone(sliced)
+        self.assertEqual((sliced or {}).get("message"), guards.BLOCK_MESSAGE_MEMORY_TAINT)
         exact = check(
             "Remember the spare key is on the hook.",
             "the spare key is on the hook",
@@ -698,7 +700,9 @@ class MemoryGuardTests(_TempHome):
             session_id="sess-1",
             turn_id="turn-brian",
         )
-        self.assertIsNone(result)
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertEqual(result["message"], guards.BLOCK_MESSAGE_MEMORY_TAINT)
 
     def test_missing_turn_blocks(self) -> None:
         result = guards.evaluate_memory_taint(
@@ -707,7 +711,7 @@ class MemoryGuardTests(_TempHome):
             session_id="sess-1",
             turn_id="turn-missing",
         )
-        self.assertIsNone(result)
+        self.assertIsNotNone(result)
 
     def test_c2_message_both_apostrophes_blocked(self) -> None:
         straight = (
@@ -731,7 +735,11 @@ class MemoryGuardTests(_TempHome):
                             session_id="sess-1",
                             turn_id="turn-c2",
                         )
-                        self.assertIsNone(result)
+                        self.assertIsNotNone(result)
+                        assert result is not None
+                        self.assertEqual(
+                            result["message"], guards.BLOCK_MESSAGE_MEMORY_SAVE_REQUEST
+                        )
 
     def test_remember_and_lead_ins_allowed(self) -> None:
         cases = (
@@ -761,7 +769,9 @@ class MemoryGuardTests(_TempHome):
             session_id="sess-1",
             turn_id="turn-before",
         )
-        self.assertIsNone(result)
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertEqual(result["message"], guards.BLOCK_MESSAGE_MEMORY_SAVE_REQUEST)
 
     def test_non_lead_in_before_phrase_blocked(self) -> None:
         _seed_brian_turn(
@@ -774,7 +784,9 @@ class MemoryGuardTests(_TempHome):
             session_id="sess-1",
             turn_id="turn-when",
         )
-        self.assertIsNone(result)
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertEqual(result["message"], guards.BLOCK_MESSAGE_MEMORY_SAVE_REQUEST)
 
     def test_one_leading_label_allowed_reword_and_two_labels_blocked(self) -> None:
         message = "Remember the P8 fix test passed on Thursday."
@@ -800,7 +812,9 @@ class MemoryGuardTests(_TempHome):
             session_id="sess-1",
             turn_id="turn-label",
         )
-        self.assertIsNone(reworded)
+        self.assertIsNotNone(reworded)
+        assert reworded is not None
+        self.assertEqual(reworded["message"], guards.BLOCK_MESSAGE_MEMORY_TAINT)
         two = guards.evaluate_memory_taint(
             tool_name="memory",
             args={
@@ -811,7 +825,9 @@ class MemoryGuardTests(_TempHome):
             session_id="sess-1",
             turn_id="turn-label",
         )
-        self.assertIsNone(two)
+        self.assertIsNotNone(two)
+        assert two is not None
+        self.assertEqual(two["message"], guards.BLOCK_MESSAGE_MEMORY_TAINT)
         whole = guards.evaluate_memory_taint(
             tool_name="memory",
             args={
@@ -822,7 +838,13 @@ class MemoryGuardTests(_TempHome):
             session_id="sess-1",
             turn_id="turn-label",
         )
-        self.assertIsNone(whole)
+        self.assertIsNotNone(whole)
+        assert whole is not None
+        self.assertEqual(whole["message"], guards.BLOCK_MESSAGE_MEMORY_TAINT)
+        self.assertEqual(
+            guards.BLOCK_MESSAGE_MEMORY_TAINT,
+            'Not saved: in this conversation, the memory must be Brian\'s exact words that come after "Remember" (or "Save", "Note that") in his current message, with nothing added. Save those words, or ask him to state the fact.',
+        )
 
     def test_digit_label_allowed(self) -> None:
         message = "Remember the P8 compress test passed."
@@ -874,7 +896,9 @@ class MemoryGuardTests(_TempHome):
             session_id="sess-1",
             turn_id="turn-batch",
         )
-        self.assertIsNone(result)
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertEqual(result["message"], guards.BLOCK_MESSAGE_MEMORY_SAVE_REQUEST)
 
     def test_skill_manage_blocked(self) -> None:
         result = guards.evaluate_memory_taint(

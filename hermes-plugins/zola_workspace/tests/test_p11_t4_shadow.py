@@ -65,7 +65,13 @@ class ShadowTests(unittest.TestCase):
         result = self._eval("Remember that the puppy has a blue collar.", "the puppy has a blue collar")
         self.assertIsNone(result)
         names = [event for event, _fields in self.events]
-        self.assertNotIn("attribution_shadow", names)
+        self.assertIn("attribution_shadow", names)
+        fields = next(fields for event, fields in self.events if event == "attribution_shadow")
+        self.assertEqual(fields["old_decision"], "allow")
+        self.assertEqual(fields["writer_decision"], "not_brian")
+        blob = str(fields)
+        self.assertNotIn("puppy", blob)
+        self.assertNotIn("collar", blob)
 
     def test_timeout_does_not_change_the_decision_or_log_late(self) -> None:
         started = threading.Event()
@@ -77,10 +83,11 @@ class ShadowTests(unittest.TestCase):
         shadow.set_pause_for_tests(_pause)
         shadow.set_sources_for_tests(["The puppy has a blue collar."])
         result = self._eval("My cousin got a puppy.", "My cousin got a puppy.")
-        self.assertIsNone(result)
-        self.assertFalse(started.is_set())
+        self.assertIsNotNone(result)
+        self.assertEqual(result["action"], "block")
+        self.assertTrue(started.is_set())
         names = [event for event, _fields in self.events]
-        self.assertNotIn("shadow_timeout", names)
+        self.assertIn("shadow_timeout", names)
         self.assertNotIn("attribution_shadow", names)
 
     def test_a_running_shadow_is_skipped(self) -> None:
@@ -94,8 +101,8 @@ class ShadowTests(unittest.TestCase):
         release.set()
         first.join(1)
         names = [event for event, _fields in self.events]
-        self.assertNotIn("shadow_skipped", names)
-        self.assertIsNone(second)
+        self.assertIn("shadow_skipped", names)
+        self.assertIsNotNone(second)
 
     def test_shadow_never_takes_the_writer_lock(self) -> None:
         import store

@@ -193,8 +193,8 @@ class OldRulePinTests(unittest.TestCase):
         self.assertEqual(len(live), 43)
         self.assertEqual(stored["probes"], [
             {"id": "allow_exact_suffix", "action": "allow"},
-            {"id": "block_exact_mismatch", "action": "allow"},
-            {"id": "block_no_phrase", "action": "allow"},
+            {"id": "block_exact_mismatch", "action": "block", "reason": "exact_words"},
+            {"id": "block_no_phrase", "action": "block", "reason": "save_phrase"},
         ])
         self.assertEqual(_probes(), stored["probes"])
 

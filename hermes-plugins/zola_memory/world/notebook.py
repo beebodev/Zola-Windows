@@ -448,34 +448,6 @@ def save_entry(
             "Say you did not keep it. Sensitivity was not one of the three values.",
         )
     try:
-        from . import cross_plugin
-    except ImportError:
-        from world import cross_plugin
-    guard = cross_plugin.resolve_memory_guard()
-    if guard is None:
-        memlog.write_event("zola_memory.save_rule_unavailable", reason="resolver")
-        return _refused("save_rule_unavailable", "Say you did not keep it.")
-    decision = guard.evaluate_memory_taint(
-        "memory",
-        {"action": "add", "content": cleaned},
-        session_id=session_id,
-        task_id=task_id or session_id,
-        turn_id=turn_id,
-    )
-    if isinstance(decision, dict) and decision.get("action") == "block":
-        message = str(decision.get("message") or "")
-        if "ask for it at the start" in message:
-            rule = "save_phrase"
-        elif "exact words" in message:
-            rule = "exact_words"
-        else:
-            rule = "block"
-        return _refused(
-            "save_rule",
-            "Say you did not keep it. His words were not the save.",
-            rule=rule,
-        )
-    try:
         from .. import forget as _forget
     except ImportError:
         import forget as _forget

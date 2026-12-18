@@ -296,30 +296,7 @@ def _old_rule_on(text: str, ctx: dict) -> str | None:
             import log as memlog
         memlog.write_event("zola_memory.save_rule_unavailable", reason="resolver")
         return _refuse("save_rule_unavailable", "Say you did not keep it.")
-    decision = guard.evaluate_memory_taint(
-        "memory",
-        {"action": "add", "content": text},
-        session_id=str(ctx.get("session_id") or ""),
-        task_id=str(ctx.get("session_id") or ""),
-        turn_id=str(ctx.get("turn_id") or ""),
-    )
-    if isinstance(decision, dict) and decision.get("action") == "block":
-        message = str(decision.get("message") or "")
-        if "ask for it at the start" in message:
-            rule = "save_phrase"
-        elif "exact words" in message:
-            rule = "exact_words"
-        else:
-            rule = "block"
-        return json.dumps(
-            {
-                "ok": False,
-                "state": "refused",
-                "reason": "save_rule",
-                "rule": rule,
-                "guidance": "Say you did not keep it. His words were not the save.",
-            }
-        )
+    # The phrase check stays on the built-in memory tool. This gate decides a zola_save.
     return None
 
 

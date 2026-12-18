@@ -490,8 +490,8 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(payload["normal_guard"], "hermes_plugins.zola_workspace.guards")
         self.assertTrue(payload["ambiguous_forget"])
         self.assertTrue(payload["ambiguous_guard"])
-        self.assertEqual(payload["save_reason"], "save_rule_unavailable")
-        self.assertGreaterEqual(payload["save_event"], 1)
+        self.assertEqual(payload["save_reason"], "missing_about")
+        self.assertEqual(payload["save_event"], 0)
         self.assertGreaterEqual(payload["forget_event"], 1)
         self.assertEqual(payload["boot_name"], _BOOT)
 
