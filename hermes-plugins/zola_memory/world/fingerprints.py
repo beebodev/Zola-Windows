@@ -1027,6 +1027,11 @@ def note_continued(conn, child_id: str, parent_id: str, now: datetime) -> None:
     parent_id = str(parent_id or "")
     if conn is None or not child_id or not parent_id:
         return
+    with store.locked(conn):
+        _note_continued_locked(conn, child_id, parent_id, now)
+
+
+def _note_continued_locked(conn, child_id: str, parent_id: str, now: datetime) -> None:
     outer = conn.in_transaction
     try:
         try:
@@ -1506,11 +1511,12 @@ def _load_rows(conn, session_id: str, lineage_key: str):
         if again == LINEAGE_UNRESOLVED:
             continue
         try:
-            conn.execute(
-                "UPDATE fingerprint_seen SET lineage_key = ? WHERE session_id = ? AND item_id = ?",
-                (again, row["session_id"], row["item_id"]),
-            )
-            conn.commit()
+            with store.locked(conn):
+                conn.execute(
+                    "UPDATE fingerprint_seen SET lineage_key = ? WHERE session_id = ? AND item_id = ?",
+                    (again, row["session_id"], row["item_id"]),
+                )
+                conn.commit()
         except sqlite3.Error:
             return None
         row["lineage_key"] = again

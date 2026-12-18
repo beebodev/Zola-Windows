@@ -3524,8 +3524,9 @@ def advance_recovery(conn: sqlite3.Connection, row_id: str) -> Dict[str, Any]:
     try:
         if step == "tombstone":
             _write_source_tombstone(digest)
-            _finish_recovery(conn, row_id, "steps_pending", "memory")
-            conn.commit()
+            with _store.locked(conn):
+                _finish_recovery(conn, row_id, "steps_pending", "memory")
+                conn.commit()
             step = "memory"
         if step == "memory":
             with _store.locked(conn):
@@ -3542,8 +3543,9 @@ def advance_recovery(conn: sqlite3.Connection, row_id: str) -> Dict[str, Any]:
             step = "purge"
         if step == "purge":
             _purge_source_item(digest)
-            _finish_recovery(conn, row_id, "steps_pending", "hook")
-            conn.commit()
+            with _store.locked(conn):
+                _finish_recovery(conn, row_id, "steps_pending", "hook")
+                conn.commit()
             step = "hook"
         if step == "hook":
             state = invoke_render_hooks({"id": row_id, "scope_kind": "source"})
@@ -3556,8 +3558,9 @@ def advance_recovery(conn: sqlite3.Connection, row_id: str) -> Dict[str, Any]:
                     "disclosure": "Removed from memory; the notebook update is still finishing.",
                     "recovery_id": row_id,
                 }
-            _finish_recovery(conn, row_id, "complete", "done")
-            conn.commit()
+            with _store.locked(conn):
+                _finish_recovery(conn, row_id, "complete", "done")
+                conn.commit()
         return {
             "ok": True,
             "state": "complete",
@@ -3633,6 +3636,15 @@ def _fold_legacy_inflight(conn: sqlite3.Connection) -> None:
     except ImportError:
         import store as _store
     # P11-T6: startup's write takes the database file lock before any row changes.
+    with _store.locked(conn):
+        _fold_legacy_inflight_locked(conn)
+
+
+def _fold_legacy_inflight_locked(conn: sqlite3.Connection) -> None:
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
     pending = _store.meta_get(conn, META_PENDING_ERASURES)
     proactive = _store.meta_get(conn, META_PENDING_PROACTIVE)
     hold = _store.meta_get(conn, META_FORGET_HOLD)
@@ -3676,6 +3688,15 @@ def purge_audit_tombstones(conn: sqlite3.Connection, *, now: Optional[datetime] 
     """The retention job. Counts older than a year go."""
     clock = now or datetime.now(timezone.utc)
     cutoff = (clock - timedelta(days=366)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        return _purge_audit_tombstones_locked(conn, cutoff)
+
+
+def _purge_audit_tombstones_locked(conn: sqlite3.Connection, cutoff: str) -> int:
     try:
         # P11-T6: file-level lock. A second writer waits on the database, not a module object.
         conn.execute("BEGIN IMMEDIATE")
@@ -4330,6 +4351,15 @@ def replay_journal(conn: sqlite3.Connection, hermes_home: Path) -> int:
 def insert_pending_confirm(conn: sqlite3.Connection, row: Dict[str, Any]) -> None:
     """The bound ask. Not a forget, and not journaled."""
     # P11-T6: phrase_scope decides; forget.py is the only writer of this table.
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        _insert_pending_confirm_locked(conn, row)
+
+
+def _insert_pending_confirm_locked(conn: sqlite3.Connection, row: Dict[str, Any]) -> None:
     conn.execute(
         "INSERT INTO pending_confirms (id, scope_kind, session_hash, generation, target_ids_json, "
         "source_key_hash, import_keys_json, question_kind, name_hint, note_count, created_at) "
@@ -4352,13 +4382,27 @@ def insert_pending_confirm(conn: sqlite3.Connection, row: Dict[str, Any]) -> Non
 
 
 def delete_pending_confirm(conn: sqlite3.Connection, confirm_id: str) -> None:
-    conn.execute("DELETE FROM pending_confirms WHERE id = ?", (confirm_id,))
-    conn.commit()
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        conn.execute("DELETE FROM pending_confirms WHERE id = ?", (confirm_id,))
+        conn.commit()
 
 
 def clear_pending_confirms(conn: sqlite3.Connection) -> None:
     """Awaiting rows are not forgets. Plugin load drops them."""
     # P11-T6: a restart asks again and removes nothing.
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        _clear_pending_confirms_locked(conn)
+
+
+def _clear_pending_confirms_locked(conn: sqlite3.Connection) -> None:
     try:
         # P11-T6: file-level lock for the startup clear.
         conn.execute("BEGIN IMMEDIATE")

@@ -51,6 +51,12 @@ def _empty_counts() -> Dict[str, int]:
 
 
 def run_import(conn: sqlite3.Connection, hermes_home: Path) -> Dict[str, int]:
+    # Re-entrant. Render holds this lock and calls import.
+    with store.locked(conn):
+        return _run_import_locked(conn, hermes_home)
+
+
+def _run_import_locked(conn: sqlite3.Connection, hermes_home: Path) -> Dict[str, int]:
     home = Path(hermes_home)
     # The seal is not this marker. It is written only after this import commits.
     if store.notebook_import_committed(home):

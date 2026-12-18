@@ -683,69 +683,70 @@ def sanitize_after_erase(
     callers (file_check adds). No silent PASSIVE fallback — busy TRUNCATE
     defers via meta.sanitize_pending.
     """
-    t0 = time.perf_counter()
-    touched = list(fts_tables_touched) if fts_tables_touched else list(FTS_TABLES)
-    fts_mode = "secure-delete" if fts_secure_delete_active(conn) else "rebuild"
-    fts_ms = 0
-    busy, log_frames, checkpointed = -1, -1, -1
-    try:
-        t_fts = time.perf_counter()
-        if fts_mode == "secure-delete":
-            for table in FTS_TABLES:
-                try:
-                    conn.execute(f"INSERT INTO {table}({table}) VALUES('optimize')")
-                except sqlite3.Error:
-                    pass
-        else:
-            for table in touched:
-                if table not in FTS_TABLES:
-                    continue
-                try:
-                    conn.execute(f"INSERT INTO {table}({table}) VALUES('rebuild')")
-                except sqlite3.Error:
-                    pass
-        # Commit FTS DML before TRUNCATE — an open write txn makes checkpoint busy=1
-        # even with no second reader (C1 / long-lived single-conn failure mode).
+    with locked(conn):
+        t0 = time.perf_counter()
+        touched = list(fts_tables_touched) if fts_tables_touched else list(FTS_TABLES)
+        fts_mode = "secure-delete" if fts_secure_delete_active(conn) else "rebuild"
+        fts_ms = 0
+        busy, log_frames, checkpointed = -1, -1, -1
         try:
-            conn.commit()
-        except sqlite3.Error:
-            pass
-        fts_ms = int((time.perf_counter() - t_fts) * 1000)
-        busy, log_frames, checkpointed = _checkpoint_truncate_or_defer(conn)
-    finally:
-        try:
-            conn.commit()
-        except sqlite3.Error:
-            pass
-        pending = meta_get(conn, META_SANITIZE_PENDING) or "0"
-        try:
-            secure_row = conn.execute("PRAGMA secure_delete").fetchone()
-            secure_val = int(secure_row[0]) if secure_row else -1
-        except sqlite3.Error:
-            secure_val = -1
-        memlog.write_event(
-            memlog.LOG_EVENT_SANITIZE_AFTER_ERASE,
-            secure_delete=secure_val,
-            fts_mode=fts_mode,
-            fts_ms=fts_ms,
-            checkpoint_busy=busy,
-            checkpoint_log=log_frames,
-            checkpoint_frames=checkpointed,
-            sanitize_pending=pending,
-            ok=(busy == 0),
-            elapsed_ms=int((time.perf_counter() - t0) * 1000),
-        )
-        if busy != 0:
+            t_fts = time.perf_counter()
+            if fts_mode == "secure-delete":
+                for table in FTS_TABLES:
+                    try:
+                        conn.execute(f"INSERT INTO {table}({table}) VALUES('optimize')")
+                    except sqlite3.Error:
+                        pass
+            else:
+                for table in touched:
+                    if table not in FTS_TABLES:
+                        continue
+                    try:
+                        conn.execute(f"INSERT INTO {table}({table}) VALUES('rebuild')")
+                    except sqlite3.Error:
+                        pass
+            # Commit FTS DML before TRUNCATE — an open write txn makes checkpoint busy=1
+            # even with no second reader (C1 / long-lived single-conn failure mode).
+            try:
+                conn.commit()
+            except sqlite3.Error:
+                pass
+            fts_ms = int((time.perf_counter() - t_fts) * 1000)
+            busy, log_frames, checkpointed = _checkpoint_truncate_or_defer(conn)
+        finally:
+            try:
+                conn.commit()
+            except sqlite3.Error:
+                pass
+            pending = meta_get(conn, META_SANITIZE_PENDING) or "0"
+            try:
+                secure_row = conn.execute("PRAGMA secure_delete").fetchone()
+                secure_val = int(secure_row[0]) if secure_row else -1
+            except sqlite3.Error:
+                secure_val = -1
             memlog.write_event(
-                memlog.LOG_EVENT_SANITIZE_RETRY,
-                level=logging.WARNING,
-                trigger="sanitize_after_erase",
-                action="defer",
+                memlog.LOG_EVENT_SANITIZE_AFTER_ERASE,
+                secure_delete=secure_val,
+                fts_mode=fts_mode,
+                fts_ms=fts_ms,
                 checkpoint_busy=busy,
                 checkpoint_log=log_frames,
                 checkpoint_frames=checkpointed,
-                ok=False,
+                sanitize_pending=pending,
+                ok=(busy == 0),
+                elapsed_ms=int((time.perf_counter() - t0) * 1000),
             )
+            if busy != 0:
+                memlog.write_event(
+                    memlog.LOG_EVENT_SANITIZE_RETRY,
+                    level=logging.WARNING,
+                    trigger="sanitize_after_erase",
+                    action="defer",
+                    checkpoint_busy=busy,
+                    checkpoint_log=log_frames,
+                    checkpoint_frames=checkpointed,
+                    ok=False,
+                )
 
 
 def _checkpoint_truncate_or_defer(
@@ -771,6 +772,11 @@ def _checkpoint_truncate_or_defer(
 
 def try_pending_sanitize(conn: sqlite3.Connection, *, trigger: str) -> bool:
     """Retry deferred WAL TRUNCATE when meta.sanitize_pending is set."""
+    with locked(conn):
+        return _try_pending_sanitize_locked(conn, trigger=trigger)
+
+
+def _try_pending_sanitize_locked(conn: sqlite3.Connection, *, trigger: str) -> bool:
     pending = meta_get(conn, META_SANITIZE_PENDING) or "0"
     if pending != "1":
         return True

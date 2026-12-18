@@ -10,8 +10,10 @@ try:
     from . import notebook
     from . import outside
     from . import stages
+    from .. import store
 except ImportError:
     import identity
+    import store
     from world import bound, notebook, outside, stages
 
 _WHICH = "Which %s do you mean?"
@@ -430,7 +432,8 @@ def _store_claim(payload: dict, ctx: dict) -> str:
     if not isinstance(spec, dict):
         return json.dumps({"ok": False, "state": "refused", "reason": "not_written", "stored_as": ""})
     if conn.in_transaction:
-        conn.commit()
+        with store.locked(conn):
+            conn.commit()
     try:
         from .. import forget
     except ImportError:
@@ -509,7 +512,8 @@ def _revise(ctx: dict, target: str, payload: dict, kind: str) -> str:
         if found.get("status") == "one":
             spec["object_entity_id"] = found["id"]
     if conn.in_transaction:
-        conn.commit()
+        with store.locked(conn):
+            conn.commit()
     try:
         from .. import forget
     except ImportError:

@@ -698,6 +698,28 @@ def render(
     block_target: str = "",
 ) -> Dict[str, Any]:
     """Write both notebook files from the store. Never drops a stored entry."""
+    # The lock covers the file check, the rows, both files, the seal row and the seal file.
+    # It is re-entrant, so a caller that already holds it is fine.
+    with store.locked(conn):
+        return _render_locked(
+            conn,
+            hermes_home,
+            clock=clock,
+            limits=limits,
+            startup_id=startup_id,
+            block_target=block_target,
+        )
+
+
+def _render_locked(
+    conn: sqlite3.Connection,
+    hermes_home: Path,
+    *,
+    clock: Optional[datetime] = None,
+    limits: Optional[Tuple[int, int]] = None,
+    startup_id: str = "",
+    block_target: str = "",
+) -> Dict[str, Any]:
     # P11-T6: the renderer is the only production writer of the two files.
     home = Path(hermes_home)
     kept = _import_file_lines_before_write(conn, home)
