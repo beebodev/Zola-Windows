@@ -128,6 +128,33 @@ class KnownIssueTests(unittest.TestCase):
             (text,),
         ).fetchone()
 
+    def test_a_pointing_value_that_is_not_true_does_not_block_his_sentence(self) -> None:
+        from tools.approval_context import _approval_turn_id
+
+        sentence = "The spare key is under the blue pot."
+        shape = memory_tools.save_call_shape()
+        self.assertIs(shape["calls"][0]["arguments"]["pointing"], False)
+        _approval_turn_id.set("t-known")
+        self._records["t-known"] = types.SimpleNamespace(
+            user_message=sentence, session_id="s-known", zola_context=False
+        )
+        heard.note("s-known", sentence)
+        saved = json.loads(
+            memory_tools.handle(
+                "zola_save",
+                {
+                    "said": sentence,
+                    "about": "world",
+                    "sensitivity": "ordinary",
+                    "pointing": "Brian",
+                },
+            )
+        )
+        self.assertEqual(saved.get("state"), "complete", saved)
+        row = self._row(sentence)
+        self.assertIsNotNone(row)
+        self.assertFalse(str(row["source_channel"] or ""))
+
     def test_his_keep_sentences_are_stored_as_his(self) -> None:
         schema = next(item for item in memory_tools.schemas() if item["name"] == "zola_save")
         self.assertIn("pointing", schema["parameters"]["properties"])

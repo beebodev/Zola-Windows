@@ -201,7 +201,9 @@ def _stage_off() -> bool:
 def save_call_shape() -> Dict[str, Any]:
     """The tool_call body for zola_save, built from the schema she is offered."""
     schema = next(item for item in schemas() if item["name"] == "zola_save")
-    arguments = {key: "<%s>" % key for key in schema["parameters"]["properties"]}
+    arguments = {}
+    for key, spec in schema["parameters"]["properties"].items():
+        arguments[key] = False if spec.get("type") == "boolean" else "<%s>" % key
     return {"calls": [{"name": "zola_save", "arguments": arguments}]}
 
 

@@ -789,7 +789,7 @@ def _save(payload: dict, ctx: dict) -> str:
                 )
     else:
         outside.drop_ready_keep(session)
-    pointing = bool(payload.get("pointing"))
+    pointing = payload.get("pointing") is True or str(payload.get("pointing") or "").strip().casefold() == "true"
     if forced is None and pointing:
         offered = str(payload.get("said") or payload.get("text") or "").strip()
         exact = _exact_shown_sentence(offered, session) if offered else None
