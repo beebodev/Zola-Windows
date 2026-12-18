@@ -949,7 +949,7 @@ class CutoverTests(unittest.TestCase):
             sort_keys=True,
         )
         digest = hashlib.sha256(blob.encode()).hexdigest()
-        self.assertEqual(digest, "dafdd3bef550a3f46aedecc49119db966bcf0d1f66c25cac72e03120adba43fe")
+        self.assertEqual(digest, "5bc1bdd1554df64f46371a201b9cfbc98fa55805bc8b4a6450dff98cb05c7da6")
 
     def test_old_rule_table_equals_base_capture(self) -> None:
         stored = json.loads((_CAPTURE).read_text(encoding="utf-8"))
@@ -1336,7 +1336,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_held_save_on_a_lift_turn_asks_for_bring_back(self) -> None:
         approved = {
-            "zola_save": "42a6ed2ef96821fcff1e1eae22141fc661fc051dd352d262ce2b25438999fe76",
+            "zola_save": "9879e10d2f273e8ab67a71fce12c2c24c83120d1ca7bb7c3ea740e8b161bdca2",
             "zola_kept_today": "ef557cd6b300d8f3c953727d67597a4659ef286f12293c99beaf11bfc28466d9",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
             "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
@@ -1491,7 +1491,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_lift_names_the_next_step_and_a_save_names_the_row(self) -> None:
         approved = {
-            "zola_save": "42a6ed2ef96821fcff1e1eae22141fc661fc051dd352d262ce2b25438999fe76",
+            "zola_save": "9879e10d2f273e8ab67a71fce12c2c24c83120d1ca7bb7c3ea740e8b161bdca2",
             "zola_kept_today": "ef557cd6b300d8f3c953727d67597a4659ef286f12293c99beaf11bfc28466d9",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
             "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",

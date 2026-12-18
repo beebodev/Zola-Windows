@@ -596,23 +596,65 @@ _NOTES_VERBS = {"add", "put"}
 _YES = {"yes", "yeah", "sure", "please do", "go ahead", "yes please"}
 
 
-def _bare_pointer(message: str) -> bool:
-    """A request to keep something, with no sentence of his own in it."""
-    if not _asks_to_keep(message):
+_DONT_KEEP = (
+    "don't keep that",
+    "dont keep that",
+    "do not keep that",
+    "don't save that",
+    "dont save that",
+    "do not save that",
+    "don't write that down",
+    "dont write that down",
+    "do not write that down",
+)
+_BARE_FILLER = {
+    "keep", "save", "remember", "write", "jot", "put", "get", "add",
+    "down", "the", "a", "an", "line", "lines", "part", "parts", "bit",
+    "what", "it", "says", "about", "that", "this", "me", "please", "just",
+    "thing", "things", "i", "showed", "you", "from", "in", "of", "to",
+    "and", "my", "notes", "note",
+}
+
+
+def _refuses_keep(message: str) -> bool:
+    """Don't keep that, don't save that, and don't write that down never save."""
+    words = _norm(message)
+    return words in _DONT_KEEP or any(words.startswith(phrase + " ") for phrase in _DONT_KEEP)
+
+
+def _bare_request(message: str) -> bool:
+    """A request that names a line or a part, and no sentence of his own."""
+    if _refuses_keep(message):
         return False
-    tokens = set(bound.words(message))
-    if tokens.intersection(_CONTENT_WORDS):
+    words = _norm(message).split()
+    if not words:
         return False
-    if tokens.intersection({"i", "i'm", "im", "i've", "i'd", "id"}):
-        return False
-    if ":" in str(message or "") and len(tokens) > 3:
-        return False
-    pointer = (
-        _is_keep_request(message)
+    tokens = set(words)
+    asked = (
+        _asks_to_keep(message)
         or ("down" in tokens and tokens.intersection(_DOWN_VERBS))
         or ("notes" in tokens and tokens.intersection(_NOTES_VERBS))
     )
-    return pointer
+    if not asked:
+        return False
+    leftover = [word for word in words if word not in _BARE_FILLER]
+    if not leftover:
+        return True
+    pointer = bool(tokens.intersection({"line", "lines", "part", "parts", "bit", "thing"}))
+    return pointer and "about" in tokens
+
+
+def _held_sentences(session_id: str) -> list:
+    found = []
+    seen = set()
+    for item in outside.turn_sources(session_id):
+        for sentence in _split_sentences(str(item.get("text") or "")):
+            folded = _norm(sentence)
+            if not folded or folded in seen:
+                continue
+            seen.add(folded)
+            found.append(sentence)
+    return found
 
 
 def _asks_to_keep(message: str) -> bool:
@@ -722,6 +764,11 @@ def _save(payload: dict, ctx: dict) -> str:
         )
     message = str(ctx.get("user_message") or "")
     session = str(ctx.get("session_id") or "")
+    if _refuses_keep(message):
+        return _refuse(
+            "declined",
+            "Say you did not keep it. He said not to.",
+        )
     forced = None
     if _plain_yes(message):
         pending = outside.take_ready_keep(session)
@@ -742,53 +789,23 @@ def _save(payload: dict, ctx: dict) -> str:
                 )
     else:
         outside.drop_ready_keep(session)
-    if forced is None and _is_keep_request(message) and _bare_pointer(message):
-        session = str(ctx.get("session_id") or "")
+    pointing = bool(payload.get("pointing"))
+    if forced is None and pointing:
         offered = str(payload.get("said") or payload.get("text") or "").strip()
-        if not outside.turn_sources(session):
-            if outside.mail_briefed(session):
-                return _refuse("read_again", _OPEN_EMAIL)
-            return _refuse(
-                "read_again",
-                "Read the item again, then save. Do not say you kept it.",
-            )
-        copied = bool(offered) and not _found(offered, message)
-        if not copied:
-            hits = _shown_hits(message, session)
-            if len(hits) == 1:
-                payload["said"] = hits[0]
-                payload.pop("text", None)
-            elif len(hits) > 1:
-                return json.dumps(
-                    {
-                        "ok": False,
-                        "state": "ask",
-                        "reason": "which_line",
-                        "guidance": "Ask which line he means. Do not save his request.",
-                    }
-                )
-            elif outside.mail_briefed(session):
-                return _refuse("read_again", _OPEN_EMAIL)
-            else:
-                return json.dumps(
-                    {
-                        "ok": False,
-                        "state": "ask",
-                        "reason": "which_line",
-                        "guidance": "Ask which line he means. Do not save his request.",
-                    }
-                )
-        else:
-            exact = _exact_shown_sentence(offered, session)
-            if exact is None:
-                if outside.mail_briefed(session):
-                    return _refuse("read_again", _OPEN_EMAIL)
-                return _refuse(
-                    "not_the_line",
-                    "Say you did not keep it. That is not a line you showed him.",
-                )
-            payload["said"] = exact
-            payload.pop("text", None)
+        exact = _exact_shown_sentence(offered, session) if offered else None
+        if exact is None:
+            held = _held_sentences(session)
+            if len(held) == 1 and (not offered or _found(offered, message) or _bare_request(message)):
+                exact = held[0]
+        if exact is None:
+            return _refuse("read_again", _OPEN_EMAIL)
+        payload["said"] = exact
+        payload.pop("text", None)
+        forced = {
+            "stored": exact,
+            "his": False,
+            "item": _matching_item(session, exact),
+        }
     if forced is None:
         attributed = _attribute(payload, ctx)
     else:
@@ -819,7 +836,7 @@ def _save(payload: dict, ctx: dict) -> str:
         forced is None
         and attributed is not None
         and attributed.get("his")
-        and _bare_pointer(message)
+        and _bare_request(message)
     ):
         return _refuse(
             "not_his_words",

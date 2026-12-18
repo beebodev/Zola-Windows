@@ -424,11 +424,11 @@ def recalled_line(row: Any) -> str:
         label = label[len("shown:"):]
     if label and channel and label != channel:
         if shown:
-            return "%s's %s (name as shown): %s" % (label, channel, text)
-        return "%s's %s: %s" % (label, channel, text)
+            return "Kept. %s's %s (name as shown): %s" % (label, channel, text)
+        return "Kept. %s's %s: %s" % (label, channel, text)
     if channel:
-        return "%s: %s" % (channel, text)
-    return said_on(row) + text
+        return "Kept. %s: %s" % (channel, text)
+    return "Kept. " + said_on(row) + text
 
 
 def stored_line(entry: str) -> str:

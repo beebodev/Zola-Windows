@@ -51,6 +51,7 @@ _SCHEMAS = (
             "said is his exact words, copied, not reworded. "
             "When he asks you to keep something you showed him, said is that line copied from it, "
             "not his request, and the note keeps whose words they were. "
+            "Set pointing when he is pointing at something you showed him. "
             "A request to keep something is not itself a note. "
             "If you cannot tell which line he means, ask. "
             "Do not save a question. "
@@ -112,6 +113,13 @@ _SCHEMAS = (
                 "sensitivity": {
                     "type": "string",
                     "enum": ["ordinary", "personal", "sensitive"],
+                },
+                "pointing": {
+                    "type": "boolean",
+                    "description": (
+                        "True when he is pointing at something you showed him. "
+                        "said is then that held line, copied exactly."
+                    ),
                 },
             },
         },
@@ -179,7 +187,7 @@ _SCHEMAS = (
 )
 
 
-_NOTE_FIELDS = ("said", "about", "sensitivity", "topic")
+_NOTE_FIELDS = ("said", "about", "sensitivity", "topic", "pointing")
 
 
 def _stage_off() -> bool:
