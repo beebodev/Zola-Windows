@@ -573,7 +573,7 @@ class GateTests(unittest.TestCase):
         outside.note_turn("s-mail", "turn-4")
         self.assertEqual(outside.turn_text("s-mail"), [body])
         outside.note_turn("s-mail", "turn-5")
-        self.assertEqual(outside.turn_text("s-mail"), [])
+        self.assertEqual(outside.turn_text("s-mail"), [body])
         outside.end_turn("s-mail", "turn-5")
         outside.note_turn("s-other", "turn-9")
         outside._remember("s-other", "The spare key is under the mat.", "turn-9")
@@ -624,12 +624,13 @@ class GateTests(unittest.TestCase):
         self.assertNotEqual(reworded.get("reason"), "not_his_words")
         for step in range(3, 7):
             outside.note_turn("s-gate", "t%d" % step)
-        gone = self._save(
+        still = self._save(
             {"said": "Bring the signed deed and a cashier's check."},
             message="Keep the line about the cashier's check.",
         )
-        self.assertEqual(gone["reason"], "read_again", gone)
-        self.assertNotIn("not his", gone["guidance"])
+        self.assertEqual(still["state"], "complete", still)
+        self.assertEqual(still["stored_text"], "Bring the signed deed and a cashier's check.")
+        self.assertNotIn("not his", still["guidance"])
         self.assertFalse(
             self.conn.execute(
                 "SELECT id FROM notebook_entries WHERE text = ?",

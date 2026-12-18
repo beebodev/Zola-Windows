@@ -24,16 +24,16 @@ INSIDE_TOOLS = frozenset(
 
 _TIMEOUT = False
 _FAIL = False
-# Message bodies for this turn and the three that follow it, in this conversation.
-# Memory only. A forget, a conversation change, and shutdown clear them.
+# Message bodies shown in this conversation. Memory only.
+# A forget, a conversation change, and shutdown clear them.
 _TURN_TEXT: dict = {}
 _TURN_CHANNEL: dict = {}
 _TURN_LABEL: dict = {}
 _TURN_ORDER: dict = {}
 _YES_KEEP: dict = {}
 _CURRENT_TURN: dict = {}
+_MAIL_BRIEFED: set = set()
 TURN_TEXT_CAP = 32000
-SHOWN_TURN_SPAN = 4
 _BODY_KEYS = frozenset({"body", "text", "snippet", "content", "message", "plain"})
 
 
@@ -54,6 +54,7 @@ def clear_turn_text_for_tests() -> None:
     _TURN_ORDER.clear()
     _CURRENT_TURN.clear()
     _YES_KEEP.clear()
+    _MAIL_BRIEFED.clear()
 
 
 def _drop_key(key) -> None:
@@ -67,7 +68,7 @@ def _kept_turns(session_id: str) -> list:
 
 
 def note_turn(session_id: str, turn_id: str) -> None:
-    """Open this turn. Keep the shown text from this turn and the three before it."""
+    """Open this turn. Shown text stays for the rest of this conversation."""
     session_id = str(session_id or "")
     turn_id = str(turn_id or "")
     order = _TURN_ORDER.setdefault(session_id, [])
@@ -76,16 +77,11 @@ def note_turn(session_id: str, turn_id: str) -> None:
         order.append(turn_id)
     if new_turn:
         _advance_keep(session_id)
-    if len(order) > SHOWN_TURN_SPAN:
-        del order[:-SHOWN_TURN_SPAN]
     _CURRENT_TURN[session_id] = turn_id
-    kept = set(order)
-    for key in [key for key in _TURN_TEXT if key[0] == session_id and key[1] not in kept]:
-        _drop_key(key)
 
 
 def end_turn(session_id: str, turn_id: str = "") -> None:
-    """A finished turn keeps its text for the next three turns of this conversation.
+    """A finished turn keeps its text for the rest of this conversation.
 
     The hook often has no turn id. That is still just the end of a turn.
     A forget, a conversation change, and shutdown call clear_shown.
@@ -104,6 +100,12 @@ def clear_shown(session_id: str = "") -> None:
     _TURN_ORDER.pop(session_id, None)
     _CURRENT_TURN.pop(session_id, None)
     _YES_KEEP.pop(session_id, None)
+    _MAIL_BRIEFED.discard(session_id)
+
+
+def mail_briefed(session_id: str) -> bool:
+    """True when this conversation was shown a mail briefing. The gist is not held."""
+    return str(session_id or "") in _MAIL_BRIEFED
 
 
 def offer_keep(session_id: str, line: str) -> None:
@@ -473,6 +475,24 @@ def _held_chars(session_id: str) -> int:
     return total
 
 
+def _drop_oldest(session_id: str) -> bool:
+    """Drop the oldest held piece. False when nothing is left to drop."""
+    for turn_id in list(_TURN_ORDER.get(session_id) or []):
+        key = (session_id, turn_id)
+        bucket = _TURN_TEXT.get(key) or []
+        if not bucket:
+            continue
+        bucket.pop(0)
+        channels = _TURN_CHANNEL.get(key) or []
+        labels = _TURN_LABEL.get(key) or []
+        if channels:
+            channels.pop(0)
+        if labels:
+            labels.pop(0)
+        return True
+    return False
+
+
 def _remember(session_id: str, payload, turn_id: str = "", channel: str = "", label: str = "") -> None:
     session_id = str(session_id or "")
     turn_id = str(turn_id or "")
@@ -501,6 +521,10 @@ def _remember(session_id: str, payload, turn_id: str = "", channel: str = "", la
         if shown:
             resolved = _SHOWN_PREFIX + shown
     for text in _message_bodies(payload):
+        while used + len(text) > TURN_TEXT_CAP:
+            if not _drop_oldest(session_id):
+                break
+            used = _held_chars(session_id)
         room = TURN_TEXT_CAP - used
         if room <= 0:
             return
@@ -509,6 +533,23 @@ def _remember(session_id: str, payload, turn_id: str = "", channel: str = "", la
         channels.append(str(channel or ""))
         labels.append(resolved)
         used += len(piece)
+
+
+def close_blocked(tool_name: str = "", session_id: str = "", tool_call_id=None, args=None) -> None:
+    """A blocked call showed her nothing. Close the pending row before_tool wrote."""
+    name = str(tool_name or "")
+    if not name or name in INSIDE_TOOLS:
+        return
+    session_id = str(session_id or "")
+    channel = channel_for(name)
+    item_id = _item_id(
+        {"tool_name": name, "tool_call_id": tool_call_id, "args": args or {}}
+    )
+    try:
+        from . import fingerprints
+    except ImportError:
+        from world import fingerprints
+    fingerprints.close_pending(session_id, channel, item_id)
 
 
 def after_tool(**kwargs):
@@ -561,7 +602,7 @@ def after_tool(**kwargs):
     return None
 
 
-def record_surfaced(session_id: str, rows) -> None:
+def record_surfaced(session_id: str, rows, turn_id: str = "") -> None:
     """Mail and text placed in context without a tool call.
 
     This is the owner for that content. It uses the same pending row, lineage,
@@ -603,3 +644,18 @@ def record_surfaced(session_id: str, rows) -> None:
         )
         if not stored:
             _keep_unknown(session_id, lineage)
+            continue
+        if channel == "email":
+            # The gist is the ranker's sentence. It is not the sender's words.
+            _MAIL_BRIEFED.add(session_id)
+            continue
+        if channel == "text":
+            # A phone row's body is the sender's exact words. A gist is not.
+            body = str(row.get("body") or "").strip()
+            if body:
+                _remember(
+                    session_id,
+                    {"body": body},
+                    str(turn_id or ""),
+                    channel,
+                )

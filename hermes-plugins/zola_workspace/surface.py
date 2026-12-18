@@ -932,7 +932,7 @@ def _mark(session_id: str, task_id: str) -> bool:
         return False
 
 
-def _capture_rows(session_id: str, rows: List[Dict[str, Any]]) -> bool:
+def _capture_rows(session_id: str, rows: List[Dict[str, Any]], turn_id: str = "") -> bool:
     """Mark and record together. False means the briefing must not be shown."""
     try:
         from . import read_common
@@ -943,7 +943,7 @@ def _capture_rows(session_id: str, rows: List[Dict[str, Any]]) -> bool:
     outside = read_common.memory_outside()
     if outside is not None and hasattr(outside, "record_surfaced"):
         try:
-            outside.record_surfaced(session_id, rows)
+            outside.record_surfaced(session_id, rows, turn_id=turn_id)
         except Exception:
             return False
         return True
@@ -1150,7 +1150,7 @@ def _post_speech_note(conn, session_id, task_id, turn_id, now, item, speech_atte
     text = _finish_text(session_id, now, [row], {"ordinary": 0, "held": 0, "older": 0}, 0)
     if not text:
         return None
-    if _line_is_mail(row) and not _capture_rows(session_id, [row]):
+    if _line_is_mail(row) and not _capture_rows(session_id, [row], turn_id=turn_id):
         _log("taint_failed", gap=0, returned=0, items=0, chars=0, ms=_ms(started))
         return None
     _attempts[session_id] = {
@@ -1262,7 +1262,7 @@ def _pre_llm(**kwargs: Any) -> Optional[str]:
                 _log("empty", gap=1, returned=0, items=0, chars=0, ms=_ms(started), **counts)
             return None
         if any(_line_is_mail(row) for row in kept) and not _capture_rows(
-            session_id, [row for row in kept if _line_is_mail(row)]
+            session_id, [row for row in kept if _line_is_mail(row)], turn_id=turn_id
         ):
             proactive_store.release_surface_attempt(conn, attempt_id)
             _log("taint_failed", gap=1, returned=0, items=0, chars=0, ms=_ms(started))
@@ -1523,13 +1523,13 @@ def _whats_pending(args: dict, **kwargs: Any) -> str:
     try:
         now = _clock()
         if action == "list":
-            return _pending_list(conn, session_id, task_id, now)
+            return _pending_list(conn, session_id, task_id, now, turn_id)
         return _pending_change(conn, session_id, action, handle, message, now, turn_id)
     finally:
         conn.close()
 
 
-def _pending_list(conn, session_id: str, task_id: str, now: datetime) -> str:
+def _pending_list(conn, session_id: str, task_id: str, now: datetime, turn_id: str = "") -> str:
     # P10-READ: the same one-time baseline as the inject path; phone rows from before it are not listed
     proactive_store.ensure_phone_surface_cutoff(conn, now=now)
     listed = proactive_store.list_surface_rows(conn)
@@ -1651,7 +1651,7 @@ def _pending_list(conn, session_id: str, task_id: str, now: datetime) -> str:
         held_retry=held_retry,
     )
     lines.append(sentence)
-    if mail_rows and not _capture_rows(session_id, list(mail_rows)):
+    if mail_rows and not _capture_rows(session_id, list(mail_rows), turn_id=turn_id):
         return framing.frame_untrusted(TOOL_NAME, "I could not mark this conversation.")
     _listings[session_id] = {
         "issued": now,

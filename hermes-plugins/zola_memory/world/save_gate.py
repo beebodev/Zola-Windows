@@ -82,8 +82,8 @@ def _is_keep_request(message: str) -> bool:
     return bool(words) and words[0] == "keep"
 
 
-def _pick_shown_line(message: str, session_id: str):
-    """The one shown sentence his request points at. None when it is not one line."""
+def _shown_hits(message: str, session_id: str) -> list:
+    """Shown sentences his request points at."""
     wanted = [
         word for word in _norm(message).split()
         if word not in _KEEP_WORDS and len(word) > 2
@@ -99,9 +99,21 @@ def _pick_shown_line(message: str, session_id: str):
                 continue
             seen.add(folded)
             hits.append(sentence)
+    return hits
+
+
+def _pick_shown_line(message: str, session_id: str):
+    """The one shown sentence his request points at. None when it is not one line."""
+    hits = _shown_hits(message, session_id)
     if len(hits) == 1:
         return hits[0]
     return None
+
+
+_OPEN_EMAIL = (
+    "Open that email, find the matching sentence, and save it exactly. "
+    "If you cannot find one, say so. Do not say you kept it."
+)
 
 
 def _refers_back(message: str) -> bool:
@@ -648,14 +660,19 @@ def handle(payload: dict, ctx: dict) -> str:
         session = str(ctx.get("session_id") or "")
         offered = str(payload.get("said") or payload.get("text") or "").strip()
         if not outside.turn_sources(session):
+            if outside.mail_briefed(session):
+                return _refuse("read_again", _OPEN_EMAIL)
             return _refuse(
                 "read_again",
                 "Read the item again, then save. Do not say you kept it.",
             )
         copied = bool(offered) and not _found(offered, message)
         if not copied:
-            picked = _pick_shown_line(message, session)
-            if picked is None:
+            hits = _shown_hits(message, session)
+            if len(hits) == 1:
+                payload["said"] = hits[0]
+                payload.pop("text", None)
+            elif len(hits) > 1:
                 return json.dumps(
                     {
                         "ok": False,
@@ -664,11 +681,22 @@ def handle(payload: dict, ctx: dict) -> str:
                         "guidance": "Ask which line he means. Do not save his request.",
                     }
                 )
-            payload["said"] = picked
-            payload.pop("text", None)
+            elif outside.mail_briefed(session):
+                return _refuse("read_again", _OPEN_EMAIL)
+            else:
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "state": "ask",
+                        "reason": "which_line",
+                        "guidance": "Ask which line he means. Do not save his request.",
+                    }
+                )
         else:
             exact = _exact_shown_sentence(offered, session)
             if exact is None:
+                if outside.mail_briefed(session):
+                    return _refuse("read_again", _OPEN_EMAIL)
                 return _refuse(
                     "not_the_line",
                     "Say you did not keep it. That is not a line you showed him.",
