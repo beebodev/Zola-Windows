@@ -55,8 +55,10 @@ _SCHEMAS = (
             "If you cannot tell which line he means, ask. "
             "Do not save a question. "
             "Never save a password, PIN, code for a lock or alarm, or an account, card or ID number, and tell him so. "
-            "If you do not keep it, say so only when he asked you to keep it. "
-            "It was kept only if the state is complete. "
+            "If he did not ask you to keep it, do not mention the save. Carry on talking. "
+            "If he asked, tell him in a few words, and only if the state is complete. "
+            "If you do not keep it, say so only when he asked, or when it was a code or account number. "
+            "Do not say you kept it unless the state is complete. "
             "You may only say you kept what stored_text says."
         ),
         "parameters": {

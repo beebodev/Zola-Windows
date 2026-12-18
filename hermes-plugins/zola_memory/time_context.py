@@ -38,6 +38,22 @@ MONTH_NAMES = (
     "Dec",
 )
 
+# She reads this on every turn. An unasked save is not mentioned.
+_SAVE_RULE = (
+    "\n\nIf you save something he did not ask you to keep, do not mention it. "
+    "Carry on with the conversation. If he asked you to keep it, tell him in a few words, "
+    "and only after a save in this turn returned complete. "
+    "Do not say you kept it unless that save returned complete. "
+    "For a password, PIN, lock code, or account number, say you won't keep it. "
+    "If a save he asked for is refused or fails, say so. "
+    "If a save he did not ask for is refused or fails, do not mention it, "
+    "unless it was a code or account number. "
+    "Say it is already in your notes only when a note shown this turn has those words. "
+    "If he asks to keep something, call zola_save. "
+    "A repeat is safe and returns already. If you asked whether to keep a line "
+    "and his next message is yes, call zola_save with that same line."
+)
+
 # P6-TIME: Windows long TZ names → short abbrev (US zones) — P6-D05
 WINDOWS_TZ_ABBREV = {
     "Pacific Standard Time": "PST",
@@ -365,16 +381,7 @@ def handle_pre_llm_call(provider: Any, **kwargs: Any) -> Optional[dict]:
                     fact_index.mark_notice_delivered(sid)
         except Exception:
             notice = ""
-        # She reads this on every turn. A promise to remember follows a completed save.
-        rule = (
-            "\n\nSay \"I'll remember\" or \"I've kept it\" only after a save in this turn "
-            "returned complete. For a password, PIN, lock code, or account number, "
-            "say you won't keep it. Say it is already in your notes only when a note "
-            "shown this turn has those words. If he asks to keep something, call zola_save. "
-            "A repeat is safe and returns already. If you asked whether to keep a line "
-            "and his next message is yes, call zola_save with that same line."
-        )
-        return {"context": block + notice + rule}
+        return {"context": block + notice + _SAVE_RULE}
     except Exception:
         memlog.write_event(
             memlog.LOG_EVENT_TIME_CONTEXT,

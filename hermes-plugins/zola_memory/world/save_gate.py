@@ -637,7 +637,62 @@ def _plain_yes(message: str) -> bool:
     return _norm(message) in _YES
 
 
+def _he_asked(message: str) -> bool:
+    return _asks_to_keep(message) or _plain_yes(message)
+
+
+def _quiet_result(raw: str, message: str) -> str:
+    """Say nothing about an unasked save. An asked save gets a few words."""
+    try:
+        result = json.loads(raw)
+    except Exception:
+        return raw
+    if not isinstance(result, dict):
+        return raw
+    asked = _he_asked(message)
+    state = str(result.get("state") or "")
+    guidance = str(result.get("guidance") or "")
+    if state == "complete":
+        if asked:
+            result["guidance"] = (
+                "He asked you to keep it. Tell him in a few words. "
+                "Do not say you kept it unless state is complete. "
+                "Quote stored_text and nothing else."
+            )
+        else:
+            result["guidance"] = (
+                "Do not mention the save. Carry on with the conversation. "
+                "Do not say you kept it unless state is complete."
+            )
+    elif state == "refused":
+        secret = "Do not repeat" in guidance or result.get("reason") == "secret"
+        operational = any(
+            token in guidance
+            for token in (
+                "Open that email",
+                "Read the item again",
+                "Ask ",
+                "set aside",
+                "Nothing was kept",
+            )
+        )
+        if secret:
+            result["guidance"] = "Say plainly that you could not keep it. Do not repeat it."
+        elif operational:
+            pass
+        elif asked:
+            result["guidance"] = "Say you did not keep it."
+        else:
+            result["guidance"] = "Do not mention a save. He did not ask you to keep this."
+    return json.dumps(result)
+
+
 def handle(payload: dict, ctx: dict) -> str:
+    """Every save. The note keeps his words. A claim label is still a note while the stage is off."""
+    return _quiet_result(_save(payload, ctx), str((ctx or {}).get("user_message") or ""))
+
+
+def _save(payload: dict, ctx: dict) -> str:
     """Every save. The note keeps his words. A claim label is still a note while the stage is off."""
     payload = dict(payload or {})
     payload.pop("resolved", None)

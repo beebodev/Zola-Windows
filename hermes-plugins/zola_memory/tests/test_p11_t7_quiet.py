@@ -1,0 +1,156 @@
+"""Quiet saves. An unasked save is not mentioned. An asked save gets a few words."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+
+_MEMORY = Path(__file__).resolve().parents[1]
+_REPO = Path(__file__).resolve().parents[3]
+_HERMES = Path(r"C:\Users\test\Dev\hermes-agent")
+for _entry in (str(_HERMES), str(_MEMORY)):
+    while _entry in sys.path:
+        sys.path.remove(_entry)
+sys.path.insert(0, str(_HERMES))
+sys.path.insert(0, str(_MEMORY))
+
+import log as memlog
+import store
+from world import claim_writer, heard, meaning, memory_tools, outside
+
+_GUARD = "hermes_plugins.zola_workspace.guards"
+_SOUL = (
+    "When I save something on my own, I don't mention it. "
+    "I just keep the conversation going. "
+    "If he asked me to keep it, I tell him in a few words."
+)
+
+
+class QuietSaveTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._dir = tempfile.TemporaryDirectory(prefix="p11t7quiet_")
+        self.home = Path(self._dir.name)
+        self._old = os.environ.get("HERMES_HOME")
+        os.environ["HERMES_HOME"] = str(self.home)
+        (self.home / "memories").mkdir()
+        self.conn = store.open_store(self.home)
+        claim_writer.set_connection_for_tests(self.conn)
+        self._saved = {}
+        for name in list(sys.modules):
+            if name == "guards" or name.endswith(".guards"):
+                self._saved[name] = sys.modules.pop(name)
+        fake = types.ModuleType(_GUARD)
+        fake.evaluate_memory_taint = lambda *args, **kwargs: None
+        sys.modules[_GUARD] = fake
+        self._records = {}
+        turn = types.ModuleType("hermes_plugins.zola_workspace.turn_context")
+        turn.get_record = lambda turn_id: self._records.get(turn_id)
+        taint = types.ModuleType("hermes_plugins.zola_workspace.taint")
+        taint.is_tainted = lambda session_id="": False
+        taint.lineage_root = lambda session_id: session_id
+        for name in (
+            "hermes_plugins.zola_workspace.turn_context",
+            "hermes_plugins.zola_workspace.taint",
+        ):
+            if name in sys.modules:
+                self._saved[name] = sys.modules.pop(name)
+        sys.modules[turn.__name__] = turn
+        sys.modules[taint.__name__] = taint
+        heard.clear_for_tests()
+        meaning.set_checker_for_tests(lambda *_args: "unsure")
+        outside.clear_turn_text_for_tests()
+
+    def tearDown(self) -> None:
+        claim_writer.set_connection_for_tests(None)
+        outside.clear_turn_text_for_tests()
+        heard.clear_for_tests()
+        meaning.set_checker_for_tests(None)
+        for name in (
+            "hermes_plugins.zola_workspace.turn_context",
+            "hermes_plugins.zola_workspace.taint",
+            _GUARD,
+        ):
+            sys.modules.pop(name, None)
+        sys.modules.update(self._saved)
+        memlog.reset_log_handler_for_tests()
+        try:
+            self.conn.close()
+        except Exception:
+            pass
+        if self._old is None:
+            os.environ.pop("HERMES_HOME", None)
+        else:
+            os.environ["HERMES_HOME"] = self._old
+        from tools.approval_context import _approval_turn_id
+
+        _approval_turn_id.set("")
+        self._dir.cleanup()
+
+    def _save(self, said: str, message: str) -> dict:
+        from tools.approval_context import _approval_turn_id
+
+        _approval_turn_id.set("t-quiet")
+        self._records["t-quiet"] = types.SimpleNamespace(
+            user_message=message, session_id="s-quiet", zola_context=False
+        )
+        heard.note("s-quiet", message)
+        return json.loads(
+            memory_tools.handle(
+                "zola_save",
+                {"said": said, "about": "world", "sensitivity": "ordinary"},
+            )
+        )
+
+    def test_the_three_instructions_agree(self) -> None:
+        import time_context
+
+        rule = time_context._SAVE_RULE
+        description = next(
+            item["description"] for item in memory_tools.schemas() if item["name"] == "zola_save"
+        )
+        for text in (rule, description):
+            self.assertIn("do not mention", text.casefold())
+            self.assertIn("few words", text.casefold())
+            self.assertNotIn("I'll remember", text)
+            self.assertNotIn("I've kept it", text)
+        soul = (_REPO / "zola-architecture" / "identity" / "SOUL.md").read_text(encoding="utf-8")
+        self.assertIn(_SOUL, soul)
+        self.assertNotIn("I mention it in a few words", soul)
+
+    def test_an_unasked_save_is_not_mentioned(self) -> None:
+        line = "The truck needs new tires."
+        saved = self._save(line, line)
+        self.assertEqual(saved["state"], "complete", saved)
+        guidance = saved["guidance"].casefold()
+        self.assertIn("do not mention", guidance)
+        self.assertNotIn("few words", guidance)
+        self.assertIn("complete", guidance)
+
+    def test_an_asked_save_gets_a_few_words(self) -> None:
+        line = "The spare key is under the mat."
+        saved = self._save(line, "Remember that the spare key is under the mat.")
+        self.assertEqual(saved["state"], "complete", saved)
+        guidance = saved["guidance"].casefold()
+        self.assertIn("few words", guidance)
+        self.assertIn("complete", guidance)
+
+    def test_a_refusal_is_spoken_only_when_he_asked_or_it_was_a_code(self) -> None:
+        unasked = self._save("The porch light is on a timer.", "The truck needs new tires.")
+        self.assertNotEqual(unasked["state"], "complete")
+        self.assertIn("do not mention", (unasked.get("guidance") or "").casefold())
+        asked = self._save("The porch light is on a timer.", "Remember that the truck needs new tires.")
+        self.assertNotEqual(asked["state"], "complete")
+        self.assertIn("did not keep", (asked.get("guidance") or "").casefold())
+        code = self._save("The gate code is 4821.", "The gate code is 4821.")
+        self.assertEqual(code["state"], "refused")
+        self.assertIn("could not keep", (code.get("guidance") or "").casefold())
+        self.assertNotIn("4821", code.get("guidance") or "")
+
+
+if __name__ == "__main__":
+    unittest.main()

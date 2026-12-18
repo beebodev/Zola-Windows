@@ -949,7 +949,7 @@ class CutoverTests(unittest.TestCase):
             sort_keys=True,
         )
         digest = hashlib.sha256(blob.encode()).hexdigest()
-        self.assertEqual(digest, "e3052cade642655e97c6d7ba711133cb48c8bf4a48d1ad6aa86378afda198a42")
+        self.assertEqual(digest, "74a62dbb5d40f38cc688eabaf0aac949aff907ee32cfedaa1fa2038f58570f65")
 
     def test_old_rule_table_equals_base_capture(self) -> None:
         stored = json.loads((_CAPTURE).read_text(encoding="utf-8"))
@@ -1336,7 +1336,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_held_save_on_a_lift_turn_asks_for_bring_back(self) -> None:
         approved = {
-            "zola_save": "8fe28dd4dc4e8c07b4cb9f09bb7973fac7fd88506e54f21de1ff8ebc20219373",
+            "zola_save": "42a6ed2ef96821fcff1e1eae22141fc661fc051dd352d262ce2b25438999fe76",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
             "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
         }
@@ -1490,7 +1490,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_lift_names_the_next_step_and_a_save_names_the_row(self) -> None:
         approved = {
-            "zola_save": "8fe28dd4dc4e8c07b4cb9f09bb7973fac7fd88506e54f21de1ff8ebc20219373",
+            "zola_save": "42a6ed2ef96821fcff1e1eae22141fc661fc051dd352d262ce2b25438999fe76",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
             "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
         }
@@ -1532,8 +1532,9 @@ class CutoverTests(unittest.TestCase):
         ))
         self.assertEqual(
             saved["guidance"],
-            "Kept as a note. Quote stored_text and nothing else. "
-            "Do not say you kept it unless state is complete.",
+            "He asked you to keep it. Tell him in a few words. "
+            "Do not say you kept it unless state is complete. "
+            "Quote stored_text and nothing else.",
         )
         row = self.conn.execute(
             "SELECT text FROM notebook_entries WHERE origin_class = 'save' AND record_state = 'active'"
