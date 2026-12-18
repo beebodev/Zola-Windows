@@ -50,12 +50,12 @@ def resolve_workspace(module_tail: str, required: str | None = None):
     """One loaded workspace module. Never imports it. None if missing or ambiguous."""
     found = []
     seen = set()
-    suffix = "." + module_tail
     for name, mod in list(sys.modules.items()):
         if _spent_boot_copy(name):
             continue
+        parts = name.split(".")
         matched = name == module_tail or (
-            name.endswith(suffix) and "zola_workspace" in name
+            bool(parts) and parts[-1] == module_tail and "zola_workspace" in parts[:-1]
         )
         if not matched:
             continue
