@@ -249,6 +249,32 @@ def sender_name(payload, channel: str) -> str:
     return name
 
 
+def _quote_payload(name: str, result):
+    """Original words only. A summary, a list, a snippet, or an unknown tool is not held."""
+    if name == "gmail_read" and isinstance(result, dict):
+        text = result.get("text")
+        if not isinstance(text, str) or not text.strip():
+            return None
+        held = {"text": text}
+        for key in ("from_name", "from_address"):
+            value = result.get(key)
+            if isinstance(value, str) and value.strip():
+                held[key] = value
+        return held
+    if name == "phone_read_texts" and isinstance(result, dict):
+        messages = []
+        for row in result.get("messages") or []:
+            if not isinstance(row, dict):
+                continue
+            body = row.get("body")
+            if isinstance(body, str) and body.strip():
+                messages.append({"body": body})
+        if not messages:
+            return None
+        return {"messages": messages}
+    return None
+
+
 def _message_bodies(payload) -> list:
     """Strings that are a message body. A status field is not one."""
     found = []
@@ -619,13 +645,15 @@ def after_tool(**kwargs):
         result = texts
     if _FAIL:
         raise RuntimeError("capture failed")
-    _remember(
-        session_id,
-        result,
-        str(kwargs.get("turn_id") or ""),
-        channel,
-        label=sender_name(result, channel),
-    )
+    quoted = _quote_payload(name, result)
+    if quoted is not None:
+        _remember(
+            session_id,
+            quoted,
+            str(kwargs.get("turn_id") or ""),
+            channel,
+            label=sender_name(result, channel),
+        )
     lineage = _lineage(session_id)
     stored = fingerprints.capture_payload(
         session_id,

@@ -111,9 +111,15 @@ def _pick_shown_line(message: str, session_id: str):
 
 
 _OPEN_EMAIL = (
-    "Open that email, find the matching sentence, and save it exactly. "
+    "Open that email with gmail_search and gmail_read, find the matching sentence, "
+    "and save it exactly. A pending list or a summary is not the email. "
     "If you cannot find one, say so. Do not say you kept it."
 )
+_CONTENT_WORDS = {
+    "is", "are", "was", "were", "am", "be", "been",
+    "has", "have", "had", "shows", "show", "needs", "need",
+    "leaks", "leak", "starts", "start", "told", "call", "called", "off",
+}
 
 
 def _refers_back(message: str) -> bool:
@@ -590,6 +596,25 @@ _NOTES_VERBS = {"add", "put"}
 _YES = {"yes", "yeah", "sure", "please do", "go ahead", "yes please"}
 
 
+def _bare_pointer(message: str) -> bool:
+    """A request to keep something, with no sentence of his own in it."""
+    if not _asks_to_keep(message):
+        return False
+    tokens = set(bound.words(message))
+    if tokens.intersection(_CONTENT_WORDS):
+        return False
+    if tokens.intersection({"i", "i'm", "im", "i've", "i'd", "id"}):
+        return False
+    if ":" in str(message or "") and len(tokens) > 3:
+        return False
+    pointer = (
+        _is_keep_request(message)
+        or ("down" in tokens and tokens.intersection(_DOWN_VERBS))
+        or ("notes" in tokens and tokens.intersection(_NOTES_VERBS))
+    )
+    return pointer
+
+
 def _asks_to_keep(message: str) -> bool:
     """A plain word check. His own sentence does not need one of these."""
     words = _norm(message)
@@ -656,7 +681,7 @@ def handle(payload: dict, ctx: dict) -> str:
                 )
     else:
         outside.drop_ready_keep(session)
-    if forced is None and _is_keep_request(message):
+    if forced is None and _is_keep_request(message) and _bare_pointer(message):
         session = str(ctx.get("session_id") or "")
         offered = str(payload.get("said") or payload.get("text") or "").strip()
         if not outside.turn_sources(session):
@@ -703,20 +728,6 @@ def handle(payload: dict, ctx: dict) -> str:
                 )
             payload["said"] = exact
             payload.pop("text", None)
-    if (
-        forced is None
-        and not _is_keep_request(message)
-        and _asks_to_keep(message)
-        and outside.mail_briefed(session)
-    ):
-        offered = str(payload.get("said") or payload.get("text") or "").strip()
-        exact = _exact_shown_sentence(offered, session) if offered else None
-        hits = _shown_hits(message, session)
-        if exact is None and len(hits) != 1:
-            return _refuse("read_again", _OPEN_EMAIL)
-        if exact is None and len(hits) == 1:
-            payload["said"] = hits[0]
-            payload.pop("text", None)
     if forced is None:
         attributed = _attribute(payload, ctx)
     else:
@@ -743,6 +754,16 @@ def handle(payload: dict, ctx: dict) -> str:
             "Ask him if he wants it kept. Do not say you kept it. "
             "If his next message is yes, call zola_save with this same line.",
         )
+    if (
+        forced is None
+        and attributed is not None
+        and attributed.get("his")
+        and _bare_pointer(message)
+    ):
+        return _refuse(
+            "not_his_words",
+            "Do not save his request. He did not give a sentence to keep.",
+        )
     if attributed is None and payload.get("claims"):
         # A claim proposal is checked against his message by the writer.
         attributed = {
@@ -761,6 +782,17 @@ def handle(payload: dict, ctx: dict) -> str:
             )
         message = str(ctx.get("user_message") or "")
         said = str(payload.get("said") or payload.get("text") or "").strip()
+        held = bool(said) and (
+            _exact_shown_sentence(said, session) is not None
+            or _matching_item(session, said) is not None
+        )
+        if (
+            outside.mail_briefed(session)
+            and said
+            and not _found(said, message)
+            and not held
+        ):
+            return _refuse("read_again", _OPEN_EMAIL)
         if "?" in message:
             guidance = "He asked a question. Do not save it. Do not mention a save."
         elif said and said in message:

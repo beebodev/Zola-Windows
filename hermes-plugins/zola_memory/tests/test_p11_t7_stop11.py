@@ -333,12 +333,13 @@ class Stop11Tests(unittest.TestCase):
             "turn-write",
         )
         self.assertNotEqual(refused.get("state"), "complete", refused)
-        guidance = str(refused.get("guidance") or "")
-        self.assertIn("Open that email", guidance)
-        self.assertIn("exactly", guidance)
-        self.assertIn("say so", guidance)
+        count = self.conn.execute(
+            "SELECT COUNT(*) FROM notebook_entries WHERE text = ?",
+            ("Write down the part about the clock.",),
+        ).fetchone()[0]
+        self.assertEqual(count, 0)
 
-    def test_add_to_notes_gets_the_open_email_guidance(self) -> None:
+    def test_add_to_notes_is_not_stored_as_his_note(self) -> None:
         session = "sess-notes"
         self._mail(session)
         refused = self._save(
@@ -348,8 +349,27 @@ class Stop11Tests(unittest.TestCase):
             "turn-notes",
         )
         self.assertNotEqual(refused.get("state"), "complete", refused)
+        count = self.conn.execute(
+            "SELECT COUNT(*) FROM notebook_entries WHERE text = ?",
+            ("Add that to my notes.",),
+        ).fetchone()[0]
+        self.assertEqual(count, 0)
+
+    def test_a_line_that_is_not_his_and_not_held_opens_the_email(self) -> None:
+        session = "sess-open"
+        self._mail(session)
+        refused = self._save(
+            "The hall clock stops at four.",
+            "Keep the line about the hall clock.",
+            session,
+            "turn-open",
+        )
+        self.assertNotEqual(refused.get("state"), "complete", refused)
         guidance = str(refused.get("guidance") or "")
         self.assertIn("Open that email", guidance)
+        self.assertIn("gmail_search", guidance)
+        self.assertIn("gmail_read", guidance)
+        self.assertIn("pending list or a summary is not the email", guidance)
         self.assertIn("exactly", guidance)
         self.assertIn("say so", guidance)
 
