@@ -373,7 +373,7 @@ class GateTests(unittest.TestCase):
         )
         kept = self._save(
             {"text": "She rewrote the closing.", "said": "The closing is Friday."},
-            message="What time is it?",
+            message="Keep the line about Friday.",
         )
         self.assertEqual(kept["state"], "complete")
         self.assertEqual(int(self.conn.execute("SELECT in_file FROM notebook_entries").fetchone()[0]), 0)
@@ -937,6 +937,10 @@ class TaintedToolTests(unittest.TestCase):
             spec.loader.exec_module(module)
             return module
 
+        saved_modules = {
+            name: sys.modules.get(name)
+            for name in ("turn_context", "origin", "taint", "guards", "loops", "surface")
+        }
         taint = load("taint")
         guards = load("guards")
         turn_context = load("turn_context")
@@ -1003,6 +1007,14 @@ class TaintedToolTests(unittest.TestCase):
             except Exception:
                 pass
             memlog.reset_log_handler_for_tests()
+            for name in list(sys.modules):
+                if name == "hermes_plugins" or name.startswith("hermes_plugins."):
+                    sys.modules.pop(name, None)
+            for name, module in saved_modules.items():
+                if module is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = module
             if old is None:
                 os.environ.pop("HERMES_HOME", None)
             else:
