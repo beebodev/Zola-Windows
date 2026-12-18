@@ -170,6 +170,13 @@ def _stage_off() -> bool:
     return all(value is None for value in stages.PREDICATE_STAGE.values())
 
 
+def save_call_shape() -> Dict[str, Any]:
+    """The tool_call body for zola_save, built from the schema she is offered."""
+    schema = next(item for item in schemas() if item["name"] == "zola_save")
+    arguments = {key: "<%s>" % key for key in schema["parameters"]["properties"]}
+    return {"calls": [{"name": "zola_save", "arguments": arguments}]}
+
+
 def schemas() -> tuple[Dict[str, Any], ...]:
     """While the stage is off, a save offers only what a note needs."""
     if not _stage_off():
@@ -187,6 +194,7 @@ def schemas() -> tuple[Dict[str, Any], ...]:
                     "type": "object",
                     "additionalProperties": False,
                     "properties": {key: props[key] for key in _NOTE_FIELDS},
+                    "required": ["said"],
                 },
             }
         )

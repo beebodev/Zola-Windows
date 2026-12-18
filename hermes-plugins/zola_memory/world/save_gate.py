@@ -696,6 +696,12 @@ def _save(payload: dict, ctx: dict) -> str:
     """Every save. The note keeps his words. A claim label is still a note while the stage is off."""
     payload = dict(payload or {})
     payload.pop("resolved", None)
+    said = payload.get("said")
+    if said is not None and not isinstance(said, str):
+        return _refuse(
+            "bad_arguments",
+            "Do not mention a save. He did not ask you to keep this.",
+        )
     op = str(payload.get("op") or "")
     if not op and payload.get("claims"):
         op = "propose"

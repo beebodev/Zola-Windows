@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time as _time
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
@@ -53,6 +54,28 @@ _SAVE_RULE = (
     "A repeat is safe and returns already. If you asked whether to keep a line "
     "and his next message is yes, call zola_save with that same line."
 )
+
+
+def save_rule() -> str:
+    """The every-turn save line, including the call shape from the live schema."""
+    try:
+        from .world import memory_tools
+    except ImportError:
+        from world import memory_tools
+    shape = json.dumps(memory_tools.save_call_shape(), separators=(",", ":"))
+    required = next(
+        item for item in memory_tools.schemas() if item["name"] == "zola_save"
+    )["parameters"].get("required") or []
+    return (
+        _SAVE_RULE
+        + " Call zola_save directly with tool_call. "
+        + "tool_describe is only when a tool's parameters are unknown. "
+        + "Use this shape: "
+        + shape
+        + ". Required: "
+        + ", ".join(required)
+        + "."
+    )
 
 # P6-TIME: Windows long TZ names → short abbrev (US zones) — P6-D05
 WINDOWS_TZ_ABBREV = {
@@ -381,7 +404,7 @@ def handle_pre_llm_call(provider: Any, **kwargs: Any) -> Optional[dict]:
                     fact_index.mark_notice_delivered(sid)
         except Exception:
             notice = ""
-        return {"context": block + notice + _SAVE_RULE}
+        return {"context": block + notice + save_rule()}
     except Exception:
         memlog.write_event(
             memlog.LOG_EVENT_TIME_CONTEXT,

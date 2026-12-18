@@ -91,6 +91,17 @@ class QuietSaveTests(unittest.TestCase):
         _approval_turn_id.set("")
         self._dir.cleanup()
 
+    def _save_raw(self, body: dict) -> dict:
+        from tools.approval_context import _approval_turn_id
+
+        _approval_turn_id.set("t-quiet")
+        self._records["t-quiet"] = types.SimpleNamespace(
+            user_message="The truck needs new tires.",
+            session_id="s-quiet",
+            zola_context=False,
+        )
+        return json.loads(memory_tools.handle("zola_save", body))
+
     def _save(self, said: str, message: str) -> dict:
         from tools.approval_context import _approval_turn_id
 
@@ -138,6 +149,45 @@ class QuietSaveTests(unittest.TestCase):
         guidance = saved["guidance"].casefold()
         self.assertIn("few words", guidance)
         self.assertIn("complete", guidance)
+
+    def test_the_every_turn_line_carries_the_save_call_shape(self) -> None:
+        import time_context
+
+        shape = memory_tools.save_call_shape()
+        schema = next(item for item in memory_tools.schemas() if item["name"] == "zola_save")
+        self.assertEqual(shape["calls"][0]["name"], "zola_save")
+        self.assertEqual(
+            set(shape["calls"][0]["arguments"]),
+            set(schema["parameters"]["properties"]),
+        )
+        self.assertEqual(schema["parameters"].get("required"), ["said"])
+        line = time_context.save_rule()
+        self.assertIn(json.dumps(shape, separators=(",", ":")), line)
+        self.assertIn("tool_call", line)
+        self.assertIn("only when a tool's parameters are unknown", line)
+
+    def test_bad_save_arguments_are_rejected_before_the_tool_runs(self) -> None:
+        from tools.registry import registry
+        from tools.tool_search import validate_deferred_call_args
+
+        schema = next(item for item in memory_tools.schemas() if item["name"] == "zola_save")
+        previous = registry.get_schema("zola_save") if hasattr(registry, "get_schema") else None
+        registry.register(
+            name="zola_save",
+            handler=lambda *_args, **_kwargs: self.fail("zola_save ran"),
+            schema=schema,
+            toolset=memory_tools.TOOLSET,
+        )
+        self.addCleanup(lambda: registry.deregister("zola_save"))
+        missing = validate_deferred_call_args("zola_save", {"about": "world"})
+        self.assertIsNotNone(missing)
+        self.assertIn("NOT invoked", missing)
+        bad = self._save_raw({"said": 12, "about": "world", "sensitivity": "ordinary"})
+        self.assertNotEqual(bad.get("state"), "complete")
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM notebook_entries").fetchone()[0],
+            0,
+        )
 
     def test_a_refusal_is_spoken_only_when_he_asked_or_it_was_a_code(self) -> None:
         unasked = self._save("The porch light is on a timer.", "The truck needs new tires.")
