@@ -203,7 +203,13 @@ def save_call_shape() -> Dict[str, Any]:
     schema = next(item for item in schemas() if item["name"] == "zola_save")
     arguments = {}
     for key, spec in schema["parameters"]["properties"].items():
-        arguments[key] = False if spec.get("type") == "boolean" else "<%s>" % key
+        choices = spec.get("enum") or []
+        if spec.get("type") == "boolean":
+            arguments[key] = False
+        elif choices:
+            arguments[key] = choices[0]
+        else:
+            arguments[key] = "<%s>" % key
     return {"calls": [{"name": "zola_save", "arguments": arguments}]}
 
 

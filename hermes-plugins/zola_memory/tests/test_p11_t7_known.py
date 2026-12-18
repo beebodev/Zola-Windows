@@ -134,6 +134,8 @@ class KnownIssueTests(unittest.TestCase):
         sentence = "The spare key is under the blue pot."
         shape = memory_tools.save_call_shape()
         self.assertIs(shape["calls"][0]["arguments"]["pointing"], False)
+        self.assertEqual(shape["calls"][0]["arguments"]["sensitivity"], "ordinary")
+        self.assertEqual(shape["calls"][0]["arguments"]["about"], "brian_or_people")
         _approval_turn_id.set("t-known")
         self._records["t-known"] = types.SimpleNamespace(
             user_message=sentence, session_id="s-known", zola_context=False
