@@ -703,6 +703,20 @@ def handle(payload: dict, ctx: dict) -> str:
                 )
             payload["said"] = exact
             payload.pop("text", None)
+    if (
+        forced is None
+        and not _is_keep_request(message)
+        and _asks_to_keep(message)
+        and outside.mail_briefed(session)
+    ):
+        offered = str(payload.get("said") or payload.get("text") or "").strip()
+        exact = _exact_shown_sentence(offered, session) if offered else None
+        hits = _shown_hits(message, session)
+        if exact is None and len(hits) != 1:
+            return _refuse("read_again", _OPEN_EMAIL)
+        if exact is None and len(hits) == 1:
+            payload["said"] = hits[0]
+            payload.pop("text", None)
     if forced is None:
         attributed = _attribute(payload, ctx)
     else:

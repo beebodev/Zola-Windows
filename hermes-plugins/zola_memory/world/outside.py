@@ -552,6 +552,43 @@ def close_blocked(tool_name: str = "", session_id: str = "", tool_call_id=None, 
     fingerprints.close_pending(session_id, channel, item_id)
 
 
+def _inline_tool_names():
+    """Tools that skip transform_tool_result. post_tool_call is the capture."""
+    try:
+        from agent.agent_runtime_helpers import AGENT_RUNTIME_POST_HOOK_TOOL_NAMES
+
+        return AGENT_RUNTIME_POST_HOOK_TOOL_NAMES
+    except Exception:
+        return frozenset({
+            "todo_list", "session_search", "memory", "clarify", "read_terminal",
+            "desktop_preview", "drive_preview", "annotate_preview", "read_window_below",
+            "setup_mcp", "gui_tour", "delegate_task",
+        })
+
+
+def capture_inline(**kwargs):
+    """Capture a successful inline tool. The same item id as before_tool.
+
+    Registry tools already capture on transform_tool_result. A second capture
+    of a finished call is skipped because the pending row is gone.
+    """
+    if str(kwargs.get("status") or "") != "ok":
+        return None
+    name = str(kwargs.get("tool_name") or "")
+    if name not in _inline_tool_names() or name in INSIDE_TOOLS:
+        return None
+    session_id = str(kwargs.get("session_id") or "")
+    channel = channel_for(name)
+    item_id = _item_id(kwargs)
+    try:
+        from . import fingerprints
+    except ImportError:
+        from world import fingerprints
+    if not fingerprints.has_pending(session_id, channel, item_id):
+        return None
+    return after_tool(**kwargs)
+
+
 def after_tool(**kwargs):
     """Capture the result. A failure or a timeout leaves the pending row."""
     if _TIMEOUT:

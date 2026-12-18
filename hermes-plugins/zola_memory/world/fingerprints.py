@@ -1248,6 +1248,23 @@ def sweep_expired(conn, now: datetime) -> None:
             raise
 
 
+def has_pending(session_id: str, channel: str, item_id: str) -> bool:
+    """True when this call still has the pending row before_tool wrote."""
+    conn, opened = _open_capture()
+    if conn is None:
+        return False
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM fingerprint_seen WHERE session_id = ? AND channel = ? "
+            "AND item_id = ? AND state = 'pending'",
+            (session_id, channel, item_id),
+        ).fetchone()
+        return row is not None
+    finally:
+        if opened and conn is not None:
+            conn.close()
+
+
 def close_pending(session_id: str, channel: str, item_id: str) -> None:
     """Nothing quotable. The call is finished and does not block his words."""
     conn, opened = _open_capture()
