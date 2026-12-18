@@ -192,7 +192,7 @@ class ProposeTests(unittest.TestCase):
 
     def test_tool_schema_has_no_attribution_fields(self) -> None:
         names = [item["name"] for item in memory_tools.schemas()]
-        self.assertEqual(names, ["zola_save", "zola_undo", "zola_forget_scope"])
+        self.assertEqual(names, ["zola_save", "zola_kept_today", "zola_undo", "zola_forget_scope"])
         blob = json.dumps(memory_tools.schemas())
         for banned in ('"source"', '"speaker"', '"channel"'):
             self.assertNotIn(banned, blob)

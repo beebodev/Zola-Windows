@@ -189,6 +189,41 @@ class QuietSaveTests(unittest.TestCase):
             0,
         )
 
+    def test_kept_today_lists_active_notes_oldest_first(self) -> None:
+        first = "The truck needs new tires."
+        second = "The spare key is under the mat."
+        self.assertEqual(self._save(first, first)["state"], "complete")
+        self.assertEqual(self._save(second, second)["state"], "complete")
+        self.conn.execute(
+            "UPDATE notebook_entries SET record_state = 'forgotten' WHERE text = ?",
+            (second,),
+        )
+        self.conn.execute(
+            "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
+            "record_state, indexed_at, in_file, check_ran) "
+            "VALUES ('aside-1', 'memory', 'The hall light is on a timer.', 'aside-key', 'save', "
+            "'ordinary', 'set_aside', '2026-12-18T18:00:00Z', 0, 1)"
+        )
+        self.conn.execute(
+            "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
+            "record_state, indexed_at, in_file, check_ran) "
+            "VALUES ('priv-1', 'memory', 'A private line.', 'priv-key', 'save', "
+            "'sensitive', 'active', '2026-12-18T19:00:00Z', 0, 1)"
+        )
+        self.conn.commit()
+        listed = json.loads(memory_tools.handle("zola_kept_today", {}))
+        texts = [item["text"] for item in listed["notes"]]
+        self.assertEqual(texts, [first])
+        self.assertEqual(listed["notes"][0]["whose"], "Brian")
+        self.assertEqual(listed["private_count"], 1)
+        blob = json.dumps(listed)
+        self.assertNotIn("A private line.", blob)
+        self.assertNotIn("forgotten", blob.casefold())
+        self.assertNotIn("set_aside", blob.casefold())
+        self.assertNotIn("set aside", blob.casefold())
+        asked = json.loads(memory_tools.handle("zola_kept_today", {"include_private": True}))
+        self.assertIn("A private line.", [item["text"] for item in asked["notes"]])
+
     def test_a_refusal_is_spoken_only_when_he_asked_or_it_was_a_code(self) -> None:
         unasked = self._save("The porch light is on a timer.", "The truck needs new tires.")
         self.assertNotEqual(unasked["state"], "complete")

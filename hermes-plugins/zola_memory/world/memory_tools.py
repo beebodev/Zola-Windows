@@ -117,6 +117,26 @@ _SCHEMAS = (
         },
     },
     {
+        "name": "zola_kept_today",
+        "description": (
+            "List the notes kept on one local day, oldest first. "
+            "Use it when he asks what you kept. "
+            "day is YYYY-MM-DD, or leave it out for today. "
+            "Each note says whose words it was. "
+            "Private notes are counted, not read out, unless he asks for them. "
+            "Set include_private only when he asks for the private ones. "
+            "Do not mention any note that is not in the result."
+        ),
+        "parameters": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "day": {"type": "string"},
+                "include_private": {"type": "boolean"},
+            },
+        },
+    },
+    {
         "name": "zola_undo",
         "description": (
             "Undo the last save from this session. "
@@ -223,6 +243,24 @@ def handle(name: str, args: dict | None = None, **kwargs: Any) -> str:
         except ImportError:
             from world import claim_writer, save_gate
         return save_gate.handle(payload, claim_writer.live_context())
+    if name == "zola_kept_today":
+        try:
+            from . import claim_writer
+            from . import notebook
+        except ImportError:
+            from world import claim_writer, notebook
+        ctx = claim_writer.live_context()
+        conn = ctx.get("conn")
+        if conn is None:
+            return _refused_unavailable()
+        day = str(payload.get("day") or "").strip()
+        if not day:
+            from datetime import datetime
+
+            day = datetime.now().astimezone().date().isoformat()
+        return json.dumps(
+            notebook.kept_on(conn, day, include_private=bool(payload.get("include_private")))
+        )
     if name == "zola_undo":
         return writes.write_undo()
     if name == "zola_forget_scope" and payload.get("scope"):

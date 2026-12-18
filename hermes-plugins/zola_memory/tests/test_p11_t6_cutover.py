@@ -898,7 +898,7 @@ class CutoverTests(unittest.TestCase):
     def test_switch_keeps_session_search(self) -> None:
         self._enable()
         names = [item["name"] for item in memory_tools.schemas()]
-        self.assertEqual(names, ["zola_save", "zola_undo", "zola_forget_scope"])
+        self.assertEqual(names, ["zola_save", "zola_kept_today", "zola_undo", "zola_forget_scope"])
         self.assertNotIn("session_search", names)
 
     def test_pending_answers_use_production_schema_fields(self) -> None:
@@ -949,7 +949,7 @@ class CutoverTests(unittest.TestCase):
             sort_keys=True,
         )
         digest = hashlib.sha256(blob.encode()).hexdigest()
-        self.assertEqual(digest, "74a62dbb5d40f38cc688eabaf0aac949aff907ee32cfedaa1fa2038f58570f65")
+        self.assertEqual(digest, "dafdd3bef550a3f46aedecc49119db966bcf0d1f66c25cac72e03120adba43fe")
 
     def test_old_rule_table_equals_base_capture(self) -> None:
         stored = json.loads((_CAPTURE).read_text(encoding="utf-8"))
@@ -1337,6 +1337,7 @@ class CutoverTests(unittest.TestCase):
     def test_a_held_save_on_a_lift_turn_asks_for_bring_back(self) -> None:
         approved = {
             "zola_save": "42a6ed2ef96821fcff1e1eae22141fc661fc051dd352d262ce2b25438999fe76",
+            "zola_kept_today": "ef557cd6b300d8f3c953727d67597a4659ef286f12293c99beaf11bfc28466d9",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
             "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
         }
@@ -1491,6 +1492,7 @@ class CutoverTests(unittest.TestCase):
     def test_a_lift_names_the_next_step_and_a_save_names_the_row(self) -> None:
         approved = {
             "zola_save": "42a6ed2ef96821fcff1e1eae22141fc661fc051dd352d262ce2b25438999fe76",
+            "zola_kept_today": "ef557cd6b300d8f3c953727d67597a4659ef286f12293c99beaf11bfc28466d9",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
             "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
         }

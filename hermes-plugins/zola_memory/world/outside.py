@@ -5,6 +5,7 @@ from __future__ import annotations
 INSIDE_TOOLS = frozenset(
     {
         "zola_save",
+        "zola_kept_today",
         "zola_undo",
         "zola_forget_scope",
         "memory",

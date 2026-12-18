@@ -362,6 +362,58 @@ def said_on(row: Any) -> str:
     return "Said %s. " % stamp[:10]
 
 
+def kept_on(conn: sqlite3.Connection, day: str, include_private: bool = False) -> Dict[str, Any]:
+    """Active notes for one local day, oldest first. Forgotten and set-aside rows are omitted."""
+    notes = []
+    private_count = 0
+    rows = conn.execute(
+        "SELECT * FROM notebook_entries WHERE record_state = 'active' ORDER BY indexed_at, import_key"
+    ).fetchall()
+    for row in rows:
+        stamp = str(row["indexed_at"] or "")
+        if _local_day(stamp) != day:
+            continue
+        if str(row["sensitivity"] or "") == "sensitive" and not include_private:
+            private_count += 1
+            continue
+        channel = str(row["source_channel"] or "")
+        label = str(row["source_label"] or "")
+        if label.startswith("shown:"):
+            label = label[len("shown:"):]
+        whose = label or channel or "Brian"
+        notes.append({"text": str(row["text"] or ""), "whose": whose, "line": recalled_line(row)})
+    private_line = ""
+    if private_count == 1:
+        private_line = "one private note"
+    elif private_count > 1:
+        private_line = "%s private notes" % private_count
+    return {
+        "ok": True,
+        "state": "complete",
+        "day": day,
+        "notes": notes,
+        "private_count": private_count,
+        "private_line": private_line,
+        "guidance": (
+            "Read the notes in order. Say whose words each one was. "
+            "If private_line is set, say that count and do not read those notes unless he asked for them. "
+            "Do not mention any other note."
+        ),
+    }
+
+
+def _local_day(stamp: str) -> str:
+    if not stamp:
+        return ""
+    try:
+        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return stamp[:10]
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone().date().isoformat()
+
+
 def recalled_line(row: Any) -> str:
     """How a note is shown. His line keeps the day. Hers keeps who said it."""
     text = str(row["text"] or "")
