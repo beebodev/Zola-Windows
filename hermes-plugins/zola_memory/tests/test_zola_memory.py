@@ -967,6 +967,7 @@ class TestTimeContextBuildAndHook(_TempHome):
         self.assertIn("only after a save in this turn returned complete", result["context"])
         self.assertIn("only when a note shown this turn has those words", result["context"])
         self.assertIn("If he asks to keep something, call zola_save", result["context"])
+        self.assertIn("his next message is yes", result["context"])
         self.assertIn("say you won't keep it", result["context"])
         marker = store.meta_get(provider._conn, store.META_LAST_INTERACTION_AT)
         self.assertEqual(marker, time_context.marker_iso(now))

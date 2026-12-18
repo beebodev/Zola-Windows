@@ -30,6 +30,7 @@ _TURN_TEXT: dict = {}
 _TURN_CHANNEL: dict = {}
 _TURN_LABEL: dict = {}
 _TURN_ORDER: dict = {}
+_YES_KEEP: dict = {}
 _CURRENT_TURN: dict = {}
 TURN_TEXT_CAP = 32000
 SHOWN_TURN_SPAN = 4
@@ -52,6 +53,7 @@ def clear_turn_text_for_tests() -> None:
     _TURN_LABEL.clear()
     _TURN_ORDER.clear()
     _CURRENT_TURN.clear()
+    _YES_KEEP.clear()
 
 
 def _drop_key(key) -> None:
@@ -69,8 +71,11 @@ def note_turn(session_id: str, turn_id: str) -> None:
     session_id = str(session_id or "")
     turn_id = str(turn_id or "")
     order = _TURN_ORDER.setdefault(session_id, [])
+    new_turn = not order or order[-1] != turn_id
     if not order or order[-1] != turn_id:
         order.append(turn_id)
+    if new_turn:
+        _advance_keep(session_id)
     if len(order) > SHOWN_TURN_SPAN:
         del order[:-SHOWN_TURN_SPAN]
     _CURRENT_TURN[session_id] = turn_id
@@ -98,6 +103,42 @@ def clear_shown(session_id: str = "") -> None:
         _drop_key(key)
     _TURN_ORDER.pop(session_id, None)
     _CURRENT_TURN.pop(session_id, None)
+    _YES_KEEP.pop(session_id, None)
+
+
+def offer_keep(session_id: str, line: str) -> None:
+    """The line she just asked him about. It is not written down."""
+    text = str(line or "").strip()
+    if not session_id or not text:
+        return
+    _YES_KEEP[str(session_id)] = {"line": text, "ready": False}
+
+
+def _advance_keep(session_id: str) -> None:
+    """His next message may answer. The one after that may not."""
+    row = _YES_KEEP.get(str(session_id))
+    if not row:
+        return
+    if not row.get("ready"):
+        row["ready"] = True
+        return
+    _YES_KEEP.pop(str(session_id), None)
+
+
+def take_ready_keep(session_id: str) -> str:
+    """The line waiting for this message, then drop it."""
+    row = _YES_KEEP.get(str(session_id))
+    if not row or not row.get("ready"):
+        return ""
+    _YES_KEEP.pop(str(session_id), None)
+    return str(row.get("line") or "")
+
+
+def drop_ready_keep(session_id: str) -> None:
+    """A message that is not a yes spends the offer."""
+    row = _YES_KEEP.get(str(session_id))
+    if row and row.get("ready"):
+        _YES_KEEP.pop(str(session_id), None)
 
 
 def turn_text(session_id: str) -> list:

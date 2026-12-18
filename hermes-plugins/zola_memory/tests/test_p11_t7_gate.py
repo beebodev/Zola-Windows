@@ -484,6 +484,59 @@ class GateTests(unittest.TestCase):
         )
         self.assertEqual(his["state"], "complete", his)
 
+    def test_more_ways_to_ask_and_a_yes_on_the_next_message(self) -> None:
+        check = "Bring the signed deed and a cashier's check."
+        other = "The buyer is nervous about the roof."
+        outside.note_turn("s-gate", "t1")
+        outside._remember(
+            "s-gate", {"text": check + " " + other}, turn_id="t1", channel="email",
+        )
+        for message in (
+            "Write that down.",
+            "Jot that down.",
+            "Hang on to the line about the check.",
+            "Put the check line in your notes.",
+            "Add the check line to my notes.",
+            "Don't lose the bit about the check.",
+            "I don't want to forget the check line.",
+        ):
+            self.conn.execute("DELETE FROM notebook_entries")
+            self.conn.commit()
+            kept = self._save({"said": check}, message=message)
+            self.assertEqual(kept["state"], "complete", (message, kept))
+        self.conn.execute("DELETE FROM notebook_entries")
+        self.conn.commit()
+        matters = self._save({"said": check}, message="That part about the check matters.")
+        self.assertEqual(matters["reason"], "ask_him", matters)
+        outside.note_turn("s-gate", "t2")
+        agreed = self._save({"said": check}, message="Yes.")
+        self.assertEqual(agreed["state"], "complete", agreed)
+        self.conn.execute("DELETE FROM notebook_entries")
+        self.conn.commit()
+        self._save({"said": check}, message="That part about the check matters.")
+        outside.note_turn("s-gate", "t3")
+        please = self._save({"said": check}, message="Yes please.")
+        self.assertEqual(please["state"], "complete", please)
+        self.conn.execute("DELETE FROM notebook_entries")
+        self.conn.commit()
+        self._save({"said": other}, message="That part about the roof matters.")
+        outside.note_turn("s-gate", "t4")
+        wrong = self._save({"said": check}, message="Yes.")
+        self.assertNotEqual(wrong["state"], "complete", wrong)
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM notebook_entries").fetchone()[0], 0
+        )
+        outside.clear_shown("s-gate")
+        outside.note_turn("s-gate", "t5")
+        outside._remember("s-gate", {"text": check}, turn_id="t5", channel="email")
+        bare = self._save({"said": check}, message="Yes.")
+        self.assertNotEqual(bare["state"], "complete", bare)
+        self._save({"said": check}, message="That part about the check matters.")
+        outside.note_turn("s-gate", "t6")
+        outside.note_turn("s-gate", "t7")
+        late = self._save({"said": check}, message="Yeah.")
+        self.assertNotEqual(late["state"], "complete", late)
+
     def test_his_words_are_kept_without_a_save_phrase(self) -> None:
         plain = self._save({"text": "My oil change is due in March."})
         self.assertEqual(plain["state"], "complete")

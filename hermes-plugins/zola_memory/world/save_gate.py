@@ -539,8 +539,15 @@ def _revise(ctx: dict, target: str, payload: dict, kind: str) -> str:
 
 _CHANGES = {"confirm", "correct", "retract", "link", "resolve", "end", "dispute"}
 _KEEP_ASK = (
-    "keep", "save", "remember", "note", "write down", "hold on to", "don't forget", "dont forget",
+    "keep", "save", "remember", "note", "notes",
+    "write down", "hold on to", "hang on to",
+    "don't forget", "dont forget", "do not forget",
+    "don't lose", "dont lose", "do not lose",
+    "don't want to forget", "dont want to forget", "do not want to forget",
 )
+_DOWN_VERBS = {"write", "jot", "put", "get"}
+_NOTES_VERBS = {"add", "put"}
+_YES = {"yes", "yeah", "sure", "please do", "go ahead", "yes please"}
 
 
 def _asks_to_keep(message: str) -> bool:
@@ -548,11 +555,21 @@ def _asks_to_keep(message: str) -> bool:
     words = _norm(message)
     if not words:
         return False
-    for phrase in ("write down", "hold on to", "don't forget", "dont forget"):
-        if phrase in words:
+    for phrase in _KEEP_ASK:
+        if " " in phrase and phrase in words:
             return True
     tokens = set(words.split())
-    return bool(tokens.intersection({"keep", "save", "remember", "note"}))
+    if tokens.intersection({"keep", "save", "remember", "note", "notes"}):
+        return True
+    if "down" in tokens and tokens.intersection(_DOWN_VERBS):
+        return True
+    if "notes" in tokens and tokens.intersection(_NOTES_VERBS):
+        return True
+    return False
+
+
+def _plain_yes(message: str) -> bool:
+    return _norm(message) in _YES
 
 
 def handle(payload: dict, ctx: dict) -> str:
@@ -578,7 +595,28 @@ def handle(payload: dict, ctx: dict) -> str:
             }
         )
     message = str(ctx.get("user_message") or "")
-    if _is_keep_request(message):
+    session = str(ctx.get("session_id") or "")
+    forced = None
+    if _plain_yes(message):
+        pending = outside.take_ready_keep(session)
+        if pending:
+            said = str(payload.get("said") or payload.get("text") or "").strip()
+            if not said or _plain_yes(said) or _norm(said) == _norm(pending):
+                payload["said"] = pending
+                payload.pop("text", None)
+                forced = {
+                    "stored": pending,
+                    "his": False,
+                    "item": _matching_item(session, pending),
+                }
+            else:
+                return _refuse(
+                    "not_the_line",
+                    "Say you did not keep it. That is not the line you asked him about.",
+                )
+    else:
+        outside.drop_ready_keep(session)
+    if forced is None and _is_keep_request(message):
         session = str(ctx.get("session_id") or "")
         offered = str(payload.get("said") or payload.get("text") or "").strip()
         if not outside.turn_sources(session):
@@ -609,16 +647,26 @@ def handle(payload: dict, ctx: dict) -> str:
                 )
             payload["said"] = exact
             payload.pop("text", None)
-    attributed = _attribute(payload, ctx)
+    if forced is None:
+        attributed = _attribute(payload, ctx)
+    else:
+        attributed = forced
     if attributed is not None and attributed.get("too_long"):
         return _refuse(
             "too_long",
             "Say you did not keep it. The sentence is too long to keep whole.",
         )
-    if attributed is not None and not attributed.get("his") and not _asks_to_keep(message):
+    if (
+        forced is None
+        and attributed is not None
+        and not attributed.get("his")
+        and not _asks_to_keep(message)
+    ):
+        outside.offer_keep(session, str(attributed.get("stored") or ""))
         return _refuse(
             "ask_him",
-            "Ask him if he wants it kept. Do not say you kept it.",
+            "Ask him if he wants it kept. Do not say you kept it. "
+            "If his next message is yes, call zola_save with this same line.",
         )
     if attributed is None and payload.get("claims"):
         # A claim proposal is checked against his message by the writer.

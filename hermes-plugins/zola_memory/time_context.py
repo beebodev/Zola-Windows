@@ -371,7 +371,8 @@ def handle_pre_llm_call(provider: Any, **kwargs: Any) -> Optional[dict]:
             "returned complete. For a password, PIN, lock code, or account number, "
             "say you won't keep it. Say it is already in your notes only when a note "
             "shown this turn has those words. If he asks to keep something, call zola_save. "
-            "A repeat is safe and returns already."
+            "A repeat is safe and returns already. If you asked whether to keep a line "
+            "and his next message is yes, call zola_save with that same line."
         )
         return {"context": block + notice + rule}
     except Exception:
