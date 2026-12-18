@@ -6,7 +6,7 @@ import threading
 from typing import TYPE_CHECKING, Dict, Optional
 
 if TYPE_CHECKING:
-    from provider import ZolaMemoryProvider
+    from .provider import ZolaMemoryProvider
 
 # P6-TIME: session→provider registry for pre_llm_call (never use module _provider) — P6-D05
 _PROVIDER_BY_SESSION: Dict[str, "ZolaMemoryProvider"] = {}
@@ -34,6 +34,11 @@ def remove(sid: str, p: "ZolaMemoryProvider") -> None:
     with _REGISTRY_LOCK:
         if sid and _PROVIDER_BY_SESSION.get(sid) is p:
             del _PROVIDER_BY_SESSION[sid]
+
+
+def session_ids() -> set:
+    with _REGISTRY_LOCK:
+        return set(_PROVIDER_BY_SESSION)
 
 
 def get(sid: str) -> Optional["ZolaMemoryProvider"]:

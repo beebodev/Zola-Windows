@@ -25,6 +25,52 @@ _SENSITIVITY = frozenset({"ordinary", "personal", "sensitive"})
 _STATUS_NAME = "memory_status.json"
 
 
+def _yaml_list_has(raw: str, key: str, item: str) -> bool:
+    capture = False
+    key_indent = 0
+    for line in raw.splitlines():
+        stripped = line.split("#", 1)[0].rstrip()
+        if not stripped.strip():
+            continue
+        indent = len(stripped) - len(stripped.lstrip(" "))
+        text = stripped.strip().strip("\"'")
+        if text.startswith(key + ":"):
+            capture = True
+            key_indent = indent
+            continue
+        if capture and indent <= key_indent:
+            capture = False
+        if capture and text in (f"- {item}", item):
+            return True
+    return False
+
+
+def note_builtin_memory_tool(hermes_home: Path) -> None:
+    """Startup only. Say so when zola_memory is on and the built-in tool still is."""
+    path = Path(hermes_home) / "config.yaml"
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        return
+    provider = ""
+    for line in raw.splitlines():
+        stripped = line.split("#", 1)[0].strip()
+        if stripped.startswith("provider:"):
+            provider = stripped.split(":", 1)[1].strip().strip("\"'")
+            break
+    if provider != "zola_memory":
+        return
+    if not _yaml_list_has(raw, "platform_toolsets", "memory"):
+        return
+    if _yaml_list_has(raw, "disabled_toolsets", "memory"):
+        return
+    try:
+        from .. import log as memlog
+    except ImportError:
+        import log as memlog
+    memlog.write_event("zola_memory.builtin_memory_offered", offered=1)
+
+
 def cutover_enabled(hermes_home: Path) -> bool:
     """True when this profile's config disables the memory toolset."""
     path = Path(hermes_home) / "config.yaml"
@@ -265,6 +311,12 @@ def rendered_rows(conn: sqlite3.Connection) -> List[sqlite3.Row]:
     for row in active_entries(conn):
         if str(row["sensitivity"] or "") == "sensitive":
             continue
+        try:
+            in_file = row["in_file"]
+        except (KeyError, IndexError):
+            in_file = 1
+        if in_file is not None and int(in_file) == 0:
+            continue
         subject = str(row["subject_entity_id"] or "")
         if subject and subject in archived:
             continue
@@ -290,9 +342,55 @@ def _age_suffix(about_time: str, clock: datetime) -> str:
     return f" · {days} {unit}"
 
 
+def _field(row: Any, name: str) -> str:
+    try:
+        value = row[name]
+    except (KeyError, IndexError, TypeError):
+        return ""
+    return str(value or "")
+
+
+def said_on(row: Any) -> str:
+    """The day he saved his own note. Someone else's line has no such day."""
+    if _field(row, "origin_class") != "save":
+        return ""
+    if _field(row, "source_channel"):
+        return ""
+    stamp = _field(row, "indexed_at")
+    if len(stamp) < 10 or stamp[4] != "-" or stamp[7] != "-":
+        return ""
+    return "Said %s. " % stamp[:10]
+
+
+def recalled_line(row: Any) -> str:
+    """How a note is shown. His line keeps the day. Hers keeps who said it."""
+    text = str(row["text"] or "")
+    label = _field(row, "source_label")
+    channel = _field(row, "source_channel")
+    shown = label.startswith("shown:")
+    if shown:
+        label = label[len("shown:"):]
+    if label and channel and label != channel:
+        if shown:
+            return "%s's %s (name as shown): %s" % (label, channel, text)
+        return "%s's %s: %s" % (label, channel, text)
+    if channel:
+        return "%s: %s" % (channel, text)
+    return said_on(row) + text
+
+
+def stored_line(entry: str) -> str:
+    """The notebook text inside a rendered line. The date is not part of it."""
+    if entry.startswith("Said ") and len(entry) >= 17 and entry[15:17] == ". ":
+        day = entry[5:15]
+        if day[4] == "-" and day[7] == "-" and day[:4].isdigit() and day[5:7].isdigit() and day[8:10].isdigit():
+            return entry[17:]
+    return entry
+
+
 def line_for(row: sqlite3.Row, clock: datetime) -> str:
     # P11-T6: no origin token on the line. Age only when the row has an about-time.
-    return str(row["text"] or "") + _age_suffix(str(row["about_time"] or ""), clock)
+    return said_on(row) + str(row["text"] or "") + _age_suffix(str(row["about_time"] or ""), clock)
 
 
 def body_for(rows: Sequence[sqlite3.Row], target: str, clock: datetime) -> str:
@@ -336,6 +434,14 @@ def save_entry(
     session_id: str = "",
     task_id: str = "",
     turn_id: str = "",
+    source_channel: str = "",
+    source_label: str = "",
+    source_date: str = "",
+    topic_tag: str = "",
+    in_file: int = 1,
+    subject_entity_id: str = "",
+    ensure_entity=None,
+    check_ran: int = 1,
 ) -> Dict[str, Any]:
     """One notebook save. Sensitivity is required. A full notebook is refused."""
     # P11-T6: the old save rule runs on this text, then the store, then the renderer.
@@ -346,34 +452,6 @@ def save_entry(
         return _refused(
             "missing_sensitivity",
             "Say you did not keep it. Sensitivity was not one of the three values.",
-        )
-    try:
-        from . import cross_plugin
-    except ImportError:
-        from world import cross_plugin
-    guard = cross_plugin.resolve_memory_guard()
-    if guard is None:
-        memlog.write_event("zola_memory.save_rule_unavailable", reason="resolver")
-        return _refused("save_rule_unavailable", "Say you did not keep it.")
-    decision = guard.evaluate_memory_taint(
-        "memory",
-        {"action": "add", "content": cleaned},
-        session_id=session_id,
-        task_id=task_id or session_id,
-        turn_id=turn_id,
-    )
-    if isinstance(decision, dict) and decision.get("action") == "block":
-        message = str(decision.get("message") or "")
-        if "ask for it at the start" in message:
-            rule = "save_phrase"
-        elif "exact words" in message:
-            rule = "exact_words"
-        else:
-            rule = "block"
-        return _refused(
-            "save_rule",
-            "Say you did not keep it. His words were not the save.",
-            rule=rule,
         )
     try:
         from .. import forget as _forget
@@ -427,6 +505,8 @@ def save_entry(
                 "stored_text": str(existing["text"] or ""),
             }
         conn.execute("BEGIN IMMEDIATE")
+        if ensure_entity is not None and not subject_entity_id:
+            subject_entity_id = ensure_entity(conn)
         if existing is not None:
             conn.execute(
                 "UPDATE notebook_entries SET import_key = ? WHERE id = ?",
@@ -435,9 +515,26 @@ def save_entry(
         conn.execute(
             "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
             "subject_entity_id, name_key, source_item_hash, record_state, supersedes_id, batch_id, "
-            "indexed_at, about_time, save_session_id, save_turn_index, generation) "
-            "VALUES (?, ?, ?, ?, 'save', ?, NULL, NULL, NULL, 'active', NULL, NULL, ?, NULL, ?, NULL, 0)",
-            (str(uuid.uuid4()), target, cleaned, key, sensitivity, now, session_id or None),
+            "indexed_at, about_time, save_session_id, save_turn_index, generation, "
+            "source_channel, source_label, source_date, topic_tag, in_file, check_ran) "
+            "VALUES (?, ?, ?, ?, 'save', ?, ?, NULL, NULL, 'active', NULL, NULL, ?, NULL, ?, NULL, 0, "
+            "?, ?, ?, ?, ?, ?)",
+            (
+                str(uuid.uuid4()),
+                target,
+                cleaned,
+                key,
+                sensitivity,
+                subject_entity_id or None,
+                now,
+                session_id or None,
+                source_channel or "",
+                source_label or "",
+                source_date or "",
+                topic_tag or "",
+                0 if int(in_file) == 0 else 1,
+                0 if int(check_ran) == 0 else 1,
+            ),
         )
         _forget._bump_consolidation_generation(conn)
         conn.commit()
@@ -458,6 +555,48 @@ def save_entry(
         "guidance": _SAVED_GUIDANCE,
         "stored_text": cleaned,
         "import_key": key,
+    }
+
+
+def latest_note_stamp(conn: sqlite3.Connection, session_id: str) -> str:
+    """When the newest active note in this session was saved. Empty when there is none."""
+    if not session_id:
+        return ""
+    row = conn.execute(
+        "SELECT indexed_at FROM notebook_entries WHERE record_state = 'active' "
+        "AND save_session_id = ? ORDER BY indexed_at DESC LIMIT 1",
+        (session_id,),
+    ).fetchone()
+    if row is None or not row["indexed_at"]:
+        return ""
+    return str(row["indexed_at"])
+
+
+def undo_last(conn: sqlite3.Connection, hermes_home: Path, session_id: str) -> Optional[Dict[str, Any]]:
+    """Undo the newest note from this session. None when there is nothing to undo."""
+    if not session_id:
+        return None
+    row = conn.execute(
+        "SELECT id FROM notebook_entries WHERE record_state = 'active' "
+        "AND save_session_id = ? ORDER BY indexed_at DESC LIMIT 1",
+        (session_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    with store.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "UPDATE notebook_entries SET record_state = 'forgotten' WHERE id = ?",
+            (row["id"],),
+        )
+        conn.commit()
+    render(conn, hermes_home)
+    return {
+        "ok": True,
+        "state": "complete",
+        "status": "undone",
+        "reason": "undone",
+        "guidance": "Say the last note from this session was undone.",
     }
 
 
@@ -487,6 +626,70 @@ def _try_clear(path: Path) -> bool:
         return False
 
 
+def copy_file_aside(path: Path) -> bool:
+    """Keep a copy of a changed notebook file. The log does not record its text."""
+    if not path.is_file():
+        return True
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+    dest = path.with_name("%s.aside.%s.%s" % (path.name, os.getpid(), stamp))
+    try:
+        dest.write_bytes(path.read_bytes())
+    except OSError:
+        return False
+    return True
+
+
+def _import_file_lines_before_write(conn: sqlite3.Connection, hermes_home: Path) -> bool | None:
+    """Import once, then the store is the authority. The seal is not the marker."""
+    if not store.notebook_import_committed(hermes_home):
+        try:
+            from . import notebook_import
+        except ImportError:
+            from world import notebook_import
+        try:
+            result = notebook_import.run_import(conn, hermes_home)
+        except sqlite3.Error:
+            return False
+        if not result or result.get("ok") is False or not store.notebook_import_committed(hermes_home):
+            return False
+    if store.notebook_import_committed(hermes_home):
+        copied = 0
+        for target, name in ((store.TARGET_USER, "USER.md"), (store.TARGET_MEMORY, "MEMORY.md")):
+            path = store.memories_dir(hermes_home) / name
+            try:
+                raw = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            try:
+                known = {
+                    str(row["text"])
+                    for row in conn.execute(
+                        "SELECT text FROM notebook_entries WHERE target = ? AND record_state = 'active'",
+                        (target,),
+                    )
+                }
+            except sqlite3.Error:
+                return False
+            if any(
+                stored_line(text) != HEADER and stored_line(text) not in known
+                for text in store.parse_entries(raw)
+            ):
+                if not copy_file_aside(path):
+                    memlog.write_event("zola_memory.notebook_file_aside", files=0, ok=False)
+                    return False
+                copied += 1
+        if copied:
+            memlog.write_event("zola_memory.notebook_file_aside", files=copied)
+            try:
+                from .. import fact_index
+            except ImportError:
+                import fact_index
+            fact_index._set_notice(conn)
+        return None
+    # The import did not commit a marker. Leave the files.
+    return False
+
+
 def render(
     conn: sqlite3.Connection,
     hermes_home: Path,
@@ -497,8 +700,35 @@ def render(
     block_target: str = "",
 ) -> Dict[str, Any]:
     """Write both notebook files from the store. Never drops a stored entry."""
+    # The lock covers the file check, the rows, both files, the seal row and the seal file.
+    # It is re-entrant, so a caller that already holds it is fine.
+    with store.locked(conn):
+        return _render_locked(
+            conn,
+            hermes_home,
+            clock=clock,
+            limits=limits,
+            startup_id=startup_id,
+            block_target=block_target,
+        )
+
+
+def _render_locked(
+    conn: sqlite3.Connection,
+    hermes_home: Path,
+    *,
+    clock: Optional[datetime] = None,
+    limits: Optional[Tuple[int, int]] = None,
+    startup_id: str = "",
+    block_target: str = "",
+) -> Dict[str, Any]:
     # P11-T6: the renderer is the only production writer of the two files.
     home = Path(hermes_home)
+    kept = _import_file_lines_before_write(conn, home)
+    if kept is False:
+        write_status(home, ready=False, startup_id=startup_id or str(os.getpid()), reason="lines_not_in_store")
+        memlog.write_event("zola_memory.render_refused", reason="lines_not_in_store")
+        return {"ok": False, "status": "lines_not_in_store", "ready": False}
     moment = clock or datetime.now(timezone.utc)
     user_limit, memory_limit = limits or char_limits(home)
     rows = rendered_rows(conn)

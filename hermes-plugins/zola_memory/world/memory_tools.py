@@ -33,10 +33,11 @@ _CLAIM = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
-        "subject_id": {"type": "string"},
         "predicate": {"type": "string"},
         "claim_kind": {"type": "string"},
         "value_text": {"type": "string"},
+        "who": {"type": "string"},
+        "what": {"type": "string"},
     },
 }
 
@@ -44,10 +45,19 @@ _SCHEMAS = (
     {
         "name": "zola_save",
         "description": (
-            "Keep a note Brian asked you to remember. "
-            "about is brian_or_people or world. "
-            "sensitivity is ordinary, personal, or sensitive. "
-            "Say you kept it only when the result state is complete."
+            "Save something lasting that Brian just told you, including a decision or a change of plan. "
+            "He does not have to say remember. "
+            "This is the only tool for that. Do not write it with the memory file tool. "
+            "said is his exact words, copied, not reworded. "
+            "When he asks you to keep something you showed him, said is that line copied from it, "
+            "not his request, and the note keeps whose words they were. "
+            "A request to keep something is not itself a note. "
+            "If you cannot tell which line he means, ask. "
+            "Do not save a question. "
+            "Never save a password, PIN, code for a lock or alarm, or an account, card or ID number, and tell him so. "
+            "If you do not keep it, say so only when he asked you to keep it. "
+            "It was kept only if the state is complete. "
+            "You may only say you kept what stored_text says."
         ),
         "parameters": {
             "type": "object",
@@ -58,17 +68,41 @@ _SCHEMAS = (
                     "enum": ["propose", "confirm", "correct", "retract", "link", "resolve", "end", "dispute"],
                 },
                 "claims": {"type": "array", "items": _CLAIM},
-                "link_id": {"type": "string"},
-                "mention_id": {"type": "string"},
-                "entity_id": {"type": "string"},
-                "target_id": {"type": "string"},
                 "by_whom": {"type": "string"},
                 "reason_text": {"type": "string"},
                 "predicate": {"type": "string"},
                 "claim_kind": {"type": "string"},
                 "value_text": {"type": "string"},
-                "subject_id": {"type": "string"},
+                "said": {
+                    "type": "string",
+                    "description": (
+                        "His exact words for this save, copied from this message or the one before it. "
+                        "Do not reword them."
+                    ),
+                },
+                "who": {
+                    "type": "string",
+                    "description": (
+                        "The subject, in his words. For a parent, the parent. "
+                        "For owns, uses, or leases, the person."
+                    ),
+                },
+                "what": {
+                    "type": "string",
+                    "description": (
+                        "The object, in his words. For a parent, the child. "
+                        "For a vehicle, the vehicle."
+                    ),
+                },
+                "ask": {"type": "boolean"},
                 "text": {"type": "string"},
+                "subject": {"type": "string"},
+                "kind": {"type": "string"},
+                "heard_from": {"type": "string"},
+                "source_label": {"type": "string"},
+                "source_channel": {"type": "string"},
+                "source_date": {"type": "string"},
+                "topic": {"type": "string"},
                 "about": {
                     "type": "string",
                     "enum": ["brian_or_people", "world"],
@@ -123,8 +157,38 @@ _SCHEMAS = (
 )
 
 
+_NOTE_FIELDS = ("said", "about", "sensitivity", "topic")
+
+
+def _stage_off() -> bool:
+    try:
+        from . import stages
+    except ImportError:
+        from world import stages
+    return all(value is None for value in stages.PREDICATE_STAGE.values())
+
+
 def schemas() -> tuple[Dict[str, Any], ...]:
-    return _SCHEMAS
+    """While the stage is off, a save offers only what a note needs."""
+    if not _stage_off():
+        return _SCHEMAS
+    offered = []
+    for item in _SCHEMAS:
+        if item["name"] != "zola_save":
+            offered.append(item)
+            continue
+        props = item["parameters"]["properties"]
+        offered.append(
+            {
+                **item,
+                "parameters": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {key: props[key] for key in _NOTE_FIELDS},
+                },
+            }
+        )
+    return tuple(offered)
 
 
 def handle(name: str, args: dict | None = None, **kwargs: Any) -> str:
@@ -142,58 +206,13 @@ def handle(name: str, args: dict | None = None, **kwargs: Any) -> str:
     ):
         kwargs.pop(banned, None)
     payload = args or {}
-    if name == "zola_save" and (payload.get("text") or payload.get("sensitivity")):
+    if name == "zola_save":
         try:
             from . import claim_writer
-            from . import notebook
+            from . import save_gate
         except ImportError:
-            from world import claim_writer, notebook
-        ctx = claim_writer.live_context()
-        conn = ctx.get("conn")
-        if conn is None:
-            return _refused_unavailable()
-        return json.dumps(
-            notebook.save_entry(
-                conn,
-                notebook.profile_home(),
-                str(payload.get("text") or ""),
-                str(payload.get("sensitivity") or ""),
-                about=str(payload.get("about") or ""),
-                session_id=str(ctx.get("session_id") or ""),
-                task_id=str(ctx.get("session_id") or ""),
-                turn_id=str(ctx.get("turn_id") or ""),
-            )
-        )
-    if name == "zola_save":
-        op = str(payload.get("op") or "propose")
-        spec = {
-            "subject_id": payload.get("subject_id"),
-            "predicate": payload.get("predicate"),
-            "claim_kind": payload.get("claim_kind") or "statement",
-            "value_text": payload.get("value_text") or "",
-        }
-        if op == "propose":
-            return writes.write_propose(payload.get("claims") or [])
-        if op == "confirm":
-            return writes.write_confirm(payload.get("link_id") or "", payload.get("by_whom") or "")
-        if op == "correct":
-            return writes.write_correct(payload.get("target_id") or "", spec)
-        if op == "retract":
-            return writes.write_retract(payload.get("target_id") or "", spec)
-        if op == "link":
-            return writes.write_link(payload.get("target_id") or "", spec)
-        if op == "resolve":
-            return writes.write_resolve(
-                payload.get("mention_id") or "",
-                payload.get("entity_id") or "",
-                payload.get("reason_text") or "",
-                payload.get("by_whom") or "",
-            )
-        if op == "end":
-            return writes.write_end(payload.get("target_id") or "", (), spec)
-        if op == "dispute":
-            return writes.write_dispute(payload.get("target_id") or "", spec)
-        return json.dumps({"ok": False, "status": "not_saved", "reason": "unknown_op"})
+            from world import claim_writer, save_gate
+        return save_gate.handle(payload, claim_writer.live_context())
     if name == "zola_undo":
         return writes.write_undo()
     if name == "zola_forget_scope" and payload.get("scope"):

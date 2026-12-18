@@ -346,7 +346,7 @@ class AuditAndQueueTests(_Home):
         now = datetime(2026, 10, 4, tzinfo=timezone.utc)
         self.assertEqual(
             fingerprints.capture(self.conn, "s", "email", "item-b", "h", "hello there friend", now, generation=0),
-            "present",
+            "closed",
         )
         forget._recovery(
             self.conn,
@@ -610,7 +610,7 @@ class EraseAndHealthTests(_Home):
             if name.endswith(("_data", "_idx", "_content", "_docsize", "_config")):
                 continue
             self.assertIn(name, registered, name)
-        self.assertEqual(store.meta_get(self.conn, store.META_SCHEMA_VERSION), "8")
+        self.assertEqual(store.meta_get(self.conn, store.META_SCHEMA_VERSION), "13")
 
     def test_archive_hides_the_object_and_lift_leaves_health(self) -> None:
         forget.apply_scope(self.conn, {"scope_kind": "archive", "entity_id": "micah"})

@@ -56,10 +56,21 @@ def _save_pending(conn: sqlite3.Connection, row: Dict[str, Any]) -> None:
 
 
 def _seen(conn: sqlite3.Connection, session_id: str, channel: str) -> List[sqlite3.Row]:
+    columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+    if "tool_name" in columns:
+        return list(
+            conn.execute(
+                "SELECT item_id, channel, turn_id, seen_at, tool_name FROM fingerprint_seen "
+                "WHERE session_id = ? AND channel = ? AND state IN ('present', 'closed') "
+                "ORDER BY seen_at DESC",
+                (session_id, channel),
+            ).fetchall()
+        )
     return list(
         conn.execute(
             "SELECT item_id, channel, turn_id, seen_at FROM fingerprint_seen "
-            "WHERE session_id = ? AND channel = ? ORDER BY seen_at DESC",
+            "WHERE session_id = ? AND channel = ? AND state IN ('present', 'closed') "
+            "ORDER BY seen_at DESC",
             (session_id, channel),
         ).fetchall()
     )
@@ -81,7 +92,7 @@ def _seen_tools(conn: sqlite3.Connection, session_id: str, tools: tuple) -> List
 # There is no second Hermes tool whose capture channel is a text list.
 _CHANNEL_TOOLS = {
     "email": {"read": ("gmail_read",), "list": ("gmail_search",)},
-    "text": {"read": ("phone_read_texts",), "list": ()},
+    "text": {"read": ("phone_read_texts", "text"), "list": ()},
 }
 
 
@@ -176,10 +187,12 @@ def _gmail_message_id(session_id: str, row) -> str:
     recorded = []
     try:
         try:
-            from hermes_plugins.zola_workspace import recorded_results
+            from . import cross_plugin
         except ImportError:
-            import recorded_results
-        recorded = recorded_results.live_records(session_id, recorded_results.KIND_GMAIL)
+            from world import cross_plugin
+        recorded_results = cross_plugin.resolve_workspace("recorded_results", "live_records")
+        if recorded_results is not None:
+            recorded = recorded_results.live_records(session_id, recorded_results.KIND_GMAIL)
     except Exception:
         recorded = []
     matched = [item for item in recorded if not turn_id or str(item.get("turn_id") or "") == turn_id]
@@ -244,18 +257,35 @@ def _ask_which(conn, session_id: str, channel: str, rows) -> str:
 def _forget_channel(conn, home, session_id, channel, count) -> str:
     del count
     tools = _CHANNEL_TOOLS.get(channel) or {"read": (), "list": ()}
-    reads = _seen_tools(conn, session_id, tools["read"])
+    emails = _seen(conn, session_id, "email") if channel == "email" else []
+    search_rows = []
+    read_rows = []
+    for row in emails:
+        try:
+            tool = str(row["tool_name"] or "")
+        except (KeyError, IndexError):
+            tool = ""
+        if tool == "gmail_search":
+            search_rows.append(row)
+        else:
+            read_rows.append(row)
+    reads = _seen_tools(conn, session_id, tools["read"]) + read_rows
     if reads:
-        chosen = reads[0]
-        source_key = _source_key(channel, session_id, chosen)
-        if not source_key:
+        chosen = None
+        source_key = ""
+        for row in reads:
+            source_key = _source_key(channel, session_id, row)
+            if source_key:
+                chosen = row
+                break
+        if chosen is None:
             return _result(
                 "refused",
                 "not_found",
                 "Say you couldn't find it. Do not say anything was removed.",
             )
         return json.dumps(_forget_one(conn, home, chosen, source_key, channel))
-    listed = _seen_tools(conn, session_id, tools["list"])
+    listed = search_rows + _seen_tools(conn, session_id, tools["list"])
     if listed:
         return _ask_which(conn, session_id, channel, listed)
     return _result(
@@ -622,11 +652,7 @@ def _latest_user_text(session_id: str) -> str:
         if (name == "turn_context" or name.endswith(".turn_context")) and hasattr(mod, "get_record")
     ]
     if not modules:
-        try:
-            import turn_context
-        except ImportError:
-            return ""
-        modules = [turn_context]
+        return ""
     for mod in modules:
         record = mod.get_record(turn_id)
         if record is None:

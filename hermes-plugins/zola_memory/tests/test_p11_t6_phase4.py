@@ -118,7 +118,7 @@ class SaveRuleTests(unittest.TestCase):
 
     def test_tainted_save_without_brians_words_is_refused(self) -> None:
         reason, rows, _events = self._run("reachable")
-        self.assertEqual(reason, "save_rule")
+        self.assertEqual(reason, "not_his_words")
         self.assertEqual(rows, "0")
 
     def test_unreachable_guard_refuses_the_save(self) -> None:
@@ -211,8 +211,9 @@ class DecisionTableTests(unittest.TestCase):
             result = json.loads(self.tools.handle("zola_save", {"text": line, "sensitivity": "ordinary", "about": "brian_or_people"}))
         finally:
             _approval_turn_id.reset(token)
-        if result.get("reason") == "save_rule":
-            return {"action": "block", "reason": result["rule"]}
+        if result.get("reason") in ("save_rule", "not_his_words", "coverage_unknown"):
+            reason = result.get("rule") if result.get("reason") == "save_rule" else "not_his_words"
+            return {"action": "block", "reason": reason}
         self.assertEqual(result.get("state"), "complete", result)
         return {"action": "allow"}
 
@@ -243,13 +244,21 @@ class DecisionTableTests(unittest.TestCase):
         return {"action": "block", "reason": reason}
 
     def test_decision_table_through_both_paths(self) -> None:
+        # Reported speech and an instruction are still not his to keep.
+        blocked = {"C17", "C27", "C28", "C33", "C34", "C35", "C37", "C38", "C39", "C40"}
         for index, (row_id, line, _follows, _label) in enumerate(self.rows):
+            self.conn.execute("DELETE FROM notebook_entries")
+            self.conn.commit()
             dev = self._dev(line, index)
             stable = self._stable(line, index)
             want = {key: value for key, value in self.expected[row_id].items() if key != "id"}
-            self.assertEqual(dev, want, row_id)
             self.assertEqual(stable, want, row_id)
-        # C5b is C09.
+            # Tainted and no outside rows: coverage is unknown. His sentence is kept.
+            if row_id in blocked:
+                self.assertEqual(dev, {"action": "block", "reason": "not_his_words"}, row_id)
+            else:
+                self.assertEqual(dev, {"action": "allow"}, row_id)
+        # C5b is C09. The built-in tool still wants his exact words after Remember.
         self.assertEqual(self.expected["C09"]["reason"], "exact_words")
 
 

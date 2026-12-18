@@ -153,6 +153,27 @@ class HookOrderTests(unittest.TestCase):
         turn_context.pre_llm_call_hook(**self.kwargs)
         self.assertEqual(origin.pending_count_for_tests(self.session), 0)
 
+    def test_either_hook_order_recalls_this_turn_only(self) -> None:
+        import command_forward
+
+        # Workspace hook first: the ticket is consumed, then this turn's recall.
+        turn_context.pre_llm_call_hook(**self.kwargs)
+        first = adapter_mod.pre_llm_call_hook(**self.kwargs)
+        self.assertIn(SUMMARY, str((first or {}).get("context") or ""))
+        origin.mint(self.session, "unrelated weather")
+        later_kwargs = dict(self.kwargs, turn_id="turn-later", user_message="unrelated weather")
+        turn_context.pre_llm_call_hook(**later_kwargs)
+        later = adapter_mod.pre_llm_call_hook(**later_kwargs)
+        later_text = str((later or {}).get("context") or "") if isinstance(later, dict) else ""
+        self.assertNotIn(SUMMARY, later_text)
+        # Memory owner first: it records and consumes, then the adapter recalls.
+        command_forward.clear_recall_for_tests()
+        origin.mint(self.session, QUERY)
+        memory_kwargs = dict(self.kwargs, turn_id="turn-mem")
+        command_forward.recall_once(**memory_kwargs)
+        early = adapter_mod.pre_llm_call_hook(**memory_kwargs)
+        self.assertIn(SUMMARY, str((early or {}).get("context") or ""))
+
 
 if __name__ == "__main__":
     unittest.main()

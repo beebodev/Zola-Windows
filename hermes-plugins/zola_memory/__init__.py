@@ -199,6 +199,32 @@ def post_tool_call_hook(*, tool_name: str = "", result: Any = None, **kwargs: An
         from . import fact_index
     except ImportError:
         import fact_index
+    if str(kwargs.get("status") or "") == "blocked":
+        try:
+            from .world import outside
+        except ImportError:
+            from world import outside
+        outside.close_blocked(
+            tool_name=str(tool_name or ""),
+            session_id=str(kwargs.get("session_id") or ""),
+            tool_call_id=kwargs.get("tool_call_id"),
+            args=kwargs.get("args") or {},
+        )
+    else:
+        try:
+            from .world import outside
+        except ImportError:
+            from world import outside
+        outside.capture_inline(
+            tool_name=str(tool_name or ""),
+            result=result,
+            status=kwargs.get("status"),
+            session_id=str(kwargs.get("session_id") or ""),
+            tool_call_id=kwargs.get("tool_call_id"),
+            turn_id=str(kwargs.get("turn_id") or ""),
+            task_id=str(kwargs.get("task_id") or ""),
+            args=kwargs.get("args") or {},
+        )
     if str(tool_name or "") != "memory":
         return
     if not fact_index.memory_tool_result_committed(result):

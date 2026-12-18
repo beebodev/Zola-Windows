@@ -83,26 +83,23 @@ def _finish(token: int) -> None:
 
 
 def load_turn_context():
-    """The same import the serve process uses. None when the workspace plugin is absent."""
+    """The workspace turn record already loaded in this process. None when it is absent."""
     # P11-T4: her turn record is workspace state. The length is logged, never the text.
     try:
-        from hermes_plugins.zola_workspace import turn_context
+        from . import cross_plugin
     except ImportError:
-        try:
-            import turn_context
-        except ImportError:
-            return None
-    return turn_context
+        from world import cross_plugin
+    return cross_plugin.resolve_workspace("turn_context")
 
 
 def _session_tainted(session_id: str) -> bool:
     try:
-        from hermes_plugins.zola_workspace import taint as workspace_taint
+        from . import cross_plugin
     except ImportError:
-        try:
-            import taint as workspace_taint
-        except ImportError:
-            return True
+        from world import cross_plugin
+    workspace_taint = cross_plugin.resolve_workspace("taint", "is_tainted")
+    if workspace_taint is None:
+        return True
     try:
         return bool(workspace_taint.is_tainted(session_id))
     except Exception:
@@ -154,17 +151,26 @@ def _evaluate(session_id: str, turn_id: str) -> dict:
             conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
             conn.row_factory = sqlite3.Row
             try:
-                coverage = fingerprints.coverage(
-                    conn, session_id, tainted=_session_tainted(session_id), now=now
-                )
-                decision = claim_writer.decide_stored(
-                    conn,
-                    session_id,
-                    message,
-                    coverage=coverage,
-                    zola_context=zola_context,
-                    now=now,
-                )
+                lineage = fingerprints.resolve_lineage(session_id)
+                if lineage == fingerprints.LINEAGE_UNRESOLVED:
+                    coverage = "unknown"
+                    decision = claim_writer.decide(
+                        message, [], coverage="unknown", zola_context=zola_context
+                    )
+                else:
+                    coverage = fingerprints.coverage(
+                        conn, session_id, tainted=_session_tainted(session_id), now=now,
+                        lineage_key=lineage,
+                    )
+                    decision = claim_writer.decide_stored(
+                        conn,
+                        session_id,
+                        message,
+                        coverage=coverage,
+                        zola_context=zola_context,
+                        now=now,
+                        lineage_key=lineage,
+                    )
             finally:
                 conn.close()
     spans = decision.get("spans") or []

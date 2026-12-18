@@ -50,7 +50,7 @@ def _store_module():
     if len(found) == 1:
         return found[0]
     try:
-        from zola_memory import store as store_mod
+        from . import store as store_mod
     except ImportError:
         import store as store_mod
     return store_mod
@@ -652,9 +652,12 @@ def _add_anchor_candidate(conn, reasons, key, anchor_id, applicable) -> None:
 
 def _resolve_unshared(hash_value: str, identifier_type: str):
     try:
-        from zola_workspace import contact_index
+        from .world import cross_plugin
     except ImportError:
-        import contact_index
+        from world import cross_plugin
+    contact_index = cross_plugin.resolve_workspace("contact_index")
+    if contact_index is None:
+        return None
     if identifier_type == "phone":
         return contact_index.resolve_person_by_phone_hash(hash_value)
     if identifier_type == "email":
@@ -713,6 +716,25 @@ def _hold(conn, entity_id: str) -> None:
 def _require_held(conn, entity_id: str) -> None:
     if entity_id not in _held_ids.get(id(conn), ()):
         raise ValueError("entity id was not returned by this writer")
+
+
+def resolve_spoken(conn: sqlite3.Connection, name: str) -> dict:
+    """One exact name, or ask, or none. A miss does not insert a row."""
+    key = _name_key(name)
+    if not key:
+        return {"status": "none"}
+    matched = [
+        row
+        for row in conn.execute(
+            "SELECT id, name, kind FROM entities WHERE status = 'active'"
+        )
+        if _name_key(row["name"]) == key
+    ]
+    if len(matched) == 1:
+        return {"status": "one", "id": matched[0]["id"], "kind": matched[0]["kind"]}
+    if len(matched) > 1:
+        return {"status": "ask", "name": str(name or "").strip()}
+    return {"status": "none"}
 
 
 def _require_kind(kind: str) -> None:

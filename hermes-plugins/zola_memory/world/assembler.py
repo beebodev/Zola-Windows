@@ -34,6 +34,14 @@ except ImportError:
     from world import stages
 
 LOG_ASSEMBLE = "zola_memory.assemble"
+# Appended to the user message by Hermes. Bare lines there look like what he just said.
+NOTES_HEADING = (
+    "[Background from earlier. Already kept. Not his current message.]"
+)
+EPISODE_HEADING = (
+    "[Past conversation. Not a saved note. A save he asks for now still goes ahead.]"
+)
+RECALL_BANNER = NOTES_HEADING
 WHICH_X_STAGE = "identity_ask_which"
 @dataclass
 class AssembledItem:
@@ -153,7 +161,7 @@ def assemble(
     text_parts: List[str] = []
     if resumed_note:
         text_parts.append(resumed_note)
-    body = _render_items(items, budget_chars)
+    body = _recall_text(items, budget_chars)
     if body:
         text_parts.append(body)
     text = "\n\n".join(text_parts)
@@ -176,6 +184,48 @@ def assemble(
         item_count=len(items),
         withheld_sensitive=withheld,
     )
+
+
+def _recall_text(items: Sequence[AssembledItem], budget: int) -> str:
+    """Notes and episodes get separate headings. Only notes are called kept."""
+    groups: List[tuple] = []
+    kind = ""
+    bucket: List[AssembledItem] = []
+
+    def flush() -> None:
+        if bucket:
+            groups.append((kind, list(bucket)))
+
+    for item in items:
+        group = (
+            "episode" if item.kind == "episode_block"
+            else "note" if item.kind == "notebook"
+            else "other"
+        )
+        if group != kind:
+            flush()
+            bucket = []
+            kind = group
+        bucket.append(item)
+    flush()
+    out: List[str] = []
+    used = 0
+    for group, rows in groups:
+        room = budget - used if budget > 0 else 0
+        body = _render_items(rows, room if budget > 0 else 0)
+        if not body:
+            continue
+        if group == "episode":
+            chunk = EPISODE_HEADING + "\n" + body
+        elif group == "note":
+            chunk = NOTES_HEADING + "\n" + body
+        else:
+            chunk = body
+        if budget > 0 and used + len(chunk) > budget and out:
+            break
+        out.append(chunk)
+        used += len(chunk) + 2
+    return "\n\n".join(out)
 
 
 def _render_items(items: Sequence[AssembledItem], budget: int) -> str:
@@ -326,8 +376,12 @@ def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: b
         if subject and subject in archived:
             continue
         text = str(row["text"] or "")
-        if not notebook.entry_matches_query(text, query):
+        label = str(row["source_label"] or "")
+        if label.startswith("shown:"):
+            label = label[len("shown:"):]
+        if not notebook.entry_matches_query(text, query) and not notebook.entry_matches_query(label, query):
             continue
+        text = notebook.recalled_line(row)
         sens = str(row["sensitivity"] or "ordinary")
         if sens == "sensitive" and not policy_ok:
             withheld += 1

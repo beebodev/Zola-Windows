@@ -115,7 +115,9 @@ def _span_list(message: str, quote, *, zola_context: bool) -> list:
             spans.append({"text": text, "label": "not_brian", "reason": "reported_speech", "item_id": None})
         else:
             item_id = quote(text)
-            if item_id:
+            if isinstance(item_id, tuple) and item_id and item_id[0] == "forgotten":
+                spans.append({"text": text, "label": "not_brian", "reason": "forgotten", "item_id": None})
+            elif item_id:
                 spans.append({"text": text, "label": "not_brian", "reason": "outside", "item_id": item_id})
             elif zola_context and tuple(clause) in OPENER_AGREEMENT:
                 spans.append({"text": text, "label": "not_brian", "reason": "opener_source", "item_id": item_id})
@@ -159,30 +161,53 @@ def decide(message: str, sources, *, coverage: str = "present", zola_context: bo
     )
 
 
-def decide_stored(conn, session_id: str, message: str, *, coverage: str, zola_context: bool = False, now: datetime) -> dict:
+def decide_stored(conn, session_id: str, message: str, *, coverage: str, zola_context: bool = False, now: datetime, lineage_key: str = "") -> dict:
     """Same labels as decide(), using stored hashes instead of source text."""
     # P11-T4: the live path never sees the original message text.
     if _instruction(message):
         return {"label": "not_brian", "reason": "outside", "spans": []}
+    fingerprints.bind_decision(conn, session_id, now, lineage_key)
+    try:
+        return _decide_stored_bound(
+            conn, session_id, message, coverage=coverage, zola_context=zola_context,
+            now=now, lineage_key=lineage_key,
+        )
+    finally:
+        fingerprints.release_decision()
+
+
+def _decide_stored_bound(conn, session_id: str, message: str, *, coverage: str, zola_context: bool, now: datetime, lineage_key: str) -> dict:
     whole = fingerprints.tokens(message)
     clause_sets = [tuple(clause) for clause in fingerprints.clauses(message)]
     for start in range(0, max(0, len(whole) - 5)):
         window = whole[start : start + 6]
         if tuple(window) in clause_sets:
             continue
-        if not fingerprints.window_stored(conn, session_id, window, now):
+        try:
+            stored = fingerprints.window_stored(conn, session_id, window, now, lineage_key)
+        except fingerprints.LookupFailed:
+            return {"label": "not_brian", "reason": "coverage_unknown", "spans": []}
+        if not stored:
             continue
         inside = any(" ".join(window) in " ".join(clause) for clause in clause_sets)
         if not inside:
             return {"label": "not_brian", "reason": "outside", "spans": []}
 
     def _quote(text: str):
-        return fingerprints.matching_item(conn, session_id, text, now)
+        kind = fingerprints.quote_kind(conn, session_id, text, now, lineage_key)
+        if kind == "forgotten":
+            return ("forgotten", None)
+        if kind == "present":
+            return fingerprints.matching_item(conn, session_id, text, now, lineage_key)
+        return None
 
-    decision = _finish_decision(
-        message, _span_list(message, _quote, zola_context=zola_context), coverage=coverage, zola_context=zola_context
-    )
-    only = _only_seen_item(conn, session_id, now)
+    try:
+        decision = _finish_decision(
+            message, _span_list(message, _quote, zola_context=zola_context), coverage=coverage, zola_context=zola_context
+        )
+    except fingerprints.LookupFailed:
+        return {"label": "not_brian", "reason": "coverage_unknown", "spans": []}
+    only = _only_seen_item(conn, session_id, now, lineage_key)
     if only:
         for span in decision["spans"]:
             if span.get("reason") == "opener_source" and not span.get("item_id"):
@@ -190,12 +215,19 @@ def decide_stored(conn, session_id: str, message: str, *, coverage: str, zola_co
     return decision
 
 
-def _only_seen_item(conn, session_id: str, now: datetime):
+def _only_seen_item(conn, session_id: str, now: datetime, lineage_key: str = ""):
     stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    rows = conn.execute(
-        "SELECT item_id FROM fingerprint_seen WHERE session_id = ? AND expires_at > ?",
-        (session_id, stamp),
-    ).fetchall()
+    if lineage_key:
+        rows = conn.execute(
+            "SELECT item_id FROM fingerprint_seen "
+            "WHERE state = 'present' AND expires_at > ? AND (session_id = ? OR lineage_key = ?)",
+            (stamp, session_id, lineage_key),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT item_id FROM fingerprint_seen WHERE session_id = ? AND state = 'present' AND expires_at > ?",
+            (session_id, stamp),
+        ).fetchall()
     ids = {row["item_id"] for row in rows}
     if len(ids) == 1:
         return next(iter(ids))
@@ -210,10 +242,14 @@ def _sensitive(text: str) -> bool:
     if re.search(r"\b\d{6,}\b", text or ""):
         return True
     try:
-        from ranker import _redact
+        from . import cross_plugin
     except ImportError:
-        return False
-    return _redact(text or "") != (text or "")
+        from world import cross_plugin
+    ranker = cross_plugin.resolve_workspace("ranker", "_redact")
+    if ranker is None:
+        memlog.write_event("zola_memory.safety_lookup_failed", what="ranker")
+        return True
+    return ranker._redact(text or "") != (text or "")
 
 
 def _l2(value: str, sources) -> bool:
@@ -313,13 +349,11 @@ def _turn_id_from_context() -> str:
 
 def _turn_record(turn_id: str):
     try:
-        from hermes_plugins.zola_workspace import turn_context
+        from . import cross_plugin
     except ImportError:
-        try:
-            import turn_context
-        except ImportError:
-            return None
-    if not turn_id:
+        from world import cross_plugin
+    turn_context = cross_plugin.resolve_workspace("turn_context", "get_record")
+    if turn_context is None or not turn_id:
         return None
     return turn_context.get_record(turn_id)
 
@@ -378,14 +412,23 @@ def _party_for_hash(conn, sender_hash: str, channel: str = ""):
     return row["entity_id"] if row else None
 
 
-def _sources_from_store(conn, session_id: str, turn_id: str, now: datetime) -> list:
+def _sources_from_store(conn, session_id: str, turn_id: str, now: datetime, lineage_key: str = "") -> list:
     # P11-T4: this turn and the one before it. An empty turn id keeps the session's rows.
     stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    rows = conn.execute(
-        "SELECT item_id, channel, sender_hash, turn_id, seen_at, message_date FROM fingerprint_seen "
-        "WHERE session_id = ? AND expires_at > ? ORDER BY seen_at",
-        (session_id, stamp),
-    ).fetchall()
+    if lineage_key == fingerprints.LINEAGE_UNRESOLVED:
+        return []
+    if lineage_key:
+        rows = conn.execute(
+            "SELECT item_id, channel, sender_hash, turn_id, seen_at, message_date FROM fingerprint_seen "
+            "WHERE state = 'present' AND expires_at > ? AND (session_id = ? OR lineage_key = ?) ORDER BY seen_at",
+            (stamp, session_id, lineage_key),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT item_id, channel, sender_hash, turn_id, seen_at, message_date FROM fingerprint_seen "
+            "WHERE session_id = ? AND state = 'present' AND expires_at > ? ORDER BY seen_at",
+            (session_id, stamp),
+        ).fetchall()
     turn_ids = []
     for row in rows:
         tid = row["turn_id"] or ""
@@ -442,26 +485,50 @@ def live_context() -> dict:
     sources = []
     coverage = "unknown"
     generation = None
+    lineage = ""
     if conn is not None and session_id:
         tainted = True
         try:
-            import taint as workspace_taint
-            tainted = bool(workspace_taint.is_tainted(session_id))
-        except Exception:
-            tainted = True
-        coverage = fingerprints.coverage(conn, session_id, tainted=tainted, now=now)
-        sources = _sources_from_store(conn, session_id, turn_id, now)
+            from . import cross_plugin
+        except ImportError:
+            from world import cross_plugin
+        lineage = fingerprints.resolve_lineage(session_id)
         generation = forget.get_consolidation_generation(conn)
+        if lineage == fingerprints.LINEAGE_UNRESOLVED:
+            coverage = "unknown"
+            sources = []
+        else:
+            workspace_taint = cross_plugin.resolve_workspace("taint", "is_tainted")
+            if workspace_taint is None:
+                memlog.write_event("zola_memory.safety_lookup_failed", what="taint")
+                tainted = True
+            else:
+                try:
+                    tainted = bool(workspace_taint.is_tainted(session_id))
+                except Exception:
+                    tainted = True
+            coverage = fingerprints.coverage(
+                conn, session_id, tainted=tainted, now=now, lineage_key=lineage
+            )
+            sources = _sources_from_store(conn, session_id, turn_id, now, lineage)
+    try:
+        from . import heard
+    except ImportError:
+        from world import heard
+    if session_id and message:
+        heard.note(session_id, message)
     return {
         "conn": conn,
         "session_id": session_id,
         "turn_id": turn_id,
         "user_message": message,
+        "previous_user_message": heard.previous(session_id) if session_id else "",
         "zola_context": zola_context,
         "sources": sources,
         "coverage": coverage,
         "prepared_generation": generation,
         "now": now,
+        "lineage_key": lineage if conn is not None and session_id else "",
     }
 
 
@@ -478,6 +545,7 @@ def propose(
     zola_context: bool = False,
     now: datetime | None = None,
     writer: str = "claim_writer",
+    lineage_key: str = "",
 ) -> dict:
     """Save a batch or refuse it. status is saved only after commit."""
     try:
@@ -492,7 +560,8 @@ def propose(
         decision = decide(user_message, texts, coverage=coverage, zola_context=zola_context)
     else:
         decision = decide_stored(
-            conn, session_id, user_message, coverage=coverage, zola_context=zola_context, now=stamp
+            conn, session_id, user_message, coverage=coverage, zola_context=zola_context, now=stamp,
+            lineage_key=lineage_key,
         )
     if decision["label"] == "not_brian" and decision["reason"] == "coverage_unknown":
         return _status(False, "not_saved", "coverage_unknown")
@@ -751,13 +820,35 @@ def resolve_mention(conn, mention_id: str, entity_id: str, reason: str, by_whom:
     return saved
 
 
+def latest_batch_stamp(conn, session_id: str) -> str:
+    """When the newest not-yet-undone batch for this session was written."""
+    prefix = f"sess/{session_id}/turn/"
+    try:
+        rows = conn.execute(
+            "SELECT id, created_at, turn_ref FROM claim_batches "
+            "WHERE undone_at IS NULL AND batch_kind != 'undo' ORDER BY created_at DESC"
+        ).fetchall()
+    except sqlite3.Error:
+        return ""
+    for row in rows:
+        if str(row["turn_ref"] or "").startswith(prefix):
+            return str(row["created_at"] or "")
+        claim = conn.execute(
+            "SELECT 1 FROM claims WHERE batch_id = ? AND source_ref LIKE ? LIMIT 1",
+            (row["id"], prefix + "%"),
+        ).fetchone()
+        if claim is not None:
+            return str(row["created_at"] or "")
+    return ""
+
+
 def undo_latest(conn, *, session_id: str, turn_id: str, party_id: str) -> dict:
     """Undo the latest not-yet-undone batch for this session."""
     prefix = f"sess/{session_id}/turn/%"
     turn_prefix = f"sess/{session_id}/turn/"
     rows = conn.execute(
         "SELECT id, turn_ref FROM claim_batches WHERE undone_at IS NULL AND batch_kind != 'undo' "
-        "ORDER BY created_at DESC"
+        "ORDER BY created_at DESC, rowid DESC"
     ).fetchall()
     target = None
     for row in rows:

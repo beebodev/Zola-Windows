@@ -225,7 +225,9 @@ class UnavailableTests(unittest.TestCase):
     def test_missing_home_logs_capture_unavailable(self) -> None:
         import read_common
 
-        read_common._capture_shown("sess-miss", "gmail_read", {"id": "none"})
+        import surface
+
+        surface._capture_rows("sess-miss", [{"source": "gmail_read", "id": "none"}])
         self.assertIn(("fingerprint_capture_unavailable", {"channel": "gmail_read"}), self.events)
 
     def test_missing_home_logs_shadow_unavailable(self) -> None:
@@ -309,11 +311,10 @@ def _drop_modules(names) -> None:
 
 class SameStoreTests(unittest.TestCase):
     def test_capture_and_shadow_share_the_provider_store(self) -> None:
+        import importlib
         import os
         import sqlite3
         from datetime import datetime, timezone
-
-        import read_common
 
         digest = "0123456789abcdef"
         previous = fingerprints.capture_home()
@@ -326,10 +327,16 @@ class SameStoreTests(unittest.TestCase):
             fps, shadow_mod, names = _install_provider_package(digest)
             fps.set_capture_home(Path(folder.name))
             fps.set_capture_hold_for_tests(False)
-            read_common._capture_shown(
+            outside = importlib.import_module(
+                f"_hermes_user_memory.zola_memory__source_{digest}.world.outside"
+            )
+            names.append(outside.__name__)
+            outside._mark = lambda *args, **kwargs: None
+            outside._was_tainted = lambda *args, **kwargs: False
+            outside._lineage = lambda session_id: session_id
+            outside.record_surfaced(
                 "sess-same",
-                "gmail_read",
-                "The crate has a green ribbon today.",
+                [{"source": "mail", "id": "crate", "subject": "The crate has a green ribbon today."}],
             )
             worker = fps._WORKERS.get("sess-same")
             if worker is not None:
@@ -369,8 +376,6 @@ class SameStoreTests(unittest.TestCase):
     def test_no_home_logs_both_events_and_writes_no_rows(self) -> None:
         import os
 
-        import read_common
-
         events = []
         write = wslog.write_event
         wslog.write_event = lambda event, **fields: events.append((event, fields))
@@ -380,10 +385,11 @@ class SameStoreTests(unittest.TestCase):
         old_home = os.environ.get("HERMES_HOME")
         os.environ["HERMES_HOME"] = folder.name
         try:
-            read_common._capture_shown(
+            import surface
+
+            surface._capture_rows(
                 "sess-none",
-                "gmail_read",
-                "The crate has a green ribbon today.",
+                [{"source": "gmail_read", "id": "none", "subject": "The crate has a green ribbon today."}],
             )
             guards._shadow_observe("block", "sess-none", "turn-none")
             self.assertIn(

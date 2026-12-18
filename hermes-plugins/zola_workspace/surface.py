@@ -464,6 +464,25 @@ def _sender_link_token(row: Dict[str, Any]) -> Optional[Tuple[str, str]]:
     return None
 
 
+def _loaded_memory_module(tail: str):
+    """A memory module this process already loaded. Does not import one."""
+    import sys
+
+    found = []
+    suffix = "." + tail
+    for name, mod in list(sys.modules.items()):
+        if not (name == tail or (name.endswith(suffix) and "zola_memory" in name)):
+            continue
+        parent_name, dot, _leaf = name.rpartition(".")
+        parent = sys.modules.get(parent_name) if dot else None
+        if parent is not None and getattr(parent, "_BOOT_SPENT", False):
+            continue
+        found.append(mod)
+    if len(found) == 1:
+        return found[0]
+    return None
+
+
 def link_kept_senders(rows: List[Dict[str, Any]]) -> None:
     """Link each kept row's unshared hash. Never writes items.entity_id. Never raises."""
     try:
@@ -473,8 +492,10 @@ def link_kept_senders(rows: List[Dict[str, Any]]) -> None:
             from zola_memory import identity
             from zola_memory import store as memory_store
         except ImportError:
-            import identity
-            import store as memory_store
+            identity = _loaded_memory_module("identity")
+            memory_store = _loaded_memory_module("store")
+            if identity is None or memory_store is None:
+                return
 
         conn = memory_store.open_store(Path(get_hermes_home()))
         try:
@@ -911,24 +932,49 @@ def _mark(session_id: str, task_id: str) -> bool:
         return False
 
 
-def _capture_rows(session_id: str, rows: List[Dict[str, Any]]) -> None:
-    # P11-T4: one memory function. The block text is not changed.
+def _capture_rows(session_id: str, rows: List[Dict[str, Any]], turn_id: str = "") -> bool:
+    """Mark and record together. False means the briefing must not be shown."""
     try:
         from . import read_common
     except ImportError:
         import read_common
     if not rows:
-        return
-    fingerprints = read_common.fingerprints_for_capture(str(rows[0].get("source") or "mail"))
-    if fingerprints is None:
-        return
-    for row in rows:
-        fingerprints.capture_shown(
-            session_id,
-            str(row.get("source") or "mail"),
-            fingerprints.stable_item_id(row),
-            str(row.get("gist") or row.get("subject") or ""),
+        return True
+    outside = read_common.memory_outside()
+    if outside is not None and hasattr(outside, "record_surfaced"):
+        try:
+            outside.record_surfaced(session_id, rows, turn_id=turn_id)
+        except Exception:
+            return False
+        return True
+    marked = _mark(session_id, "")
+    fps = read_common.memory_fingerprints()
+    home = None
+    if fps is not None and callable(getattr(fps, "capture_home", None)):
+        try:
+            home = fps.capture_home()
+        except Exception:
+            home = None
+    gap_ok = True
+    if home is not None and callable(getattr(fps, "note_gap", None)):
+        lineage = session_id
+        if callable(getattr(fps, "resolve_lineage", None)):
+            try:
+                lineage = fps.resolve_lineage(session_id)
+            except Exception:
+                lineage = session_id
+        try:
+            gap_ok = bool(fps.note_gap(session_id, lineage, "unavailable"))
+        except Exception:
+            gap_ok = False
+    try:
+        wslog.write_event(
+            "fingerprint_capture_unavailable",
+            channel=str(rows[0].get("source") or "mail"),
         )
+    except Exception:
+        pass
+    return marked and gap_ok
 
 
 def _has_loop(rows: List[Dict[str, Any]]) -> bool:
@@ -1104,11 +1150,9 @@ def _post_speech_note(conn, session_id, task_id, turn_id, now, item, speech_atte
     text = _finish_text(session_id, now, [row], {"ordinary": 0, "held": 0, "older": 0}, 0)
     if not text:
         return None
-    if _line_is_mail(row) and not _mark(session_id, task_id):
+    if _line_is_mail(row) and not _capture_rows(session_id, [row], turn_id=turn_id):
         _log("taint_failed", gap=0, returned=0, items=0, chars=0, ms=_ms(started))
         return None
-    if _line_is_mail(row):
-        _capture_rows(session_id, [row])
     _attempts[session_id] = {
         "attempt_id": "",
         "turn_id": turn_id,
@@ -1217,12 +1261,12 @@ def _pre_llm(**kwargs: Any) -> Optional[str]:
             if wrote.get("ok"):
                 _log("empty", gap=1, returned=0, items=0, chars=0, ms=_ms(started), **counts)
             return None
-        if any(_line_is_mail(row) for row in kept) and not _mark(session_id, task_id):
+        if any(_line_is_mail(row) for row in kept) and not _capture_rows(
+            session_id, [row for row in kept if _line_is_mail(row)], turn_id=turn_id
+        ):
             proactive_store.release_surface_attempt(conn, attempt_id)
             _log("taint_failed", gap=1, returned=0, items=0, chars=0, ms=_ms(started))
             return None
-        if any(_line_is_mail(row) for row in kept):
-            _capture_rows(session_id, [row for row in kept if _line_is_mail(row)])
         for loop_id in lapse_ids:
             noted = proactive_store.note_lapse_attempt(conn, loop_id, attempt_id, turn_id)
             if not noted.get("ok"):
@@ -1479,13 +1523,13 @@ def _whats_pending(args: dict, **kwargs: Any) -> str:
     try:
         now = _clock()
         if action == "list":
-            return _pending_list(conn, session_id, task_id, now)
+            return _pending_list(conn, session_id, task_id, now, turn_id)
         return _pending_change(conn, session_id, action, handle, message, now, turn_id)
     finally:
         conn.close()
 
 
-def _pending_list(conn, session_id: str, task_id: str, now: datetime) -> str:
+def _pending_list(conn, session_id: str, task_id: str, now: datetime, turn_id: str = "") -> str:
     # P10-READ: the same one-time baseline as the inject path; phone rows from before it are not listed
     proactive_store.ensure_phone_surface_cutoff(conn, now=now)
     listed = proactive_store.list_surface_rows(conn)
@@ -1607,10 +1651,8 @@ def _pending_list(conn, session_id: str, task_id: str, now: datetime) -> str:
         held_retry=held_retry,
     )
     lines.append(sentence)
-    if mail_rows and not _mark(session_id, task_id):
+    if mail_rows and not _capture_rows(session_id, list(mail_rows), turn_id=turn_id):
         return framing.frame_untrusted(TOOL_NAME, "I could not mark this conversation.")
-    if mail_rows:
-        _capture_rows(session_id, list(mail_rows))
     _listings[session_id] = {
         "issued": now,
         "items": handles,

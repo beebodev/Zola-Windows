@@ -356,12 +356,25 @@ def handle_pre_llm_call(provider: Any, **kwargs: Any) -> Optional[dict]:
             # A background fork and a non-Brian platform build no notice.
             if forget_mod.is_brian_conversation(platform, parent_session_id):
                 pending = fact_index.pending_notebook_notice(conn)
-                if pending:
+                sid = str(kwargs.get("session_id") or "")
+                if pending and fact_index.notice_told_to_someone_else(sid):
+                    fact_index.consume_notebook_notice(conn)
+                    fact_index.clear_notice_delivered()
+                elif pending:
                     notice = "\n\n" + pending
-                    fact_index.mark_notice_delivered(str(kwargs.get("session_id") or ""))
+                    fact_index.mark_notice_delivered(sid)
         except Exception:
             notice = ""
-        return {"context": block + notice}
+        # She reads this on every turn. A promise to remember follows a completed save.
+        rule = (
+            "\n\nSay \"I'll remember\" or \"I've kept it\" only after a save in this turn "
+            "returned complete. For a password, PIN, lock code, or account number, "
+            "say you won't keep it. Say it is already in your notes only when a note "
+            "shown this turn has those words. If he asks to keep something, call zola_save. "
+            "A repeat is safe and returns already. If you asked whether to keep a line "
+            "and his next message is yes, call zola_save with that same line."
+        )
+        return {"context": block + notice + rule}
     except Exception:
         memlog.write_event(
             memlog.LOG_EVENT_TIME_CONTEXT,

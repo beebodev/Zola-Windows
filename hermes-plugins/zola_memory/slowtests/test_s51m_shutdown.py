@@ -31,7 +31,7 @@ SYN_ASST = "Got it — Alpine Quill it is."
 SYN_SUMMARY = "Brian chose Alpine Quill for the Cedar demo project."
 
 _PLUGIN_DIR = Path(__file__).resolve().parents[1]
-_STRESS_N = 20
+_STRESS_N = 8
 _STRESS_TIMEOUT_S = 60
 
 

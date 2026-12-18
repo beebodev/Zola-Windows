@@ -471,16 +471,33 @@ def _normalize_disposition_key(text: str) -> str:
         return normalize_disposition_key(text)
     except Exception:
         pass
-    try:
-        import forget as forget_mod  # type: ignore
-
+    forget_mod = _loaded_memory_module("forget")
+    if forget_mod is not None and hasattr(forget_mod, "normalize_disposition_key"):
         return forget_mod.normalize_disposition_key(text)
-    except Exception:
-        # Last-resort local normalize (NFKC + whitespace + casefold)
-        import unicodedata
+    # Last-resort local normalize (NFKC + whitespace + casefold)
+    import unicodedata
 
-        collapsed = " ".join(unicodedata.normalize("NFKC", text or "").split())
-        return collapsed.casefold()
+    collapsed = " ".join(unicodedata.normalize("NFKC", text or "").split())
+    return collapsed.casefold()
+
+
+def _loaded_memory_module(tail: str):
+    """A memory module this process already loaded. Does not import one."""
+    import sys
+
+    found = []
+    suffix = "." + tail
+    for name, mod in list(sys.modules.items()):
+        if not (name == tail or (name.endswith(suffix) and "zola_memory" in name)):
+            continue
+        parent_name, dot, _leaf = name.rpartition(".")
+        parent = sys.modules.get(parent_name) if dot else None
+        if parent is not None and getattr(parent, "_BOOT_SPENT", False):
+            continue
+        found.append(mod)
+    if len(found) == 1:
+        return found[0]
+    return None
 
 
 def _fact_text_from_op(op: Dict[str, Any]) -> str:
@@ -579,12 +596,10 @@ def _normalize_apostrophes(text: str) -> str:
         return normalize_apostrophes(raw)
     except Exception:
         pass
-    try:
-        import forget as forget_mod  # type: ignore
-
+    forget_mod = _loaded_memory_module("forget")
+    if forget_mod is not None and hasattr(forget_mod, "normalize_apostrophes"):
         return forget_mod.normalize_apostrophes(raw)
-    except Exception:
-        return raw.replace("\u2019", "'").replace("\u2018", "'")
+    return raw.replace("\u2019", "'").replace("\u2018", "'")
 
 
 def _compare_key(text: str) -> str:

@@ -65,6 +65,15 @@ _SCRIPT = textwrap.dedent(
         live = agent._memory_manager._providers[0]
         load_memory_provider("zola_memory", register_skills=False)
         session_id = agent.session_id or ""
+        import sqlite3 as _sql
+        import time as _time
+        _state = _sql.connect(str(Path(home) / "state.db"))
+        _state.execute(
+            "INSERT OR REPLACE INTO sessions (id, source, started_at, parent_session_id) VALUES (?, 'cli', ?, NULL)",
+            (session_id, _time.time()),
+        )
+        _state.commit()
+        _state.close()
 
         import hermes_plugins.zola_workspace.auth as auth
         import hermes_plugins.zola_workspace.gmail as gmail
@@ -134,32 +143,122 @@ _SCRIPT = textwrap.dedent(
         pconn.commit()
 
         import hermes_plugins.zola_workspace.read_common as read_common
+        import hermes_plugins.zola_workspace.address_hash as address_hash
+        import hermes_plugins.zola_workspace.phone_ids as phone_ids
         import sqlite3
+        from hermes_cli.plugins import _dispatch_pre_tool_call_hooks, invoke_hook
         fingerprints = read_common.memory_fingerprints()
-        read_raw = gmail.gmail_read_handler({"message_id": message_id})
+
+        def through_hooks(tool_name, args):
+            blocked, _modified = _dispatch_pre_tool_call_hooks(
+                tool_name, args, session_id=session_id, turn_id=turn_id, tool_call_id=tool_name,
+            )
+            if blocked:
+                return blocked
+            if tool_name == "gmail_read":
+                raw = gmail.gmail_read_handler(args)
+            else:
+                raw = phone_tools.phone_read_texts_handler(args)
+            invoke_hook(
+                "transform_tool_result",
+                tool_name=tool_name,
+                args=args,
+                result=raw,
+                session_id=session_id,
+                turn_id=turn_id,
+                tool_call_id=tool_name,
+                duration_ms=1,
+            )
+            return raw
+
+        read_raw = through_hooks("gmail_read", {"message_id": message_id})
         if fingerprints is not None:
             worker = fingerprints._WORKERS.get(session_id)
             if worker is not None:
                 worker.join(timeout=10)
         mem = sqlite3.connect(str(Path(home) / "zola_memory" / "zola_memory.db"))
         seen = [
-            (str(row[0]), str(row[1]))
+            (str(row[0]), str(row[1]), str(row[2]), int(len(row[3] or b"")))
             for row in mem.execute(
-                "SELECT channel, item_id FROM fingerprint_seen WHERE session_id = ?",
+                "SELECT channel, item_id, sender_hash, signature_blob FROM fingerprint_seen WHERE session_id = ?",
                 (session_id,),
             ).fetchall()
         ]
+        email_rows = [row for row in seen if row[0] == "email"]
+        sender_hash = email_rows[0][2] if email_rows else ""
+        lineage_row = mem.execute(
+            "SELECT lineage_key FROM fingerprint_seen WHERE channel = 'email' LIMIT 1"
+        ).fetchone()
+        email_lineage = str(lineage_row[0] or session_id) if lineage_row else session_id
+        expected_sender = address_hash.address_hash("sable@example.com")
+        hash_in_read = expected_sender in str(read_raw)
+        child_session = session_id + "-child"
+        # The child is a real continuation: it has a sessions row. A missing row
+        # makes the lineage walk fail, and coverage stays unknown.
+        _child_state = _sql.connect(str(Path(home) / "state.db"))
+        _child_state.execute(
+            "INSERT OR REPLACE INTO sessions (id, source, started_at, parent_session_id) VALUES (?, 'cli', ?, ?)",
+            (child_session, _time.time(), session_id),
+        )
+        _child_state.commit()
+        _child_state.close()
+        if email_rows:
+            live._conn.execute(
+                "INSERT INTO fingerprint_seen ("
+                "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at, "
+                "signature_blob, lineage_key, key_id) "
+                "SELECT ?, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at, "
+                "signature_blob, lineage_key, key_id FROM fingerprint_seen "
+                "WHERE session_id = ? AND channel = 'email'",
+                (child_session, session_id),
+            )
+            live._conn.commit()
         def _call(name, args):
             return handle_function_call(name, args, session_id=session_id, turn_id=turn_id)
 
         pool = DaemonThreadPoolExecutor(max_workers=1)
         package_name = type(live).__module__.rsplit(".", 1)[0]
+        live._conn.execute(
+            "INSERT INTO fingerprint_seen ("
+            "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at, "
+            "tool_name, lineage_key) "
+            "VALUES (?, 'search-row', 'email', '-', '', 'closed', ?, ?, 'gmail_search', ?)",
+            (session_id, "2026-12-16T00:00:00Z", "9999-12-31T00:00:00Z", email_lineage),
+        )
         live._conn.commit()
         email_raw = pool.submit(_call, "zola_forget_scope", {"scope": "email", "count": 1}).result(timeout=60)
         try:
             email = json.loads(email_raw)
         except Exception:
             email = {"raw": str(email_raw)[:180]}
+        live._conn.commit()
+        mem.commit()
+        email_left = [
+            (str(row[0]), str(row[1]), int(len(row[2] or b"")), str(row[3]))
+            for row in mem.execute(
+                "SELECT session_id, state, signature_blob, sender_hash "
+                "FROM fingerprint_seen WHERE channel = 'email'"
+            ).fetchall()
+        ]
+        gap_rows = mem.execute(
+            "SELECT COUNT(*) FROM fingerprint_seen WHERE state = 'gap'"
+        ).fetchone()[0]
+        import importlib
+        fps = importlib.import_module(package_name + ".world.fingerprints")
+        writer = importlib.import_module(package_name + ".world.claim_writer")
+        from datetime import datetime, timezone
+        child_cover = fps.coverage(
+            live._conn, child_session, tainted=True, now=datetime.now(timezone.utc),
+            lineage_key=email_lineage,
+        )
+        repeated = writer.decide_stored(
+            live._conn, child_session, body, coverage=child_cover,
+            now=datetime.now(timezone.utc), lineage_key=email_lineage,
+        )
+        own = writer.decide_stored(
+            live._conn, child_session, "My oil change is due in March", coverage=child_cover,
+            now=datetime.now(timezone.utc), lineage_key=email_lineage,
+        )
 
         gmail_key = "gmail:" + message_id
         gmail_digest = proactive_store.address_hash(gmail_key)
@@ -222,11 +321,12 @@ _SCRIPT = textwrap.dedent(
             }
 
         phone_tools.phone_call = phone_call
-        text_raw_read = phone_tools.phone_read_texts_handler({"person": "+15550001111"})
+        text_raw_read = through_hooks("phone_read_texts", {"person": "+15550001111"})
         if fingerprints is not None:
             worker = fingerprints._WORKERS.get(session_id)
             if worker is not None:
                 worker.join(timeout=10)
+        mem.commit()
         text_seen = [
             (str(row[0]), str(row[1]))
             for row in mem.execute(
@@ -284,7 +384,7 @@ _SCRIPT = textwrap.dedent(
                 user_message="Read me my newest email.",
             )
             origin.grant_turn_for_tests(read_turn, "Read me my newest email.")
-            gmail.gmail_read_handler({"message_id": next_id})
+            through_hooks("gmail_read", {"message_id": next_id})
             if fingerprints is not None:
                 worker = fingerprints._WORKERS.get(session_id)
                 if worker is not None:
@@ -359,7 +459,18 @@ _SCRIPT = textwrap.dedent(
             "ok": True,
             "planted": planted.get("result") or ("created" if planted.get("created") else planted.get("reason")),
             "read_framed": "untrusted_tool_result" in str(read_raw),
-            "seen": seen,
+            "seen": [[row[0], row[1]] for row in seen],
+            "sender_hash": sender_hash,
+            "expected_sender": expected_sender,
+            "hash_in_read": hash_in_read,
+            "email_left": email_left,
+            "gap_rows": int(gap_rows),
+            "child_cover": child_cover,
+            "repeat_label": repeated.get("label"),
+            "repeat_reason": repeated.get("reason"),
+            "own_label": own.get("label"),
+            "own_reason": own.get("reason"),
+            "phone_hash_in_read": phone_ids.hash("+15550001111") in str(text_raw_read),
             "email_state": email.get("state"),
             "email_reason": email.get("reason"),
             "gmail_digest": gmail_digest,
@@ -437,13 +548,27 @@ class SourceForgetLiveOrderTests(unittest.TestCase):
         self.assertTrue(payload["ok"], payload.get("error"))
         self.assertTrue(payload["seen"], payload)
         self.assertTrue(payload["read_framed"], payload)
-        self.assertTrue(any(row[0] == "gmail_read" for row in payload["seen"]), payload["seen"])
+        self.assertTrue(any(row[0] == "email" for row in payload["seen"]), payload["seen"])
+        self.assertEqual(payload["sender_hash"], payload["expected_sender"], payload)
+        self.assertNotEqual(payload["sender_hash"], "-")
+        self.assertFalse(payload["hash_in_read"])
+        forgotten = [row for row in payload["email_left"] if row[1] == "forgotten"]
+        self.assertTrue(forgotten, payload)
+        for row in forgotten:
+            self.assertGreater(row[2], 0, payload)
+            self.assertEqual(row[3], "-", payload)
+        self.assertEqual(payload["gap_rows"], 0)
+        self.assertEqual(payload["child_cover"], "none")
+        self.assertNotEqual(payload["repeat_label"], "brian")
+        self.assertIn(payload["repeat_reason"], ("forgotten", "outside"))
+        self.assertEqual(payload["own_label"], "brian", payload)
+        self.assertFalse(payload["phone_hash_in_read"])
         self.assertEqual(payload["email_state"], "complete", payload["email_reason"])
         self.assertTrue(payload["tomb_has_gmail"], payload)
         self.assertEqual(payload["gmail_left"], 0)
         self.assertEqual(payload["resend"], "suppressed")
         self.assertTrue(payload["text_read_framed"], payload)
-        self.assertTrue(any(row[0] == "phone_read_texts" for row in payload["text_seen"]), payload["text_seen"])
+        self.assertTrue(any(row[0] == "text" for row in payload["text_seen"]), payload["text_seen"])
         self.assertIn("\x1f", payload["identity"])
         self.assertTrue(any(row[1] == payload["identity"] for row in payload["text_seen"]), payload["text_seen"])
         self.assertEqual(payload["text_state"], "complete", payload["text_reason"])
@@ -506,6 +631,15 @@ _NAME_SCRIPT = textwrap.dedent(
         live = agent._memory_manager._providers[0]
         load_memory_provider("zola_memory", register_skills=False)
         session_id = agent.session_id or ""
+        import sqlite3 as _sql
+        import time as _time
+        _state = _sql.connect(str(Path(home) / "state.db"))
+        _state.execute(
+            "INSERT OR REPLACE INTO sessions (id, source, started_at, parent_session_id) VALUES (?, 'cli', ?, NULL)",
+            (session_id, _time.time()),
+        )
+        _state.commit()
+        _state.close()
 
         import hermes_plugins.zola_workspace.origin as origin
         import hermes_plugins.zola_workspace.turn_context as turn_context
@@ -517,6 +651,9 @@ _NAME_SCRIPT = textwrap.dedent(
         pool = DaemonThreadPoolExecutor(max_workers=1)
 
         def call(turn_id, message, name, args):
+            if name == "zola_save" and "said" not in args:
+                args = dict(args)
+                args["said"] = str(args.get("text") or message)
             def run(tool=name, payload=args, turn=turn_id, text=message):
                 _approval_turn_id.set(turn)
                 turn_context.record_pre_llm_call(
@@ -722,6 +859,15 @@ _PROD_SCRIPT = textwrap.dedent(
         live = agent._memory_manager._providers[0]
         load_memory_provider("zola_memory", register_skills=False)
         session_id = agent.session_id or ""
+        import sqlite3 as _sql
+        import time as _time
+        _state = _sql.connect(str(Path(home) / "state.db"))
+        _state.execute(
+            "INSERT OR REPLACE INTO sessions (id, source, started_at, parent_session_id) VALUES (?, 'cli', ?, NULL)",
+            (session_id, _time.time()),
+        )
+        _state.commit()
+        _state.close()
 
         import hermes_plugins.zola_workspace.origin as origin
         import hermes_plugins.zola_workspace.turn_context as turn_context
@@ -733,6 +879,9 @@ _PROD_SCRIPT = textwrap.dedent(
         pool = DaemonThreadPoolExecutor(max_workers=1)
 
         def call(turn_id, message, name, args):
+            if name == "zola_save" and "said" not in args:
+                args = dict(args)
+                args["said"] = str(args.get("text") or message)
             def run(tool=name, payload=args, turn=turn_id, text=message):
                 _approval_turn_id.set(turn)
                 turn_context.record_pre_llm_call(

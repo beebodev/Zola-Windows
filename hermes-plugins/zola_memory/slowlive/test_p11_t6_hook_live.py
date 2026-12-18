@@ -139,11 +139,32 @@ _SCRIPT = textwrap.dedent(
         parent.__path__ = []
         sys.modules[parent.__name__] = parent
     sys.modules[guard.__name__] = guard
+    taint = types.ModuleType("hermes_plugins.zola_workspace.taint")
+    taint.lineage_root = lambda session: session or None
+    taint.is_tainted = lambda *_args, **_kwargs: False
+    sys.modules[taint.__name__] = taint
+    turn_mod = types.ModuleType("hermes_plugins.zola_workspace.turn_context")
+    _turns = {}
+
+    class _Rec:
+        def __init__(self, message, session):
+            self.user_message = message
+            self.session_id = session
+            self.zola_context = 0
+
+    def _get_record(turn_id):
+        return _turns.get(turn_id)
+
+    turn_mod.get_record = _get_record
+    sys.modules[turn_mod.__name__] = turn_mod
+    hinge = "The porch hinge pin is brass."
+    _turns["turn-save"] = _Rec(hinge, session_id)
 
     saved_raw = handle_function_call(
         "zola_save",
-        {"text": "The porch hinge pin is brass.", "about": "world", "sensitivity": "ordinary"},
+        {"text": hinge, "said": hinge, "about": "world", "sensitivity": "ordinary"},
         session_id=session_id,
+        turn_id="turn-save",
     )
     try:
         saved = json.loads(saved_raw) if isinstance(saved_raw, str) else {}
@@ -165,6 +186,40 @@ _SCRIPT = textwrap.dedent(
         session_id=session_id,
         turn_id="turn-3",
     )
+    import sqlite3
+    import threading
+    import time
+    state_path = home / "state.db"
+    state = sqlite3.connect(str(state_path))
+    state.execute(
+        "CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, parent_session_id TEXT, ended_at TEXT)"
+    )
+    state.commit()
+    state.close()
+    live._conn.execute(
+        "INSERT INTO fingerprint_seen ("
+        "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at, "
+        "lineage_key, signature_blob, key_id) "
+        "VALUES ('finished-session', 'old-item', 'web', '-', '', 'present', "
+        "'2020-01-01T00:00:00Z', '9999-12-31T00:00:00Z', 'finished-session', X'aabbccdd', 'deadbeef')"
+    )
+    live._conn.execute(
+        "INSERT INTO fingerprint_membership (session_id, root_at_capture, captured_at) "
+        "VALUES ('finished-session', 'finished-session', '2020-01-01T00:00:00Z')"
+    )
+    live._conn.commit()
+    fps = importlib.import_module(package_name + ".world.fingerprints")
+    release_maintain = threading.Event()
+    started_maintain = threading.Event()
+    real_maintain = fps.maintain_off_turn
+
+    def slow_maintain(*args, **kwargs):
+        started_maintain.set()
+        release_maintain.wait(2)
+        return real_maintain(*args, **kwargs)
+
+    fps.maintain_off_turn = slow_maintain
+    began = time.perf_counter()
     _invoke_hook_safely(
         "on_session_end",
         logging.getLogger("hook-live"),
@@ -174,6 +229,22 @@ _SCRIPT = textwrap.dedent(
         failed=False,
         interrupted=False,
     )
+    hook_seconds = time.perf_counter() - began
+    release_maintain.set()
+    deadline = time.time() + 3
+    rows_left = 1
+    db_path = home / "zola_memory" / "zola_memory.db"
+    while time.time() < deadline:
+        check = sqlite3.connect(str(db_path))
+        try:
+            rows_left = check.execute(
+                "SELECT COUNT(*) FROM fingerprint_seen WHERE session_id = 'finished-session'"
+            ).fetchone()[0]
+        finally:
+            check.close()
+        if rows_left == 0 and started_maintain.is_set():
+            break
+        time.sleep(0.05)
     log_path = home / "logs" / "zola_memory.log"
     before = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""
     before_count = before.count("zola_memory.hook_unavailable")
@@ -194,6 +265,10 @@ _SCRIPT = textwrap.dedent(
         "missing_hooks": [key for key in registered if key not in invoked],
         "no_provider_context": LINE not in missing and "[Time:" not in missing and MARKER not in missing,
         "unavailable_events": after.count("zola_memory.hook_unavailable") - before_count,
+        "maintain": "fingerprint_maintain" in before,
+        "maintain_live": started_maintain.is_set(),
+        "rows_gone": rows_left == 0,
+        "hook_seconds": hook_seconds,
     })
     """
 )
@@ -255,6 +330,10 @@ class HookLiveOrderTests(unittest.TestCase):
         self.assertFalse(full["line_has_secret"], full)
         self.assertTrue(full["no_provider_context"], full)
         self.assertGreaterEqual(full["unavailable_events"], 1, full)
+        self.assertTrue(full["maintain"], full)
+        self.assertTrue(full["maintain_live"], full)
+        self.assertTrue(full["rows_gone"], full)
+        self.assertLess(full["hook_seconds"], 0.3, full)
         self.assertTrue(restart["has_line"], restart)
         self.assertTrue(restart["has_time"], restart)
         self.assertFalse(restart["line_has_secret"], restart)

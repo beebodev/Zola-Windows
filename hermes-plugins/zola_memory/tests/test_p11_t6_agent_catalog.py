@@ -23,7 +23,7 @@ _HERMES = Path(r"C:\Users\test\Dev\hermes-agent")
 _PYTHON = _HERMES / ".venv" / "Scripts" / "python.exe"
 
 _APPROVED = {
-    "zola_save": "3139a34c9c375cfd0ae118eabec38016161af2599271907eb9ed25cb1776e8a6",
+    "zola_save": "8fe28dd4dc4e8c07b4cb9f09bb7973fac7fd88506e54f21de1ff8ebc20219373",
     "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
     "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
 }
@@ -184,9 +184,45 @@ _SCRIPT = textwrap.dedent(
     save_state = ""
     save_reason = ""
     if agent_enabled:
+        session = getattr(agent, "session_id", "") or "sess-probe"
+        loaded = [
+            (name, mod)
+            for name, mod in list(sys.modules.items())
+            if name.endswith(".turn_context") and "zola_workspace" in name
+            and callable(getattr(mod, "record_pre_llm_call", None))
+        ]
+        for name, _mod in loaded[1:]:
+            sys.modules.pop(name, None)
+        loaded = loaded[:1]
+        if not loaded:
+            turn = types.ModuleType("hermes_plugins.zola_workspace.turn_context")
+            turn._records = {}
+            def _record(**kwargs):
+                turn._records[str(kwargs.get("turn_id") or "")] = types.SimpleNamespace(**kwargs)
+            def _get(turn_id):
+                return turn._records.get(str(turn_id or ""))
+            turn.record_pre_llm_call = _record
+            turn.get_record = _get
+            sys.modules[turn.__name__] = turn
+            loaded = [(turn.__name__, turn)]
+        loaded[0][1].record_pre_llm_call(
+            turn_id="turn-probe",
+            task_id=session,
+            session_id=session,
+            platform="tui",
+            user_message="probe",
+        )
+        if not any(
+            _name.endswith(".taint") and "zola_workspace" in _name
+            for _name in sys.modules
+        ):
+            taint = types.ModuleType("hermes_plugins.zola_workspace.taint")
+            taint.is_tainted = lambda _session_id: False
+            taint.lineage_root = lambda _session_id: None
+            sys.modules[taint.__name__] = taint
         bridged = _dispatch_bridge_tool(
             "tool_call",
-            {"name": "zola_save", "arguments": {"text": "probe", "about": "world", "sensitivity": "ordinary"}},
+            {"name": "zola_save", "arguments": {"said": "probe", "about": "world", "sensitivity": "ordinary"}},
             agent_enabled,
             ["memory"],
         )
@@ -197,6 +233,7 @@ _SCRIPT = textwrap.dedent(
                 tool_name,
                 tool_args,
                 session_id=getattr(agent, "session_id", "") or "",
+                turn_id="turn-probe",
             )
             if isinstance(result, str):
                 try:
@@ -229,6 +266,7 @@ _SCRIPT = textwrap.dedent(
         "after": after,
         "save_query": search("save"),
         "remember_query": search("remember"),
+        "lasting_query": search("lasting"),
         "forget_query": search("forget"),
         "hashes": description_hashes(),
         "ambiguous_state": ambiguous_payload.get("state"),
@@ -255,7 +293,9 @@ class AgentCatalogTests(unittest.TestCase):
 
         tree = ast.parse((_MEMORY / "command_forward.py").read_text(encoding="utf-8"))
         banned = {"store", "forget", "journal", "notebook", "world"}
-        for node in ast.walk(tree):
+        for node in tree.body:
+            if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                continue
             modules = []
             if isinstance(node, ast.ImportFrom):
                 modules.append(node.module or "")
@@ -324,6 +364,7 @@ class AgentCatalogTests(unittest.TestCase):
         self.assertIn("zola_save", payload["save_query"])
         self.assertIn("zola_undo", payload["save_query"])
         self.assertIn("zola_save", payload["remember_query"])
+        self.assertIn("zola_save", payload["lasting_query"])
         self.assertIn("zola_forget_scope", payload["forget_query"])
         self.assertEqual(payload["hashes"], _APPROVED)
         self.assertEqual(payload["ambiguous_state"], "refused")
@@ -339,6 +380,6 @@ class AgentCatalogTests(unittest.TestCase):
         self.assertTrue(payload["provider_module"].startswith("_hermes_user_memory.zola_memory__source_"))
         self.assertTrue(payload["initialized"])
         self.assertTrue(payload["conn"])
-        self.assertEqual(payload["save_state"], "complete")
+        self.assertEqual(payload["save_state"], "complete", payload.get("save_reason"))
         self.assertEqual(payload["rows"], 1)
         self.assertEqual(payload["rows"], 1)

@@ -47,6 +47,101 @@ def _module_id(path: Path) -> str:
     return path.stem
 
 
+def _sibling_names():
+    """Top-level module names in the two plugins. A bare import of one is not a stdlib import."""
+    names = set()
+    for package in ("zola_memory", "zola_workspace"):
+        root = _PLUGINS / package
+        if not root.is_dir():
+            continue
+        for path in root.iterdir():
+            if path.name.startswith("_") or path.name.startswith("."):
+                continue
+            if path.suffix == ".py":
+                names.add(path.stem)
+            elif path.is_dir() and (path / "__init__.py").is_file():
+                names.add(path.name)
+    return names
+
+
+def _import_error_handler(handler) -> bool:
+    type_node = handler.type
+    if type_node is None:
+        return False
+    names = []
+    if isinstance(type_node, ast.Name):
+        names = [type_node.id]
+    elif isinstance(type_node, ast.Tuple):
+        names = [item.id for item in type_node.elts if isinstance(item, ast.Name)]
+    return "ImportError" in names
+
+
+def _body_has_relative_import(body) -> bool:
+    for node in body:
+        for child in ast.walk(node):
+            if isinstance(child, ast.ImportFrom) and child.level > 0:
+                return True
+    return False
+
+
+def _bare_sibling(node, siblings) -> bool:
+    if isinstance(node, ast.Import):
+        for alias in node.names:
+            if alias.name.split(".")[0] in siblings:
+                return True
+        return False
+    if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+        return node.module.split(".")[0] in siblings
+    return False
+
+
+def _scan_bare(body, siblings, found, fallback: bool, file_label: str) -> None:
+    for node in body:
+        if isinstance(node, ast.Try):
+            relative = _body_has_relative_import(node.body)
+            _scan_bare(node.body, siblings, found, fallback, file_label)
+            for handler in node.handlers:
+                _scan_bare(
+                    handler.body,
+                    siblings,
+                    found,
+                    fallback or (relative and _import_error_handler(handler)),
+                    file_label,
+                )
+            _scan_bare(node.orelse, siblings, found, fallback, file_label)
+            _scan_bare(node.finalbody, siblings, found, fallback, file_label)
+            continue
+        if not fallback and _bare_sibling(node, siblings):
+            found.append("%s:%s" % (file_label, node.lineno))
+        for child_name in ("body", "orelse", "finalbody"):
+            child = getattr(node, child_name, None)
+            if isinstance(child, list):
+                _scan_bare(child, siblings, found, fallback, file_label)
+
+
+def bare_imports_from_source(source: str, siblings) -> list:
+    """Bare sibling imports in one snippet. A return of None is not a fallback."""
+    found = []
+    _scan_bare(ast.parse(source).body, set(siblings), found, False, "snippet")
+    return found
+
+
+def bare_sibling_imports():
+    """Absolute imports of a plugin sibling that are not the fallback for a relative import."""
+    siblings = _sibling_names()
+    found = []
+
+    for package in ("zola_memory", "zola_workspace"):
+        root = _PLUGINS / package
+        for path in root.rglob("*.py"):
+            if "tests" in path.parts or "slowtests" in path.parts or "slowlive" in path.parts or path.name.startswith("test_"):
+                continue
+            label = str(path.relative_to(_PLUGINS)).replace("\\", "/")
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            _scan_bare(tree.body, siblings, found, False, label)
+    return found
+
+
 def _production_files():
     found = []
     for package in _PACKAGES:
@@ -508,8 +603,12 @@ def claim_read_problems(reads):
             "_count_turn",
             "_count_item",
             "latest_turn_value",
+            "latest_batch_stamp",
             "undo_latest",
         ):
+            continue
+        # The save path reads one claim to revise it or to find which one he meant.
+        if module == "world.save_gate" and function in ("_revise", "_resolve_claim"):
             continue
         if (
             module == "world.claim_engine"
@@ -614,6 +713,17 @@ def reachable_functions():
                 world_callee = _world_callee(node.func, world_modules, world_aliases, world_functions)
                 if world_callee is not None:
                     graph[caller].add(world_callee)
+                # The live provider copy is loaded by name. The call is still
+                # world.fingerprints.maintain_off_turn, which calls the sweep.
+                if isinstance(node.func, ast.Attribute) and node.func.attr == "maintain_off_turn":
+                    graph[caller].add(("world.fingerprints", "maintain_off_turn"))
+                if cname == "Thread":
+                    for kw in node.keywords:
+                        if kw.arg != "target":
+                            continue
+                        target = _ref(kw.value, module, local_functions, imports)
+                        if target is not None and target[1]:
+                            graph[caller].add(target)
                 self.generic_visit(node)
 
         Visitor().visit(tree)
@@ -759,9 +869,22 @@ class CensusTests(unittest.TestCase):
         )
         print("DEMO census:", next(item for item in problems if "consolidate.plant_write" in item))
 
+    def test_no_bare_sibling_import(self) -> None:
+        found = bare_sibling_imports()
+        self.assertEqual(found, [], "\n".join(found))
+
+    def test_return_none_is_not_a_relative_fallback(self) -> None:
+        siblings = {"llm_access"}
+        hidden = "try:\n    import llm_access\nexcept ImportError:\n    return None\n"
+        allowed = "try:\n    from . import llm_access\nexcept ImportError:\n    import llm_access\n"
+        self.assertEqual(bare_imports_from_source(hidden, siblings), ["snippet:2"])
+        self.assertEqual(bare_imports_from_source(allowed, siblings), [])
+
     def test_guard_rules_have_a_production_caller(self) -> None:
         reachable = reachable_functions()
-        problems = zero_caller_problems(store_registry.GUARD_RULES, reachable)
+        problems = zero_caller_problems(
+            store_registry.GUARD_RULES + store_registry.FINGERPRINT_MAINTAIN, reachable
+        )
         self.assertEqual(problems, [], "\n".join(problems))
 
     def test_planted_zero_caller_fails(self) -> None:

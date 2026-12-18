@@ -92,6 +92,12 @@ MIGRATION_SCRATCH = (
 
 # Guard functions pre_tool_call_hook calls. An empty production caller fails
 # the zero-caller check.
+# Off the turn path. An empty production caller fails the zero-caller check.
+FINGERPRINT_MAINTAIN = (
+    ("world.fingerprints", "sweep_expired"),
+    ("world.fingerprints", "release_unresumable"),
+)
+
 GUARD_RULES = (
     ("guards", "evaluate_memory_taint"),
     ("guards", "evaluate_notebook"),
@@ -138,6 +144,7 @@ KNOWN_EXCEPTIONS = (
 # meta is registered per key. Values are ids, counts, times, or flags.
 META_KEYS = (
     {"store": "memory", "key": "schema_version", "writers": ("store",)},
+    {"store": "memory", "key": "fingerprint_key_tag", "writers": ("world.fingerprints",)},
     {"store": "memory", "key": "consolidation_generation", "writers": ("forget",)},
     {"store": "memory", "key": "notebook_notice_pending", "writers": ("fact_index",)},
     {"store": "memory", "key": "notebook_rebuild_held", "writers": ("fact_index",)},
@@ -219,7 +226,7 @@ OBJECTS = (
     _obj("memory", "entity_kind", "table", writers=("store",), note="kind vocabulary; no subject's words"),
     _obj("memory", "tombstones", "table", writers=("forget",), note="id, kind, time, and counts"),
     _obj("memory", "suppression", "table", forget_key="entity id, or name_key when the subject is not an entity", writers=("forget",), note="archive or a predicate group or a sensitivity class; name_key is a hash"),
-    _obj("memory", "notebook_entries", "table", personal=True, forget_key="entry id", writers=("world.notebook_import", "world.notebook", "forget"), content=("text",), note="temporary until T7; the renderer is the file writer"),
+    _obj("memory", "notebook_entries", "table", personal=True, forget_key="entry id", writers=("world.notebook_import", "world.notebook", "forget"), content=("text", "source_label"), note="source, topic tag, and in_file; in_file 0 is not written into the notebook file"),
     _obj("memory", "render_records", "table", forget_key="", writers=("world.notebook",), note="pair hashes and a clock; no notebook text"),
     _obj("memory", "pending_confirms", "table", forget_key="confirm id", writers=("forget",), note="bound ask; cleared at plugin load; never journaled"),
     _obj("memory", "forget_recovery", "table", forget_key="recovery id", writers=("forget",), note="in-flight step, generation, and a source-key hash"),
@@ -334,11 +341,19 @@ OBJECTS = (
     _obj("taint", "session_taint", "table", writers=("taint",), note="session id and a timestamp; forget does not clear it"),
     _obj(
         "memory",
+        "fingerprint_membership",
+        "table",
+        forget_key="session id",
+        writers=("world.fingerprints", "forget"),
+        note="session and the lineage root at capture; no message text",
+    ),
+    _obj(
+        "memory",
         "fingerprint_seen",
         "table",
         forget_key="session id or item id",
         writers=("world.fingerprints", "forget"),
-        note="channel, sender hash, and times; no message text",
+        note="channel, sender hash, lineage key, and times; no message text",
     ),
     _obj(
         "memory",

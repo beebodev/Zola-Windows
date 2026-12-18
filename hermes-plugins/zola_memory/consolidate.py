@@ -1122,18 +1122,17 @@ def _parse_iso(value: str) -> Optional[datetime]:
 
 def _session_tainted(session_id: str) -> bool:
     try:
-        from hermes_plugins.zola_workspace.taint import is_tainted
-    except Exception:
+        from .world import cross_plugin
+    except ImportError:
         try:
-            from zola_workspace.taint import is_tainted
-        except Exception:
-            try:
-                import taint
-            except Exception:
-                return True
-            is_tainted = taint.is_tainted
+            from world import cross_plugin
+        except ImportError:
+            return True
+    workspace_taint = cross_plugin.resolve_workspace("taint", "is_tainted")
+    if workspace_taint is None:
+        return True
     try:
-        return bool(is_tainted(session_id))
+        return bool(workspace_taint.is_tainted(session_id))
     except Exception:
         return True
 
@@ -1146,12 +1145,12 @@ def _write_episode_attribution(conn, episode_id: str, session_id: str, until: st
     if tainted:
         if until:
             rows = conn.execute(
-                "SELECT channel, item_id FROM fingerprint_seen WHERE session_id = ? AND seen_at <= ?",
+                "SELECT channel, item_id FROM fingerprint_seen WHERE session_id = ? AND seen_at <= ? AND state = 'present'",
                 (session_id, until),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT channel, item_id FROM fingerprint_seen WHERE session_id = ?",
+                "SELECT channel, item_id FROM fingerprint_seen WHERE session_id = ? AND state = 'present'",
                 (session_id,),
             ).fetchall()
     if not rows:

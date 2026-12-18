@@ -44,7 +44,7 @@ _MARKER_WAIT_HOOK = None
 _META_CONSOLIDATION_GENERATION = "consolidation_generation"
 
 # P6-STORE: schema and path constants — P6-D03
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 13
 DB_DIRNAME = "zola_memory"
 DB_FILENAME = "zola_memory.db"
 META_SCHEMA_VERSION = "schema_version"
@@ -56,6 +56,9 @@ META_NOTEBOOK_REBUILD_HELD = "notebook_rebuild_held"
 # Content-free fingerprint beside the database. Survives a database rebuild.
 # Not fact text: forget must not delete it, or a wiped index would look like a first import.
 SEAL_FILENAME = "notebook.sha256"
+# Written only after a notebook import commits. The seal is not this marker:
+# builds before the import write the seal too.
+IMPORT_MARKER_FILENAME = "notebook.imported"
 META_LAST_INTERACTION_AT = "last_interaction_at"
 META_PENDING_ERASURES = "pending_erasures"
 # P6-EPISODES: cross-process consolidator lease — P6-D04
@@ -467,6 +470,51 @@ def migrate(conn: sqlite3.Connection) -> None:
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (META_SCHEMA_VERSION, "8"),
             )
+            current = 8
+        if current < 9:
+            # P11-T7: source, topic, and lineage. Nothing is converted.
+            claim_schema.apply_v9(conn)
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (META_SCHEMA_VERSION, "9"),
+            )
+            current = 9
+        if current < 10:
+            # P11-T7: keyed signature blob. Old shingle rows stay until they expire.
+            claim_schema.apply_v10(conn)
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (META_SCHEMA_VERSION, "10"),
+            )
+            current = 10
+        if current < 11:
+            # P11-T7: which key signed each blob. A different key stays unknown.
+            claim_schema.apply_v11(conn)
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (META_SCHEMA_VERSION, "11"),
+            )
+            current = 11
+        if current < 12:
+            # P11-T7: membership recorded at capture. Hashes are not deleted by age.
+            claim_schema.apply_v12(conn)
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (META_SCHEMA_VERSION, "12"),
+            )
+            current = 12
+        if current < 13:
+            # A note kept when the outside check could not run.
+            claim_schema.apply_v13(conn)
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (META_SCHEMA_VERSION, "13"),
+            )
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
@@ -644,69 +692,70 @@ def sanitize_after_erase(
     callers (file_check adds). No silent PASSIVE fallback — busy TRUNCATE
     defers via meta.sanitize_pending.
     """
-    t0 = time.perf_counter()
-    touched = list(fts_tables_touched) if fts_tables_touched else list(FTS_TABLES)
-    fts_mode = "secure-delete" if fts_secure_delete_active(conn) else "rebuild"
-    fts_ms = 0
-    busy, log_frames, checkpointed = -1, -1, -1
-    try:
-        t_fts = time.perf_counter()
-        if fts_mode == "secure-delete":
-            for table in FTS_TABLES:
-                try:
-                    conn.execute(f"INSERT INTO {table}({table}) VALUES('optimize')")
-                except sqlite3.Error:
-                    pass
-        else:
-            for table in touched:
-                if table not in FTS_TABLES:
-                    continue
-                try:
-                    conn.execute(f"INSERT INTO {table}({table}) VALUES('rebuild')")
-                except sqlite3.Error:
-                    pass
-        # Commit FTS DML before TRUNCATE — an open write txn makes checkpoint busy=1
-        # even with no second reader (C1 / long-lived single-conn failure mode).
+    with locked(conn):
+        t0 = time.perf_counter()
+        touched = list(fts_tables_touched) if fts_tables_touched else list(FTS_TABLES)
+        fts_mode = "secure-delete" if fts_secure_delete_active(conn) else "rebuild"
+        fts_ms = 0
+        busy, log_frames, checkpointed = -1, -1, -1
         try:
-            conn.commit()
-        except sqlite3.Error:
-            pass
-        fts_ms = int((time.perf_counter() - t_fts) * 1000)
-        busy, log_frames, checkpointed = _checkpoint_truncate_or_defer(conn)
-    finally:
-        try:
-            conn.commit()
-        except sqlite3.Error:
-            pass
-        pending = meta_get(conn, META_SANITIZE_PENDING) or "0"
-        try:
-            secure_row = conn.execute("PRAGMA secure_delete").fetchone()
-            secure_val = int(secure_row[0]) if secure_row else -1
-        except sqlite3.Error:
-            secure_val = -1
-        memlog.write_event(
-            memlog.LOG_EVENT_SANITIZE_AFTER_ERASE,
-            secure_delete=secure_val,
-            fts_mode=fts_mode,
-            fts_ms=fts_ms,
-            checkpoint_busy=busy,
-            checkpoint_log=log_frames,
-            checkpoint_frames=checkpointed,
-            sanitize_pending=pending,
-            ok=(busy == 0),
-            elapsed_ms=int((time.perf_counter() - t0) * 1000),
-        )
-        if busy != 0:
+            t_fts = time.perf_counter()
+            if fts_mode == "secure-delete":
+                for table in FTS_TABLES:
+                    try:
+                        conn.execute(f"INSERT INTO {table}({table}) VALUES('optimize')")
+                    except sqlite3.Error:
+                        pass
+            else:
+                for table in touched:
+                    if table not in FTS_TABLES:
+                        continue
+                    try:
+                        conn.execute(f"INSERT INTO {table}({table}) VALUES('rebuild')")
+                    except sqlite3.Error:
+                        pass
+            # Commit FTS DML before TRUNCATE — an open write txn makes checkpoint busy=1
+            # even with no second reader (C1 / long-lived single-conn failure mode).
+            try:
+                conn.commit()
+            except sqlite3.Error:
+                pass
+            fts_ms = int((time.perf_counter() - t_fts) * 1000)
+            busy, log_frames, checkpointed = _checkpoint_truncate_or_defer(conn)
+        finally:
+            try:
+                conn.commit()
+            except sqlite3.Error:
+                pass
+            pending = meta_get(conn, META_SANITIZE_PENDING) or "0"
+            try:
+                secure_row = conn.execute("PRAGMA secure_delete").fetchone()
+                secure_val = int(secure_row[0]) if secure_row else -1
+            except sqlite3.Error:
+                secure_val = -1
             memlog.write_event(
-                memlog.LOG_EVENT_SANITIZE_RETRY,
-                level=logging.WARNING,
-                trigger="sanitize_after_erase",
-                action="defer",
+                memlog.LOG_EVENT_SANITIZE_AFTER_ERASE,
+                secure_delete=secure_val,
+                fts_mode=fts_mode,
+                fts_ms=fts_ms,
                 checkpoint_busy=busy,
                 checkpoint_log=log_frames,
                 checkpoint_frames=checkpointed,
-                ok=False,
+                sanitize_pending=pending,
+                ok=(busy == 0),
+                elapsed_ms=int((time.perf_counter() - t0) * 1000),
             )
+            if busy != 0:
+                memlog.write_event(
+                    memlog.LOG_EVENT_SANITIZE_RETRY,
+                    level=logging.WARNING,
+                    trigger="sanitize_after_erase",
+                    action="defer",
+                    checkpoint_busy=busy,
+                    checkpoint_log=log_frames,
+                    checkpoint_frames=checkpointed,
+                    ok=False,
+                )
 
 
 def _checkpoint_truncate_or_defer(
@@ -732,6 +781,11 @@ def _checkpoint_truncate_or_defer(
 
 def try_pending_sanitize(conn: sqlite3.Connection, *, trigger: str) -> bool:
     """Retry deferred WAL TRUNCATE when meta.sanitize_pending is set."""
+    with locked(conn):
+        return _try_pending_sanitize_locked(conn, trigger=trigger)
+
+
+def _try_pending_sanitize_locked(conn: sqlite3.Connection, *, trigger: str) -> bool:
     pending = meta_get(conn, META_SANITIZE_PENDING) or "0"
     if pending != "1":
         return True
@@ -792,6 +846,28 @@ def notebook_seal_present(hermes_home: Path) -> bool:
         return path.is_file() and path.stat().st_size > 0
     except OSError:
         return False
+
+
+def notebook_import_marker_path(hermes_home: Path) -> Path:
+    return Path(hermes_home) / DB_DIRNAME / IMPORT_MARKER_FILENAME
+
+
+def notebook_import_committed(hermes_home: Path) -> bool:
+    """True only after an import of the files and the active facts has committed."""
+    path = notebook_import_marker_path(hermes_home)
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def write_notebook_import_marker(hermes_home: Path) -> None:
+    """Mark the import done. Call this only after that import has committed."""
+    path = notebook_import_marker_path(hermes_home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("1\n", encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
 
 
 def write_notebook_seal(hermes_home: Path, digest: str) -> None:

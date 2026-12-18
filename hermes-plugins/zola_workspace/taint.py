@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 import time
 from pathlib import Path
-from typing import Callable, Optional, Set
+from typing import Callable, List, Optional, Set
 
 
 # P8-CONNECT: content-free taint store under HERMES_HOME — P8-D09
@@ -16,19 +16,41 @@ STATE_DB_NAME = "state.db"
 LINEAGE_WALK_CAP = 100
 
 
+def _loaded_memory_module(tail: str):
+    """A memory module this process already loaded. Does not import one."""
+    import sys
+
+    found = []
+    suffix = "." + tail
+    for name, mod in list(sys.modules.items()):
+        if not (name == tail or (name.endswith(suffix) and "zola_memory" in name)):
+            continue
+        parent_name, dot, _leaf = name.rpartition(".")
+        parent = sys.modules.get(parent_name) if dot else None
+        if parent is not None and getattr(parent, "_BOOT_SPENT", False):
+            continue
+        found.append(mod)
+    if len(found) == 1:
+        return found[0]
+    return None
+
+
 def _shared_wall_time() -> float:
-    """The memory clock. zola_workspace already imports zola_memory from guards."""
-    try:
-        from hermes_plugins.zola_memory.time_context import wall_timestamp
-    except Exception:
-        try:
-            from zola_memory.time_context import wall_timestamp  # type: ignore
-        except Exception:
-            try:
-                from time_context import wall_timestamp  # type: ignore
-            except Exception:
-                return time.time()
-    return wall_timestamp()
+    """The memory clock. A test clock on any loaded copy is the one that is set."""
+    import sys
+
+    chosen = None
+    for name, mod in list(sys.modules.items()):
+        if name != "time_context" and not name.endswith(".time_context"):
+            continue
+        if not hasattr(mod, "wall_timestamp"):
+            continue
+        if getattr(mod, "_clock_override", None) is not None:
+            return float(mod.wall_timestamp())
+        chosen = mod
+    if chosen is not None:
+        return float(chosen.wall_timestamp())
+    return time.time()
 
 
 # Injectable path override for tests
@@ -151,6 +173,48 @@ def lineage_root(session_id: str) -> Optional[str]:
         raise LineageLookupError("lineage_state_db_error") from exc
 
 
+def lineage_sessions(session_id: str) -> List[str]:
+    """This session and each parent, root last. A failed walk raises."""
+    sid = str(session_id or "")
+    if not sid:
+        return []
+    if _lineage_root_fn is not None:
+        root = lineage_root(sid)
+        if root and str(root) != sid:
+            return [sid, str(root)]
+        return [sid]
+    db_path = _state_db_path()
+    if not db_path.exists():
+        return [sid]
+    uri = f"file:{db_path.as_posix()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+    try:
+        current = sid
+        seen: Set[str] = set()
+        chain: List[str] = []
+        while current and current not in seen:
+            if len(seen) >= LINEAGE_WALK_CAP:
+                raise LineageLookupError("lineage_walk_cap")
+            seen.add(current)
+            chain.append(current)
+            try:
+                row = conn.execute(
+                    "SELECT parent_session_id FROM sessions WHERE id = ?",
+                    (current,),
+                ).fetchone()
+            except Exception as exc:
+                raise LineageLookupError("lineage_query_error") from exc
+            if row is None:
+                raise LineageLookupError("lineage_missing_row")
+            parent = row[0]
+            if not parent:
+                break
+            current = str(parent)
+        return chain
+    finally:
+        conn.close()
+
+
 def _safe_lineage_root_for_mark(session_id: str) -> Optional[str]:
     """Resolve root for mark writes; lookup errors skip root (raw ids still marked)."""
     try:
@@ -235,6 +299,28 @@ def _row_marked(conn: sqlite3.Connection, key: str) -> bool:
         (key,),
     ).fetchone()
     return row is not None
+
+
+def session_marked(session_id: Optional[str] = None) -> bool:
+    """True when this session id already has a taint row.
+
+    A missing sessions row is not a mark. A read error is True, so a lost
+    capture still fails closed.
+    """
+    sid = str(session_id or "")
+    if not sid:
+        return False
+    try:
+        path = store_path()
+        if not path.exists():
+            return False
+        conn = _connect(path)
+        try:
+            return _row_marked(conn, sid)
+        finally:
+            conn.close()
+    except Exception:
+        return True
 
 
 def is_tainted(session_id: Optional[str] = None, task_id: Optional[str] = None) -> bool:

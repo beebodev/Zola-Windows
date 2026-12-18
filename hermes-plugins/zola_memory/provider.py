@@ -106,11 +106,20 @@ class ZolaMemoryProvider(MemoryProvider):
             hermes_home = Path(get_hermes_home())
         self._hermes_home = hermes_home
         # P11-T4: read tools capture into this store. They do not open it themselves.
+        # The first turn surfaces mail in pre_llm_call, before on_turn_start.
+        # world.outside has to be loaded here, or that briefing writes a gap.
         try:
+            from .world import outside as _outside
             from .world import fingerprints as _fingerprints
         except ImportError:
+            from world import outside as _outside
             from world import fingerprints as _fingerprints
         _fingerprints.set_capture_home(hermes_home)
+        try:
+            from .world import notebook as _notebook
+        except ImportError:
+            from world import notebook as _notebook
+        _notebook.note_builtin_memory_tool(hermes_home)
         # P6-FORGET: platform/parent for schema omit + tool refuse — P6-D06
         self._platform = str(kwargs.get("platform") or "")
         self._parent_session_id = str(kwargs.get("parent_session_id") or "")
@@ -243,6 +252,11 @@ class ZolaMemoryProvider(MemoryProvider):
         )
         self._last_forget_result = forget.last_forget_result()
         if action in ("remove", "replace") and self._last_forget_result.get("ok"):
+            try:
+                from .world import outside
+            except ImportError:
+                from world import outside
+            outside.clear_shown(self._session_id or "")
             spoken = str(meta.get("old_text") or content or "that")
             extra = str(self._last_forget_result.get("disclosure") or "")
             forget.note_forget(self._session_id or "", forget.same_turn_notice(spoken, extra))
@@ -268,6 +282,16 @@ class ZolaMemoryProvider(MemoryProvider):
             )
             # P9-STORE: Hermes does not pass turn_id; the permit lookup is inside the hook — P8-D02
             tid = str(kwargs.get("turn_id") or "")
+            try:
+                from .world import outside
+            except ImportError:
+                from world import outside
+            outside.note_turn(session_id, tid or str(self._save_turn_index))
+            try:
+                from .world import heard as _heard
+            except ImportError:
+                from world import heard as _heard
+            _heard.note(session_id, self._current_user_message)
             forget.on_turn_start_forget_hooks(
                 self, self._current_user_message, turn_id=tid
             )
@@ -378,6 +402,11 @@ class ZolaMemoryProvider(MemoryProvider):
     ) -> None:
         old = self._session_id or ""
         new = new_session_id or ""
+        try:
+            from .world import outside
+        except ImportError:
+            from world import outside
+        outside.clear_shown(old)
         # P6-TIME: re-key session→provider registry on switch — P6-D05
         registry.rekey(old, new, self)
         self._session_id = new
@@ -388,6 +417,17 @@ class ZolaMemoryProvider(MemoryProvider):
             from world import interface as mem_interface  # type: ignore
         if self._conn is not None and parent_session_id:
             mem_interface.note_session_open(new, self._conn)
+            try:
+                from .world import fingerprints as _fingerprints
+            except ImportError:
+                from world import fingerprints as _fingerprints  # type: ignore
+            try:
+                from . import time_context as _time_context
+            except ImportError:
+                import time_context as _time_context  # type: ignore
+            _fingerprints.note_continued(
+                self._conn, new, parent_session_id, _time_context.capture_now()
+            )
         with self._lock:
             # P6-FORGET: E1 — disposition drops survive switch; E3 — hold ends — P6-D06
             forget.on_session_switch_forget_hooks(self)
@@ -414,6 +454,11 @@ class ZolaMemoryProvider(MemoryProvider):
         return ""
 
     def shutdown(self) -> None:
+        try:
+            from .world import outside
+        except ImportError:
+            from world import outside
+        outside.clear_shown()
         # S51M-FIX: mark closed under provider lock, then close while holding store.locked
         # (lock order: provider._lock → store.locked). D1=(A): wait only for the current
         # protected DB block; never clear another provider's consolidate lease.

@@ -733,8 +733,10 @@ def live_hash(session_id: str) -> Optional[str]:
 def _end_origin_turn(turn_id: str = "") -> None:
     # P9-FIX-ARM: drop the thread flag and this turn's binding; the sync permit stays — P8-D02
     try:
-        import origin
-
+        try:
+            from . import origin
+        except ImportError:
+            import origin
         origin.end_turn(turn_id)
     except Exception:
         pass

@@ -855,12 +855,18 @@ def forget_cascade(
             save_links: List[Tuple[str, int]] = []
             for fact_id in list(fact_ids):
                 row = conn.execute(
-                    "SELECT id, text, save_session_id, save_turn_index FROM facts WHERE id = ?",
+                    "SELECT id, text, target, save_session_id, save_turn_index FROM facts WHERE id = ?",
                     (fact_id,),
                 ).fetchone()
                 if row is None:
                     continue
                 source_texts.append(row["text"] or "")
+                conn.execute(
+                    "UPDATE notebook_entries SET record_state = 'forgotten' "
+                    "WHERE target = ? AND text = ? AND origin_class != 'save' "
+                    "AND record_state = 'active'",
+                    (row["target"], row["text"]),
+                )
                 # P11-T5: facts saved before the link existed have both columns null.
                 if row["save_session_id"] and row["save_turn_index"] is not None:
                     save_links.append((str(row["save_session_id"]), int(row["save_turn_index"])))
@@ -1772,8 +1778,11 @@ def _contact_address_hashes(name: str) -> Tuple[List[str], bool]:
     if mod is None or not name or not hasattr(mod, "contact_plan"):
         return [], False
     try:
-        import contact_index
+        from .world import cross_plugin
     except ImportError:
+        from world import cross_plugin
+    contact_index = cross_plugin.resolve_workspace("contact_index", "index_loaded")
+    if contact_index is None:
         return [], False
     if not contact_index.index_loaded():
         contact_index.refresh_bounded(8)
@@ -2037,8 +2046,11 @@ def apply_entity_proactive_forget(
 def _names_person(text: str, name: str) -> bool:
     """True when name is its own word in text. A possessive counts. Short names do not match."""
     try:
-        import contact_index
+        from .world import cross_plugin
     except ImportError:
+        from world import cross_plugin
+    contact_index = cross_plugin.resolve_workspace("contact_index", "_speech_form")
+    if contact_index is None:
         return False
     spoken = contact_index._speech_form(name)
     if len(spoken) < 3:
@@ -2062,11 +2074,11 @@ def _plan_for_forget(provider: Any, description: str) -> Tuple[Optional[Dict[str
     person_shaped = bool(_spoken_person(query) or (description and _spoken_person(description)))
     if not person_shaped:
         try:
-            import contact_index
-
-            loaded = contact_index.index_loaded()
+            from .world import cross_plugin
         except ImportError:
-            loaded = False
+            from world import cross_plugin
+        contact_index = cross_plugin.resolve_workspace("contact_index", "index_loaded")
+        loaded = contact_index is not None and contact_index.index_loaded()
         if loaded and hasattr(mod, "contact_plan"):
             plan = mod.contact_plan(query)
             if plan.get("state") in ("exact", "token", "fuzzy", "which"):
@@ -2093,11 +2105,11 @@ def _message_names_a_person(message: str) -> bool:
     if mod is None or not hasattr(mod, "contact_plan"):
         return False
     try:
-        import contact_index
-
-        if not contact_index.index_loaded():
-            return False
+        from .world import cross_plugin
     except ImportError:
+        from world import cross_plugin
+    contact_index = cross_plugin.resolve_workspace("contact_index", "index_loaded")
+    if contact_index is None or not contact_index.index_loaded():
         return False
     plan = mod.contact_plan(message)
     return plan.get("state") in ("exact", "token", "fuzzy")
@@ -3474,13 +3486,25 @@ def _delete_source_memory(conn: sqlite3.Connection, item_hash: str) -> int:
         ref = str(row["item_id"] or "")
         if ref and _plain_hash(ref) == item_hash:
             clear_ids.add(ref)
+    try:
+        from .world import fingerprints as _fingerprints
+    except ImportError:
+        from world import fingerprints as _fingerprints
     for ref in clear_ids:
-        conn.execute("DELETE FROM fingerprint_shingles WHERE item_id = ?", (ref,))
-        conn.execute("DELETE FROM fingerprint_seen WHERE item_id = ?", (ref,))
+        homes = [
+            (str(row["session_id"]), str(row["lineage_key"] or ""))
+            for row in conn.execute(
+                "SELECT session_id, lineage_key FROM fingerprint_seen WHERE item_id = ?",
+                (ref,),
+            )
+        ]
         conn.execute(
             "UPDATE episode_attribution SET source_ref = NULL WHERE source_ref = ?",
             (ref,),
         )
+        if _fingerprints.forget_fingerprint(conn, ref) == "missing":
+            for session_id, lineage in homes:
+                _fingerprints.mark_unaccounted(conn, session_id, lineage)
     return removed
 
 
@@ -3500,8 +3524,9 @@ def advance_recovery(conn: sqlite3.Connection, row_id: str) -> Dict[str, Any]:
     try:
         if step == "tombstone":
             _write_source_tombstone(digest)
-            _finish_recovery(conn, row_id, "steps_pending", "memory")
-            conn.commit()
+            with _store.locked(conn):
+                _finish_recovery(conn, row_id, "steps_pending", "memory")
+                conn.commit()
             step = "memory"
         if step == "memory":
             with _store.locked(conn):
@@ -3518,8 +3543,9 @@ def advance_recovery(conn: sqlite3.Connection, row_id: str) -> Dict[str, Any]:
             step = "purge"
         if step == "purge":
             _purge_source_item(digest)
-            _finish_recovery(conn, row_id, "steps_pending", "hook")
-            conn.commit()
+            with _store.locked(conn):
+                _finish_recovery(conn, row_id, "steps_pending", "hook")
+                conn.commit()
             step = "hook"
         if step == "hook":
             state = invoke_render_hooks({"id": row_id, "scope_kind": "source"})
@@ -3532,8 +3558,9 @@ def advance_recovery(conn: sqlite3.Connection, row_id: str) -> Dict[str, Any]:
                     "disclosure": "Removed from memory; the notebook update is still finishing.",
                     "recovery_id": row_id,
                 }
-            _finish_recovery(conn, row_id, "complete", "done")
-            conn.commit()
+            with _store.locked(conn):
+                _finish_recovery(conn, row_id, "complete", "done")
+                conn.commit()
         return {
             "ok": True,
             "state": "complete",
@@ -3609,6 +3636,15 @@ def _fold_legacy_inflight(conn: sqlite3.Connection) -> None:
     except ImportError:
         import store as _store
     # P11-T6: startup's write takes the database file lock before any row changes.
+    with _store.locked(conn):
+        _fold_legacy_inflight_locked(conn)
+
+
+def _fold_legacy_inflight_locked(conn: sqlite3.Connection) -> None:
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
     pending = _store.meta_get(conn, META_PENDING_ERASURES)
     proactive = _store.meta_get(conn, META_PENDING_PROACTIVE)
     hold = _store.meta_get(conn, META_FORGET_HOLD)
@@ -3652,6 +3688,15 @@ def purge_audit_tombstones(conn: sqlite3.Connection, *, now: Optional[datetime] 
     """The retention job. Counts older than a year go."""
     clock = now or datetime.now(timezone.utc)
     cutoff = (clock - timedelta(days=366)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        return _purge_audit_tombstones_locked(conn, cutoff)
+
+
+def _purge_audit_tombstones_locked(conn: sqlite3.Connection, cutoff: str) -> int:
     try:
         # P11-T6: file-level lock. A second writer waits on the database, not a module object.
         conn.execute("BEGIN IMMEDIATE")
@@ -3725,6 +3770,14 @@ def apply_scope(conn: sqlite3.Connection, spec: Dict[str, Any], *, skip_render: 
         return _empty("ask")
     if kind == "not_in_store":
         return _empty("not_in_store")
+    try:
+        try:
+            from .world import outside as _outside
+        except ImportError:
+            from world import outside as _outside
+        _outside.clear_shown(str(spec.get("session_id") or ""))
+    except Exception:
+        pass
     try:
         resume_recovery(conn)
     except Exception:
@@ -3904,13 +3957,25 @@ def _erase_entity(conn: sqlite3.Connection, entity_id: str) -> Dict[str, Any]:
         if row["source_ref"]
     ]
     removed = _delete_claim_ids(conn, claim_ids)
+    try:
+        from .world import fingerprints as _fingerprints
+    except ImportError:
+        from world import fingerprints as _fingerprints
     for ref in source_refs:
-        conn.execute("DELETE FROM fingerprint_shingles WHERE item_id = ?", (ref,))
-        conn.execute("DELETE FROM fingerprint_seen WHERE item_id = ?", (ref,))
+        homes = [
+            (str(row["session_id"]), str(row["lineage_key"] or ""))
+            for row in conn.execute(
+                "SELECT session_id, lineage_key FROM fingerprint_seen WHERE item_id = ?",
+                (ref,),
+            )
+        ]
         conn.execute(
             "UPDATE episode_attribution SET source_ref = NULL WHERE source_ref = ?",
             (ref,),
         )
+        if _fingerprints.forget_fingerprint(conn, ref) == "missing":
+            for session_id, lineage in homes:
+                _fingerprints.mark_unaccounted(conn, session_id, lineage)
     episode_ids = [
         row["episode_id"]
         for row in conn.execute(
@@ -3952,6 +4017,20 @@ def _forget_source(conn: sqlite3.Connection, item_id: str) -> Dict[str, Any]:
         for row in conn.execute("SELECT id FROM claims WHERE source_ref = ?", (item_id,))
     }
     removed = _delete_claim_ids(conn, doomed)
+    homes = [
+        (str(row["session_id"]), str(row["lineage_key"] or ""))
+        for row in conn.execute(
+            "SELECT session_id, lineage_key FROM fingerprint_seen WHERE item_id = ?",
+            (item_id,),
+        )
+    ]
+    try:
+        from .world import fingerprints as _fingerprints
+    except ImportError:
+        from world import fingerprints as _fingerprints
+    if _fingerprints.forget_fingerprint(conn, item_id) == "missing":
+        for session_id, lineage in homes:
+            _fingerprints.mark_unaccounted(conn, session_id, lineage)
     _finish_recovery(conn, recovery_id, "steps_pending", "fingerprints")
     _audit(conn, "source", {"removed": removed})
     return {"ok": True, "state": "complete", "reason": "forgotten", "removed": removed, "disclosure": ""}
@@ -4272,6 +4351,15 @@ def replay_journal(conn: sqlite3.Connection, hermes_home: Path) -> int:
 def insert_pending_confirm(conn: sqlite3.Connection, row: Dict[str, Any]) -> None:
     """The bound ask. Not a forget, and not journaled."""
     # P11-T6: phrase_scope decides; forget.py is the only writer of this table.
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        _insert_pending_confirm_locked(conn, row)
+
+
+def _insert_pending_confirm_locked(conn: sqlite3.Connection, row: Dict[str, Any]) -> None:
     conn.execute(
         "INSERT INTO pending_confirms (id, scope_kind, session_hash, generation, target_ids_json, "
         "source_key_hash, import_keys_json, question_kind, name_hint, note_count, created_at) "
@@ -4294,13 +4382,27 @@ def insert_pending_confirm(conn: sqlite3.Connection, row: Dict[str, Any]) -> Non
 
 
 def delete_pending_confirm(conn: sqlite3.Connection, confirm_id: str) -> None:
-    conn.execute("DELETE FROM pending_confirms WHERE id = ?", (confirm_id,))
-    conn.commit()
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        conn.execute("DELETE FROM pending_confirms WHERE id = ?", (confirm_id,))
+        conn.commit()
 
 
 def clear_pending_confirms(conn: sqlite3.Connection) -> None:
     """Awaiting rows are not forgets. Plugin load drops them."""
     # P11-T6: a restart asks again and removes nothing.
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        _clear_pending_confirms_locked(conn)
+
+
+def _clear_pending_confirms_locked(conn: sqlite3.Connection) -> None:
     try:
         # P11-T6: file-level lock for the startup clear.
         conn.execute("BEGIN IMMEDIATE")

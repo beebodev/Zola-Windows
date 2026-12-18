@@ -37,7 +37,7 @@ def _store_module():
     if len(found) == 1:
         return found[0]
     try:
-        from zola_memory import store as store_mod
+        from .. import store as store_mod
     except ImportError:
         import store as store_mod
     return store_mod
@@ -427,6 +427,70 @@ CREATE TABLE IF NOT EXISTS pending_confirms (
     created_at TEXT NOT NULL
 );
 """
+
+
+def apply_v9(conn: sqlite3.Connection) -> None:
+    """Source, topic, file bit, and fingerprint lineage. No row is converted."""
+    # P11-T7: existing notebook rows stay in the file. Outside notes set in_file to 0.
+    note_cols = {row[1] for row in conn.execute("PRAGMA table_info(notebook_entries)")}
+    if "source_channel" not in note_cols:
+        conn.execute("ALTER TABLE notebook_entries ADD COLUMN source_channel TEXT NOT NULL DEFAULT ''")
+    if "source_party_id" not in note_cols:
+        conn.execute("ALTER TABLE notebook_entries ADD COLUMN source_party_id TEXT")
+    if "source_label" not in note_cols:
+        conn.execute("ALTER TABLE notebook_entries ADD COLUMN source_label TEXT NOT NULL DEFAULT ''")
+    if "source_date" not in note_cols:
+        conn.execute("ALTER TABLE notebook_entries ADD COLUMN source_date TEXT NOT NULL DEFAULT ''")
+    if "topic_tag" not in note_cols:
+        conn.execute("ALTER TABLE notebook_entries ADD COLUMN topic_tag TEXT NOT NULL DEFAULT ''")
+    if "in_file" not in note_cols:
+        conn.execute("ALTER TABLE notebook_entries ADD COLUMN in_file INTEGER NOT NULL DEFAULT 1")
+    seen_cols = {row[1] for row in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+    if "lineage_key" not in seen_cols:
+        conn.execute(
+            "ALTER TABLE fingerprint_seen ADD COLUMN lineage_key TEXT NOT NULL DEFAULT ''"
+        )
+    if "tool_name" not in seen_cols:
+        conn.execute(
+            "ALTER TABLE fingerprint_seen ADD COLUMN tool_name TEXT NOT NULL DEFAULT ''"
+        )
+    conn.execute("INSERT OR IGNORE INTO claim_channel (channel) VALUES ('web')")
+
+
+def apply_v13(conn: sqlite3.Connection) -> None:
+    """Whether the outside check ran for this note. Old rows count as checked."""
+    note_cols = {row[1] for row in conn.execute("PRAGMA table_info(notebook_entries)")}
+    if "check_ran" not in note_cols:
+        conn.execute(
+            "ALTER TABLE notebook_entries ADD COLUMN check_ran INTEGER NOT NULL DEFAULT 1"
+        )
+
+
+def apply_v12(conn: sqlite3.Connection) -> None:
+    """Which sessions shared a lineage when the hash was captured.
+
+    root_at_capture is not rewritten when a later read sees a different parent.
+    """
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS fingerprint_membership ("
+        "session_id TEXT PRIMARY KEY, "
+        "root_at_capture TEXT NOT NULL, "
+        "captured_at TEXT NOT NULL)"
+    )
+
+
+def apply_v11(conn: sqlite3.Connection) -> None:
+    """The key id that signed each blob. Old rows are not re-signed."""
+    seen_cols = {row[1] for row in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+    if "key_id" not in seen_cols:
+        conn.execute("ALTER TABLE fingerprint_seen ADD COLUMN key_id TEXT NOT NULL DEFAULT ''")
+
+
+def apply_v10(conn: sqlite3.Connection) -> None:
+    """One keyed signature blob per fingerprint. Old shingle rows are not converted."""
+    seen_cols = {row[1] for row in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+    if "signature_blob" not in seen_cols:
+        conn.execute("ALTER TABLE fingerprint_seen ADD COLUMN signature_blob BLOB")
 
 
 def apply_v8(conn: sqlite3.Connection) -> None:

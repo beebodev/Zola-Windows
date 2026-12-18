@@ -44,3 +44,32 @@ def resolve_memory_guard():
     if len(found) != 1:
         return None
     return found[0]
+
+
+def resolve_workspace(module_tail: str, required: str | None = None):
+    """One loaded workspace module. Never imports it. None if missing or ambiguous."""
+    found = []
+    seen = set()
+    for name, mod in list(sys.modules.items()):
+        if _spent_boot_copy(name):
+            continue
+        parts = name.split(".")
+        matched = name == module_tail or (
+            bool(parts) and parts[-1] == module_tail and "zola_workspace" in parts[:-1]
+        )
+        if not matched:
+            continue
+        if required is not None and not hasattr(mod, required):
+            continue
+        if id(mod) in seen:
+            continue
+        seen.add(id(mod))
+        found.append((name, mod))
+    workspace = [mod for name, mod in found if "zola_workspace" in name]
+    if len(workspace) == 1:
+        return workspace[0]
+    if len(workspace) > 1:
+        return None
+    if len(found) == 1:
+        return found[0][1]
+    return None

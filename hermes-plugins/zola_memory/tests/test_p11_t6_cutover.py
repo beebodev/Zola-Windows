@@ -164,6 +164,91 @@ class CutoverTests(unittest.TestCase):
         )
         self.assertFalse(any("cedar latch" in item.text for item in volunteered.items))
 
+    def test_recalled_notebook_line_is_marked_as_earlier_background(self) -> None:
+        line = "The porch light stays on."
+        saved = notebook.save_entry(
+            self.conn, self.home, line, "ordinary", about="world",
+            session_id="s-clean", task_id="s-clean",
+        )
+        self.assertEqual(saved["state"], "complete")
+        result = assembler.assemble(
+            self.conn, caller="hermes_turn", purpose="conversation", query="porch light",
+            budget_chars=2000,
+        )
+        self.assertIn(line, result.text)
+        self.assertNotEqual(result.text.strip(), line)
+        self.assertIn("Background from earlier", result.text)
+        self.assertIn("Not his current message", result.text)
+        self.assertNotIn("Do not save it", result.text)
+        self.assertIn("Already kept", result.text)
+        self.assertTrue(result.text.index("Background from earlier") < result.text.index(line))
+
+    def test_an_episode_is_not_called_a_kept_note(self) -> None:
+        line = "The porch light stays on."
+        notebook.save_entry(
+            self.conn, self.home, line, "ordinary", about="world",
+            session_id="s-ep", task_id="s-ep",
+        )
+        original = assembler.retrieve.retrieve_episodes_for_assembler
+
+        def both(conn, query, **kwargs):
+            return "She mentioned a cashier's check.", set()
+
+        assembler.retrieve.retrieve_episodes_for_assembler = both
+        try:
+            result = assembler.assemble(
+                self.conn, caller="hermes_turn", purpose="conversation", query="porch light",
+                budget_chars=2000,
+            )
+        finally:
+            assembler.retrieve.retrieve_episodes_for_assembler = original
+        self.assertIn("cashier", result.text)
+        self.assertLess(result.text.index("cashier"), result.text.index("Already kept"))
+        before = result.text.split("Already kept", 1)[0]
+        self.assertIn("Past conversation", before)
+        self.assertNotIn("Do not save it", before)
+        self.assertNotIn("Already kept", before)
+
+    def test_a_saved_note_keeps_the_day_he_said_it(self) -> None:
+        line = "Thursday's no good, I'm in Salem until Friday."
+        old = "The shed key hangs on the nail."
+        saved = notebook.save_entry(
+            self.conn, self.home, line, "ordinary", about="brian_or_people",
+            session_id="s-day", task_id="s-day",
+        )
+        self.assertEqual(saved["state"], "complete")
+        self.conn.execute(
+            "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, "
+            "sensitivity, record_state, indexed_at, in_file) VALUES "
+            "('old-1', 'user', ?, 'old-key', 'unknown', 'ordinary', 'active', ?, 1)",
+            (old, "2020-01-01T00:00:00Z"),
+        )
+        self.conn.execute(
+            "UPDATE notebook_entries SET indexed_at = ? WHERE text = ?",
+            ("2026-12-17T21:00:00Z", line),
+        )
+        self.conn.commit()
+        notebook.render(self.conn, self.home)
+        user = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
+        self.assertIn("Said 2026-12-17. " + line, user)
+        self.assertIn(old, user)
+        self.assertNotIn("Said 2020-01-01", user)
+        stored = self.conn.execute(
+            "SELECT text FROM notebook_entries WHERE text = ?", (line,)
+        ).fetchone()
+        self.assertEqual(stored["text"], line)
+        recalled = assembler.assemble(
+            self.conn, caller="hermes_turn", purpose="conversation", query="Salem",
+            budget_chars=2000,
+        )
+        self.assertIn("Said 2026-12-17.", recalled.text)
+        self.assertIn(line, recalled.text)
+        store.meta_set(self.conn, store.META_NOTEBOOK_NOTICE, "0")
+        self.conn.commit()
+        notebook.render(self.conn, self.home)
+        self.assertEqual(store.meta_get(self.conn, store.META_NOTEBOOK_NOTICE), "0")
+        self.assertIn("Said 2026-12-17. " + line, (self.home / "memories" / "USER.md").read_text(encoding="utf-8"))
+
     def test_about_chooses_the_file_and_a_forgotten_line_saves_again(self) -> None:
         before = forget.get_consolidation_generation(self.conn)
         saved = notebook.save_entry(
@@ -628,7 +713,7 @@ class CutoverTests(unittest.TestCase):
                 (mem / "USER.md").write_text("An old line from schema %s." % version, encoding="utf-8")
                 (mem / "MEMORY.md").write_text("", encoding="utf-8")
                 store.migrate(conn)
-                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "8")
+                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "13")
                 first = notebook_import.run_import(conn, folder)
                 second = notebook_import.run_import(conn, folder)
                 self.assertEqual(first["imported"], 1)
@@ -864,7 +949,7 @@ class CutoverTests(unittest.TestCase):
             sort_keys=True,
         )
         digest = hashlib.sha256(blob.encode()).hexdigest()
-        self.assertEqual(digest, "378154c90426d46d5ebbbe13a1f5a770e300f517ccf92ccf387c8f699fdd0f54")
+        self.assertEqual(digest, "e3052cade642655e97c6d7ba711133cb48c8bf4a48d1ad6aa86378afda198a42")
 
     def test_old_rule_table_equals_base_capture(self) -> None:
         stored = json.loads((_CAPTURE).read_text(encoding="utf-8"))
@@ -882,7 +967,7 @@ class CutoverTests(unittest.TestCase):
     def test_wording_rows_26_through_35(self) -> None:
         self._capture("s-ask", "gmail_read", {"id": "mail-1", "text": "one"}, "2026-06-01T12:00:00Z")
         email = json.loads(phrase_scope.handle(self.conn, self.home, scope="email", count=1, session_id="s-ask"))
-        self.assertEqual(email["state"], "complete")
+        self.assertEqual(email["state"], "complete", email)
         self._capture(
             "s-ask", "phone_read_texts",
             {"id": "v1\x1fdev\x1fsms\x1ftext-1", "body": "one"},
@@ -1251,7 +1336,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_held_save_on_a_lift_turn_asks_for_bring_back(self) -> None:
         approved = {
-            "zola_save": "3139a34c9c375cfd0ae118eabec38016161af2599271907eb9ed25cb1776e8a6",
+            "zola_save": "8fe28dd4dc4e8c07b4cb9f09bb7973fac7fd88506e54f21de1ff8ebc20219373",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
             "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
         }
@@ -1405,7 +1490,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_lift_names_the_next_step_and_a_save_names_the_row(self) -> None:
         approved = {
-            "zola_save": "3139a34c9c375cfd0ae118eabec38016161af2599271907eb9ed25cb1776e8a6",
+            "zola_save": "8fe28dd4dc4e8c07b4cb9f09bb7973fac7fd88506e54f21de1ff8ebc20219373",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
             "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
         }
@@ -1445,7 +1530,11 @@ class CutoverTests(unittest.TestCase):
             "zola_save",
             {"op": "propose", "text": pear, "about": "world", "sensitivity": "ordinary"},
         ))
-        self.assertEqual(saved["guidance"], "Describe only what is in stored_text.")
+        self.assertEqual(
+            saved["guidance"],
+            "Kept as a note. Quote stored_text and nothing else. "
+            "Do not say you kept it unless state is complete.",
+        )
         row = self.conn.execute(
             "SELECT text FROM notebook_entries WHERE origin_class = 'save' AND record_state = 'active'"
         ).fetchone()
@@ -1502,6 +1591,10 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(asked["state"], "ask")
         self.assertEqual(
             self.conn.execute("SELECT COUNT(*) FROM fingerprint_seen WHERE channel = 'gmail_search'").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM fingerprint_seen WHERE channel = 'email'").fetchone()[0],
             3,
         )
 
@@ -1987,7 +2080,7 @@ class CutoverTests(unittest.TestCase):
         self.assertIn("Nia fixed", body)
         self.assertIn("brass key", body)
 
-    def test_t7_exit_conversion_loses_nothing(self) -> None:
+    def test_active_note_stays_active_and_a_forgotten_note_stays_forgotten(self) -> None:
         kept = _insert(self.conn, store.TARGET_USER, "Keep this latch.")
         gone = _insert(self.conn, store.TARGET_USER, "Forget this latch.")
         forget.journaled_apply(self.conn, {"scope_kind": "proposition", "import_keys": [gone]}, self.home)

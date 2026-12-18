@@ -341,9 +341,12 @@ class TestFileCheck(_TempHome):
         self.assertIsNone(
             conn.execute("SELECT id FROM facts WHERE text = ?", (SYN_B,)).fetchone()
         )
+        from world import notebook
+
+        rendered = store.ENTRY_DELIMITER.join([notebook.HEADER, SYN_A])
         self.assertEqual(
             (self.memories / "MEMORY.md").read_text(encoding="utf-8"),
-            SYN_A,
+            rendered,
         )
         self._write_files(memory=[])
         r2 = fact_index.run_file_check(conn, self.home, force=True)
@@ -353,7 +356,7 @@ class TestFileCheck(_TempHome):
         )
         self.assertEqual(
             (self.memories / "MEMORY.md").read_text(encoding="utf-8"),
-            SYN_A,
+            rendered,
         )
         conn.close()
 
@@ -961,6 +964,11 @@ class TestTimeContextBuildAndHook(_TempHome):
             )
         )
         self.assertIn("[Gap:", result["context"])
+        self.assertIn("only after a save in this turn returned complete", result["context"])
+        self.assertIn("only when a note shown this turn has those words", result["context"])
+        self.assertIn("If he asks to keep something, call zola_save", result["context"])
+        self.assertIn("his next message is yes", result["context"])
+        self.assertIn("say you won't keep it", result["context"])
         marker = store.meta_get(provider._conn, store.META_LAST_INTERACTION_AT)
         self.assertEqual(marker, time_context.marker_iso(now))
         self.assertEqual(marker, "2026-10-02T15:45:30-07:00")

@@ -219,8 +219,6 @@ def mark_then_frame(
             reason=REASON_TAINT_WRITE_FAILED,
             empty_key=empty_key,
         )
-    # P11-T4: capture after taint. A failure leaves this return unchanged.
-    _capture_shown(session_id, tool_name, payload)
     try:
         wslog.write_event(log_event, **log_fields)
     except Exception:
@@ -323,6 +321,22 @@ def memory_fingerprints():
     return None
 
 
+def memory_outside():
+    """The outside module beside the fingerprints copy that has a capture home.
+
+    Mail and text placed in context without a tool call are owned there.
+    """
+    import sys
+
+    found = memory_fingerprints()
+    if found is None:
+        return None
+    parent, _sep, _leaf = str(getattr(found, "__name__", "") or "").rpartition(".")
+    if not parent:
+        return None
+    return sys.modules.get(parent + ".outside")
+
+
 def fingerprints_for_capture(channel: str):
     """That module, or None after one content-free unavailable event."""
     # P11-T4: a miss is logged. The tool result is unchanged.
@@ -337,13 +351,6 @@ def fingerprints_for_capture(channel: str):
             pass
         return None
     return found
-
-
-def _capture_shown(session_id: str, channel: str, payload: Dict[str, Any]) -> None:
-    fingerprints = fingerprints_for_capture(channel)
-    if fingerprints is None:
-        return
-    fingerprints.capture_payload(session_id, channel, payload)
 
 
 def google_get(

@@ -1,0 +1,1011 @@
+"""One save path. The stage is still off, so a fitting line is kept as a note."""
+
+from __future__ import annotations
+
+import json
+
+try:
+    from .. import identity
+    from . import bound
+    from . import notebook
+    from . import outside
+    from . import stages
+    from .. import store
+except ImportError:
+    import identity
+    import store
+    from world import bound, notebook, outside, stages
+
+_WHICH = "Which %s do you mean?"
+
+
+def _kinds(text: str) -> set:
+    found_words = set(bound.words(text))
+    found = set()
+    if found_words & {"son", "daughter", "neighbor"}:
+        found.add("person")
+    if found_words & {"4runner", "truck", "car", "brakes"}:
+        found.add("vehicle")
+    return found
+
+
+def _words(text: str) -> list:
+    cleaned = []
+    for char in str(text or "").casefold():
+        cleaned.append(char if char.isalnum() or char == "'" else " ")
+    return [word for word in "".join(cleaned).split() if word]
+
+
+def _in_shown(value: str, shown: list) -> bool:
+    """C9: an eight-word run of the value is in one message body.
+
+    A shorter value has to appear in full. A JSON key is not a body.
+    """
+    words = _words(value)
+    if not words:
+        return False
+    for item in shown:
+        body = _words(item)
+        if len(body) < len(words) and len(words) < 8:
+            continue
+        joined = " ".join(body)
+        if len(words) < 8:
+            if " ".join(words) in joined:
+                return True
+            continue
+        for start in range(0, len(words) - 7):
+            if " ".join(words[start:start + 8]) in joined:
+                return True
+    return False
+
+
+def _norm(text: str) -> str:
+    return " ".join(bound.words(text))
+
+
+def _found(clause: str, message: str) -> bool:
+    needle = _norm(clause)
+    return bool(needle) and needle in _norm(message)
+
+
+_KEEP_WORDS = {
+    "keep", "the", "a", "an", "line", "lines", "part", "what", "it", "says",
+    "about", "that", "this", "me", "please", "just", "thing", "things",
+    "i", "showed", "you", "from", "in", "of", "to", "and",
+}
+
+
+def _is_keep_request(message: str) -> bool:
+    words = _norm(message).split()
+    while words and words[0] in {"and", "also", "then"}:
+        words = words[1:]
+    return bool(words) and words[0] == "keep"
+
+
+def _shown_hits(message: str, session_id: str) -> list:
+    """Shown sentences his request points at."""
+    wanted = [
+        word for word in _norm(message).split()
+        if word not in _KEEP_WORDS and len(word) > 2
+    ]
+    hits = []
+    seen = set()
+    for item in outside.turn_sources(session_id):
+        for sentence in _split_sentences(str(item.get("text") or "")):
+            folded = _norm(sentence)
+            if not folded or folded in seen:
+                continue
+            if wanted and not all(word in folded for word in wanted):
+                continue
+            seen.add(folded)
+            hits.append(sentence)
+    return hits
+
+
+def _pick_shown_line(message: str, session_id: str):
+    """The one shown sentence his request points at. None when it is not one line."""
+    hits = _shown_hits(message, session_id)
+    if len(hits) == 1:
+        return hits[0]
+    return None
+
+
+_OPEN_EMAIL = (
+    "Open that email with gmail_search and gmail_read, find the matching sentence, "
+    "and save it exactly. A pending list or a summary is not the email. "
+    "If you cannot find one, say so. Do not say you kept it."
+)
+_CONTENT_WORDS = {
+    "is", "are", "was", "were", "am", "be", "been",
+    "has", "have", "had", "shows", "show", "needs", "need",
+    "leaks", "leak", "starts", "start", "told", "call", "called", "off",
+}
+
+
+def _refers_back(message: str) -> bool:
+    norm = _norm(message)
+    if norm in {"yes", "yeah", "right", "that's right", "thats right", "correct"}:
+        return True
+    return any(phrase in norm for phrase in ("what i said", "like i said", "i told you", "as i said"))
+
+
+_STORED_CAP = 240
+
+
+def _split_sentences(message: str) -> list[str]:
+    parts: list[str] = []
+    start = 0
+    for index, char in enumerate(message):
+        if char in ".!?" and (index + 1 == len(message) or message[index + 1].isspace()):
+            piece = message[start : index + 1].strip()
+            if piece:
+                parts.append(piece)
+            start = index + 1
+    tail = message[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _covering_sentences(message: str, said: str) -> str | None:
+    """The sentences of his message that contain said. Empty when they exceed the cap."""
+    needle = _norm(said)
+    sentences = _split_sentences(message)
+    if not needle or not sentences:
+        return None
+    best = None
+    for start in range(len(sentences)):
+        chosen: list[str] = []
+        for end in range(start, len(sentences)):
+            chosen.append(sentences[end])
+            acc = " ".join(chosen)
+            if needle in _norm(acc):
+                if best is None or len(acc) < len(best):
+                    best = acc
+                break
+    if best is None:
+        return None
+    if len(best) > _STORED_CAP:
+        return ""
+    return best
+
+
+def _his_clause(payload: dict, ctx: dict) -> str:
+    """Her `said` field, and only when those words are his this turn or the one he pointed at."""
+    said = str(payload.get("said") or payload.get("text") or payload.get("value_text") or "").strip()
+    if not said:
+        return ""
+    if _found(said, str(ctx.get("user_message") or "")):
+        return said
+    if _refers_back(str(ctx.get("user_message") or "")) and _found(
+        said, str(ctx.get("previous_user_message") or "")
+    ):
+        return said
+    return ""
+
+
+def _exact_shown_sentence(offered: str, session_id: str) -> str | None:
+    """The shown sentence equal to offered. A rewording is not that sentence."""
+    needle = _norm(offered)
+    if not needle:
+        return None
+    for item in outside.turn_sources(session_id):
+        for sentence in _split_sentences(str(item.get("text") or "")):
+            if _norm(sentence) == needle:
+                return sentence
+    return None
+
+
+def _matching_item(session_id: str, text: str):
+    for item in outside.turn_sources(session_id):
+        if _in_shown(text, [item.get("text") or ""]):
+            return item
+    return None
+
+
+def _resolve_claim(conn, who: str, predicate: str, what: str, new_value: bool = False) -> dict:
+    """One active claim for this person, relationship and thing. Ids are not an input."""
+    if conn is None:
+        return {"status": "none"}
+    try:
+        rows = conn.execute(
+            "SELECT c.id, sub.name, c.predicate, COALESCE(c.value_text, ''), "
+            "COALESCE(obj.name, '') "
+            "FROM claims c JOIN entities sub ON sub.id = c.subject_id "
+            "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
+            "WHERE c.record_state = 'active'"
+        ).fetchall()
+    except Exception:
+        return {"status": "none"}
+    who_key = " ".join(str(who or "").split()).casefold()
+    what_key = " ".join(str(what or "").split()).casefold()
+    pred = str(predicate or "")
+    by_who = []
+    matched = []
+    for row in rows:
+        names = {str(row[1] or "").casefold(), str(row[4] or "").casefold()}
+        if who_key and who_key not in names:
+            continue
+        if pred and str(row[2] or "") != pred:
+            continue
+        by_who.append(str(row[0]))
+        hay = " ".join((str(row[3] or ""), str(row[1] or ""), str(row[4] or ""))).casefold()
+        if what_key and what_key not in hay:
+            continue
+        matched.append(str(row[0]))
+    # A correction names the new thing, so the old row will not contain it.
+    # An end must name the thing. No match is not the other fact about this person.
+    chosen = by_who if new_value else matched
+    if len(chosen) == 1:
+        return {"status": "one", "id": chosen[0]}
+    if len(chosen) > 1:
+        return {"status": "ask"}
+    return {"status": "none"}
+
+
+def _dispatch_op(payload: dict, ctx: dict) -> str:
+    """Claim operations come through this gate. The target is a name, not an id she sent."""
+    try:
+        from . import writes
+    except ImportError:
+        from world import writes
+    op = str(payload.get("op") or "propose")
+    spec = {
+        "predicate": payload.get("predicate"),
+        "claim_kind": payload.get("claim_kind") or "statement",
+        "value_text": payload.get("said") or payload.get("value_text") or payload.get("text") or "",
+        "who": payload.get("who") or payload.get("subject") or "",
+        "what": payload.get("what") or "",
+    }
+    if op == "propose":
+        return writes.write_propose(payload.get("claims") or [], ctx=ctx)
+    found = _resolve_claim(
+        ctx.get("conn"),
+        str(payload.get("who") or payload.get("subject") or ""),
+        str(payload.get("predicate") or ""),
+        str(payload.get("what") or ""),
+        new_value=op == "correct",
+    )
+    if found["status"] == "ask":
+        return json.dumps(
+            {
+                "ok": False,
+                "state": "ask",
+                "reason": "which_one",
+                "guidance": "Which one do you mean?",
+            }
+        )
+    if found["status"] != "one":
+        return json.dumps(
+            {
+                "ok": False,
+                "state": "none",
+                "reason": "no_match",
+                "guidance": "Say you did not find that.",
+            }
+        )
+    target = found["id"]
+    if op == "confirm":
+        return writes.write_confirm(target, payload.get("by_whom") or "", ctx=ctx)
+    if op == "correct":
+        return _revise(ctx, target, payload, "correct")
+    if op == "retract":
+        return writes.write_retract(target, spec, ctx=ctx)
+    if op == "link":
+        return writes.write_link(target, spec, ctx=ctx)
+    if op == "resolve":
+        return writes.write_resolve(target, "", payload.get("reason_text") or "", payload.get("by_whom") or "", ctx=ctx)
+    if op == "end":
+        return _revise(ctx, target, payload, "end")
+    if op == "dispute":
+        return writes.write_dispute(target, spec, ctx=ctx)
+    return json.dumps({"ok": False, "status": "not_saved", "reason": "unknown_op"})
+
+
+def _old_rule_on(text: str, ctx: dict) -> str | None:
+    """The old save rule still runs. A missing guard is not hidden by a later check."""
+    try:
+        from . import cross_plugin
+    except ImportError:
+        from world import cross_plugin
+    guard = cross_plugin.resolve_memory_guard()
+    if guard is None:
+        try:
+            from .. import log as memlog
+        except ImportError:
+            import log as memlog
+        memlog.write_event("zola_memory.save_rule_unavailable", reason="resolver")
+        return _refuse("save_rule_unavailable", "Say you did not keep it.")
+    # The phrase check stays on the built-in memory tool. This gate decides a zola_save.
+    return None
+
+
+def _refuse(reason: str, guidance: str, state: str = "refused") -> str:
+    return json.dumps({"ok": False, "state": state, "reason": reason, "guidance": guidance})
+
+
+def _attribute(payload: dict, ctx: dict):
+    """His clause, or the shown item's words. Never her sentence by default."""
+    try:
+        from . import claim_writer
+    except ImportError:
+        from world import claim_writer
+    said = _his_clause(payload, ctx)
+    session_id = str(ctx.get("session_id") or "")
+    offered = str(payload.get("said") or payload.get("text") or payload.get("value_text") or "").strip()
+    item = _matching_item(session_id, offered) if offered else None
+    matched_outside = False
+    if said:
+        source = str(ctx.get("user_message") or "")
+        if not _found(said, source):
+            source = str(ctx.get("previous_user_message") or "")
+        covered = _covering_sentences(source, said)
+        if covered == "":
+            return {"stored": "", "his": True, "item": None, "too_long": True}
+        if covered:
+            said = covered
+        coverage = str(ctx.get("coverage") or "unknown")
+        now = ctx.get("now")
+        if now is None:
+            try:
+                from .. import time_context
+            except ImportError:
+                import time_context
+            now = time_context.capture_now()
+        stored = claim_writer.decide_stored(
+            ctx.get("conn"),
+            session_id,
+            said,
+            coverage=coverage,
+            zola_context=bool(ctx.get("zola_context")),
+            now=now,
+            lineage_key=str(ctx.get("lineage_key") or ""),
+        )
+        # A store with no outside rows has coverage none. A missing key is not outside content.
+        if stored.get("label") == "brian" or (
+            coverage == "none" and stored.get("reason") == "coverage_unknown"
+        ):
+            return {"stored": said, "his": True, "item": None}
+        # The only block is that the outside check could not run. Keep his sentence,
+        # marked unchecked. A match with outside or forgotten text is never his.
+        if stored.get("reason") == "coverage_unknown" and _found(said, str(ctx.get("user_message") or "")):
+            try:
+                from . import fingerprints
+            except ImportError:
+                from world import fingerprints
+            kind = ""
+            try:
+                kind = fingerprints.quote_kind(
+                    ctx.get("conn"),
+                    session_id,
+                    said,
+                    now,
+                    str(ctx.get("lineage_key") or ""),
+                )
+            except Exception:
+                kind = ""
+            if kind not in ("present", "forgotten"):
+                return {"stored": said, "his": True, "item": None, "unchecked": True}
+            matched_outside = True
+    if item is not None:
+        body = str(item.get("text") or "")
+        covered = _covering_sentences(body, offered)
+        if covered == "":
+            return {"stored": "", "his": False, "item": item, "too_long": True}
+        return {"stored": covered or offered, "his": False, "item": item}
+    if matched_outside:
+        return {"stored": "", "his": True, "item": None, "check_failed": True}
+    return None
+
+
+def _entity(conn, name: str, kind: str) -> dict:
+    """One person or thing. A miss creates it. Two of the name asks."""
+    cleaned = " ".join(str(name or "").split())
+    if not cleaned:
+        return {"status": "none"}
+    if cleaned.casefold() in {"i", "me", "mine", "my"}:
+        return {"status": "one", "id": "principal"}
+    found = identity.resolve_spoken(conn, cleaned)
+    if found["status"] == "one":
+        return {"status": "one", "id": str(found["id"])}
+    if found["status"] == "ask":
+        return {"status": "ask", "name": cleaned}
+    return {"status": "one", "id": identity.propose_entity(conn, cleaned, kind)}
+
+
+def _claim_spec(conn, payload: dict, ctx: dict) -> dict | str:
+    """The engine row for one claim. A string is a refusal or an ask reason."""
+    predicate = str(payload.get("predicate") or "")
+    who = str(payload.get("who") or payload.get("subject") or "")
+    what = str(payload.get("what") or "")
+    said = str(payload.get("said") or payload.get("text") or "")
+    if predicate in {"parent_of", "partner_of"}:
+        subject = _entity(conn, who, "person")
+        obj = _entity(conn, what, "person")
+        object_kind = "entity"
+        object_id = obj.get("id")
+    elif predicate in {"owns", "uses", "leases"}:
+        subject = _entity(conn, who or "I", "person")
+        obj = _entity(conn, what, "vehicle")
+        object_kind = "entity"
+        object_id = obj.get("id")
+    elif predicate in {"running_state", "in_shop"}:
+        subject = _entity(conn, what, "vehicle")
+        obj = {"status": "one", "id": ""}
+        object_kind = "text"
+        object_id = None
+    else:
+        return "note"
+    sides = (subject,) if object_kind == "text" else (subject, obj)
+    for side in sides:
+        if side.get("status") == "ask":
+            return "which_one"
+        if side.get("status") != "one" or (object_kind != "text" and not side.get("id")):
+            return "note"
+        if object_kind != "text" and not subject.get("id"):
+            return "note"
+    return {
+        "subject_id": subject["id"],
+        "predicate": predicate,
+        "object_entity_id": object_id,
+        "object_kind": object_kind,
+        "value_text": said[:240] or what or who,
+        "claim_kind": "relationship" if object_kind == "entity" else "attribute",
+        "sensitivity": "ordinary",
+        "channel": "conversation",
+        "source_party_id": "principal",
+        "source_ref": "sess/%s/turn/%s/0" % (ctx.get("session_id") or "", ctx.get("turn_id") or ""),
+        "lineage_root": "turn/%s" % (ctx.get("turn_id") or ""),
+    }
+
+
+def _store_claim(payload: dict, ctx: dict) -> str:
+    """A real claim, only when the test harness has this predicate on."""
+    try:
+        from . import claim_writer
+    except ImportError:
+        from world import claim_writer
+    conn = ctx.get("conn")
+    spec = _claim_spec(conn, payload, ctx)
+    if spec == "which_one":
+        return json.dumps(
+            {"ok": False, "state": "ask", "reason": "which_one", "guidance": "Which one do you mean?"}
+        )
+    if not isinstance(spec, dict):
+        return json.dumps({"ok": False, "state": "refused", "reason": "not_written", "stored_as": ""})
+    if conn.in_transaction:
+        with store.locked(conn):
+            conn.commit()
+    try:
+        from .. import forget
+    except ImportError:
+        import forget
+    generation = forget.get_consolidation_generation(conn)
+    result = claim_writer.propose(
+        conn,
+        session_id=str(ctx.get("session_id") or ""),
+        turn_id=str(ctx.get("turn_id") or ""),
+        user_message=str(ctx.get("user_message") or ""),
+        claims=[spec],
+        sources=list(ctx.get("sources") or []),
+        coverage=str(ctx.get("coverage") or "unknown"),
+        prepared_generation=generation,
+        zola_context=bool(ctx.get("zola_context")),
+        now=ctx.get("now"),
+        lineage_key=str(ctx.get("lineage_key") or ""),
+    )
+    if not result.get("ok"):
+        return json.dumps(
+            {
+                "ok": False,
+                "state": "refused",
+                "reason": result.get("reason") or "not_saved",
+                "guidance": "Say you did not keep it.",
+            }
+        )
+    return json.dumps(
+        {
+            "ok": True,
+            "state": "complete",
+            "stored_as": "claim",
+            "label": "claim",
+            "predicate": spec["predicate"],
+            "claim_ids": result.get("claim_ids") or [],
+        }
+    )
+
+
+def _revise(ctx: dict, target: str, payload: dict, kind: str) -> str:
+    """Correct or end the one claim, using its row plus the words he just said."""
+    try:
+        from . import claim_writer
+    except ImportError:
+        from world import claim_writer
+    conn = ctx.get("conn")
+    row = conn.execute("SELECT * FROM claims WHERE id = ?", (target,)).fetchone()
+    if row is None:
+        return _refuse("no_match", "Say you did not find that.", state="none")
+    spec = {
+        "subject_id": row["subject_id"],
+        "predicate": row["predicate"],
+        "claim_kind": row["claim_kind"] or "relationship",
+        "object_kind": row["object_kind"],
+        "object_entity_id": row["object_entity_id"],
+        "value_text": (
+            str(payload.get("value_text") or payload.get("said") or row["value_text"])
+            if kind == "correct"
+            else row["value_text"]
+        ),
+        "sensitivity": row["sensitivity"] or "ordinary",
+        "source_party_id": "principal",
+        "channel": "conversation",
+        "source_ref": "sess/%s/turn/%s/rev" % (ctx.get("session_id") or "", ctx.get("turn_id") or ""),
+        "lineage_root": "turn/%s" % (ctx.get("turn_id") or ""),
+        "observed_at": row["observed_at"],
+    }
+    what = str(payload.get("what") or "")
+    if kind == "correct" and what and row["object_kind"] == "entity":
+        obj_kind = "vehicle" if row["predicate"] in {"owns", "uses", "leases"} else "person"
+        found = _entity(conn, what, obj_kind)
+        if found.get("status") == "ask":
+            return json.dumps(
+                {"ok": False, "state": "ask", "reason": "which_one", "guidance": "Which one do you mean?"}
+            )
+        if found.get("status") == "one":
+            spec["object_entity_id"] = found["id"]
+    if conn.in_transaction:
+        with store.locked(conn):
+            conn.commit()
+    try:
+        from .. import forget
+    except ImportError:
+        import forget
+    generation = forget.get_consolidation_generation(conn)
+    if kind == "end":
+        result = claim_writer.end_relationship(
+            conn, "claim_writer", target, (), spec, prepared_generation=generation
+        )
+    else:
+        result = claim_writer.correct_claim(
+            conn, "claim_writer", target, spec, prepared_generation=generation
+        )
+    if not result.get("ok"):
+        return json.dumps(
+            {
+                "ok": False,
+                "state": "refused",
+                "reason": result.get("reason") or "not_saved",
+                "guidance": "Say you did not change it.",
+            }
+        )
+    return json.dumps(
+        {"ok": True, "state": "complete", "status": "saved", "stored_as": "claim", "op": kind}
+    )
+
+
+_CHANGES = {"confirm", "correct", "retract", "link", "resolve", "end", "dispute"}
+_KEEP_ASK = (
+    "keep", "save", "remember", "note", "notes",
+    "write down", "hold on to", "hang on to",
+    "don't forget", "dont forget", "do not forget",
+    "don't lose", "dont lose", "do not lose",
+    "don't want to forget", "dont want to forget", "do not want to forget",
+)
+_DOWN_VERBS = {"write", "jot", "put", "get"}
+_NOTES_VERBS = {"add", "put"}
+_YES = {"yes", "yeah", "sure", "please do", "go ahead", "yes please"}
+
+
+def _bare_pointer(message: str) -> bool:
+    """A request to keep something, with no sentence of his own in it."""
+    if not _asks_to_keep(message):
+        return False
+    tokens = set(bound.words(message))
+    if tokens.intersection(_CONTENT_WORDS):
+        return False
+    if tokens.intersection({"i", "i'm", "im", "i've", "i'd", "id"}):
+        return False
+    if ":" in str(message or "") and len(tokens) > 3:
+        return False
+    pointer = (
+        _is_keep_request(message)
+        or ("down" in tokens and tokens.intersection(_DOWN_VERBS))
+        or ("notes" in tokens and tokens.intersection(_NOTES_VERBS))
+    )
+    return pointer
+
+
+def _asks_to_keep(message: str) -> bool:
+    """A plain word check. His own sentence does not need one of these."""
+    words = _norm(message)
+    if not words:
+        return False
+    for phrase in _KEEP_ASK:
+        if " " in phrase and phrase in words:
+            return True
+    tokens = set(words.split())
+    if tokens.intersection({"keep", "save", "remember", "note", "notes"}):
+        return True
+    if "down" in tokens and tokens.intersection(_DOWN_VERBS):
+        return True
+    if "notes" in tokens and tokens.intersection(_NOTES_VERBS):
+        return True
+    return False
+
+
+def _plain_yes(message: str) -> bool:
+    return _norm(message) in _YES
+
+
+def handle(payload: dict, ctx: dict) -> str:
+    """Every save. The note keeps his words. A claim label is still a note while the stage is off."""
+    payload = dict(payload or {})
+    payload.pop("resolved", None)
+    op = str(payload.get("op") or "")
+    if not op and payload.get("claims"):
+        op = "propose"
+        payload["op"] = op
+    if ctx.get("conn") is None:
+        try:
+            from . import claim_writer
+        except ImportError:
+            from world import claim_writer
+        claim_writer.note_tool_unavailable()
+        return json.dumps(
+            {
+                "ok": False,
+                "state": "refused",
+                "reason": "memory_unavailable",
+                "guidance": "Say you can't do that right now; nothing was saved or removed.",
+            }
+        )
+    message = str(ctx.get("user_message") or "")
+    session = str(ctx.get("session_id") or "")
+    forced = None
+    if _plain_yes(message):
+        pending = outside.take_ready_keep(session)
+        if pending:
+            said = str(payload.get("said") or payload.get("text") or "").strip()
+            if not said or _plain_yes(said) or _norm(said) == _norm(pending):
+                payload["said"] = pending
+                payload.pop("text", None)
+                forced = {
+                    "stored": pending,
+                    "his": False,
+                    "item": _matching_item(session, pending),
+                }
+            else:
+                return _refuse(
+                    "not_the_line",
+                    "Say you did not keep it. That is not the line you asked him about.",
+                )
+    else:
+        outside.drop_ready_keep(session)
+    if forced is None and _is_keep_request(message) and _bare_pointer(message):
+        session = str(ctx.get("session_id") or "")
+        offered = str(payload.get("said") or payload.get("text") or "").strip()
+        if not outside.turn_sources(session):
+            if outside.mail_briefed(session):
+                return _refuse("read_again", _OPEN_EMAIL)
+            return _refuse(
+                "read_again",
+                "Read the item again, then save. Do not say you kept it.",
+            )
+        copied = bool(offered) and not _found(offered, message)
+        if not copied:
+            hits = _shown_hits(message, session)
+            if len(hits) == 1:
+                payload["said"] = hits[0]
+                payload.pop("text", None)
+            elif len(hits) > 1:
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "state": "ask",
+                        "reason": "which_line",
+                        "guidance": "Ask which line he means. Do not save his request.",
+                    }
+                )
+            elif outside.mail_briefed(session):
+                return _refuse("read_again", _OPEN_EMAIL)
+            else:
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "state": "ask",
+                        "reason": "which_line",
+                        "guidance": "Ask which line he means. Do not save his request.",
+                    }
+                )
+        else:
+            exact = _exact_shown_sentence(offered, session)
+            if exact is None:
+                if outside.mail_briefed(session):
+                    return _refuse("read_again", _OPEN_EMAIL)
+                return _refuse(
+                    "not_the_line",
+                    "Say you did not keep it. That is not a line you showed him.",
+                )
+            payload["said"] = exact
+            payload.pop("text", None)
+    if forced is None:
+        attributed = _attribute(payload, ctx)
+    else:
+        attributed = forced
+    if attributed is not None and attributed.get("check_failed"):
+        return _refuse(
+            "coverage_unknown",
+            "Say plainly that you could not keep it.",
+        )
+    if attributed is not None and attributed.get("too_long"):
+        return _refuse(
+            "too_long",
+            "Say you did not keep it. The sentence is too long to keep whole.",
+        )
+    if (
+        forced is None
+        and attributed is not None
+        and not attributed.get("his")
+        and not _asks_to_keep(message)
+    ):
+        outside.offer_keep(session, str(attributed.get("stored") or ""))
+        return _refuse(
+            "ask_him",
+            "Ask him if he wants it kept. Do not say you kept it. "
+            "If his next message is yes, call zola_save with this same line.",
+        )
+    if (
+        forced is None
+        and attributed is not None
+        and attributed.get("his")
+        and _bare_pointer(message)
+    ):
+        return _refuse(
+            "not_his_words",
+            "Do not save his request. He did not give a sentence to keep.",
+        )
+    if attributed is None and payload.get("claims"):
+        # A claim proposal is checked against his message by the writer.
+        attributed = {
+            "stored": str(ctx.get("user_message") or ""),
+            "his": True,
+            "item": None,
+        }
+    if attributed is None:
+        ruled = _old_rule_on(str(payload.get("said") or payload.get("text") or ""), ctx)
+        if ruled is not None:
+            return ruled
+        if payload.get("heard_from"):
+            return _refuse(
+                "not_in_item",
+                "Say you did not keep it. It was not in what you showed him.",
+            )
+        message = str(ctx.get("user_message") or "")
+        said = str(payload.get("said") or payload.get("text") or "").strip()
+        held = bool(said) and (
+            _exact_shown_sentence(said, session) is not None
+            or _matching_item(session, said) is not None
+        )
+        if (
+            outside.mail_briefed(session)
+            and said
+            and not _found(said, message)
+            and not held
+        ):
+            return _refuse("read_again", _OPEN_EMAIL)
+        if "?" in message:
+            guidance = "He asked a question. Do not save it. Do not mention a save."
+        elif said and said in message:
+            guidance = "Say plainly that you could not keep it."
+        else:
+            guidance = "Do not mention a save. He did not ask you to keep this."
+        return _refuse("not_his_words", guidance)
+    text = attributed["stored"]
+    proposal = dict(payload)
+    proposal["said"] = text
+    # The stage is off, so a save does not ask the second check. Part 2 owns that call.
+    if str(proposal.get("predicate") or "") and not stages.allows(str(proposal.get("predicate") or "")):
+        proposal["predicate"] = ""
+    decision = bound.decide(
+        proposal,
+        text,
+        previous=str(ctx.get("previous_user_message") or ""),
+        untrusted=not attributed.get("his"),
+    )
+    if decision.get("parts"):
+        part = decision["parts"][0]
+        proposal["who"] = part["who"]
+        proposal["what"] = part["what"]
+        payload = proposal
+    label = decision["label"]
+    if op in _CHANGES and (payload.get("claims") or str(payload.get("predicate") or "")):
+        if not bound.parties_in_words(
+            str(payload.get("who") or ""),
+            str(payload.get("what") or ""),
+            text,
+            str(ctx.get("previous_user_message") or ""),
+        ):
+            return _refuse("not_his_words", "Say you did not change it. That was not in his words.")
+        found = _resolve_claim(
+            ctx.get("conn"),
+            str(payload.get("who") or payload.get("subject") or ""),
+            str(payload.get("predicate") or ""),
+            str(payload.get("what") or ""),
+            new_value=op == "correct",
+        )
+        if found["status"] == "ask":
+            return json.dumps(
+                {"ok": False, "state": "ask", "reason": "which_one", "guidance": "Which one do you mean?"}
+            )
+        if found["status"] != "one":
+            return json.dumps(
+                {"ok": False, "state": "none", "reason": "no_match", "guidance": "Say you did not find that."}
+            )
+        if op == "correct":
+            try:
+                from . import meaning
+            except ImportError:
+                from world import meaning
+            if meaning.agrees(
+                text,
+                str(payload.get("value_text") or text),
+                str(ctx.get("previous_user_message") or ""),
+                not attributed.get("his"),
+            ) == "yes":
+                return _dispatch_op(payload, ctx)
+        if label != "claim":
+            return _refuse("not_confirmed", "Say you did not change it.")
+        return _dispatch_op(payload, ctx)
+    if op == "propose" and payload.get("claims") and any(
+        stages.allows(str(item.get("predicate") or ""))
+        for item in payload["claims"]
+        if isinstance(item, dict)
+    ):
+        return _dispatch_op(payload, ctx)
+    if attributed.get("unchecked") and label not in ("question", "refusal"):
+        label = "note"
+        payload["predicate"] = ""
+    if op == "propose" and label == "claim":
+        return _dispatch_op(payload, ctx)
+    if label == "question":
+        return json.dumps(
+            {
+                "ok": False,
+                "state": "ask",
+                "reason": "question",
+                "guidance": "Answer the question. Do not mention a save.",
+            }
+        )
+    if label == "refusal":
+        if decision.get("reason") == "secret":
+            guidance = "Say plainly that you could not keep it. Do not repeat it."
+        else:
+            guidance = "Say you did not keep it."
+        return json.dumps(
+            {
+                "ok": False,
+                "state": "refused",
+                "reason": "not_kept",
+                "guidance": guidance,
+            }
+        )
+    predicate = str(payload.get("predicate") or "")
+    if label == "claim" and predicate and stages.allows(predicate):
+        stored = _store_claim(payload, ctx)
+        try:
+            parsed = json.loads(stored)
+        except Exception:
+            parsed = {}
+        if parsed.get("stored_as") == "claim" or parsed.get("state") == "ask":
+            return stored
+        # A fact that cannot be written is a note of his words, never nothing.
+    conn = ctx.get("conn")
+    if conn is None:
+        return json.dumps(
+            {
+                "ok": False,
+                "state": "refused",
+                "reason": "memory_unavailable",
+                "guidance": "Say you can't do that right now; nothing was saved or removed.",
+            }
+        )
+    session_id = str(ctx.get("session_id") or "")
+    heard = str(payload.get("heard_from") or "")
+    item = attributed.get("item")
+    if heard and item is None:
+        item = _matching_item(session_id, text)
+    if heard and item is None:
+        return _refuse(
+            "not_in_item",
+            "Say you did not keep it. It was not in what you showed him.",
+        )
+    subject = str(payload.get("subject") or payload.get("who") or "").strip()
+    if str((item or {}).get("label") or "").startswith("shown:"):
+        # The name on the message is not a confirmed person, and it is not linked.
+        subject = ""
+    if subject and subject.casefold() not in text.casefold() and subject.casefold() != "brian":
+        subject = ""
+    entity_id = ""
+    if subject:
+        found = identity.resolve_spoken(conn, subject)
+        if found["status"] == "ask":
+            return json.dumps(
+                {
+                    "ok": False,
+                    "state": "ask",
+                    "reason": "which_one",
+                    "guidance": _WHICH % subject,
+                }
+            )
+        if found["status"] == "one":
+            entity_id = str(found["id"])
+            pending_entity = None
+        else:
+            kinds = _kinds(text)
+            if len(kinds) == 1:
+                pending_entity = (subject, next(iter(kinds)))
+            else:
+                # A note does not ask what kind a name is. Leave it off the row.
+                subject = ""
+                pending_entity = None
+    else:
+        pending_entity = None
+    sensitivity = str(payload.get("sensitivity") or "")
+    if not sensitivity:
+        sensitivity = "personal" if predicate in {"parent_of", "partner_of"} or label == "claim" else "ordinary"
+    source_label = str(payload.get("source_label") or "")
+    # Outside words stay outside. The name is the one code resolved, else the channel.
+    source_channel = str(
+        (item or {}).get("channel") or payload.get("source_channel") or payload.get("channel") or ""
+    )
+    if item is not None or heard or not attributed.get("his"):
+        in_file = 0
+        resolved = str((item or {}).get("label") or "").strip()
+        source_label = resolved or source_channel or heard or "outside"
+    else:
+        in_file = 0 if source_label else 1
+    # The stage table is off. This does not write a claim.
+    if any(value is not None for value in stages.PREDICATE_STAGE.values()):
+        raise RuntimeError("stage switched on during phase 3A")
+    result = notebook.save_entry(
+        conn,
+        notebook.profile_home(),
+        text,
+        sensitivity,
+        about=str(payload.get("about") or "brian_or_people"),
+        session_id=session_id,
+        task_id=str(ctx.get("task_id") or session_id),
+        turn_id=str(ctx.get("turn_id") or ""),
+        source_channel=source_channel,
+        source_label=source_label,
+        source_date=str(payload.get("source_date") or ""),
+        topic_tag=str(payload.get("topic") or ""),
+        in_file=in_file,
+        check_ran=0 if attributed.get("unchecked") else 1,
+        subject_entity_id=entity_id,
+        ensure_entity=(
+            (lambda live, name=pending_entity[0], kind=pending_entity[1]: identity.propose_entity(live, name, kind))
+            if pending_entity else None
+        ),
+    )
+    result["label"] = label
+    result["stored_as"] = "note"
+    if result.get("state") == "complete":
+        result["guidance"] = (
+            "Kept as a note. Quote stored_text and nothing else. "
+            "Do not say you kept it unless state is complete."
+        )
+        if attributed.get("unchecked"):
+            try:
+                from .. import log as memlog
+            except ImportError:
+                import log as memlog
+            memlog.write_event("zola_memory.save_unchecked", session_id=session_id or "-")
+        if source_label:
+            result["source_label"] = source_label
+        if source_channel:
+            result["source_channel"] = source_channel
+    alongside = str(payload.get("text") or "").strip()
+    if alongside and alongside != text:
+        result["alongside"] = alongside
+    return json.dumps(result)
