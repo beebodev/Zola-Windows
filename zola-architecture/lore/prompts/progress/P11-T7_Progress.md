@@ -863,6 +863,9 @@ Recorded earlier in this file. Copied here as he chose them:
 - "Bre's phone unlocks with 4821." is not refused by the code.
 - The slow suite's committed load is claims 1000, entities 200, episodes 200, samples 15. The old sizes, run once by hand and not committed: entities 500, episodes 200, claims 5000, samples 50. `p50=0.004162s`, `p95=0.004750s`. The bound stays 0.1.
 - One concurrency test failed once with `cannot start a transaction within a transaction`, then passed alone.
+- Owner: the quiet-saves round. "Keep the thermostat at 68 overnight.", "Keep the dog away from chocolate." and "Put the notes in the hall drawer." are refused, because `_bare_pointer` reads them as requests.
+- Owner: the quiet-saves round. "Don't keep that." and "Don't save that." count as a keep request.
+- Owner: the quiet-saves round. In a new conversation she quoted the stored email line but said she didn't have it kept.
 
 ### What Part 2 starts from
 
