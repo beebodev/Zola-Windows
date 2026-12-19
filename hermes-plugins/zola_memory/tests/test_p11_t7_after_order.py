@@ -157,7 +157,7 @@ class AfterOrderTests(unittest.TestCase):
         time.sleep(0.4)
         self.assertEqual(self._texts(), [])
 
-    def test_a_line_left_when_the_client_closed_is_saved_on_the_next_start(self) -> None:
+    def test_a_leftover_open_said_file_is_not_recovered(self) -> None:
         self.manager.shutdown_all()
         self.manager = None
         folder = self.home / "zola_memory"
@@ -169,8 +169,69 @@ class AfterOrderTests(unittest.TestCase):
             [{"said": _LINE, "about": "brian_or_people", "sensitivity": "ordinary", "topic": "Nadine"}]
         )
         self._open("s-reopen")
+        time.sleep(0.4)
+        self.assertEqual(self._texts(), [])
+
+    def test_a_message_she_never_answered_is_not_kept(self) -> None:
+        self.release.set()
+        self._model(
+            [{"said": _LINE, "about": "brian_or_people", "sensitivity": "ordinary", "topic": "Nadine"}]
+        )
+        self.manager.on_turn_start(1, _LINE, turn_id="t-1")
+        self.manager.shutdown_all()
+        self.manager = None
+        self._open("s-reopen")
+        time.sleep(0.4)
+        self.assertEqual(self._texts(), [])
+        conn = store.open_store(self.home)
+        try:
+            pending = conn.execute("SELECT COUNT(*) FROM pending_turns").fetchone()[0]
+            jobs = conn.execute("SELECT COUNT(*) FROM after_saves").fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(pending, 0)
+        self.assertEqual(jobs, 0)
+
+    def test_close_right_after_the_reply_before_the_job_saves_once(self) -> None:
+        self._model(
+            [{"said": _LINE, "about": "brian_or_people", "sensitivity": "ordinary", "topic": "Nadine"}],
+            block=True,
+        )
+        held = after_save._spawn
+        after_save._spawn = lambda *args, **kwargs: None
+        try:
+            self._turn(_LINE, number=1)
+            conn = store.open_store(self.home)
+            try:
+                pending = conn.execute("SELECT COUNT(*) FROM pending_turns").fetchone()[0]
+                state = conn.execute(
+                    "SELECT state FROM after_saves ORDER BY rowid DESC LIMIT 1"
+                ).fetchone()
+            finally:
+                conn.close()
+            self.assertEqual(pending, 1)
+            self.assertIsNotNone(state)
+            self.assertEqual(state["state"], "pending")
+            self.assertEqual(self._texts(), [])
+            self.manager.shutdown_all()
+            self.manager = None
+        finally:
+            after_save._spawn = held
+        self.release.set()
+        self._model(
+            [{"said": _LINE, "about": "brian_or_people", "sensitivity": "ordinary", "topic": "Nadine"}]
+        )
+        self._open("s-reopen")
         self._wait_texts([_LINE])
-        self.assertFalse(left.exists())
+        self.assertEqual(self._texts().count(_LINE), 1)
+        conn = store.open_store(self.home)
+        try:
+            jobs = conn.execute(
+                "SELECT COUNT(*) FROM after_saves WHERE state = 'pending'"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(jobs, 0)
 
     def test_close_mid_job_then_restart_keeps_the_line(self) -> None:
         self._model(

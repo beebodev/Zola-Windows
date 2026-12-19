@@ -398,7 +398,6 @@ sealed class ChatSocket : IDisposable
             throw new InvalidOperationException("session.create has not finished.");
         }
 
-        WriteOpenSaid(text);
         RpcReply reply;
         try
         {
@@ -410,65 +409,14 @@ sealed class ChatSocket : IDisposable
         }
         catch
         {
-            ClearOpenSaid(text);
             throw;
         }
         if (!reply.Ok)
         {
-            ClearOpenSaid(text);
             throw new InvalidOperationException(reply.Error ?? "prompt.submit failed.");
         }
 
         SubmitAcknowledged?.Invoke(reply.Status ?? "");
-    }
-
-    private static void WriteOpenSaid(string text)
-    {
-        var profile = ClientPaths.Current?.ProfileDirectory;
-        if (string.IsNullOrEmpty(profile) || string.IsNullOrWhiteSpace(text))
-        {
-            return;
-        }
-        var folder = Path.Combine(profile, "zola_memory");
-        Directory.CreateDirectory(folder);
-        var path = Path.Combine(folder, "open_said.json");
-        var tmp = path + ".tmp";
-        var payload = JsonSerializer.Serialize(new Dictionary<string, string> { ["text"] = text });
-        File.WriteAllText(tmp, payload);
-        using (var stream = new FileStream(tmp, FileMode.Open, FileAccess.Read, FileShare.Read))
-        {
-            stream.Flush(true);
-        }
-        File.Move(tmp, path, overwrite: true);
-    }
-
-    private static void ClearOpenSaid(string text)
-    {
-        var profile = ClientPaths.Current?.ProfileDirectory;
-        if (string.IsNullOrEmpty(profile))
-        {
-            return;
-        }
-        var path = Path.Combine(profile, "zola_memory", "open_said.json");
-        if (!File.Exists(path))
-        {
-            return;
-        }
-        try
-        {
-            using var doc = JsonDocument.Parse(File.ReadAllText(path));
-            if (doc.RootElement.TryGetProperty("text", out var left)
-                && left.GetString() is string stored
-                && stored != text)
-            {
-                return;
-            }
-        }
-        catch (Exception)
-        {
-            return;
-        }
-        File.Delete(path);
     }
 
     public async Task InterruptAsync()

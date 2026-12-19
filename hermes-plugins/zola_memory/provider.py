@@ -187,7 +187,6 @@ class ZolaMemoryProvider(MemoryProvider):
             from .world import after_save as _after_save
         except ImportError:
             from world import after_save as _after_save
-        _after_save.recover_open_said(self)
         _after_save.retry(self)
         memlog.write_event(
             memlog.LOG_EVENT_INITIALIZE,
@@ -438,7 +437,6 @@ class ZolaMemoryProvider(MemoryProvider):
                                 self._conn, sid, self._turn_id
                             )
                         _after_save.queue(self, written, snap)
-                _after_save.clear_open_said(self._hermes_home, user_content or "")
             if self._conn is not None and not self._shutting_down:
                 sid = session_id or self._session_id or ""
                 if sid:
