@@ -624,6 +624,29 @@ def latest_note_stamp(conn: sqlite3.Connection, session_id: str) -> str:
     return str(row["indexed_at"])
 
 
+def drop_session_text(conn: sqlite3.Connection, hermes_home: Path, session_id: str, text: str) -> bool:
+    """Take back a note this session just saved. Used when a later word cancels the job."""
+    cleaned = normalize_text(text)
+    if not session_id or not cleaned:
+        return False
+    row = conn.execute(
+        "SELECT id FROM notebook_entries WHERE record_state = 'active' "
+        "AND save_session_id = ? AND text = ? ORDER BY indexed_at DESC LIMIT 1",
+        (session_id, cleaned),
+    ).fetchone()
+    if row is None:
+        return False
+    with store.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "UPDATE notebook_entries SET record_state = 'forgotten' WHERE id = ?",
+            (row["id"],),
+        )
+        conn.commit()
+    render(conn, hermes_home)
+    return True
+
+
 def undo_last(conn: sqlite3.Connection, hermes_home: Path, session_id: str) -> Optional[Dict[str, Any]]:
     """Undo the newest note from this session. None when there is nothing to undo."""
     if not session_id:

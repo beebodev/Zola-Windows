@@ -2376,6 +2376,13 @@ def handle_forget_memory(
             {"ok": False, "refused_reason": "no_conn", "message": "Memory store is not open."},
             refused="no_conn",
         )
+    try:
+        from .world import after_save as _after_save
+    except ImportError:
+        from world import after_save as _after_save
+    _after_save.cancel_conn(
+        conn, str(getattr(provider, "_session_id", "") or ""), "forget"
+    )
 
     expire_orphan_hold_on_restart(provider)
     # P9-STORE: a crash between the two databases finishes on the next ticket turn — P9-D06

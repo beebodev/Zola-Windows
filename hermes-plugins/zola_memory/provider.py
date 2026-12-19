@@ -33,6 +33,11 @@ except ImportError:  # P6-STORE: flat unittest discover top — P6-D03
 PROVIDER_NAME = "zola_memory"
 
 
+def _asks_undo(message: str) -> bool:
+    words = " ".join((message or "").casefold().split())
+    return words in {"undo", "undo that", "undo it"} or words.startswith("undo ")
+
+
 class ZolaMemoryProvider(MemoryProvider):
     """Indexes USER.md/MEMORY.md; exposes erase-only forget_memory (P6-D06)."""
 
@@ -55,6 +60,7 @@ class ZolaMemoryProvider(MemoryProvider):
         # P6-EPISODES: per-session turn index (ordering metadata only; not dedupe) — P6-D04
         self._turn_index = 0
         self._save_turn_index: Optional[int] = None
+        self._turn_id = ""
         self._last_forget_result: Dict[str, Any] = {
             "ok": False,
             "state": "nothing_committed",
@@ -150,6 +156,11 @@ class ZolaMemoryProvider(MemoryProvider):
 
         with self._lock:
             self._shutting_down = False
+            try:
+                from .world import after_save as _after_save
+            except ImportError:
+                from world import after_save as _after_save
+            _after_save.start()
             self._conn = store.open_store(hermes_home)
             result = fact_index.run_file_check(self._conn, hermes_home, force=True)
             self._initialized = True
@@ -169,6 +180,11 @@ class ZolaMemoryProvider(MemoryProvider):
             backlog = 0
         if backlog:
             consolidate.request_consolidate(self, "initialize")
+        try:
+            from .world import after_save as _after_save
+        except ImportError:
+            from world import after_save as _after_save
+        _after_save.retry(self)
         memlog.write_event(
             memlog.LOG_EVENT_INITIALIZE,
             ok=True,
@@ -282,6 +298,20 @@ class ZolaMemoryProvider(MemoryProvider):
             )
             # P9-STORE: Hermes does not pass turn_id; the permit lookup is inside the hook — P8-D02
             tid = str(kwargs.get("turn_id") or "")
+            self._turn_id = tid
+            try:
+                from .world import after_save as _after_save
+                from .world import save_gate as _save_gate
+            except ImportError:
+                from world import after_save as _after_save
+                from world import save_gate as _save_gate
+            spoken = self._current_user_message
+            if (
+                _save_gate._refuses_keep(spoken)
+                or forget.has_forget_intent(spoken)
+                or _asks_undo(spoken)
+            ):
+                _after_save.cancel_session(self, session_id, "later_turn")
             try:
                 from .world import outside
             except ImportError:
@@ -364,6 +394,17 @@ class ZolaMemoryProvider(MemoryProvider):
                     )
                 if written:
                     consolidate.note_pending_write()
+                    try:
+                        from .world import after_save as _after_save
+                        from .world import save_gate as _save_gate
+                    except ImportError:
+                        from world import after_save as _after_save
+                        from world import save_gate as _save_gate
+                    if not _save_gate._refuses_keep(user_content or ""):
+                        snap = _after_save.snapshot(
+                            self._conn, sid, self._turn_id
+                        )
+                        _after_save.queue(self, written, snap)
             if self._conn is not None and not self._shutting_down:
                 sid = session_id or self._session_id or ""
                 if sid:
@@ -459,6 +500,11 @@ class ZolaMemoryProvider(MemoryProvider):
         except ImportError:
             from world import outside
         outside.clear_shown()
+        try:
+            from .world import after_save as _after_save
+        except ImportError:
+            from world import after_save as _after_save
+        _after_save.stop()
         # S51M-FIX: mark closed under provider lock, then close while holding store.locked
         # (lock order: provider._lock → store.locked). D1=(A): wait only for the current
         # protected DB block; never clear another provider's consolidate lease.
