@@ -570,6 +570,13 @@ def run_consolidation(provider: Any, trigger: str) -> bool:
                 with _db(provider) as conn:
                     token = forget.begin_consolidation(conn)
                     rows = list(pending_mod.list_pending_ordered(conn))
+                    held = {
+                        row[0]
+                        for row in conn.execute(
+                            "SELECT pending_id FROM after_saves WHERE state = 'pending'"
+                        )
+                    }
+                    rows = [row for row in rows if row["id"] not in held]
             except StoreClosed:
                 _note_store_closed(provider, trigger=trigger)
                 return False

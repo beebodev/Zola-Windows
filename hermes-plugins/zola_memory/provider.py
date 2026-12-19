@@ -504,7 +504,6 @@ class ZolaMemoryProvider(MemoryProvider):
             from .world import after_save as _after_save
         except ImportError:
             from world import after_save as _after_save
-        _after_save.stop()
         # S51M-FIX: mark closed under provider lock, then close while holding store.locked
         # (lock order: provider._lock → store.locked). D1=(A): wait only for the current
         # protected DB block; never clear another provider's consolidate lease.
@@ -518,6 +517,8 @@ class ZolaMemoryProvider(MemoryProvider):
                     return
                 self._shutting_down = True
                 consolidate.unregister_live_provider(self)
+            _after_save.stop(self)
+            with self._lock:
                 self._forget_state.clear_on_shutdown()
                 conn = self._conn
                 self._conn = None

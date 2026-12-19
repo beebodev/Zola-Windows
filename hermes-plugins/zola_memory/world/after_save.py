@@ -26,7 +26,6 @@ PROMPT = (
 )
 
 _MODEL: Optional[Callable[..., Any]] = None
-_STOP = threading.Event()
 _LOCK = threading.Lock()
 _RUNNING: Dict[str, threading.Thread] = {}
 
@@ -37,22 +36,17 @@ def set_model_for_tests(model) -> None:
 
 
 def reset_for_tests() -> None:
-    _STOP.clear()
     with _LOCK:
         _RUNNING.clear()
 
 
-def stop() -> None:
-    _STOP.set()
-    with _LOCK:
-        threads = list(_RUNNING.values())
-    for thread in threads:
-        if thread is not threading.current_thread():
-            thread.join(2.0)
+def stop(provider=None) -> None:
+    """This provider is closing. Hand its unfinished jobs to a live peer. Do not wait."""
+    _handoff(provider)
 
 
 def start() -> None:
-    _STOP.clear()
+    return
 
 
 def _imports():
@@ -169,6 +163,8 @@ def cancel_conn(conn, session_id: str, reason: str) -> None:
 
 
 def _spawn(provider, pending_id: str) -> None:
+    if not _alive(provider):
+        return
     with _LOCK:
         current = _RUNNING.get(pending_id)
         if current is not None and current.is_alive():
@@ -192,16 +188,71 @@ def _spawn(provider, pending_id: str) -> None:
 
 def _alive(provider) -> bool:
     return (
-        not _STOP.is_set()
-        and provider is not None
+        provider is not None
         and not getattr(provider, "_shutting_down", False)
         and getattr(provider, "_conn", None) is not None
     )
 
 
+def _live_peer(closed=None):
+    try:
+        from .. import consolidate
+    except ImportError:
+        import consolidate
+    peer = consolidate._pick_live_provider()
+    if peer is None or peer is closed or not _alive(peer):
+        return None
+    return peer
+
+
+def _handoff(closed=None) -> None:
+    peer = _live_peer(closed)
+    if peer is None:
+        return
+    retry(peer)
+
+
+def _job_conn(provider):
+    if _alive(provider):
+        return provider._conn
+    peer = _live_peer(provider)
+    if peer is not None:
+        return peer._conn
+    return None
+
+
+def _undo_attempt(provider, pending_id: str, attempts: int) -> None:
+    conn = _job_conn(provider)
+    if conn is None or attempts <= 0:
+        return
+    _forget, _memlog, store, _cw, _fp, _nb, _sg = _imports()
+    with store.locked(conn):
+        conn.execute(
+            "UPDATE after_saves SET attempts = ? WHERE pending_id = ? AND state = 'pending'",
+            (attempts - 1, pending_id),
+        )
+        conn.commit()
+
+
+def _mark_failed_if_spent(provider, pending_id: str, attempts: int) -> None:
+    if attempts < MAX_ATTEMPTS:
+        return
+    conn = _job_conn(provider)
+    if conn is None:
+        return
+    _forget, _memlog, store, _cw, _fp, _nb, _sg = _imports()
+    with store.locked(conn):
+        conn.execute(
+            "UPDATE after_saves SET state = 'failed' WHERE pending_id = ? AND state = 'pending'",
+            (pending_id,),
+        )
+        conn.commit()
+
+
 def _run(provider, pending_id: str) -> None:
     forget, memlog, store, claim_writer, _fp, notebook, save_gate = _imports()
     started = time.perf_counter()
+    attempts = 0
     try:
         if not _alive(provider):
             return
@@ -213,7 +264,14 @@ def _run(provider, pending_id: str) -> None:
             pending = conn.execute(
                 "SELECT * FROM pending_turns WHERE id = ?", (pending_id,)
             ).fetchone()
-            if job is None or pending is None or job["state"] != "pending":
+            if job is None or job["state"] != "pending":
+                return
+            if pending is None:
+                conn.execute(
+                    "UPDATE after_saves SET state = 'failed' WHERE pending_id = ?",
+                    (pending_id,),
+                )
+                conn.commit()
                 return
             attempts = int(job["attempts"] or 0) + 1
             if attempts > MAX_ATTEMPTS:
@@ -250,8 +308,10 @@ def _run(provider, pending_id: str) -> None:
                 attempts=attempts,
                 elapsed_ms=int((time.perf_counter() - started) * 1000),
             )
+            _mark_failed_if_spent(provider, pending_id, attempts)
             return
         if not _alive(provider):
+            _undo_attempt(provider, pending_id, attempts)
             return
         conn = provider._conn
         saved_texts = []
@@ -279,6 +339,7 @@ def _run(provider, pending_id: str) -> None:
             refused.append("not_this_turn")
         for item in proposals:
             if not _alive(provider):
+                _undo_attempt(provider, pending_id, attempts)
                 return
             said = str(item.get("said") or "").strip()
             if not said or said not in message:
@@ -326,6 +387,7 @@ def _run(provider, pending_id: str) -> None:
             else:
                 refused.append(str(result.get("reason") or "refused"))
         if not _alive(provider):
+            _undo_attempt(provider, pending_id, attempts)
             return
         conn = provider._conn
         cancelled = False
@@ -365,6 +427,21 @@ def _run(provider, pending_id: str) -> None:
             current = _RUNNING.get(pending_id)
             if current is threading.current_thread():
                 _RUNNING.pop(pending_id, None)
+        if not _alive(provider):
+            conn = _job_conn(provider)
+            still = False
+            if conn is not None:
+                _forget, _memlog, store, _cw, _fp, _nb, _sg = _imports()
+                with store.locked(conn):
+                    row = conn.execute(
+                        "SELECT state FROM after_saves WHERE pending_id = ?",
+                        (pending_id,),
+                    ).fetchone()
+                    still = row is not None and row["state"] == "pending"
+            if still:
+                peer = _live_peer(provider)
+                if peer is not None:
+                    _spawn(peer, pending_id)
 
 
 def _previous(conn, session_id: str, turn_index: int) -> Dict[str, str]:

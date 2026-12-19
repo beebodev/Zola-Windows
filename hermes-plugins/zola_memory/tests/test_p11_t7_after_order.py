@@ -260,6 +260,96 @@ class AfterOrderTests(unittest.TestCase):
         previous = seen.get("previous") or {}
         self.assertIn(_EMAIL, str(previous.get("assistant") or "") + str(previous.get("user") or ""))
 
+    def test_new_conversation_then_old_shutdown_still_saves(self) -> None:
+        old_line = "I told Nadine I'd call her back this weekend."
+        first = "Owen's starting at the fire academy in February."
+        second = "Rosa can't stand cilantro."
+        held = threading.Event()
+
+        def call(message, previous):
+            self.started.set()
+            if message == old_line:
+                held.wait(5)
+            return {
+                "proposals": [
+                    {
+                        "said": message,
+                        "about": "brian_or_people",
+                        "sensitivity": "ordinary",
+                        "topic": "",
+                    }
+                ]
+            }
+
+        after_save.set_model_for_tests(call)
+        self._turn(old_line, session_id="s-order", number=1)
+        self._wait_started()
+        newer = ZolaMemoryProvider()
+        newer_manager = MemoryManager()
+        newer_manager.add_provider(newer)
+        newer_manager.initialize_all("s-new", hermes_home=str(self.home), platform="tui")
+        try:
+            began = time.perf_counter()
+            self.manager.shutdown_all()
+            self.manager = None
+            self.assertLess(time.perf_counter() - began, 1.0)
+            newer_manager.on_turn_start(1, first, turn_id="t-new-1")
+            newer_manager.sync_all(first, "All right.", session_id="s-new")
+            newer_manager.on_turn_start(2, second, turn_id="t-new-2")
+            newer_manager.sync_all(second, "All right.", session_id="s-new")
+            deadline = time.perf_counter() + 3
+            while time.perf_counter() < deadline and not {first, second}.issubset(set(self._texts())):
+                time.sleep(0.05)
+            self.assertEqual(set(self._texts()), {first, second})
+            held.set()
+            self._wait_texts_set({old_line, first, second})
+            conn = store.open_store(self.home)
+            try:
+                pending = conn.execute(
+                    "SELECT COUNT(*) FROM after_saves WHERE state = 'pending'"
+                ).fetchone()[0]
+            finally:
+                conn.close()
+            self.assertEqual(pending, 0)
+        finally:
+            held.set()
+            newer_manager.shutdown_all()
+
+    def test_consolidation_leaves_an_unfinished_job_its_turn(self) -> None:
+        import consolidate
+
+        self._model(
+            [{"said": _LINE, "about": "brian_or_people", "sensitivity": "ordinary", "topic": ""}],
+            block=True,
+        )
+        self._turn(_LINE, number=1)
+        self._wait_started()
+        self.provider.llm_available = True
+
+        class _Stub:
+            def complete_structured(self, **kwargs):
+                return type("R", (), {"parsed": {"episodes": []}})()
+
+        consolidate.set_llm_for_tests(_Stub())
+        consolidate.run_consolidation(self.provider, "test")
+        conn = store.open_store(self.home)
+        try:
+            turns = conn.execute("SELECT COUNT(*) FROM pending_turns").fetchone()[0]
+            state = conn.execute("SELECT state FROM after_saves").fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(turns, 1)
+        self.assertEqual(state, "pending")
+        consolidate.set_llm_for_tests(None)
+        self.release.set()
+        self._wait_texts([_LINE])
+
+    def _wait_texts_set(self, expected) -> None:
+        deadline = time.perf_counter() + 3
+        while time.perf_counter() < deadline and set(self._texts()) != set(expected):
+            time.sleep(0.05)
+        self.assertEqual(set(self._texts()), set(expected))
+
 
 class Stop12BackgroundTests(Stop12Tests):
     def setUp(self) -> None:
