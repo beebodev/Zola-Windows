@@ -446,7 +446,12 @@ def handle_post_llm_call(**kwargs: Any) -> None:
         from .world import after_save
     except ImportError:
         from world import after_save
-    after_save.note_turn_end(provider, sid, str(getattr(provider, "_turn_id", "") or turn_id))
+    after_save.note_turn_end(
+        provider,
+        sid,
+        str(getattr(provider, "_turn_id", "") or turn_id),
+        str(kwargs.get("user_message") or ""),
+    )
     return None
 
 

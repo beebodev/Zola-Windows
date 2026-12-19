@@ -392,6 +392,7 @@ class ZolaMemoryProvider(MemoryProvider):
                 user_len=len(user_content or ""),
                 assistant_len=len(assistant_content or ""),
             )
+            queued = False
             if (
                 self._conn is not None
                 and forget.is_brian_conversation(
@@ -431,12 +432,24 @@ class ZolaMemoryProvider(MemoryProvider):
                 if written:
                     consolidate.note_pending_write()
                     if not _save_gate._refuses_keep(user_content or ""):
-                        snap = _after_save.take_turn_end(sid)
+                        snap = _after_save.take_turn_end(sid, user_content or "")
                         if snap is None:
-                            snap = _after_save.snapshot(
-                                self._conn, sid, self._turn_id
-                            )
+                            snap = {
+                                "session_id": sid,
+                                "turn_id": "",
+                                "lineage_key": "",
+                                "coverage": "unknown",
+                            }
                         _after_save.queue(self, written, snap)
+                        queued = True
+            if not queued:
+                try:
+                    from .world import after_save as _after_save
+                except ImportError:
+                    from world import after_save as _after_save
+                _after_save.drop_turn_end(
+                    session_id or self._session_id or "", user_content or ""
+                )
             if self._conn is not None and not self._shutting_down:
                 sid = session_id or self._session_id or ""
                 if sid:
@@ -458,6 +471,11 @@ class ZolaMemoryProvider(MemoryProvider):
                 self._conn, self._session_id or ""
             )
             consolidate.request_consolidate(self, "session_end")
+        try:
+            from .world import after_save as _after_save
+        except ImportError:
+            from world import after_save as _after_save
+        _after_save.clear_turn_ends(self._session_id or "")
         memlog.write_event(
             memlog.LOG_EVENT_ON_SESSION_END,
             session_id="-",
@@ -480,6 +498,11 @@ class ZolaMemoryProvider(MemoryProvider):
         except ImportError:
             from world import outside
         outside.clear_shown(old)
+        try:
+            from .world import after_save as _after_save
+        except ImportError:
+            from world import after_save as _after_save
+        _after_save.clear_turn_ends(old)
         # P6-TIME: re-key session→provider registry on switch — P6-D05
         registry.rekey(old, new, self)
         self._session_id = new
@@ -550,6 +573,7 @@ class ZolaMemoryProvider(MemoryProvider):
                 self._shutting_down = True
                 consolidate.unregister_live_provider(self)
             _after_save.stop(self)
+            _after_save.clear_turn_ends(self._session_id or "")
             with self._lock:
                 self._forget_state.clear_on_shutdown()
                 conn = self._conn

@@ -28,7 +28,8 @@ PROMPT = (
 _MODEL: Optional[Callable[..., Any]] = None
 _LOCK = threading.Lock()
 _RUNNING: Dict[str, threading.Thread] = {}
-_ENDED: Dict[str, List[Dict[str, str]]] = {}
+_ENDED: Dict[tuple, Dict[str, str]] = {}
+_ENDED_ORDER: Dict[str, List[tuple]] = {}
 
 
 def set_model_for_tests(model) -> None:
@@ -40,6 +41,7 @@ def reset_for_tests() -> None:
     with _LOCK:
         _RUNNING.clear()
         _ENDED.clear()
+        _ENDED_ORDER.clear()
 
 
 def stop(provider=None) -> None:
@@ -106,22 +108,57 @@ def snapshot(conn, session_id: str, turn_id: str) -> Dict[str, str]:
     }
 
 
-def note_turn_end(provider, session_id: str, turn_id: str) -> Dict[str, str]:
+def note_turn_end(provider, session_id: str, turn_id: str, user_text: str = "") -> Dict[str, str]:
     """Fix this turn's id and coverage now, before the sync worker runs."""
     conn = getattr(provider, "_conn", None)
     snap = snapshot(conn, session_id, turn_id)
+    key = (session_id or "", turn_id or "")
     with _LOCK:
-        _ENDED.setdefault(session_id or "", []).append(snap)
+        _ENDED[key] = snap
+        _ENDED_ORDER.setdefault(session_id or "", []).append((turn_id or "", user_text or ""))
     return snap
 
 
-def take_turn_end(session_id: str) -> Optional[Dict[str, str]]:
-    """The oldest turn that already ended in this session, if one is waiting."""
+def _drop_ended_locked(session_id: str, turn_id: str) -> None:
+    _ENDED.pop((session_id or "", turn_id or ""), None)
+
+
+def take_turn_end(session_id: str, user_text: str = "") -> Optional[Dict[str, str]]:
+    """This turn's own snapshot. Earlier skipped turns are dropped, never reused."""
+    sid = session_id or ""
+    spoken = user_text or ""
     with _LOCK:
-        rows = _ENDED.get(session_id or "") or []
-        if not rows:
+        order = _ENDED_ORDER.get(sid) or []
+        match_at = None
+        for index, (_turn_id, text) in enumerate(order):
+            if text == spoken:
+                match_at = index
+                break
+        if match_at is None:
             return None
-        return rows.pop(0)
+        for turn_id, _text in order[:match_at]:
+            _drop_ended_locked(sid, turn_id)
+        turn_id, _text = order[match_at]
+        snap = _ENDED.pop((sid, turn_id), None)
+        _ENDED_ORDER[sid] = order[match_at + 1 :]
+        return snap
+
+
+def drop_turn_end(session_id: str, user_text: str = "") -> None:
+    """This turn was skipped. Drop its snapshot so a later turn cannot use it."""
+    take_turn_end(session_id, user_text)
+
+
+def clear_turn_ends(session_id: str = "") -> None:
+    """The conversation closed. No snapshot from it may be used later."""
+    sid = session_id or ""
+    with _LOCK:
+        order = _ENDED_ORDER.pop(sid, [])
+        for turn_id, _text in order:
+            _drop_ended_locked(sid, turn_id)
+        if not sid:
+            _ENDED.clear()
+            _ENDED_ORDER.clear()
 
 
 def queue(provider, pending_id: str, snap: Dict[str, str]) -> None:

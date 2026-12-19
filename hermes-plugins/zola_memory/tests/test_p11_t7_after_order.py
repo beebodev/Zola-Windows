@@ -556,6 +556,210 @@ class AfterOrderTests(unittest.TestCase):
             else:
                 sys.modules[taint_name] = previous
 
+    def _hermes_turn(
+        self,
+        message: str,
+        number: int,
+        turn_id: str,
+        reply: str = "All right.",
+        *,
+        post: bool = True,
+        sync: bool = True,
+    ) -> None:
+        time_context.handle_pre_llm_call(
+            self.provider,
+            session_id="s-order",
+            platform="tui",
+            turn_id=turn_id,
+            user_message=message,
+        )
+        self.manager.on_turn_start(number, message, turn_id=turn_id)
+        if post:
+            time_context.handle_post_llm_call(
+                session_id="s-order",
+                turn_id=turn_id,
+                user_message=message,
+            )
+        if sync:
+            self.manager.sync_all(message, reply, session_id="s-order")
+
+    def _note_job(self, text: str):
+        conn = store.open_store(self.home)
+        try:
+            note = conn.execute(
+                "SELECT save_turn_id FROM notebook_entries "
+                "WHERE record_state = 'active' AND text = ?",
+                (text,),
+            ).fetchone()
+            job = conn.execute(
+                "SELECT turn_id, coverage FROM after_saves "
+                "WHERE pending_id = (SELECT id FROM pending_turns WHERE user_text = ?)",
+                (text,),
+            ).fetchone()
+        finally:
+            conn.close()
+        return note, job
+
+    def _keep_model(self) -> None:
+        def call(message, previous):
+            return {
+                "proposals": [
+                    {
+                        "said": message,
+                        "about": "brian_or_people",
+                        "sensitivity": "ordinary",
+                        "topic": "",
+                    }
+                ]
+            }
+
+        after_save.set_model_for_tests(call)
+
+    def test_dont_keep_then_two_kept_notes_keep_their_own_turns(self) -> None:
+        first = "I promised Lila I'd tune the cello on Thursday."
+        second = "Drew left the sander in the garage."
+        third = "The mudroom hook is for the wagon."
+        self.release.set()
+        self._keep_model()
+        self._hermes_turn(first, 1, "t-keep-1")
+        self._wait_texts([first])
+        ended_first = after_save.snapshot(self.provider._conn, "s-order", "t-keep-1")
+        self._hermes_turn("Don't keep that.", 2, "t-skip")
+        self._wait_texts([])
+        self._hermes_turn(second, 3, "t-keep-2")
+        self._wait_texts([second])
+        ended_second = after_save.snapshot(self.provider._conn, "s-order", "t-keep-2")
+        self._hermes_turn(third, 4, "t-keep-3")
+        self._wait_texts_set([second, third])
+        ended_third = after_save.snapshot(self.provider._conn, "s-order", "t-keep-3")
+        note2, job2 = self._note_job(second)
+        note3, job3 = self._note_job(third)
+        self.assertEqual(note2["save_turn_id"], "t-keep-2")
+        self.assertEqual(job2["turn_id"], "t-keep-2")
+        self.assertEqual(job2["coverage"], ended_second["coverage"])
+        self.assertEqual(note3["save_turn_id"], "t-keep-3")
+        self.assertEqual(job3["turn_id"], "t-keep-3")
+        self.assertEqual(job3["coverage"], ended_third["coverage"])
+        self.assertNotEqual(job2["turn_id"], "t-skip")
+        self.assertNotEqual(job2["turn_id"], ended_first["turn_id"])
+
+    def test_a_turn_not_stored_then_a_kept_note_keeps_its_own_turn(self) -> None:
+        skipped = "The spare key is under the blue pot."
+        kept = "Mara starts the night shift on Monday."
+        self.release.set()
+        self._keep_model()
+        forget.mark_drop(self.provider._forget_state, skipped)
+        self._hermes_turn(skipped, 1, "t-drop")
+        time.sleep(0.3)
+        self.assertEqual(self._texts(), [])
+        self._hermes_turn(kept, 2, "t-kept")
+        self._wait_texts([kept])
+        ended = after_save.snapshot(self.provider._conn, "s-order", "t-kept")
+        note, job = self._note_job(kept)
+        self.assertEqual(note["save_turn_id"], "t-kept")
+        self.assertEqual(job["turn_id"], "t-kept")
+        self.assertEqual(job["coverage"], ended["coverage"])
+
+    def test_an_interrupted_turn_then_a_kept_note_keeps_its_own_turn(self) -> None:
+        interrupted = "The porch light is on a timer."
+        kept = "Owen wants the kiln shut before five."
+        self.release.set()
+        self._keep_model()
+        self._hermes_turn(interrupted, 1, "t-cut", post=False, sync=False)
+        self._hermes_turn(kept, 2, "t-after")
+        self._wait_texts([kept])
+        ended = after_save.snapshot(self.provider._conn, "s-order", "t-after")
+        note, job = self._note_job(kept)
+        self.assertEqual(note["save_turn_id"], "t-after")
+        self.assertEqual(job["turn_id"], "t-after")
+        self.assertEqual(job["coverage"], ended["coverage"])
+        self.assertNotIn(interrupted, self._texts())
+
+    def test_an_email_read_after_a_skipped_turn_keeps_that_turns_coverage(self) -> None:
+        from datetime import datetime, timezone
+
+        kept = "The side gate sticks after rain."
+        taint_name = "hermes_plugins.zola_workspace.taint"
+        previous = sys.modules.get(taint_name)
+        fake = types.ModuleType(taint_name)
+        fake.lineage_root = lambda session_id: "root-order"
+        fake.is_tainted = lambda session_id=None, *args, **kwargs: False
+        sys.modules[taint_name] = fake
+        try:
+            self.release.set()
+            self._keep_model()
+            before = after_save.snapshot(self.provider._conn, "s-order", "t-skip")
+            self._hermes_turn("Don't keep that.", 1, "t-skip")
+            time.sleep(0.2)
+            time_context.handle_pre_llm_call(
+                self.provider,
+                session_id="s-order",
+                platform="tui",
+                turn_id="t-mail",
+                user_message=kept,
+            )
+            self.manager.on_turn_start(2, kept, turn_id="t-mail")
+            fingerprints.capture(
+                self.provider._conn,
+                "s-order",
+                "email",
+                "mail-2",
+                "def",
+                "The kiln must be shut before five.",
+                datetime.now(timezone.utc),
+                turn_id="t-mail",
+                lineage_key="root-order",
+            )
+            time_context.handle_post_llm_call(
+                session_id="s-order",
+                turn_id="t-mail",
+                user_message=kept,
+            )
+            ended = after_save.snapshot(self.provider._conn, "s-order", "t-mail")
+            self.assertNotEqual(ended["coverage"], before["coverage"])
+            self.manager.sync_all(kept, "All right.", session_id="s-order")
+            self._wait_texts([kept])
+            note, job = self._note_job(kept)
+            self.assertEqual(note["save_turn_id"], "t-mail")
+            self.assertEqual(job["turn_id"], "t-mail")
+            self.assertEqual(job["coverage"], ended["coverage"])
+        finally:
+            if previous is None:
+                sys.modules.pop(taint_name, None)
+            else:
+                sys.modules[taint_name] = previous
+
+    def test_dont_keep_after_a_skipped_turn_removes_only_the_note_just_before_it(self) -> None:
+        kept_first = "Nia keeps the spare bulb in the hall cupboard."
+        kept_last = "The back step needs a new board."
+        self.release.set()
+        self._keep_model()
+        self._hermes_turn(kept_first, 1, "t-first")
+        self._wait_texts([kept_first])
+        self._hermes_turn("Don't keep that.", 2, "t-skip-a")
+        self._wait_texts([])
+        self._hermes_turn(kept_last, 3, "t-last")
+        self._wait_texts([kept_last])
+        self._hermes_turn("Don't keep that.", 4, "t-skip-b")
+        self._wait_texts([])
+        self.assertEqual(self._texts(), [])
+        conn = store.open_store(self.home)
+        try:
+            first = conn.execute(
+                "SELECT record_state, save_turn_id FROM notebook_entries WHERE text = ?",
+                (kept_first,),
+            ).fetchone()
+            last = conn.execute(
+                "SELECT record_state, save_turn_id FROM notebook_entries WHERE text = ?",
+                (kept_last,),
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(first["record_state"], "forgotten")
+        self.assertEqual(first["save_turn_id"], "t-first")
+        self.assertEqual(last["record_state"], "forgotten")
+        self.assertEqual(last["save_turn_id"], "t-last")
+
     def _wait_texts_set(self, expected) -> None:
         deadline = time.perf_counter() + 3
         while time.perf_counter() < deadline and set(self._texts()) != set(expected):
@@ -600,6 +804,11 @@ class Stop12BackgroundTests(Stop12Tests):
         self._turns += 1
         turn_id = "turn-%s-%s" % (session_id, self._turns)
         manager.on_turn_start(self._turns, message, turn_id=turn_id)
+        time_context.handle_post_llm_call(
+            session_id=session_id,
+            turn_id=turn_id,
+            user_message=message,
+        )
         self.conn.commit()
         before = self.conn.execute("SELECT COUNT(*) FROM after_saves").fetchone()[0]
         manager.sync_all(message, "All right.", session_id=session_id)
