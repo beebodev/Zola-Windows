@@ -15,6 +15,8 @@ PROMPT = (
     "Did he say anything in this message that will matter later? "
     "What matters: people, plans, promises, decisions, preferences, and the state of his things. "
     "Not small talk, questions, passing moods, or things said only to get a task done. "
+    "An instruction to do something now is a task, not a plan. "
+    "Do not propose a code, PIN, password, or keypad number. "
     "The previous exchange is context only. Do not keep anything from it. "
     "Return JSON only: {\"proposals\":[{\"said\":\"\",\"about\":\"brian_or_people\",\"sensitivity\":\"ordinary\",\"topic\":\"\"}]}. "
     "said must be his exact words from this message, copied, not reworded. "

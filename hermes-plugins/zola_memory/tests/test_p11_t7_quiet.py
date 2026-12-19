@@ -263,6 +263,9 @@ class QuietSaveTests(unittest.TestCase):
         self.assertEqual(code["state"], "refused")
         self.assertIn("could not keep", (code.get("guidance") or "").casefold())
         self.assertNotIn("4821", code.get("guidance") or "")
+        keypad = self._save("The side keypad is 5520.", "The side keypad is 5520.")
+        self.assertEqual(keypad["state"], "refused")
+        self.assertNotIn("5520", keypad.get("guidance") or "")
 
 
 if __name__ == "__main__":

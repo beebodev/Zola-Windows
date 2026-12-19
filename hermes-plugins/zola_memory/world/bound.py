@@ -110,7 +110,7 @@ def render_fact(predicate: str, subject: str, obj: str, said: str = "") -> str:
 
 _NOUNS = frozenset({
     "password", "passcode", "passphrase", "pin", "code", "combination",
-    "combo", "lockbox", "social", "login", "ssn", "username",
+    "combo", "lockbox", "social", "login", "ssn", "username", "keypad",
 })
 _NOT_THIS_CODE = frozenset({"zip", "area", "part", "paint", "promo"})
 _KEY_WORDS = frozenset({"wifi", "wi-fi", "wireless", "network", "wpa"})
