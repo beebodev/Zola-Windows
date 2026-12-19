@@ -255,6 +255,28 @@ class QuietSaveTests(unittest.TestCase):
         self.assertIn("email", lines)
         self.assertIn("text", lines)
 
+    def test_a_summed_kept_today_list_offers_the_rest(self) -> None:
+        day = "2026-12-18T18:00:00Z"
+        for index in range(12):
+            self.conn.execute(
+                "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
+                "record_state, indexed_at, in_file, check_ran) "
+                "VALUES (?, 'memory', ?, ?, 'save', 'ordinary', 'active', ?, 0, 1)",
+                (
+                    "rest-%s" % index,
+                    "Note number %s about the week." % index,
+                    "rest-key-%s" % index,
+                    day,
+                ),
+            )
+        self.conn.commit()
+        listed = json.loads(memory_tools.handle("zola_kept_today", {}))
+        guidance = (listed.get("guidance") or "").casefold()
+        self.assertGreater(listed["count"], 8)
+        self.assertIn("if you do not read every note", guidance)
+        self.assertIn("offer the rest", guidance)
+        self.assertIn("do not stop after the summary", guidance)
+
     def test_a_refusal_is_spoken_only_when_he_asked_or_it_was_a_code(self) -> None:
         asked = self._save("The porch light is on a timer.", "Remember that the truck needs new tires.")
         self.assertNotEqual(asked["state"], "complete")

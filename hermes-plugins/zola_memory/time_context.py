@@ -49,7 +49,8 @@ _SAVE_RULE = (
     "If a save he asked for is refused or fails, say so. "
     "Say it is already in your notes only when a note shown this turn has those words. "
     "A repeat is safe and returns already. If you asked whether to keep a line "
-    "and his next message is yes, call zola_save with that same line."
+    "and his next message is yes, call zola_save with that same line. "
+    "When he asks what you kept today and you only sum up part of the list, offer the rest."
 )
 
 

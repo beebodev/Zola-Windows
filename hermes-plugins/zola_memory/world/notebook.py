@@ -398,8 +398,9 @@ def kept_on(conn: sqlite3.Connection, day: str, include_private: bool = False) -
         private_line = "%s private notes" % private_count
     if len(notes) > 8:
         guidance = (
-            "Say the number of notes. Sum up the main ones and offer the rest. "
-            "Do not read every note. "
+            "Say the number of notes. Sum up the main ones. "
+            "If you do not read every note, offer the rest. "
+            "Do not stop after the summary. Do not read every note. "
             "If a note came from an email or a text, say so. "
             "If private_line is set, say that count and do not read those notes unless he asked for them. "
             "Do not mention any other note."
