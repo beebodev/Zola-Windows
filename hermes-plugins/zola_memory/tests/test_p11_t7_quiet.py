@@ -347,6 +347,60 @@ class QuietSaveTests(unittest.TestCase):
         self.assertEqual(store.meta_get(self.conn, store.META_NOTEBOOK_NOTICE), "1")
         self.assertNotIn("An outside line.", path.read_text(encoding="utf-8"))
 
+    def test_taking_a_note_back_also_drops_that_turn_from_later_recall(self) -> None:
+        from world import assembler
+
+        line = "Omar can't stand cloves."
+        saved = notebook.save_entry(
+            self.conn,
+            self.home,
+            line,
+            "ordinary",
+            about="brian_or_people",
+            session_id="s-quiet",
+            turn_id="t-quiet",
+        )
+        self.assertEqual(saved["state"], "complete", saved)
+        stamp = "2026-12-18T21:17:24Z"
+        self.conn.execute(
+            "INSERT INTO pending_turns (id, session_id, turn_index, user_text, assistant_text, "
+            "user_time, assistant_time, consolidation_generation, forget_hold, created_at) "
+            "VALUES ('pend-quiet', 's-quiet', 1, ?, 'All right.', ?, ?, 0, 0, ?)",
+            (line, stamp, stamp, stamp),
+        )
+        self.conn.execute(
+            "INSERT INTO after_saves (pending_id, session_id, state, attempts, coverage, lineage_key, turn_id) "
+            "VALUES ('pend-quiet', 's-quiet', 'done', 1, '', '', 't-quiet')"
+        )
+        self.conn.execute(
+            "INSERT INTO episodes (id, summary, significance, event_time, event_time_basis, "
+            "event_time_evidence, open_items_json, source_session_id, source_turn_start, "
+            "source_turn_end, recorded_at, source_user_time) "
+            "VALUES ('ep-quiet', ?, 1, ?, 'said', '', '[]', 's-quiet', 1, 1, ?, ?)",
+            (line, stamp, stamp, stamp),
+        )
+        self.conn.execute(
+            "INSERT INTO episodes_fts (episode_id, summary) VALUES ('ep-quiet', ?)",
+            (line,),
+        )
+        self.conn.commit()
+        taken = notebook.take_back_turn(self.conn, self.home, "s-quiet", "t-quiet")
+        self.assertEqual(taken["state"], "complete", taken)
+        self.assertIsNone(
+            self.conn.execute("SELECT id FROM pending_turns WHERE id = 'pend-quiet'").fetchone()
+        )
+        self.assertIsNone(
+            self.conn.execute("SELECT id FROM episodes WHERE id = 'ep-quiet'").fetchone()
+        )
+        recalled = assembler.assemble(
+            self.conn,
+            caller="hermes_turn",
+            purpose="conversation",
+            query="What can't Omar stand?",
+            budget_chars=2000,
+        )
+        self.assertNotIn(line, recalled.text)
+
 
 if __name__ == "__main__":
     unittest.main()
