@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 TIMEOUT_S = 20.0
@@ -145,6 +146,105 @@ def queue(provider, pending_id: str, snap: Dict[str, str]) -> None:
         )
         conn.commit()
     _spawn(provider, pending_id)
+
+
+def open_said_path(hermes_home) -> Path:
+    return Path(hermes_home) / "zola_memory" / "open_said.json"
+
+
+def clear_open_said(hermes_home, text: str = "") -> None:
+    """Drop the line the client wrote down, once this turn has been queued."""
+    if not hermes_home:
+        return
+    path = open_said_path(hermes_home)
+    if not path.is_file():
+        return
+    if text:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            payload = {}
+        left = str((payload or {}).get("text") or "")
+        if left and left != text:
+            return
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return
+
+
+def recover_open_said(provider) -> None:
+    """A close before the reply leaves the line. The next start saves it."""
+    if not _alive(provider):
+        return
+    home = getattr(provider, "_hermes_home", None)
+    if not home:
+        return
+    path = open_said_path(home)
+    if not path.is_file():
+        return
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    text = str((payload or {}).get("text") or "").strip()
+    if not text:
+        clear_open_said(home)
+        return
+    forget, memlog, store, _cw, _fp, _nb, save_gate = _imports()
+    if save_gate._refuses_keep(text) or save_gate._bare_request(text):
+        clear_open_said(home, text)
+        return
+    try:
+        from .. import pending
+    except ImportError:
+        import pending
+    decision, _reason = forget.turn_disposition(
+        getattr(provider, "_forget_state", None), text
+    )
+    if decision != "keep":
+        clear_open_said(home, text)
+        return
+    conn = provider._conn
+    session_id = str(getattr(provider, "_session_id", "") or "recovered")
+    with store.locked(conn):
+        already = conn.execute(
+            "SELECT id FROM pending_turns WHERE user_text = ? LIMIT 1",
+            (text,),
+        ).fetchone()
+        active = conn.execute(
+            "SELECT id FROM notebook_entries WHERE record_state = 'active' AND text = ?",
+            (text,),
+        ).fetchone()
+        if already is not None or active is not None:
+            clear_open_said(home, text)
+            return
+        row = conn.execute(
+            "SELECT MAX(turn_index) FROM pending_turns WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+        turn_index = int((row[0] if row is not None else 0) or 0) + 1
+        written = pending.write_pending(
+            conn,
+            session_id=session_id,
+            turn_index=turn_index,
+            user_text=text,
+            assistant_text="",
+            user_time=None,
+            assistant_time=None,
+            disposition="keep",
+        )
+    if not written:
+        return
+    snap = snapshot(conn, session_id, "open-" + written)
+    queue(provider, written, snap)
+    clear_open_said(home, text)
+    memlog.write_event(
+        "zola_memory.after_save",
+        pending_id=written,
+        reason="recovered",
+        ok=True,
+    )
 
 
 def retry(provider) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -155,6 +156,21 @@ class AfterOrderTests(unittest.TestCase):
         self.release.set()
         time.sleep(0.4)
         self.assertEqual(self._texts(), [])
+
+    def test_a_line_left_when_the_client_closed_is_saved_on_the_next_start(self) -> None:
+        self.manager.shutdown_all()
+        self.manager = None
+        folder = self.home / "zola_memory"
+        folder.mkdir(parents=True, exist_ok=True)
+        left = folder / "open_said.json"
+        left.write_text(json.dumps({"text": _LINE}), encoding="utf-8")
+        self.release.set()
+        self._model(
+            [{"said": _LINE, "about": "brian_or_people", "sensitivity": "ordinary", "topic": "Nadine"}]
+        )
+        self._open("s-reopen")
+        self._wait_texts([_LINE])
+        self.assertFalse(left.exists())
 
     def test_close_mid_job_then_restart_keeps_the_line(self) -> None:
         self._model(
