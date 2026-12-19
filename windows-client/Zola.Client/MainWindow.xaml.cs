@@ -34,7 +34,6 @@ public sealed partial class MainWindow : Window
     private LiveResponse? _live;
     // PRETOOL-SPEAK: per-turn message.interim lines for speak/show/complete reconcile.
     private readonly InterimReply _interim = new();
-    private readonly InterimHold _interimHold = new();
     private bool _connectStarted;
     private bool _socketOwnsStatus;
     private bool _sessionReady;
@@ -1108,7 +1107,6 @@ public sealed partial class MainWindow : Window
     // P4-FEEDBACK: tool events feed the display model and refresh chrome — P4-D16
     private void OnToolStarted(string? toolId, string name)
     {
-        ReleaseHeldInterim(name);
         _display.OnToolStarted(toolId, name);
         // P7-LATENCY: count tool.start on the open turn — P7-D10
         _voice.NoteTurnToolStart();
@@ -1279,7 +1277,6 @@ public sealed partial class MainWindow : Window
         _streaming = true;
         _lostNoticeApplied = false;
         _interim.Reset();
-        _interimHold.ResetTurn();
         // P2-SPEAK: the controller owns the speaking estimate; the window only forwards the event — P2-D12
         _voice.OnTurnStarted();
         if (!_speechEngine.BeginReply(_voice.WantsSpeech))
@@ -1297,55 +1294,13 @@ public sealed partial class MainWindow : Window
 
     private void OnMessageInterim(string text, bool alreadyStreamed)
     {
-        // Hold the line until the next tool.start names the tool. Save tools drop it.
+        // PRETOOL-SPEAK: her own pre-lookup / mid-tool line — speak+show once; empty → nothing (G-NO-PHRASE).
         _display.NoteTurnActivity();
         if (_unreachable || _turnFinalized)
         {
             return;
         }
 
-        _interimHold.Hold(text, alreadyStreamed);
-    }
-
-    private void ReleaseHeldInterim(string? toolName)
-    {
-        var held = _interimHold.TakeForTool(toolName);
-        if (toolName is "zola_save" or "zola_undo" or "zola_forget_scope")
-        {
-            WriteInterimCount(toolName, _interimHold.SaveTurnInterimCount);
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(held))
-        {
-            return;
-        }
-
-        ShowInterim(held, _interimHold.ReleasedAlreadyStreamed);
-    }
-
-    private void WriteInterimCount(string toolName, int count)
-    {
-        try
-        {
-            if (!ClientPaths.TryGetLogsDirectory(out var root))
-            {
-                return;
-            }
-
-            Directory.CreateDirectory(root);
-            File.AppendAllText(
-                Path.Combine(root, "interim-count.log"),
-                DateTimeOffset.Now.ToString("o") + " tool=" + toolName + " interim_count=" + count + Environment.NewLine);
-        }
-        catch
-        {
-        }
-    }
-
-    private void ShowInterim(string text, bool alreadyStreamed)
-    {
-        // PRETOOL-SPEAK: her own pre-lookup / mid-tool line — speak+show once; empty → nothing (G-NO-PHRASE).
         var decision = _interim.Consider(text, alreadyStreamed);
         if (decision.SealOnly)
         {
@@ -1458,7 +1413,6 @@ public sealed partial class MainWindow : Window
             // P2-VOICE: the styled bubble stays in the transcript; the next message.start opens a new one — P2-D12
             _live = null;
             _interim.Reset();
-            _interimHold.ResetTurn();
             // P2-SPEAK: interrupted complete starts no follow-up timer — P2-D12
             _voice.OnTurnCompleted("interrupted");
             _speechEngine.EndTurn("interrupted");
@@ -1485,15 +1439,12 @@ public sealed partial class MainWindow : Window
 
         // P4-FEEDBACK: turn end clears the activity set — P4-D16
         _display.ClearToolActivity();
-        // A held line with no tool.start still belongs in the reply.
-        ReleaseHeldInterim(null);
         // PRETOOL-SPEAK: keep shown interim lines ahead of final content (complete would otherwise wipe them).
         var bubbleText = _interim.Shown.Count > 0 ? _interim.ComposeBubble(text) : text;
         StyleLive(outcome, bubbleText, replaceText: bubbleText.Length > 0);
         // P2-VOICE: the styled bubble stays in the transcript; the next message.start opens a new one — P2-D12
         _live = null;
         _interim.Reset();
-        _interimHold.ResetTurn();
         // P2-SPEAK: complete starts the follow-up timer; error does not — P2-D12
         _voice.OnTurnCompleted(outcome);
         _speechEngine.EndTurn(outcome);

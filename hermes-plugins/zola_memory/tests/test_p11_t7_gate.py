@@ -602,7 +602,8 @@ class GateTests(unittest.TestCase):
         self.assertEqual(kept["state"], "complete", kept)
         self.assertEqual(kept["stored_text"], "Bring the signed deed and a cashier's check.")
         self.assertNotIn(request, kept["stored_text"])
-        self.assertIn("stored_text", kept["guidance"])
+        self.assertIn("few words of your own", kept["guidance"])
+        self.assertNotIn("Quote stored_text", kept["guidance"])
         row = self.conn.execute(
             "SELECT text, source_channel, source_label FROM notebook_entries"
         ).fetchone()

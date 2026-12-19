@@ -697,9 +697,8 @@ def _quiet_result(raw: str, message: str) -> str:
     if state == "complete":
         if asked:
             result["guidance"] = (
-                "He asked you to keep it. Tell him in a few words. "
-                "Do not say you kept it unless state is complete. "
-                "Quote stored_text and nothing else."
+                "He asked you to keep it. Confirm in a few words of your own. "
+                "Do not say you kept it unless state is complete."
             )
         else:
             result["guidance"] = (

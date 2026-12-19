@@ -45,8 +45,8 @@ _SCHEMAS = (
     {
         "name": "zola_save",
         "description": (
-            "Save something lasting that Brian just told you, including a decision or a change of plan. "
-            "He does not have to say remember. "
+            "Call this only when he asks you to keep, correct, or undo something lasting. "
+            "Remember that is an ask to keep. "
             "This is the only tool for that. Do not write it with the memory file tool. "
             "said is his exact words, copied, not reworded. "
             "When he asks you to keep something you showed him, said is that line copied from it, "
@@ -56,11 +56,9 @@ _SCHEMAS = (
             "If you cannot tell which line he means, ask. "
             "Do not save a question. "
             "Never save a password, PIN, code for a lock or alarm, or an account, card or ID number, and tell him so. "
-            "If he did not ask you to keep it, do not mention the save. Carry on talking. "
-            "If he asked, tell him in a few words, and only if the state is complete. "
-            "If you do not keep it, say so only when he asked, or when it was a code or account number. "
-            "Do not say you kept it unless the state is complete. "
-            "You may only say you kept what stored_text says."
+            "When he asked, tell him in a few words of your own, and only if the state is complete. "
+            "If you do not keep it, say so. "
+            "Do not say you kept it unless the state is complete."
         ),
         "parameters": {
             "type": "object",

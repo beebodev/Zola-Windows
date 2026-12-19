@@ -949,7 +949,7 @@ class CutoverTests(unittest.TestCase):
             sort_keys=True,
         )
         digest = hashlib.sha256(blob.encode()).hexdigest()
-        self.assertEqual(digest, "5bc1bdd1554df64f46371a201b9cfbc98fa55805bc8b4a6450dff98cb05c7da6")
+        self.assertEqual(digest, "23cbcf314adf282efe2180379544e268b922d41888790d3c19c0dd9e80d6f306")
 
     def test_old_rule_table_equals_base_capture(self) -> None:
         stored = json.loads((_CAPTURE).read_text(encoding="utf-8"))
@@ -1336,7 +1336,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_held_save_on_a_lift_turn_asks_for_bring_back(self) -> None:
         approved = {
-            "zola_save": "9879e10d2f273e8ab67a71fce12c2c24c83120d1ca7bb7c3ea740e8b161bdca2",
+            "zola_save": "14d2a925e1fc4352b5a9e3bba4e5d394ab1de5f560a09029b455b38c0d5582f9",
             "zola_kept_today": "ef557cd6b300d8f3c953727d67597a4659ef286f12293c99beaf11bfc28466d9",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
             "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
@@ -1491,7 +1491,7 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_lift_names_the_next_step_and_a_save_names_the_row(self) -> None:
         approved = {
-            "zola_save": "9879e10d2f273e8ab67a71fce12c2c24c83120d1ca7bb7c3ea740e8b161bdca2",
+            "zola_save": "14d2a925e1fc4352b5a9e3bba4e5d394ab1de5f560a09029b455b38c0d5582f9",
             "zola_kept_today": "ef557cd6b300d8f3c953727d67597a4659ef286f12293c99beaf11bfc28466d9",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
             "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
@@ -1534,9 +1534,8 @@ class CutoverTests(unittest.TestCase):
         ))
         self.assertEqual(
             saved["guidance"],
-            "He asked you to keep it. Tell him in a few words. "
-            "Do not say you kept it unless state is complete. "
-            "Quote stored_text and nothing else.",
+            "He asked you to keep it. Confirm in a few words of your own. "
+            "Do not say you kept it unless state is complete.",
         )
         row = self.conn.execute(
             "SELECT text FROM notebook_entries WHERE origin_class = 'save' AND record_state = 'active'"

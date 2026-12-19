@@ -39,18 +39,15 @@ MONTH_NAMES = (
     "Dec",
 )
 
-# She reads this on every turn. An unasked save is not mentioned.
+# She reads this on every turn. She saves only when he asks.
 _SAVE_RULE = (
-    "\n\nIf you save something he did not ask you to keep, do not mention it. "
-    "Carry on with the conversation. If he asked you to keep it, tell him in a few words, "
+    "\n\nCall zola_save only when he asks you to keep, correct, or undo something. "
+    "When he asked, confirm in a few words of your own, "
     "and only after a save in this turn returned complete. "
     "Do not say you kept it unless that save returned complete. "
     "For a password, PIN, lock code, or account number, say you won't keep it. "
     "If a save he asked for is refused or fails, say so. "
-    "If a save he did not ask for is refused or fails, do not mention it, "
-    "unless it was a code or account number. "
     "Say it is already in your notes only when a note shown this turn has those words. "
-    "If he asks to keep something, call zola_save. "
     "A repeat is safe and returns already. If you asked whether to keep a line "
     "and his next message is yes, call zola_save with that same line."
 )
@@ -68,8 +65,7 @@ def save_rule() -> str:
     )["parameters"].get("required") or []
     return (
         _SAVE_RULE
-        + " Do not write a line before you save. "
-        + "Call zola_save directly with tool_call. "
+        + " Call zola_save directly with tool_call. "
         + "tool_describe is only when a tool's parameters are unknown. "
         + "Use this shape: "
         + shape

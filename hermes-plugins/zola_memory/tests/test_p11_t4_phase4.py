@@ -706,7 +706,7 @@ class ProofTests(unittest.TestCase):
             sort_keys=True,
         )
         digest = hashlib.sha256(blob.encode()).hexdigest()
-        self.assertEqual(digest, "5bc1bdd1554df64f46371a201b9cfbc98fa55805bc8b4a6450dff98cb05c7da6")
+        self.assertEqual(digest, "23cbcf314adf282efe2180379544e268b922d41888790d3c19c0dd9e80d6f306")
 
     def test_production_bump_stale_context(self) -> None:
         from tools.approval_context import _approval_turn_id

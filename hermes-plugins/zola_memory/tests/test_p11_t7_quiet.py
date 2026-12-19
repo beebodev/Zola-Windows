@@ -1,4 +1,4 @@
-"""Quiet saves. An unasked save is not mentioned. An asked save gets a few words."""
+"""Asked saves only. She confirms in a few words of her own."""
 
 from __future__ import annotations
 
@@ -25,9 +25,8 @@ from world import claim_writer, heard, meaning, memory_tools, outside
 
 _GUARD = "hermes_plugins.zola_workspace.guards"
 _SOUL = (
-    "When I save something on my own, I don't mention it. "
-    "I just keep the conversation going. "
-    "If he asked me to keep it, I tell him in a few words."
+    "I write something down with my memory tool only when he asks me to keep, correct, or undo it. "
+    "When he asks, I confirm in a few words of my own."
 )
 
 
@@ -125,30 +124,35 @@ class QuietSaveTests(unittest.TestCase):
             item["description"] for item in memory_tools.schemas() if item["name"] == "zola_save"
         )
         for text in (rule, description):
-            self.assertIn("do not mention", text.casefold())
-            self.assertIn("few words", text.casefold())
+            folded = text.casefold()
+            self.assertIn("only when he asks", folded)
+            self.assertIn("few words of", folded)
+            self.assertNotIn("do not mention", folded)
+            self.assertNotIn("even if he didn't ask", folded)
             self.assertNotIn("I'll remember", text)
             self.assertNotIn("I've kept it", text)
+            self.assertNotIn("quote stored_text", folded)
         soul = (_REPO / "zola-architecture" / "identity" / "SOUL.md").read_text(encoding="utf-8")
         self.assertIn(_SOUL, soul)
-        self.assertNotIn("I mention it in a few words", soul)
+        self.assertNotIn("even if he didn't ask", soul)
+        self.assertNotIn("When I save something on my own", soul)
 
-    def test_an_unasked_save_is_not_mentioned(self) -> None:
-        line = "The truck needs new tires."
-        saved = self._save(line, line)
-        self.assertEqual(saved["state"], "complete", saved)
-        guidance = saved["guidance"].casefold()
-        self.assertIn("do not mention", guidance)
-        self.assertNotIn("few words", guidance)
-        self.assertIn("complete", guidance)
-
-    def test_an_asked_save_gets_a_few_words(self) -> None:
+    def test_an_asked_save_gets_a_few_words_of_her_own(self) -> None:
         line = "The spare key is under the mat."
         saved = self._save(line, "Remember that the spare key is under the mat.")
         self.assertEqual(saved["state"], "complete", saved)
         guidance = saved["guidance"].casefold()
-        self.assertIn("few words", guidance)
+        self.assertIn("few words of your own", guidance)
         self.assertIn("complete", guidance)
+        self.assertNotIn("quote stored_text", guidance)
+
+    def test_the_client_speaks_a_lookup_line_at_once(self) -> None:
+        client = _REPO / "windows-client" / "Zola.Client"
+        self.assertFalse((client / "Speech" / "InterimHold.cs").exists())
+        main = (client / "MainWindow.xaml.cs").read_text(encoding="utf-8")
+        self.assertNotIn("InterimHold", main)
+        self.assertNotIn("ReleaseHeldInterim", main)
+        self.assertIn("speak+show once", main)
 
     def test_the_every_turn_line_carries_the_save_call_shape(self) -> None:
         import time_context
@@ -225,9 +229,6 @@ class QuietSaveTests(unittest.TestCase):
         self.assertIn("A private line.", [item["text"] for item in asked["notes"]])
 
     def test_a_refusal_is_spoken_only_when_he_asked_or_it_was_a_code(self) -> None:
-        unasked = self._save("The porch light is on a timer.", "The truck needs new tires.")
-        self.assertNotEqual(unasked["state"], "complete")
-        self.assertIn("do not mention", (unasked.get("guidance") or "").casefold())
         asked = self._save("The porch light is on a timer.", "Remember that the truck needs new tires.")
         self.assertNotEqual(asked["state"], "complete")
         self.assertIn("did not keep", (asked.get("guidance") or "").casefold())
