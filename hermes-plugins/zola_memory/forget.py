@@ -279,6 +279,29 @@ def normalize_apostrophes(message: str) -> str:
     return (message or "").replace("\u2019", "'").replace("\u2018", "'")
 
 
+_DONT_KEEP_WHOLE = (
+    "don't keep that",
+    "dont keep that",
+    "do not keep that",
+    "don't save that",
+    "dont save that",
+    "do not save that",
+    "don't write that down",
+    "dont write that down",
+    "do not write that down",
+)
+
+
+def _longer_dont_keep_sentence(message: str) -> bool:
+    """A sentence that only starts like the request is ordinary speech."""
+    lower = normalize_apostrophes(message).lower()
+    cleaned = []
+    for char in lower:
+        cleaned.append(char if char.isalnum() or char in "'-" else " ")
+    words = " ".join("".join(cleaned).split())
+    return any(words.startswith(phrase + " ") for phrase in _DONT_KEEP_WHOLE)
+
+
 def has_forget_intent(message: str) -> bool:
     """True when the current user message matches a forget phrase (exclusions applied)."""
     if not message:
@@ -292,10 +315,13 @@ def has_forget_intent(message: str) -> bool:
     def _inside_exclusion(start: int, end: int) -> bool:
         return any(es <= start and end <= ee for es, ee in exclusion_spans)
 
+    longer = _longer_dont_keep_sentence(message)
     for phrase in FORGET_INTENT_PHRASES:
         pattern = r"(?<!\w)" + re.escape(phrase) + r"(?!\w)"
         for match in re.finditer(pattern, lower):
             if phrase == "forget" and _inside_exclusion(match.start(), match.end()):
+                continue
+            if phrase in {"don't keep", "do not keep"} and longer:
                 continue
             return True
     return False

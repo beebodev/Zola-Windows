@@ -612,9 +612,9 @@ def save_entry(
             "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
             "subject_entity_id, name_key, source_item_hash, record_state, supersedes_id, batch_id, "
             "indexed_at, about_time, save_session_id, save_turn_index, generation, "
-            "source_channel, source_label, source_date, topic_tag, in_file, check_ran) "
+            "source_channel, source_label, source_date, topic_tag, in_file, check_ran, save_turn_id) "
             "VALUES (?, ?, ?, ?, 'save', ?, ?, NULL, NULL, 'active', NULL, NULL, ?, NULL, ?, NULL, 0, "
-            "?, ?, ?, ?, ?, ?)",
+            "?, ?, ?, ?, ?, ?, ?)",
             (
                 str(uuid.uuid4()),
                 target,
@@ -630,6 +630,7 @@ def save_entry(
                 topic_tag or "",
                 0 if int(in_file) == 0 else 1,
                 0 if int(check_ran) == 0 else 1,
+                turn_id or "",
             ),
         )
         _forget._bump_consolidation_generation(conn)
@@ -652,6 +653,31 @@ def save_entry(
         "stored_text": cleaned,
         "import_key": key,
     }
+
+
+def take_back_turn(conn: sqlite3.Connection, hermes_home: Path, session_id: str, turn_id: str) -> Dict[str, Any]:
+    """Forget notes first created on that turn. Older notes stay."""
+    if not session_id or not turn_id:
+        return {"ok": False, "state": "failed", "reason": "no_turn"}
+    try:
+        with store.locked(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "UPDATE notebook_entries SET record_state = 'forgotten' "
+                "WHERE record_state = 'active' AND save_session_id = ? AND save_turn_id = ?",
+                (session_id, turn_id),
+            )
+            conn.commit()
+        rendered = render(conn, hermes_home)
+        if not rendered.get("ok"):
+            return {"ok": False, "state": "failed", "reason": "render"}
+        return {"ok": True, "state": "complete", "reason": "taken_back"}
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return {"ok": False, "state": "failed", "reason": "take_back"}
 
 
 def latest_note_stamp(conn: sqlite3.Connection, session_id: str) -> str:

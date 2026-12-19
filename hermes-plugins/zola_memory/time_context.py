@@ -323,6 +323,12 @@ def handle_pre_llm_call(provider: Any, **kwargs: Any) -> Optional[dict]:
         if not is_user_turn(platform, parent_session_id):
             return None
 
+        # Take-back runs here, before the reply. on_turn_start is later than this hook.
+        if hasattr(provider, "note_turn_id"):
+            provider.note_turn_id(str(kwargs.get("turn_id") or ""))
+        if hasattr(provider, "take_back_previous_if_asked"):
+            provider.take_back_previous_if_asked(str(kwargs.get("user_message") or ""))
+
         conn = getattr(provider, "_conn", None)
         if conn is None:
             memlog.write_event(
@@ -401,6 +407,19 @@ def handle_pre_llm_call(provider: Any, **kwargs: Any) -> Optional[dict]:
                     fact_index.mark_notice_delivered(sid)
         except Exception:
             notice = ""
+        taken = getattr(provider, "_take_back", None)
+        if isinstance(taken, dict):
+            if taken.get("ok"):
+                notice += (
+                    "\n\nThe notes from his previous turn were taken back. "
+                    "Say so only in a few words. Do not say a note is still kept."
+                )
+            else:
+                notice += (
+                    "\n\nThe take-back failed. Do not say it is done. "
+                    "Say you could not take it back."
+                )
+            provider._take_back = None
         return {"context": block + notice + save_rule()}
     except Exception:
         memlog.write_event(

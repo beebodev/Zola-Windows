@@ -19,6 +19,18 @@ except ImportError:
 _WHICH = "Which %s do you mean?"
 
 
+def _turn_for_save(ctx: dict, session_id: str) -> str:
+    turn_id = str(ctx.get("turn_id") or "")
+    if turn_id:
+        return turn_id
+    try:
+        from .. import registry
+    except ImportError:
+        import registry
+    provider = registry.get(session_id) if session_id else None
+    return str(getattr(provider, "_turn_id", "") or "")
+
+
 def _kinds(text: str) -> set:
     found_words = set(bound.words(text))
     found = set()
@@ -618,8 +630,7 @@ _BARE_FILLER = {
 
 def _refuses_keep(message: str) -> bool:
     """Don't keep that, don't save that, and don't write that down never save."""
-    words = _norm(message)
-    return words in _DONT_KEEP or any(words.startswith(phrase + " ") for phrase in _DONT_KEEP)
+    return _norm(message) in _DONT_KEEP
 
 
 def _bare_request(message: str) -> bool:
@@ -1052,7 +1063,7 @@ def _save(payload: dict, ctx: dict) -> str:
         about=str(payload.get("about") or "brian_or_people"),
         session_id=session_id,
         task_id=str(ctx.get("task_id") or session_id),
-        turn_id=str(ctx.get("turn_id") or ""),
+        turn_id=_turn_for_save(ctx, session_id),
         source_channel=source_channel,
         source_label=source_label,
         source_date=str(payload.get("source_date") or ""),

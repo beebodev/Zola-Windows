@@ -457,6 +457,15 @@ def apply_v9(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO claim_channel (channel) VALUES ('web')")
 
 
+def apply_v15(conn: sqlite3.Connection) -> None:
+    """The turn that first created the note. Older rows stay blank."""
+    note_cols = {row[1] for row in conn.execute("PRAGMA table_info(notebook_entries)")}
+    if "save_turn_id" not in note_cols:
+        conn.execute(
+            "ALTER TABLE notebook_entries ADD COLUMN save_turn_id TEXT NOT NULL DEFAULT ''"
+        )
+
+
 def apply_v13(conn: sqlite3.Connection) -> None:
     """Whether the outside check ran for this note. Old rows count as checked."""
     note_cols = {row[1] for row in conn.execute("PRAGMA table_info(notebook_entries)")}

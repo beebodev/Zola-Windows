@@ -21,6 +21,7 @@ sys.path.insert(0, str(_MEMORY))
 import forget
 import log as memlog
 import store
+import time_context
 from agent.memory_manager import MemoryManager
 from provider import ZolaMemoryProvider
 from world import after_save
@@ -314,6 +315,65 @@ class AfterOrderTests(unittest.TestCase):
         finally:
             held.set()
             newer_manager.shutdown_all()
+
+    def test_dont_keep_that_after_the_save_takes_back_that_turn(self) -> None:
+        earlier = "Owen's starting at the fire academy in February."
+        self.release.set()
+        self._model(
+            [{"said": earlier, "about": "brian_or_people", "sensitivity": "ordinary", "topic": ""}]
+        )
+        self._turn(earlier, number=1)
+        self._wait_texts([earlier])
+        self.started.clear()
+        self._model(
+            [{"said": _LINE, "about": "brian_or_people", "sensitivity": "ordinary", "topic": ""}]
+        )
+        self._turn(_LINE, number=2)
+        self._wait_texts([earlier, _LINE])
+        shown = time_context.handle_pre_llm_call(
+            self.provider,
+            session_id="s-order",
+            platform="tui",
+            turn_id="t-3",
+            user_message="Don't keep that.",
+        )
+        self.assertEqual(self._texts(), [earlier])
+        self.assertIn("taken back", str((shown or {}).get("context") or ""))
+        self.manager.on_turn_start(3, "Don't keep that.", turn_id="t-3")
+        self.assertEqual(self._texts(), [earlier])
+        self.manager.sync_all("Don't keep that.", "I won't.", session_id="s-order")
+
+    def test_dont_keep_that_does_not_remove_a_note_that_was_already_active(self) -> None:
+        self.release.set()
+        self._model(
+            [{"said": _LINE, "about": "brian_or_people", "sensitivity": "ordinary", "topic": ""}]
+        )
+        self._turn(_LINE, number=1)
+        self._wait_texts([_LINE])
+        self.started.clear()
+        self._turn(_LINE, reply="Still the same.", number=2)
+        self._wait_started()
+        deadline = time.perf_counter() + 3
+        while time.perf_counter() < deadline and self._job_state()[0] == "pending":
+            time.sleep(0.05)
+        time_context.handle_pre_llm_call(
+            self.provider,
+            session_id="s-order",
+            platform="tui",
+            turn_id="t-3",
+            user_message="Don't keep that.",
+        )
+        self.manager.on_turn_start(3, "Don't keep that.", turn_id="t-3")
+        self.assertEqual(self._texts(), [_LINE])
+
+    def test_dont_keep_that_old_couch_is_not_this_request(self) -> None:
+        line = "Don't keep that old couch, we're donating it."
+        self.release.set()
+        self._model(
+            [{"said": line, "about": "world", "sensitivity": "ordinary", "topic": "couch"}]
+        )
+        self._turn(line, number=1)
+        self._wait_texts([line])
 
     def test_consolidation_leaves_an_unfinished_job_its_turn(self) -> None:
         import consolidate
