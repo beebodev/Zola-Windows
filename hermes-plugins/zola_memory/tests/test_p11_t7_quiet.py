@@ -267,6 +267,37 @@ class QuietSaveTests(unittest.TestCase):
         self.assertEqual(keypad["state"], "refused")
         self.assertNotIn("5520", keypad.get("guidance") or "")
 
+    def test_the_same_words_are_one_active_note(self) -> None:
+        from tools.approval_context import _approval_turn_id
+
+        line = "Remember that the porch bulb is warm white."
+        _approval_turn_id.set("t-quiet")
+        self._records["t-quiet"] = types.SimpleNamespace(
+            user_message=line, session_id="s-quiet", zola_context=False
+        )
+        heard.note("s-quiet", line)
+        first = json.loads(
+            memory_tools.handle(
+                "zola_save",
+                {"said": line, "about": "brian_or_people", "sensitivity": "ordinary"},
+            )
+        )
+        second = json.loads(
+            memory_tools.handle(
+                "zola_save",
+                {"said": line, "about": "world", "sensitivity": "ordinary"},
+            )
+        )
+        rows = list(
+            self.conn.execute(
+                "SELECT id FROM notebook_entries WHERE text = ? AND record_state = 'active'",
+                (line,),
+            )
+        )
+        self.assertEqual(first["state"], "complete", first)
+        self.assertEqual(second.get("reason"), "already", second)
+        self.assertEqual(len(rows), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

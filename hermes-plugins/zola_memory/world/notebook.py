@@ -574,11 +574,26 @@ def save_entry(
         return _refused("notebook_full", "Say the notebook is full and you did not keep it.")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with store.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        folded = cleaned.casefold()
+        for row in conn.execute(
+            "SELECT id, text FROM notebook_entries WHERE record_state = 'active'"
+        ):
+            if normalize_text(str(row["text"] or "")).casefold() == folded:
+                conn.commit()
+                return {
+                    "ok": True,
+                    "state": "complete",
+                    "reason": "already",
+                    "guidance": _SAVED_GUIDANCE,
+                    "stored_text": str(row["text"] or ""),
+                }
         existing = conn.execute(
             "SELECT id, text, record_state FROM notebook_entries WHERE import_key = ?",
             (key,),
         ).fetchone()
         if existing is not None and str(existing["record_state"]) == "active":
+            conn.commit()
             return {
                 "ok": True,
                 "state": "complete",
@@ -586,7 +601,6 @@ def save_entry(
                 "guidance": _SAVED_GUIDANCE,
                 "stored_text": str(existing["text"] or ""),
             }
-        conn.execute("BEGIN IMMEDIATE")
         if ensure_entity is not None and not subject_entity_id:
             subject_entity_id = ensure_entity(conn)
         if existing is not None:
