@@ -354,6 +354,7 @@ sealed class VoiceController
         {
             ownerEngine.OwnerTimeline += WriteTimeline;
             ownerEngine.ListeningReady += () => _ = OnOwnerListeningReadyAsync();
+            ownerEngine.AudibleStarted += OnReplyAudible;
         }
         _chat.BeforeReplaceAsync = DisarmWakeAsync;
         // P7-VOICEAUTH: 1 Hz Tick drives listening/settle/latch timeouts — P7-D03
@@ -648,9 +649,6 @@ sealed class VoiceController
             _questionBoutStartedTcs?.TrySetResult(true);
             return;
         }
-
-        // P7-LATENCY: reply bout (incl. before message.complete) marks first audio — P7-D10
-        NoteTurnFirstAudio(DateTimeOffset.Now);
 
         if (!_replyReleaseArmed)
         {
@@ -3166,8 +3164,6 @@ sealed class VoiceController
             _replyBoutActive = true;
             _replyBoutStartedTcs.TrySetResult(true);
             WriteTimeline("follow_up_release seeded_active_bout=true");
-            // P7-LATENCY: bout already playing at complete → first audio now — P7-D10
-            NoteTurnFirstAudio(DateTimeOffset.Now);
         }
         else if (monitorAvailable && _naturalStopBeforeArm)
         {
@@ -3769,6 +3765,13 @@ sealed class VoiceController
         {
             WriteTimeline(TurnTiming.LogErrorPrefix + ex.GetType().Name);
         }
+    }
+
+    private void OnReplyAudible()
+    {
+        // The reply session opens before the model answers. First sound is speaking_started.
+        WriteTimeline("reply_audible");
+        NoteTurnFirstAudio(DateTimeOffset.Now);
     }
 
     private void NoteTurnFirstAudio(DateTimeOffset now)
