@@ -431,9 +431,11 @@ class ZolaMemoryProvider(MemoryProvider):
                         from world import after_save as _after_save
                         from world import save_gate as _save_gate
                     if not _save_gate._refuses_keep(user_content or ""):
-                        snap = _after_save.snapshot(
-                            self._conn, sid, self._turn_id
-                        )
+                        snap = _after_save.take_turn_end(sid)
+                        if snap is None:
+                            snap = _after_save.snapshot(
+                                self._conn, sid, self._turn_id
+                            )
                         _after_save.queue(self, written, snap)
             if self._conn is not None and not self._shutting_down:
                 sid = session_id or self._session_id or ""

@@ -362,6 +362,7 @@ class OnceTests(unittest.TestCase):
             "post_tool_call:forward_post_tool",
             "pre_tool_call:forward_pre_tool",
             "transform_tool_result:forward_transform",
+            "post_llm_call:forward_post_llm",
         ]
         self.assertEqual(base["hooks"], [])
         self.assertEqual(both["after_boot_hooks"], expected_hooks)

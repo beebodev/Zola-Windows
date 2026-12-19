@@ -28,6 +28,7 @@ PROMPT = (
 _MODEL: Optional[Callable[..., Any]] = None
 _LOCK = threading.Lock()
 _RUNNING: Dict[str, threading.Thread] = {}
+_ENDED: Dict[str, List[Dict[str, str]]] = {}
 
 
 def set_model_for_tests(model) -> None:
@@ -38,6 +39,7 @@ def set_model_for_tests(model) -> None:
 def reset_for_tests() -> None:
     with _LOCK:
         _RUNNING.clear()
+        _ENDED.clear()
 
 
 def stop(provider=None) -> None:
@@ -102,6 +104,24 @@ def snapshot(conn, session_id: str, turn_id: str) -> Dict[str, str]:
         "lineage_key": lineage,
         "coverage": coverage,
     }
+
+
+def note_turn_end(provider, session_id: str, turn_id: str) -> Dict[str, str]:
+    """Fix this turn's id and coverage now, before the sync worker runs."""
+    conn = getattr(provider, "_conn", None)
+    snap = snapshot(conn, session_id, turn_id)
+    with _LOCK:
+        _ENDED.setdefault(session_id or "", []).append(snap)
+    return snap
+
+
+def take_turn_end(session_id: str) -> Optional[Dict[str, str]]:
+    """The oldest turn that already ended in this session, if one is waiting."""
+    with _LOCK:
+        rows = _ENDED.get(session_id or "") or []
+        if not rows:
+            return None
+        return rows.pop(0)
 
 
 def queue(provider, pending_id: str, snap: Dict[str, str]) -> None:

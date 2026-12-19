@@ -85,6 +85,10 @@ def forward_time_context(**kwargs):
     return _provider_hook("time_context", "pre_llm_call_hook", "time", kwargs)
 
 
+def forward_post_llm(**kwargs):
+    return _provider_hook("time_context", "handle_post_llm_call", "post_llm", kwargs)
+
+
 _RECALLED_TURN = ""
 
 

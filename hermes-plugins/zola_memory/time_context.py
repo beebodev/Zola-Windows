@@ -432,6 +432,23 @@ def handle_pre_llm_call(provider: Any, **kwargs: Any) -> Optional[dict]:
         return None
 
 
+def handle_post_llm_call(**kwargs: Any) -> None:
+    """The turn has ended. Keep its id and coverage before the sync worker runs."""
+    sid = str(kwargs.get("session_id") or "")
+    provider = registry.get(sid)
+    if provider is None:
+        return None
+    turn_id = str(kwargs.get("turn_id") or "")
+    if hasattr(provider, "note_turn_id"):
+        provider.note_turn_id(turn_id)
+    try:
+        from .world import after_save
+    except ImportError:
+        from world import after_save
+    after_save.note_turn_end(provider, sid, str(getattr(provider, "_turn_id", "") or turn_id))
+    return None
+
+
 def on_session_end_hook(**kwargs: Any) -> None:
     """Clear a delivered notebook note after a finished Brian turn."""
     sid = str(kwargs.get("session_id") or "")

@@ -311,7 +311,7 @@ def _command_handler(tool_name: str):
 
 
 def _register_live_hooks(ctx) -> None:
-    """The six hooks, on the discovery copy, which owns the hook group.
+    """The hooks, on the discovery copy, which owns the hook group.
 
     Each callback is a forwarder. The provider load registers none. The boot
     copy's own hook functions are not registered, and retirement does not wrap
@@ -329,6 +329,7 @@ def _register_live_hooks(ctx) -> None:
     ctx.register_hook("post_tool_call", command_forward.forward_post_tool)
     ctx.register_hook("pre_tool_call", command_forward.forward_pre_tool)
     ctx.register_hook("transform_tool_result", command_forward.forward_transform)
+    ctx.register_hook("post_llm_call", command_forward.forward_post_llm)
 
 
 def _register_command_tools(ctx) -> None:

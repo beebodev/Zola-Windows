@@ -18,6 +18,9 @@ for _entry in (str(_HERMES), str(_MEMORY)):
 sys.path.insert(0, str(_HERMES))
 sys.path.insert(0, str(_MEMORY))
 
+import sys
+import types
+
 import forget
 import log as memlog
 import store
@@ -25,6 +28,7 @@ import time_context
 from agent.memory_manager import MemoryManager
 from provider import ZolaMemoryProvider
 from world import after_save
+from world import fingerprints
 
 from tests.test_p11_t7_stop12 import Stop12Tests, _CODE, _EMAIL, _HIS, _SUMMARY
 
@@ -49,6 +53,7 @@ class AfterOrderTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.release.set()
         after_save.set_model_for_tests(None)
+        after_save.reset_for_tests()
         if self.manager is not None:
             self.manager.shutdown_all()
         forget.set_client_origin_override_for_tests(None)
@@ -403,6 +408,76 @@ class AfterOrderTests(unittest.TestCase):
         consolidate.set_llm_for_tests(None)
         self.release.set()
         self._wait_texts([_LINE])
+
+    def test_the_first_note_keeps_its_own_turn_and_coverage(self) -> None:
+        from datetime import datetime, timezone
+
+        taint_name = "hermes_plugins.zola_workspace.taint"
+        previous = sys.modules.get(taint_name)
+        fake = types.ModuleType(taint_name)
+        fake.lineage_root = lambda session_id: "root-order"
+        fake.is_tainted = lambda session_id=None, *args, **kwargs: False
+        sys.modules[taint_name] = fake
+        try:
+            self.release.set()
+            self._model(
+                [{"said": _LINE, "about": "brian_or_people", "sensitivity": "ordinary", "topic": ""}]
+            )
+            time_context.handle_pre_llm_call(
+                self.provider,
+                session_id="s-order",
+                platform="tui",
+                turn_id="t-1",
+                user_message=_LINE,
+            )
+            self.manager.on_turn_start(1, _LINE, turn_id="t-1")
+            time_context.handle_post_llm_call(
+                session_id="s-order",
+                turn_id="t-1",
+                user_message=_LINE,
+            )
+            ended = after_save.snapshot(self.provider._conn, "s-order", "t-1")
+            time_context.handle_pre_llm_call(
+                self.provider,
+                session_id="s-order",
+                platform="tui",
+                turn_id="t-2",
+                user_message="Any mail from the kiln?",
+            )
+            self.manager.on_turn_start(2, "Any mail from the kiln?", turn_id="t-2")
+            fingerprints.capture(
+                self.provider._conn,
+                "s-order",
+                "email",
+                "mail-1",
+                "abc",
+                "The kiln must be shut before five.",
+                datetime.now(timezone.utc),
+                turn_id="t-2",
+                lineage_key="root-order",
+            )
+            later = after_save.snapshot(self.provider._conn, "s-order", "t-2")
+            self.assertNotEqual(later["coverage"], ended["coverage"])
+            self.manager.sync_all(_LINE, "All right.", session_id="s-order")
+            self._wait_texts([_LINE])
+            conn = store.open_store(self.home)
+            try:
+                note = conn.execute(
+                    "SELECT save_turn_id FROM notebook_entries WHERE record_state = 'active'"
+                ).fetchone()
+                job = conn.execute(
+                    "SELECT turn_id, coverage FROM after_saves ORDER BY rowid LIMIT 1"
+                ).fetchone()
+            finally:
+                conn.close()
+            self.assertEqual(note["save_turn_id"], "t-1")
+            self.assertEqual(job["turn_id"], "t-1")
+            self.assertEqual(job["coverage"], ended["coverage"])
+        finally:
+            if previous is None:
+                sys.modules.pop(taint_name, None)
+            else:
+                sys.modules[taint_name] = previous
 
     def _wait_texts_set(self, expected) -> None:
         deadline = time.perf_counter() + 3
