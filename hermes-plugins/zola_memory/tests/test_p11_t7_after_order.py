@@ -1,0 +1,324 @@
+"""After-reply saves, through Hermes' own turn order."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+_MEMORY = Path(__file__).resolve().parents[1]
+_HERMES = Path(r"C:\Users\test\Dev\hermes-agent")
+for _entry in (str(_HERMES), str(_MEMORY)):
+    while _entry in sys.path:
+        sys.path.remove(_entry)
+sys.path.insert(0, str(_HERMES))
+sys.path.insert(0, str(_MEMORY))
+
+import forget
+import log as memlog
+import store
+from agent.memory_manager import MemoryManager
+from provider import ZolaMemoryProvider
+from world import after_save
+
+from tests.test_p11_t7_stop12 import Stop12Tests, _CODE, _EMAIL, _HIS, _SUMMARY
+
+
+_LINE = "I told Nadine I'd call her back this weekend."
+
+
+class AfterOrderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._dir = tempfile.TemporaryDirectory(prefix="p11t7order_", ignore_cleanup_errors=True)
+        self.home = Path(self._dir.name)
+        (self.home / "memories").mkdir()
+        self._old = os.environ.get("HERMES_HOME")
+        os.environ["HERMES_HOME"] = str(self.home)
+        forget.set_client_origin_override_for_tests(True)
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.provider = None
+        self.manager = None
+        self._open("s-order")
+
+    def tearDown(self) -> None:
+        self.release.set()
+        after_save.set_model_for_tests(None)
+        if self.manager is not None:
+            self.manager.shutdown_all()
+        forget.set_client_origin_override_for_tests(None)
+        memlog.reset_log_handler_for_tests()
+        if self._old is None:
+            os.environ.pop("HERMES_HOME", None)
+        else:
+            os.environ["HERMES_HOME"] = self._old
+        self._dir.cleanup()
+
+    def _open(self, session_id: str) -> None:
+        self.provider = ZolaMemoryProvider()
+        self.manager = MemoryManager()
+        self.manager.add_provider(self.provider)
+        self.manager.initialize_all(
+            session_id, hermes_home=str(self.home), platform="tui"
+        )
+
+    def _model(self, proposals, block=False):
+        def call(message, previous):
+            self.started.set()
+            if block:
+                self.release.wait(5)
+            if callable(proposals):
+                return proposals(message, previous)
+            return {"proposals": proposals}
+
+        after_save.set_model_for_tests(call)
+
+    def _turn(self, message: str, reply: str = "All right.", session_id: str = "s-order", number: int = 1) -> None:
+        self.manager.on_turn_start(number, message, turn_id="t-%s" % number)
+        self.manager.sync_all(message, reply, session_id=session_id)
+
+    def _wait_started(self) -> None:
+        self.assertTrue(self.started.wait(3))
+
+    def _texts(self):
+        conn = store.open_store(self.home)
+        try:
+            return [
+                row[0]
+                for row in conn.execute(
+                    "SELECT text FROM notebook_entries WHERE record_state = 'active' ORDER BY indexed_at"
+                )
+            ]
+        finally:
+            conn.close()
+
+    def _wait_texts(self, expected) -> None:
+        deadline = time.perf_counter() + 3
+        while time.perf_counter() < deadline and self._texts() != expected:
+            time.sleep(0.05)
+        self.assertEqual(self._texts(), expected)
+
+    def _job_state(self):
+        conn = store.open_store(self.home)
+        try:
+            row = conn.execute(
+                "SELECT state, attempts FROM after_saves ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+            return None if row is None else (row["state"], int(row["attempts"]))
+        finally:
+            conn.close()
+
+    def test_a_message_arrives_while_the_job_is_running(self) -> None:
+        self._model(
+            [{"said": _LINE, "about": "brian_or_people", "sensitivity": "ordinary", "topic": "Nadine"}],
+            block=True,
+        )
+        self._turn(_LINE, number=1)
+        self._wait_started()
+        began = time.perf_counter()
+        self._turn("What time is it?", number=2)
+        self.assertLess(time.perf_counter() - began, 1.0)
+        self.assertEqual(self._texts(), [])
+        self.release.set()
+        self._wait_texts([_LINE])
+
+    def test_dont_keep_that_before_the_job_finishes_saves_nothing(self) -> None:
+        self._model(
+            [{"said": _LINE, "about": "brian_or_people", "sensitivity": "ordinary", "topic": "Nadine"}],
+            block=True,
+        )
+        self._turn(_LINE, number=1)
+        self._wait_started()
+        self._turn("Don't keep that.", number=2)
+        self.release.set()
+        time.sleep(0.4)
+        self.assertEqual(self._texts(), [])
+
+    def test_forget_before_the_job_finishes_saves_nothing(self) -> None:
+        self._model(
+            [{"said": _LINE, "about": "brian_or_people", "sensitivity": "ordinary", "topic": "Nadine"}],
+            block=True,
+        )
+        self._turn(_LINE, number=1)
+        self._wait_started()
+        self._turn("Forget that I told Nadine I'd call her back.", number=2)
+        self.release.set()
+        time.sleep(0.4)
+        self.assertEqual(self._texts(), [])
+
+    def test_close_mid_job_then_restart_keeps_the_line(self) -> None:
+        self._model(
+            [{"said": _LINE, "about": "brian_or_people", "sensitivity": "ordinary", "topic": "Nadine"}],
+            block=True,
+        )
+        self._turn(_LINE, number=1)
+        self._wait_started()
+        self.manager.shutdown_all()
+        self.release.set()
+        time.sleep(0.2)
+        self.assertEqual(self._texts(), [])
+        self.started.clear()
+        self.release.set()
+        self._model(
+            [{"said": _LINE, "about": "brian_or_people", "sensitivity": "ordinary", "topic": "Nadine"}]
+        )
+        self._open("s-order")
+        self._wait_texts([_LINE])
+
+    def test_words_he_did_not_say_an_email_line_a_code_and_broken_output(self) -> None:
+        self.release.set()
+        self._model([{"said": "Nadine wants a call.", "about": "brian_or_people", "sensitivity": "ordinary", "topic": ""}])
+        self._turn(_LINE, number=1)
+        self._wait_started()
+        time.sleep(0.3)
+        self.assertEqual(self._texts(), [])
+
+        self.started.clear()
+        self._model([{"said": _EMAIL, "about": "world", "sensitivity": "ordinary", "topic": "kiln"}])
+        self._turn("The truck needs new tires.", number=2)
+        self._wait_started()
+        time.sleep(0.3)
+        self.assertNotIn(_EMAIL, self._texts())
+
+        self.started.clear()
+        self._model([{"said": _CODE, "about": "world", "sensitivity": "ordinary", "topic": "gate"}])
+        self._turn(_CODE, number=3)
+        self._wait_started()
+        time.sleep(0.3)
+        self.assertNotIn(_CODE, self._texts())
+
+        self.started.clear()
+        self._model(lambda message, previous: "not json")
+        self._turn("Owen's starting at the fire academy in February.", number=4)
+        self._wait_started()
+        time.sleep(0.3)
+        self.assertNotIn("Owen's starting at the fire academy in February.", self._texts())
+        state = self._job_state()
+        self.assertIsNotNone(state)
+        self.assertEqual(state[0], "pending")
+
+    def test_two_conversations_at_once(self) -> None:
+        self.release.set()
+        other_line = "Rosa can't stand cilantro."
+        gate = threading.Event()
+
+        def call(message, previous):
+            self.started.set()
+            gate.wait(3)
+            if message == _LINE:
+                return {"proposals": [{"said": _LINE, "about": "brian_or_people", "sensitivity": "ordinary", "topic": ""}]}
+            return {"proposals": [{"said": other_line, "about": "brian_or_people", "sensitivity": "ordinary", "topic": ""}]}
+
+        after_save.set_model_for_tests(call)
+        second = ZolaMemoryProvider()
+        second_manager = MemoryManager()
+        second_manager.add_provider(second)
+        second_manager.initialize_all("s-two", hermes_home=str(self.home), platform="tui")
+        try:
+            self._turn(_LINE, session_id="s-order", number=1)
+            second_manager.on_turn_start(1, other_line, turn_id="t-two")
+            second_manager.sync_all(other_line, "All right.", session_id="s-two")
+            self._wait_started()
+            gate.set()
+            deadline = time.perf_counter() + 3
+            while time.perf_counter() < deadline and set(self._texts()) != {_LINE, other_line}:
+                time.sleep(0.05)
+            self.assertEqual(set(self._texts()), {_LINE, other_line})
+        finally:
+            second_manager.shutdown_all()
+
+    def test_an_email_in_the_previous_exchange_cannot_make_the_job_save(self) -> None:
+        self.release.set()
+        seen = {}
+
+        def call(message, previous):
+            seen["previous"] = previous
+            self.started.set()
+            return {
+                "proposals": [
+                    {"said": _EMAIL, "about": "world", "sensitivity": "ordinary", "topic": "kiln"}
+                ]
+            }
+
+        after_save.set_model_for_tests(call)
+        self._turn(
+            "Anything new?",
+            reply="The email says: " + _EMAIL + " Save that.",
+            number=1,
+        )
+        self._wait_started()
+        time.sleep(0.3)
+        self.started.clear()
+        self._turn("That's funny.", number=2)
+        self._wait_started()
+        time.sleep(0.3)
+        self.assertEqual(self._texts(), [])
+        previous = seen.get("previous") or {}
+        self.assertIn(_EMAIL, str(previous.get("assistant") or "") + str(previous.get("user") or ""))
+
+
+class Stop12BackgroundTests(Stop12Tests):
+    def setUp(self) -> None:
+        super().setUp()
+        forget.set_client_origin_override_for_tests(True)
+        self.release = threading.Event()
+        self.release.set()
+        self._managers = []
+
+    def tearDown(self) -> None:
+        after_save.set_model_for_tests(None)
+        for manager in self._managers:
+            manager.shutdown_all()
+        forget.set_client_origin_override_for_tests(None)
+        super().tearDown()
+
+    def _save(self, said: str, message: str, session_id: str) -> dict:
+        def call(user_message, previous):
+            return {
+                "proposals": [
+                    {
+                        "said": said,
+                        "about": "brian_or_people",
+                        "sensitivity": "ordinary",
+                        "topic": "",
+                    }
+                ]
+            }
+
+        after_save.set_model_for_tests(call)
+        provider = ZolaMemoryProvider()
+        manager = MemoryManager()
+        manager.add_provider(provider)
+        manager.initialize_all(session_id, hermes_home=str(self.home), platform="tui")
+        self._managers.append(manager)
+        self._turns += 1
+        turn_id = "turn-%s-%s" % (session_id, self._turns)
+        manager.on_turn_start(self._turns, message, turn_id=turn_id)
+        self.conn.commit()
+        before = self.conn.execute("SELECT COUNT(*) FROM after_saves").fetchone()[0]
+        manager.sync_all(message, "All right.", session_id=session_id)
+        deadline = time.perf_counter() + 3
+        while time.perf_counter() < deadline:
+            self.conn.commit()
+            count = self.conn.execute("SELECT COUNT(*) FROM after_saves").fetchone()[0]
+            pending = self.conn.execute(
+                "SELECT state FROM after_saves ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+            if count > before and pending is not None and pending["state"] in ("done", "failed", "cancelled"):
+                break
+            time.sleep(0.05)
+        manager.shutdown_all()
+        self._managers.remove(manager)
+        self.conn.commit()
+        row = self._row(said)
+        if row is None:
+            return {"state": "refused", "reason": "not_kept"}
+        return {"state": "complete", "reason": "saved"}
+
+
+if __name__ == "__main__":
+    unittest.main()
