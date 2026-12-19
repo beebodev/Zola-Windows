@@ -381,25 +381,55 @@ def kept_on(conn: sqlite3.Connection, day: str, include_private: bool = False) -
         if label.startswith("shown:"):
             label = label[len("shown:"):]
         whose = label or channel or "Brian"
-        notes.append({"text": str(row["text"] or ""), "whose": whose, "line": recalled_line(row)})
+        came_from = _came_from(channel, label)
+        line = recalled_line(row)
+        if came_from and came_from not in line.casefold():
+            line = "From an %s. %s" % (came_from, line) if came_from == "email" else "From a %s. %s" % (came_from, line)
+        notes.append({
+            "text": str(row["text"] or ""),
+            "whose": whose,
+            "from": came_from,
+            "line": line,
+        })
     private_line = ""
     if private_count == 1:
         private_line = "one private note"
     elif private_count > 1:
         private_line = "%s private notes" % private_count
+    if len(notes) > 8:
+        guidance = (
+            "Say the number of notes. Sum up the main ones and offer the rest. "
+            "Do not read every note. "
+            "If a note came from an email or a text, say so. "
+            "If private_line is set, say that count and do not read those notes unless he asked for them. "
+            "Do not mention any other note."
+        )
+    else:
+        guidance = (
+            "Read the notes in order. Say whose words each one was. "
+            "If a note came from an email or a text, say so. "
+            "If private_line is set, say that count and do not read those notes unless he asked for them. "
+            "Do not mention any other note."
+        )
     return {
         "ok": True,
         "state": "complete",
         "day": day,
+        "count": len(notes),
         "notes": notes,
         "private_count": private_count,
         "private_line": private_line,
-        "guidance": (
-            "Read the notes in order. Say whose words each one was. "
-            "If private_line is set, say that count and do not read those notes unless he asked for them. "
-            "Do not mention any other note."
-        ),
+        "guidance": guidance,
     }
+
+
+def _came_from(channel: str, label: str) -> str:
+    blob = ("%s %s" % (channel or "", label or "")).casefold()
+    if any(word in blob for word in ("gmail", "email", "mail")):
+        return "email"
+    if any(word in blob for word in ("sms", "text", "imessage", "message")):
+        return "text"
+    return ""
 
 
 def _local_day(stamp: str) -> str:

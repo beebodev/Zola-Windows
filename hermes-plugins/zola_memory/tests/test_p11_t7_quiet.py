@@ -228,6 +228,33 @@ class QuietSaveTests(unittest.TestCase):
         asked = json.loads(memory_tools.handle("zola_kept_today", {"include_private": True}))
         self.assertIn("A private line.", [item["text"] for item in asked["notes"]])
 
+    def test_a_long_kept_today_list_is_summed_and_outside_notes_say_so(self) -> None:
+        day = "2026-12-18T18:00:00Z"
+        for index in range(12):
+            self.conn.execute(
+                "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
+                "record_state, indexed_at, in_file, check_ran, source_channel) "
+                "VALUES (?, 'memory', ?, ?, 'save', 'ordinary', 'active', ?, 0, 1, ?)",
+                (
+                    "long-%s" % index,
+                    "Note number %s about the week." % index,
+                    "long-key-%s" % index,
+                    day,
+                    "gmail" if index == 0 else ("sms" if index == 1 else ""),
+                ),
+            )
+        self.conn.commit()
+        listed = json.loads(memory_tools.handle("zola_kept_today", {}))
+        self.assertEqual(listed["count"], 12)
+        guidance = (listed.get("guidance") or "").casefold()
+        self.assertIn("number", guidance)
+        self.assertIn("main", guidance)
+        self.assertIn("rest", guidance)
+        self.assertNotIn("read the notes in order", guidance)
+        lines = " ".join(item.get("line") or "" for item in listed["notes"]).casefold()
+        self.assertIn("email", lines)
+        self.assertIn("text", lines)
+
     def test_a_refusal_is_spoken_only_when_he_asked_or_it_was_a_code(self) -> None:
         asked = self._save("The porch light is on a timer.", "Remember that the truck needs new tires.")
         self.assertNotEqual(asked["state"], "complete")
