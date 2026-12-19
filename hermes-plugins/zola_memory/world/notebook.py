@@ -799,6 +799,10 @@ def _import_file_lines_before_write(conn: sqlite3.Connection, hermes_home: Path)
         if not result or result.get("ok") is False or not store.notebook_import_committed(hermes_home):
             return False
     if store.notebook_import_committed(hermes_home):
+        # The files still match the last render. A line the store has since
+        # forgotten is waiting for this rewrite, not an outside edit.
+        if seal_matches(conn, hermes_home):
+            return None
         copied = 0
         for target, name in ((store.TARGET_USER, "USER.md"), (store.TARGET_MEMORY, "MEMORY.md")):
             path = store.memories_dir(hermes_home) / name

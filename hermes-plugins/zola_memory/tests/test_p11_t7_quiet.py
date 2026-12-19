@@ -21,7 +21,7 @@ sys.path.insert(0, str(_MEMORY))
 
 import log as memlog
 import store
-from world import claim_writer, heard, meaning, memory_tools, outside
+from world import claim_writer, heard, meaning, memory_tools, notebook, outside
 
 _GUARD = "hermes_plugins.zola_workspace.guards"
 _SOUL = (
@@ -319,6 +319,33 @@ class QuietSaveTests(unittest.TestCase):
         self.assertEqual(first["state"], "complete", first)
         self.assertEqual(second.get("reason"), "already", second)
         self.assertEqual(len(rows), 1)
+
+    def test_taking_a_note_back_does_not_say_the_notebook_was_changed(self) -> None:
+        line = "Nell can't stand nutmeg."
+        saved = notebook.save_entry(
+            self.conn,
+            self.home,
+            line,
+            "ordinary",
+            about="brian_or_people",
+            session_id="s-quiet",
+            turn_id="t-quiet",
+        )
+        self.assertEqual(saved["state"], "complete", saved)
+        store.meta_set(self.conn, store.META_NOTEBOOK_NOTICE, "0")
+        self.conn.commit()
+        taken = notebook.take_back_turn(self.conn, self.home, "s-quiet", "t-quiet")
+        self.assertEqual(taken["state"], "complete", taken)
+        self.assertEqual(store.meta_get(self.conn, store.META_NOTEBOOK_NOTICE), "0")
+        user = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
+        self.assertNotIn(line, user)
+        asides = list((self.home / "memories").glob("USER.md.aside.*"))
+        self.assertEqual(asides, [])
+        path = self.home / "memories" / "USER.md"
+        path.write_text(path.read_text(encoding="utf-8") + "An outside line.\n", encoding="utf-8")
+        notebook.render(self.conn, self.home)
+        self.assertEqual(store.meta_get(self.conn, store.META_NOTEBOOK_NOTICE), "1")
+        self.assertNotIn("An outside line.", path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
