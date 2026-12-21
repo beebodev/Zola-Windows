@@ -30,6 +30,7 @@ _LOCK = threading.Lock()
 _RUNNING: Dict[str, threading.Thread] = {}
 _ENDED: Dict[tuple, Dict[str, str]] = {}
 _ENDED_ORDER: Dict[str, List[tuple]] = {}
+_FINISHED: Dict[str, threading.Event] = {}
 
 
 def set_model_for_tests(model) -> None:
@@ -42,6 +43,7 @@ def reset_for_tests() -> None:
         _RUNNING.clear()
         _ENDED.clear()
         _ENDED_ORDER.clear()
+        _FINISHED.clear()
 
 
 def stop(provider=None) -> None:
@@ -159,6 +161,16 @@ def clear_turn_ends(session_id: str = "") -> None:
         if not sid:
             _ENDED.clear()
             _ENDED_ORDER.clear()
+
+
+def finished_event(pending_id: str) -> threading.Event:
+    """Set when this job's worker leaves, including a handoff start."""
+    with _LOCK:
+        event = _FINISHED.get(pending_id)
+        if event is None:
+            event = threading.Event()
+            _FINISHED[pending_id] = event
+        return event
 
 
 def queue(provider, pending_id: str, snap: Dict[str, str]) -> None:
@@ -484,6 +496,11 @@ def _run(provider, pending_id: str) -> None:
             current = _RUNNING.get(pending_id)
             if current is threading.current_thread():
                 _RUNNING.pop(pending_id, None)
+            event = _FINISHED.get(pending_id)
+            if event is None:
+                event = threading.Event()
+                _FINISHED[pending_id] = event
+            event.set()
         if not _alive(provider):
             conn = _job_conn(provider)
             still = False

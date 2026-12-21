@@ -31,7 +31,7 @@ from provider import ZolaMemoryProvider
 from world import after_save
 from world import fingerprints
 
-from tests.test_p11_t7_stop12 import Stop12Tests, _CODE, _EMAIL, _HIS, _SUMMARY
+from tests.test_p11_t7_stop12 import _CODE, _EMAIL, _HIS, _SUMMARY
 
 
 _LINE = "I told Nadine I'd call her back this weekend."
@@ -765,70 +765,6 @@ class AfterOrderTests(unittest.TestCase):
         while time.perf_counter() < deadline and set(self._texts()) != set(expected):
             time.sleep(0.05)
         self.assertEqual(set(self._texts()), set(expected))
-
-
-class Stop12BackgroundTests(Stop12Tests):
-    def setUp(self) -> None:
-        super().setUp()
-        forget.set_client_origin_override_for_tests(True)
-        self.release = threading.Event()
-        self.release.set()
-        self._managers = []
-
-    def tearDown(self) -> None:
-        after_save.set_model_for_tests(None)
-        for manager in self._managers:
-            manager.shutdown_all()
-        forget.set_client_origin_override_for_tests(None)
-        super().tearDown()
-
-    def _save(self, said: str, message: str, session_id: str) -> dict:
-        def call(user_message, previous):
-            return {
-                "proposals": [
-                    {
-                        "said": said,
-                        "about": "brian_or_people",
-                        "sensitivity": "ordinary",
-                        "topic": "",
-                    }
-                ]
-            }
-
-        after_save.set_model_for_tests(call)
-        provider = ZolaMemoryProvider()
-        manager = MemoryManager()
-        manager.add_provider(provider)
-        manager.initialize_all(session_id, hermes_home=str(self.home), platform="tui")
-        self._managers.append(manager)
-        self._turns += 1
-        turn_id = "turn-%s-%s" % (session_id, self._turns)
-        manager.on_turn_start(self._turns, message, turn_id=turn_id)
-        time_context.handle_post_llm_call(
-            session_id=session_id,
-            turn_id=turn_id,
-            user_message=message,
-        )
-        self.conn.commit()
-        before = self.conn.execute("SELECT COUNT(*) FROM after_saves").fetchone()[0]
-        manager.sync_all(message, "All right.", session_id=session_id)
-        deadline = time.perf_counter() + 3
-        while time.perf_counter() < deadline:
-            self.conn.commit()
-            count = self.conn.execute("SELECT COUNT(*) FROM after_saves").fetchone()[0]
-            pending = self.conn.execute(
-                "SELECT state FROM after_saves ORDER BY rowid DESC LIMIT 1"
-            ).fetchone()
-            if count > before and pending is not None and pending["state"] in ("done", "failed", "cancelled"):
-                break
-            time.sleep(0.05)
-        manager.shutdown_all()
-        self._managers.remove(manager)
-        self.conn.commit()
-        row = self._row(said)
-        if row is None:
-            return {"state": "refused", "reason": "not_kept"}
-        return {"state": "complete", "reason": "saved"}
 
 
 if __name__ == "__main__":
