@@ -46,6 +46,7 @@ Counting rule for serve crashes (S51M, 2026-11-16): faulting PID is a `superviso
 | KI-MEMFILE-RESET | `hermes memory reset` and the dashboard reset are restored | memory | low | no | candidate | Those commands unlink the files and do not load this plugin, so `on_memory_write` does not run. The next Zola check puts the index back. Forget should go through Zola. serious=no. |
 | KI-MEMFILE-TERMINAL | A terminal command can build the notebook name at run time | memory | low | no | candidate | The terminal guard blocks when the command text names `USER.md` or `MEMORY.md`. A command that builds the name at run time is not blocked. The next check puts the file back and does not index the outside text. serious=no. |
 | KI-TAINT-REMOVE | After outside content, a memory remove has no check | memory | low | no | candidate | `_memory_ops_to_check` (`guards.py` 494–513) returns nothing for a remove, and `evaluate_memory_taint` (705–709) returns None. Closes in Phase 11 when the memory toolset is disabled and forget goes only through Zola. No code change. serious=no. |
+| KI-P11-T7-SUITE | `zola_memory` is at 103 s of 105 s | memory/tests | medium | no | open | Idle full suite 735 tests, 103.351 s. Gate TimeoutSec stays 120. Plan the after-reply suite split (`zola_memory_after`) before Part 2 adds tests. Do not move those tests into `zola_memory_slow`. serious=no. |
 
 ### Dated status lines
 
@@ -67,3 +68,4 @@ Counting rule for serve crashes (S51M, 2026-11-16): faulting PID is a `superviso
 - **2026-12-04 — KI-PROC1-WT.** Annotated: leftover folder `zola-windows-pretool-speak` (git worktree pruned; disk folder Permission denied — Cursor lock).
 - **2026-12-04 — KI-MEMFILE-CRASH / KI-MEMFILE-RESET / KI-MEMFILE-TERMINAL.** Status: **candidate**. Recorded from MEMFILE-GUARD Phase 3 and Phase 4. Not serious. Forget of the notebook should go through Zola, not `hermes memory reset` or the dashboard reset.
 - **2026-12-05 — KI-TAINT-REMOVE.** Status: **candidate**. Brian: leave until Phase 11. A tainted memory remove is allowed with no check (`guards.py` 494–513, 705–709). Not serious.
+- **2026-12-21 — KI-P11-T7-SUITE.** Status: **open**. `zola_memory` ran 735 tests in 103.351 s, against the 105 s idle line. Plan `zola_memory_after` for the after-reply tests before Part 2 adds tests. Floor for that suite is the count it moves. Do not move them into `zola_memory_slow`. TimeoutSec stays 120.

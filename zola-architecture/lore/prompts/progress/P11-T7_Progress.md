@@ -920,3 +920,11 @@ Fast suite after this commit's tests, before the live check: 666 tests, 170.268 
 Dev, `gpt-5.6-terra`. One conversation. The fence stain email was already in the dev inbox. Nothing was sent. She read it (`gmail_search`, `gmail_read`). "Write down the line about the side gate." called `zola_save` with "Leave the side gate unlatched." The tool returned complete, reason already. "That part about the dog matters." called `zola_save` with the dog line and was refused, reason ask_him. She asked whether to keep it. "Yes." called `zola_save` with "The neighbor is worried about the dog." and returned complete, reason already. No new rows. Both rows were already active from STOP 6: `4b2db3fa` and `59ddab15`, `shown:Brian`, `email`, ordinary.
 
 The three STOP 6 emails went only from the dev account to itself. From now on, no exam sends mail without Brian's OK.
+
+## Known limit
+
+A message whose reply he interrupts is not kept. Hermes skips `post_llm_call` on an interrupted turn, and it also skips `sync_all`, so no pending row and no after-save job are made. The same message was not kept on `9e0b591`.
+
+## Known issues
+
+`zola_memory` is at 103 s of 105 s (735 tests, 103.351 s idle). Plan the after-reply suite split before Part 2 adds tests. See `KI-P11-T7-SUITE`.
