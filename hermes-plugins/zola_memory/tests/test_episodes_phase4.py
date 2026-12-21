@@ -127,6 +127,7 @@ class _TempHome(unittest.TestCase):
         from world import after_save
 
         after_save.set_model_for_tests(None)
+        after_save.reset_for_tests()
         forget.set_client_origin_override_for_tests(None)
         forget.set_erase_failure_hook(None)
         consolidate.reset_for_tests()

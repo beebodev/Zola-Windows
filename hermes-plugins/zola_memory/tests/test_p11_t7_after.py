@@ -42,6 +42,7 @@ class AfterSaveTests(unittest.TestCase):
         self.release.set()
         after_save.set_model_for_tests(None)
         self.provider.shutdown()
+        after_save.reset_for_tests()
         memlog.reset_log_handler_for_tests()
         forget.set_client_origin_override_for_tests(None)
         if self._old is None:
