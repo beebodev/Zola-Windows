@@ -215,8 +215,12 @@ class QuietSaveTests(unittest.TestCase):
             "VALUES ('priv-1', 'memory', 'A private line.', 'priv-key', 'save', "
             "'sensitive', 'active', '2026-12-18T19:00:00Z', 0, 1)"
         )
+        self.conn.execute(
+            "UPDATE notebook_entries SET indexed_at = '2026-12-18T17:00:00Z' WHERE text IN (?, ?)",
+            (first, second),
+        )
         self.conn.commit()
-        listed = json.loads(memory_tools.handle("zola_kept_today", {}))
+        listed = json.loads(memory_tools.handle("zola_kept_today", {"day": "2026-12-18"}))
         texts = [item["text"] for item in listed["notes"]]
         self.assertEqual(texts, [first])
         self.assertEqual(listed["notes"][0]["whose"], "Brian")
@@ -226,7 +230,9 @@ class QuietSaveTests(unittest.TestCase):
         self.assertNotIn("forgotten", blob.casefold())
         self.assertNotIn("set_aside", blob.casefold())
         self.assertNotIn("set aside", blob.casefold())
-        asked = json.loads(memory_tools.handle("zola_kept_today", {"include_private": True}))
+        asked = json.loads(
+            memory_tools.handle("zola_kept_today", {"include_private": True, "day": "2026-12-18"})
+        )
         self.assertIn("A private line.", [item["text"] for item in asked["notes"]])
 
     def test_a_long_kept_today_list_is_summed_and_outside_notes_say_so(self) -> None:
@@ -245,7 +251,7 @@ class QuietSaveTests(unittest.TestCase):
                 ),
             )
         self.conn.commit()
-        listed = json.loads(memory_tools.handle("zola_kept_today", {}))
+        listed = json.loads(memory_tools.handle("zola_kept_today", {"day": "2026-12-18"}))
         self.assertEqual(listed["count"], 12)
         guidance = (listed.get("guidance") or "").casefold()
         self.assertIn("number", guidance)
@@ -271,7 +277,7 @@ class QuietSaveTests(unittest.TestCase):
                 ),
             )
         self.conn.commit()
-        listed = json.loads(memory_tools.handle("zola_kept_today", {}))
+        listed = json.loads(memory_tools.handle("zola_kept_today", {"day": "2026-12-18"}))
         guidance = (listed.get("guidance") or "").casefold()
         self.assertGreater(listed["count"], 8)
         self.assertIn("if you do not read every note", guidance)
