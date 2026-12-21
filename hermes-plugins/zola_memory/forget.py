@@ -3915,6 +3915,12 @@ def _apply_scope_locked(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[
         return _forget_source(conn, str(spec.get("item_id") or ""))
     if kind == "topic":
         return _forget_topic(conn, str(spec.get("subject_id") or ""), str(spec.get("predicate_group") or ""))
+    if kind == "take_back":
+        return _drop_taken_back_rows(
+            conn,
+            str(spec.get("session_id") or ""),
+            str(spec.get("turn_id") or ""),
+        )
     if kind == "class":
         return _forget_class(conn, str(spec.get("subject_id") or ""), str(spec.get("sensitivity_class") or ""))
     if kind == "suppress":
@@ -4239,10 +4245,90 @@ def _intent_fields(spec: Dict[str, Any], forget_id: str) -> Dict[str, Any]:
         "import_keys": [str(key) for key in (spec.get("import_keys") or [])],
         "claim_ids": [str(key) for key in (spec.get("claim_ids") or [])],
         "generation": int(spec.get("generation") or 0),
+        "session_id": str(spec.get("session_id") or ""),
+        "turn_id": str(spec.get("turn_id") or ""),
     }
     if spec.get("also_suppress"):
         fields["also_suppress"] = True
     return fields
+
+
+def drop_taken_back_turn(
+    conn: sqlite3.Connection, hermes_home: Path, session_id: str, turn_id: str
+) -> Dict[str, Any]:
+    """Journal, then drop that turn's pending row and episodes. Replay finishes an open intent."""
+    return journaled_apply(
+        conn,
+        {"scope_kind": "take_back", "session_id": session_id, "turn_id": turn_id},
+        hermes_home,
+    )
+
+
+def _drop_taken_back_rows(conn: sqlite3.Connection, session_id: str, turn_id: str) -> Dict[str, Any]:
+    """Delete the pending row and episodes for one saved turn. Idempotent."""
+    if not session_id or not turn_id:
+        return {"ok": False, "state": "nothing_committed", "reason": "no_turn", "removed": 0, "disclosure": ""}
+    pending_ids = [
+        str(row["pending_id"])
+        for row in conn.execute(
+            "SELECT pending_id FROM after_saves WHERE session_id = ? AND turn_id = ?",
+            (session_id, turn_id),
+        )
+    ]
+    indexes = set()
+    pending_removed = 0
+    for pending_id in pending_ids:
+        row = conn.execute(
+            "SELECT turn_index FROM pending_turns WHERE id = ?",
+            (pending_id,),
+        ).fetchone()
+        if row is not None and row["turn_index"] is not None:
+            indexes.add(int(row["turn_index"]))
+        cur = conn.execute("DELETE FROM pending_turns WHERE id = ?", (pending_id,))
+        pending_removed += int(cur.rowcount)
+    episode_ids = set()
+    for index in indexes:
+        for row in conn.execute(
+            "SELECT id FROM episodes WHERE source_session_id = ? "
+            "AND source_turn_start = ? AND source_turn_end = ?",
+            (session_id, index, index),
+        ):
+            episode_ids.add(str(row["id"]))
+    episode_removed = 0
+    for episode_id in episode_ids:
+        try:
+            conn.execute("DELETE FROM episodes_fts WHERE episode_id = ?", (episode_id,))
+        except sqlite3.Error:
+            pass
+        conn.execute("DELETE FROM episode_entities WHERE episode_id = ?", (episode_id,))
+        conn.execute("DELETE FROM episode_fact_refs WHERE episode_id = ?", (episode_id,))
+        conn.execute("DELETE FROM episode_attribution WHERE episode_id = ?", (episode_id,))
+        cur = conn.execute("DELETE FROM episodes WHERE id = ?", (episode_id,))
+        episode_removed += int(cur.rowcount)
+    removed = pending_removed + episode_removed
+    if removed:
+        tomb_id = hashlib.sha256((session_id + "\n" + turn_id).encode("utf-8")).hexdigest()
+        conn.execute(
+            "INSERT OR REPLACE INTO tombstones (id, record_kind, erased_at, counts_json) "
+            "VALUES (?, ?, ?, ?)",
+            (
+                tomb_id,
+                RECORD_KIND_PENDING,
+                _utc_now(),
+                json.dumps(
+                    {"pending_rows": pending_removed, "episode_rows": episode_removed},
+                    separators=(",", ":"),
+                ),
+            ),
+        )
+        _audit(conn, "take_back", {"removed": removed})
+    return {
+        "ok": True,
+        "state": "complete",
+        "reason": "taken_back",
+        "removed": removed,
+        "disclosure": "",
+    }
 
 
 def journaled_apply(conn: sqlite3.Connection, spec: Dict[str, Any], hermes_home: Path) -> Dict[str, Any]:
@@ -4367,6 +4453,8 @@ def replay_journal(conn: sqlite3.Connection, hermes_home: Path) -> int:
             "name_key": intent.get("name_key") or "",
             "import_keys": intent.get("import_keys") or [],
             "claim_ids": intent.get("claim_ids") or [],
+            "session_id": intent.get("session_id") or "",
+            "turn_id": intent.get("turn_id") or "",
             "confirmed": True,
         }
         if intent.get("also_suppress"):

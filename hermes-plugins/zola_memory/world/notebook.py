@@ -656,80 +656,26 @@ def save_entry(
     }
 
 
-def _drop_taken_back_turn(
-    conn: sqlite3.Connection, session_id: str, turn_id: str, texts: List[str]
-) -> None:
-    """Drop that turn's pending row and any episode already written from it."""
-    try:
-        from .. import forget as _forget
-    except ImportError:
-        import forget as _forget
-    pending_ids = [
-        str(row["pending_id"])
-        for row in conn.execute(
-            "SELECT pending_id FROM after_saves WHERE session_id = ? AND turn_id = ?",
-            (session_id, turn_id),
-        )
-    ]
-    indexes = set()
-    for pending_id in pending_ids:
-        row = conn.execute(
-            "SELECT turn_index FROM pending_turns WHERE id = ?",
-            (pending_id,),
-        ).fetchone()
-        if row is not None and row["turn_index"] is not None:
-            indexes.add(int(row["turn_index"]))
-        conn.execute("DELETE FROM pending_turns WHERE id = ?", (pending_id,))
-    episode_ids = set()
-    for index in indexes:
-        for row in conn.execute(
-            "SELECT id FROM episodes WHERE source_session_id = ? "
-            "AND source_turn_start = ? AND source_turn_end = ?",
-            (session_id, index, index),
-        ):
-            episode_ids.add(str(row["id"]))
-    for text in texts:
-        if not text:
-            continue
-        for row in conn.execute(
-            "SELECT id FROM episodes WHERE source_session_id = ? AND summary LIKE ?",
-            (session_id, "%" + text + "%"),
-        ):
-            episode_ids.add(str(row["id"]))
-    for episode_id in episode_ids:
-        try:
-            conn.execute("DELETE FROM episodes_fts WHERE episode_id = ?", (episode_id,))
-        except sqlite3.Error:
-            pass
-        conn.execute("DELETE FROM episode_entities WHERE episode_id = ?", (episode_id,))
-        conn.execute("DELETE FROM episode_fact_refs WHERE episode_id = ?", (episode_id,))
-        conn.execute("DELETE FROM episode_attribution WHERE episode_id = ?", (episode_id,))
-        conn.execute("DELETE FROM episodes WHERE id = ?", (episode_id,))
-    _forget._bump_consolidation_generation(conn)
-
-
 def take_back_turn(conn: sqlite3.Connection, hermes_home: Path, session_id: str, turn_id: str) -> Dict[str, Any]:
     """Forget notes first created on that turn. Older notes stay."""
     if not session_id or not turn_id:
         return {"ok": False, "state": "failed", "reason": "no_turn"}
     try:
+        from .. import forget as _forget
+    except ImportError:
+        import forget as _forget
+    try:
         with store.locked(conn):
             conn.execute("BEGIN IMMEDIATE")
-            texts = [
-                str(row["text"] or "")
-                for row in conn.execute(
-                    "SELECT text FROM notebook_entries WHERE record_state = 'active' "
-                    "AND save_session_id = ? AND save_turn_id = ?",
-                    (session_id, turn_id),
-                )
-            ]
             conn.execute(
                 "UPDATE notebook_entries SET record_state = 'forgotten' "
                 "WHERE record_state = 'active' AND save_session_id = ? AND save_turn_id = ?",
                 (session_id, turn_id),
             )
-            _drop_taken_back_turn(conn, session_id, turn_id, texts)
             conn.commit()
+        dropped = _forget.drop_taken_back_turn(conn, hermes_home, session_id, turn_id)
+        if not dropped.get("ok"):
+            return {"ok": False, "state": "failed", "reason": dropped.get("reason") or "take_back"}
         rendered = render(conn, hermes_home)
         if not rendered.get("ok"):
             return {"ok": False, "state": "failed", "reason": "render"}

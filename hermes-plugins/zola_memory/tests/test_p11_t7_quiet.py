@@ -19,6 +19,7 @@ for _entry in (str(_HERMES), str(_MEMORY)):
 sys.path.insert(0, str(_HERMES))
 sys.path.insert(0, str(_MEMORY))
 
+import forget
 import log as memlog
 import store
 from world import claim_writer, heard, meaning, memory_tools, notebook, outside
@@ -387,6 +388,12 @@ class QuietSaveTests(unittest.TestCase):
         taken = notebook.take_back_turn(self.conn, self.home, "s-quiet", "t-quiet")
         self.assertEqual(taken["state"], "complete", taken)
         self.assertIsNone(
+            self.conn.execute(
+                "SELECT id FROM notebook_entries WHERE text = ? AND record_state = 'active'",
+                (line,),
+            ).fetchone()
+        )
+        self.assertIsNone(
             self.conn.execute("SELECT id FROM pending_turns WHERE id = 'pend-quiet'").fetchone()
         )
         self.assertIsNone(
@@ -400,6 +407,27 @@ class QuietSaveTests(unittest.TestCase):
             budget_chars=2000,
         )
         self.assertNotIn(line, recalled.text)
+        from world import journal
+
+        records = journal.read_records(journal.journal_path(self.home))
+        self.assertTrue(any(row.get("scope_kind") == "take_back" for row in records))
+        self.assertIsNotNone(
+            self.conn.execute(
+                "SELECT id FROM audit_tombstones WHERE scope_kind = 'take_back'"
+            ).fetchone()
+        )
+        forget.replay_journal(self.conn, self.home)
+        recalled = assembler.assemble(
+            self.conn,
+            caller="hermes_turn",
+            purpose="conversation",
+            query="What can't Omar stand?",
+            budget_chars=2000,
+        )
+        self.assertNotIn(line, recalled.text)
+        self.assertIsNone(
+            self.conn.execute("SELECT id FROM pending_turns WHERE user_text = ?", (line,)).fetchone()
+        )
 
 
 if __name__ == "__main__":
