@@ -26,6 +26,11 @@
       "allowed_skips": [
       ]
     },
+    "zola_memory_after": {
+      "min_passed": 36,
+      "allowed_skips": [
+      ]
+    },
     "zola_memory_slow": {
       "min_passed": 47,
       "allowed_skips": [
