@@ -927,4 +927,4 @@ A message whose reply he interrupts is not kept. Hermes skips `post_llm_call` on
 
 ## Known issues
 
-`zola_memory` is at 103 s of 105 s (735 tests, 103.351 s idle). Plan the after-reply suite split before Part 2 adds tests. See `KI-P11-T7-SUITE`.
+`zola_memory` takes 105–111 s against 120 s even after the split. Split further first thing in Part 2. See `KI-P11-T7-SUITE`.
