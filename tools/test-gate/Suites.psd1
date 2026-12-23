@@ -81,6 +81,20 @@
             Command          = @()
         }
         @{
+            Name             = 'zola_memory_cutover'
+            WorkingDirectory = 'hermes-plugins\zola_memory'
+            Kind             = 'unittest'
+            TimeoutSec       = 120
+            NeedsZolaClosed  = $false
+            PromoteOnly      = $false
+            NeedsPythonPath  = $true
+            NeedsAndroid     = $false
+            DiscoverS        = 'cutovertests'
+            DiscoverT        = '.'
+            ScriptRelative   = ''
+            Command          = @()
+        }
+        @{
             Name             = 'zola_memory_after'
             WorkingDirectory = 'hermes-plugins\zola_memory'
             Kind             = 'unittest'
@@ -104,6 +118,20 @@
             NeedsPythonPath  = $true
             NeedsAndroid     = $false
             DiscoverS        = 'slowtests'
+            DiscoverT        = '.'
+            ScriptRelative   = ''
+            Command          = @()
+        }
+        @{
+            Name             = 'zola_memory_slow_forget'
+            WorkingDirectory = 'hermes-plugins\zola_memory'
+            Kind             = 'unittest'
+            TimeoutSec       = 120
+            NeedsZolaClosed  = $false
+            PromoteOnly      = $false
+            NeedsPythonPath  = $true
+            NeedsAndroid     = $false
+            DiscoverS        = 'slowforget'
             DiscoverT        = '.'
             ScriptRelative   = ''
             Command          = @()

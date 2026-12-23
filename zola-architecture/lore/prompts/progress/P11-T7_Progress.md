@@ -938,3 +938,13 @@ Dev check, 2026-12-23, profile `zola-dev`. His test passed. His answer, word for
 She recalled all seven items in a new conversation. The guitar was taken back. The alarm code was refused. Phil and the ladder survived closing her early. Twice she replied by repeating his sentence back, which felt robotic.
 
 Known issues left open: `KI-P11-T7-SUITE`, and `KI-P11-T7-ECHO` for the speech and presence track. The interrupted-reply limit stays as recorded above.
+
+## Part 2 Step 0
+
+Branch `p11-t7-part2` from `main` at `9b7e005`. Prompt `P11-T7_Part2_Prompt_v1.0.md` SHA-256 `b85dd1a749da7a96ae119dee10cb9c1526b97db1cd09cdfb3cc654258e18a960`.
+
+Before the split, on this tip: `zola_memory` 699 tests in 115.488 s; `zola_memory_after` 36 tests in 17.712 s; `zola_memory_slow` 47 tests in 92.126 s, then 89.743 s; `zola_memory_slow_live` 1 test in 16.268 s. The slow suite is at its floor of 47, so three of its tests cannot leave without dropping that floor.
+
+The T6 cutover, catalog, boot and phase-4 files moved to `cutovertests/`. New suite `zola_memory_cutover`, floor 115, the count it moved. `zola_memory` floor stays 529. `test_p11_t6_source_forget.py` moved to `slowforget/`. New suite `zola_memory_slow_forget`, floor 3. The three temp-home guard tests moved into `slowtests/`, so `zola_memory_slow` stays at 47 tests and floor 47. TimeoutSec stays 120. Each of the 783 tests runs once.
+
+After the split: `zola_memory` 581 tests in 70.937 s; `zola_memory_cutover` 115 tests in 36.136 s; `zola_memory_after` 36 tests in 17.544 s; `zola_memory_slow` 47 tests in 60.604 s; `zola_memory_slow_forget` 3 tests in 32.286 s; `zola_memory_slow_live` 1 test in 16.361 s. Every memory suite is under 90 s.

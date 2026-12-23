@@ -34,7 +34,7 @@ from world import assembler, fingerprints, journal, memory_tools, notebook, note
 from world import claim_writer
 
 NOW = datetime(2026, 6, 1, tzinfo=timezone.utc)
-_CAPTURE = Path(__file__).resolve().parent / "p11_t6_base_capture.json"
+_CAPTURE = _MEMORY / "tests" / "p11_t6_base_capture.json"
 _SERVE_NAME = "_hermes_user_memory.zola_memory__source_abcdef0123456789"
 _SERVE_COLD = r"""
 import importlib.machinery
@@ -2292,8 +2292,8 @@ def _live_decisions() -> list:
     global _LIVE_DECISIONS
     if _LIVE_DECISIONS is not None:
         return _LIVE_DECISIONS
-    script = Path(__file__).resolve().parent / "p11_t4_capture_base.py"
-    corpus = Path(__file__).resolve().parent / "p11_t4_corpus.py"
+    script = _MEMORY / "tests" / "p11_t4_capture_base.py"
+    corpus = _MEMORY / "tests" / "p11_t4_corpus.py"
     completed = subprocess.run(
         [sys.executable, str(script), str(_MEMORY.parent), str(corpus)],
         capture_output=True,
@@ -2396,7 +2396,7 @@ class TranscriptLineLiveTests(unittest.TestCase):
         self.assertFalse(empty["line_has_secret"], empty)
 
     def test_snapshot_fixture_with_no_forget_is_unchanged(self) -> None:
-        fixture = Path(__file__).resolve().parent / "fixtures" / "p11_t3_snapshot_base.json"
+        fixture = _MEMORY / "tests" / "fixtures" / "p11_t3_snapshot_base.json"
         digest = hashlib.sha256(fixture.read_bytes()).hexdigest()
         self.assertEqual(digest, _SNAPSHOT_FIXTURE_SHA256)
         stored = json.loads(fixture.read_text(encoding="utf-8"))
