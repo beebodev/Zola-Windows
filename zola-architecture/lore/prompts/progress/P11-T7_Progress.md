@@ -928,3 +928,13 @@ A message whose reply he interrupts is not kept. Hermes skips `post_llm_call` on
 ## Known issues
 
 `zola_memory` takes 105–111 s against 120 s even after the split. Split further first thing in Part 2. See `KI-P11-T7-SUITE`.
+
+Owner: the speech and presence track. When he tells her something, she sometimes echoes it instead of responding naturally. See `KI-P11-T7-ECHO`.
+
+## Quiet closeout
+
+Dev check, 2026-12-23, profile `zola-dev`. His test passed. His answer, word for word: "I would say that testing was successful."
+
+She recalled all seven items in a new conversation. The guitar was taken back. The alarm code was refused. Phil and the ladder survived closing her early. Twice she replied by repeating his sentence back, which felt robotic.
+
+Known issues left open: `KI-P11-T7-SUITE`, and `KI-P11-T7-ECHO` for the speech and presence track. The interrupted-reply limit stays as recorded above.
