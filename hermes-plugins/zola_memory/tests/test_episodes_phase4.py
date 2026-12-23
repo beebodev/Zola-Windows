@@ -41,6 +41,23 @@ import store
 import time_context
 from provider import ZolaMemoryProvider
 
+_REAL_CONSOLIDATE = consolidate.run_consolidation
+
+
+def _run_consolidation(provider, trigger):
+    deadline = time.time() + 2
+    while time.time() < deadline and provider._conn is not None:
+        pending_jobs = provider._conn.execute(
+            "SELECT COUNT(*) FROM after_saves WHERE state = 'pending'"
+        ).fetchone()[0]
+        if pending_jobs == 0:
+            break
+        time.sleep(0.02)
+    return _REAL_CONSOLIDATE(provider, trigger)
+
+
+consolidate.run_consolidation = _run_consolidation
+
 _LA = ZoneInfo("America/Los_Angeles")
 _PDT = timezone(timedelta(hours=-7), name="PDT")
 
@@ -102,8 +119,15 @@ class _TempHome(unittest.TestCase):
         consolidate.set_background_enabled_for_tests(False)
         time_context.set_clock_for_tests(None, timezone=_LA)
         forget.set_client_origin_override_for_tests(True)
+        from world import after_save
+
+        after_save.set_model_for_tests(lambda message, previous: {"proposals": []})
 
     def tearDown(self) -> None:
+        from world import after_save
+
+        after_save.set_model_for_tests(None)
+        after_save.reset_for_tests()
         forget.set_client_origin_override_for_tests(None)
         forget.set_erase_failure_hook(None)
         consolidate.reset_for_tests()

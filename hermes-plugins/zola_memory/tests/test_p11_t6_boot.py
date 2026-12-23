@@ -362,6 +362,7 @@ class OnceTests(unittest.TestCase):
             "post_tool_call:forward_post_tool",
             "pre_tool_call:forward_pre_tool",
             "transform_tool_result:forward_transform",
+            "post_llm_call:forward_post_llm",
         ]
         self.assertEqual(base["hooks"], [])
         self.assertEqual(both["after_boot_hooks"], expected_hooks)
@@ -369,11 +370,12 @@ class OnceTests(unittest.TestCase):
         self.assertEqual(base["tools"], [])
         self.assertEqual(
             both["after_boot"],
-            ["zola_save", "zola_undo", "zola_forget_scope"],
+            ["zola_save", "zola_kept_today", "zola_undo", "zola_forget_scope"],
         )
         self.assertEqual(both["tools"], both["after_boot"])
         approved = {
-            "zola_save": "8fe28dd4dc4e8c07b4cb9f09bb7973fac7fd88506e54f21de1ff8ebc20219373",
+            "zola_save": "14d2a925e1fc4352b5a9e3bba4e5d394ab1de5f560a09029b455b38c0d5582f9",
+            "zola_kept_today": "ef557cd6b300d8f3c953727d67597a4659ef286f12293c99beaf11bfc28466d9",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
             "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
         }

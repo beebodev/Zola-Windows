@@ -123,6 +123,8 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
 
     public event Action? PlaybackStarted;
 
+    public event Action? AudibleStarted;
+
     public event Action<PlaybackFinishReason>? PlaybackFinished;
 
     public event Action<float>? MouthLevel;
@@ -764,6 +766,7 @@ internal sealed partial class OwnerSpeechEngine : ISpeechEngine
                     break;
                 case "speaking_started":
                     _audible = true;
+                    Raise(() => AudibleStarted?.Invoke());
                     break;
                 case "mouth":
                     if (root.TryGetProperty("level", out var levelEl) && levelEl.TryGetDouble(out var level))

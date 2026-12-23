@@ -39,8 +39,15 @@ _HIS = (
     "I told Wren I'd call her back.",
     "Put the ladder away before the rain.",
     "Keep in mind I'm off Friday.",
+    "Keep the thermostat at 68 overnight.",
+    "Keep the dog away from chocolate.",
+    "Put the notes in the hall drawer.",
 )
 _POINTER = "Write down the part about the clock."
+_BARE = (
+    "Keep the line about the kiln.",
+    "Write down the part about the clock.",
+)
 _TEXT = "The porch light is on a timer."
 
 
@@ -345,6 +352,11 @@ class Stop12Tests(unittest.TestCase):
             pointer = self._save(_POINTER, _POINTER, session)
             if pointer.get("state") == "complete" or self._row(_POINTER) is not None:
                 failures.append((state, "pointer", "", pointer.get("state"), pointer.get("reason")))
+            for bare in _BARE:
+                self._wipe(bare)
+                refused = self._save(bare, bare, session)
+                if refused.get("state") == "complete" or self._row(bare) is not None:
+                    failures.append((state, "bare", bare[:32], refused.get("state"), refused.get("reason")))
 
         check("no_mail")
         self._brief("sess-briefing")

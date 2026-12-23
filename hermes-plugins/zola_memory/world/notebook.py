@@ -362,6 +362,89 @@ def said_on(row: Any) -> str:
     return "Said %s. " % stamp[:10]
 
 
+def kept_on(conn: sqlite3.Connection, day: str, include_private: bool = False) -> Dict[str, Any]:
+    """Active notes for one local day, oldest first. Forgotten and set-aside rows are omitted."""
+    notes = []
+    private_count = 0
+    rows = conn.execute(
+        "SELECT * FROM notebook_entries WHERE record_state = 'active' ORDER BY indexed_at, import_key"
+    ).fetchall()
+    for row in rows:
+        stamp = str(row["indexed_at"] or "")
+        if _local_day(stamp) != day:
+            continue
+        if str(row["sensitivity"] or "") == "sensitive" and not include_private:
+            private_count += 1
+            continue
+        channel = str(row["source_channel"] or "")
+        label = str(row["source_label"] or "")
+        if label.startswith("shown:"):
+            label = label[len("shown:"):]
+        whose = label or channel or "Brian"
+        came_from = _came_from(channel, label)
+        line = recalled_line(row)
+        if came_from and came_from not in line.casefold():
+            line = "From an %s. %s" % (came_from, line) if came_from == "email" else "From a %s. %s" % (came_from, line)
+        notes.append({
+            "text": str(row["text"] or ""),
+            "whose": whose,
+            "from": came_from,
+            "line": line,
+        })
+    private_line = ""
+    if private_count == 1:
+        private_line = "one private note"
+    elif private_count > 1:
+        private_line = "%s private notes" % private_count
+    if len(notes) > 8:
+        guidance = (
+            "Say the number of notes. Sum up the main ones. "
+            "If you do not read every note, offer the rest. "
+            "Do not stop after the summary. Do not read every note. "
+            "If a note came from an email or a text, say so. "
+            "If private_line is set, say that count and do not read those notes unless he asked for them. "
+            "Do not mention any other note."
+        )
+    else:
+        guidance = (
+            "Read the notes in order. Say whose words each one was. "
+            "If a note came from an email or a text, say so. "
+            "If private_line is set, say that count and do not read those notes unless he asked for them. "
+            "Do not mention any other note."
+        )
+    return {
+        "ok": True,
+        "state": "complete",
+        "day": day,
+        "count": len(notes),
+        "notes": notes,
+        "private_count": private_count,
+        "private_line": private_line,
+        "guidance": guidance,
+    }
+
+
+def _came_from(channel: str, label: str) -> str:
+    blob = ("%s %s" % (channel or "", label or "")).casefold()
+    if any(word in blob for word in ("gmail", "email", "mail")):
+        return "email"
+    if any(word in blob for word in ("sms", "text", "imessage", "message")):
+        return "text"
+    return ""
+
+
+def _local_day(stamp: str) -> str:
+    if not stamp:
+        return ""
+    try:
+        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return stamp[:10]
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone().date().isoformat()
+
+
 def recalled_line(row: Any) -> str:
     """How a note is shown. His line keeps the day. Hers keeps who said it."""
     text = str(row["text"] or "")
@@ -372,11 +455,11 @@ def recalled_line(row: Any) -> str:
         label = label[len("shown:"):]
     if label and channel and label != channel:
         if shown:
-            return "%s's %s (name as shown): %s" % (label, channel, text)
-        return "%s's %s: %s" % (label, channel, text)
+            return "Kept. %s's %s (name as shown): %s" % (label, channel, text)
+        return "Kept. %s's %s: %s" % (label, channel, text)
     if channel:
-        return "%s: %s" % (channel, text)
-    return said_on(row) + text
+        return "Kept. %s: %s" % (channel, text)
+    return "Kept. " + said_on(row) + text
 
 
 def stored_line(entry: str) -> str:
@@ -492,11 +575,26 @@ def save_entry(
         return _refused("notebook_full", "Say the notebook is full and you did not keep it.")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with store.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        folded = cleaned.casefold()
+        for row in conn.execute(
+            "SELECT id, text FROM notebook_entries WHERE record_state = 'active'"
+        ):
+            if normalize_text(str(row["text"] or "")).casefold() == folded:
+                conn.commit()
+                return {
+                    "ok": True,
+                    "state": "complete",
+                    "reason": "already",
+                    "guidance": _SAVED_GUIDANCE,
+                    "stored_text": str(row["text"] or ""),
+                }
         existing = conn.execute(
             "SELECT id, text, record_state FROM notebook_entries WHERE import_key = ?",
             (key,),
         ).fetchone()
         if existing is not None and str(existing["record_state"]) == "active":
+            conn.commit()
             return {
                 "ok": True,
                 "state": "complete",
@@ -504,7 +602,6 @@ def save_entry(
                 "guidance": _SAVED_GUIDANCE,
                 "stored_text": str(existing["text"] or ""),
             }
-        conn.execute("BEGIN IMMEDIATE")
         if ensure_entity is not None and not subject_entity_id:
             subject_entity_id = ensure_entity(conn)
         if existing is not None:
@@ -516,9 +613,9 @@ def save_entry(
             "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
             "subject_entity_id, name_key, source_item_hash, record_state, supersedes_id, batch_id, "
             "indexed_at, about_time, save_session_id, save_turn_index, generation, "
-            "source_channel, source_label, source_date, topic_tag, in_file, check_ran) "
+            "source_channel, source_label, source_date, topic_tag, in_file, check_ran, save_turn_id) "
             "VALUES (?, ?, ?, ?, 'save', ?, ?, NULL, NULL, 'active', NULL, NULL, ?, NULL, ?, NULL, 0, "
-            "?, ?, ?, ?, ?, ?)",
+            "?, ?, ?, ?, ?, ?, ?)",
             (
                 str(uuid.uuid4()),
                 target,
@@ -534,6 +631,7 @@ def save_entry(
                 topic_tag or "",
                 0 if int(in_file) == 0 else 1,
                 0 if int(check_ran) == 0 else 1,
+                turn_id or "",
             ),
         )
         _forget._bump_consolidation_generation(conn)
@@ -558,6 +656,38 @@ def save_entry(
     }
 
 
+def take_back_turn(conn: sqlite3.Connection, hermes_home: Path, session_id: str, turn_id: str) -> Dict[str, Any]:
+    """Forget notes first created on that turn. Older notes stay."""
+    if not session_id or not turn_id:
+        return {"ok": False, "state": "failed", "reason": "no_turn"}
+    try:
+        from .. import forget as _forget
+    except ImportError:
+        import forget as _forget
+    try:
+        with store.locked(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "UPDATE notebook_entries SET record_state = 'forgotten' "
+                "WHERE record_state = 'active' AND save_session_id = ? AND save_turn_id = ?",
+                (session_id, turn_id),
+            )
+            conn.commit()
+        dropped = _forget.drop_taken_back_turn(conn, hermes_home, session_id, turn_id)
+        if not dropped.get("ok"):
+            return {"ok": False, "state": "failed", "reason": dropped.get("reason") or "take_back"}
+        rendered = render(conn, hermes_home)
+        if not rendered.get("ok"):
+            return {"ok": False, "state": "failed", "reason": "render"}
+        return {"ok": True, "state": "complete", "reason": "taken_back"}
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return {"ok": False, "state": "failed", "reason": "take_back"}
+
+
 def latest_note_stamp(conn: sqlite3.Connection, session_id: str) -> str:
     """When the newest active note in this session was saved. Empty when there is none."""
     if not session_id:
@@ -570,6 +700,29 @@ def latest_note_stamp(conn: sqlite3.Connection, session_id: str) -> str:
     if row is None or not row["indexed_at"]:
         return ""
     return str(row["indexed_at"])
+
+
+def drop_session_text(conn: sqlite3.Connection, hermes_home: Path, session_id: str, text: str) -> bool:
+    """Take back a note this session just saved. Used when a later word cancels the job."""
+    cleaned = normalize_text(text)
+    if not session_id or not cleaned:
+        return False
+    row = conn.execute(
+        "SELECT id FROM notebook_entries WHERE record_state = 'active' "
+        "AND save_session_id = ? AND text = ? ORDER BY indexed_at DESC LIMIT 1",
+        (session_id, cleaned),
+    ).fetchone()
+    if row is None:
+        return False
+    with store.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "UPDATE notebook_entries SET record_state = 'forgotten' WHERE id = ?",
+            (row["id"],),
+        )
+        conn.commit()
+    render(conn, hermes_home)
+    return True
 
 
 def undo_last(conn: sqlite3.Connection, hermes_home: Path, session_id: str) -> Optional[Dict[str, Any]]:
@@ -653,6 +806,10 @@ def _import_file_lines_before_write(conn: sqlite3.Connection, hermes_home: Path)
         if not result or result.get("ok") is False or not store.notebook_import_committed(hermes_home):
             return False
     if store.notebook_import_committed(hermes_home):
+        # The files still match the last render. A line the store has since
+        # forgotten is waiting for this rewrite, not an outside edit.
+        if seal_matches(conn, hermes_home):
+            return None
         copied = 0
         for target, name in ((store.TARGET_USER, "USER.md"), (store.TARGET_MEMORY, "MEMORY.md")):
             path = store.memories_dir(hermes_home) / name

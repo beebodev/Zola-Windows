@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time as _time
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
@@ -37,6 +38,42 @@ MONTH_NAMES = (
     "Nov",
     "Dec",
 )
+
+# She reads this on every turn. She saves only when he asks.
+_SAVE_RULE = (
+    "\n\nCall zola_save only when he asks you to keep, correct, or undo something. "
+    "When he asked, confirm in a few words of your own, "
+    "and only after a save in this turn returned complete. "
+    "Do not say you kept it unless that save returned complete. "
+    "For a password, PIN, lock code, or account number, say you won't keep it. "
+    "If a save he asked for is refused or fails, say so. "
+    "Say it is already in your notes only when a note shown this turn has those words. "
+    "A repeat is safe and returns already. If you asked whether to keep a line "
+    "and his next message is yes, call zola_save with that same line. "
+    "When he asks what you kept today and you only sum up part of the list, offer the rest."
+)
+
+
+def save_rule() -> str:
+    """The every-turn save line, including the call shape from the live schema."""
+    try:
+        from .world import memory_tools
+    except ImportError:
+        from world import memory_tools
+    shape = json.dumps(memory_tools.save_call_shape(), separators=(",", ":"))
+    required = next(
+        item for item in memory_tools.schemas() if item["name"] == "zola_save"
+    )["parameters"].get("required") or []
+    return (
+        _SAVE_RULE
+        + " Call zola_save directly with tool_call. "
+        + "tool_describe is only when a tool's parameters are unknown. "
+        + "Use this shape: "
+        + shape
+        + ". Required: "
+        + ", ".join(required)
+        + "."
+    )
 
 # P6-TIME: Windows long TZ names → short abbrev (US zones) — P6-D05
 WINDOWS_TZ_ABBREV = {
@@ -287,6 +324,12 @@ def handle_pre_llm_call(provider: Any, **kwargs: Any) -> Optional[dict]:
         if not is_user_turn(platform, parent_session_id):
             return None
 
+        # Take-back runs here, before the reply. on_turn_start is later than this hook.
+        if hasattr(provider, "note_turn_id"):
+            provider.note_turn_id(str(kwargs.get("turn_id") or ""))
+        if hasattr(provider, "take_back_previous_if_asked"):
+            provider.take_back_previous_if_asked(str(kwargs.get("user_message") or ""))
+
         conn = getattr(provider, "_conn", None)
         if conn is None:
             memlog.write_event(
@@ -365,16 +408,20 @@ def handle_pre_llm_call(provider: Any, **kwargs: Any) -> Optional[dict]:
                     fact_index.mark_notice_delivered(sid)
         except Exception:
             notice = ""
-        # She reads this on every turn. A promise to remember follows a completed save.
-        rule = (
-            "\n\nSay \"I'll remember\" or \"I've kept it\" only after a save in this turn "
-            "returned complete. For a password, PIN, lock code, or account number, "
-            "say you won't keep it. Say it is already in your notes only when a note "
-            "shown this turn has those words. If he asks to keep something, call zola_save. "
-            "A repeat is safe and returns already. If you asked whether to keep a line "
-            "and his next message is yes, call zola_save with that same line."
-        )
-        return {"context": block + notice + rule}
+        taken = getattr(provider, "_take_back", None)
+        if isinstance(taken, dict):
+            if taken.get("ok"):
+                notice += (
+                    "\n\nThe notes from his previous turn were taken back. "
+                    "Say so only in a few words. Do not say a note is still kept."
+                )
+            else:
+                notice += (
+                    "\n\nThe take-back failed. Do not say it is done. "
+                    "Say you could not take it back."
+                )
+            provider._take_back = None
+        return {"context": block + notice + save_rule()}
     except Exception:
         memlog.write_event(
             memlog.LOG_EVENT_TIME_CONTEXT,
@@ -384,6 +431,28 @@ def handle_pre_llm_call(provider: Any, **kwargs: Any) -> Optional[dict]:
             elapsed_ms=int((_time.perf_counter() - t0) * 1000),
         )
         return None
+
+
+def handle_post_llm_call(**kwargs: Any) -> None:
+    """The turn has ended. Keep its id and coverage before the sync worker runs."""
+    sid = str(kwargs.get("session_id") or "")
+    provider = registry.get(sid)
+    if provider is None:
+        return None
+    turn_id = str(kwargs.get("turn_id") or "")
+    if hasattr(provider, "note_turn_id"):
+        provider.note_turn_id(turn_id)
+    try:
+        from .world import after_save
+    except ImportError:
+        from world import after_save
+    after_save.note_turn_end(
+        provider,
+        sid,
+        str(getattr(provider, "_turn_id", "") or turn_id),
+        str(kwargs.get("user_message") or ""),
+    )
+    return None
 
 
 def on_session_end_hook(**kwargs: Any) -> None:

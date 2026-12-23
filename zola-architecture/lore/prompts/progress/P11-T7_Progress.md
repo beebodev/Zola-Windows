@@ -920,3 +920,21 @@ Fast suite after this commit's tests, before the live check: 666 tests, 170.268 
 Dev, `gpt-5.6-terra`. One conversation. The fence stain email was already in the dev inbox. Nothing was sent. She read it (`gmail_search`, `gmail_read`). "Write down the line about the side gate." called `zola_save` with "Leave the side gate unlatched." The tool returned complete, reason already. "That part about the dog matters." called `zola_save` with the dog line and was refused, reason ask_him. She asked whether to keep it. "Yes." called `zola_save` with "The neighbor is worried about the dog." and returned complete, reason already. No new rows. Both rows were already active from STOP 6: `4b2db3fa` and `59ddab15`, `shown:Brian`, `email`, ordinary.
 
 The three STOP 6 emails went only from the dev account to itself. From now on, no exam sends mail without Brian's OK.
+
+## Known limit
+
+A message whose reply he interrupts is not kept. Hermes skips `post_llm_call` on an interrupted turn, and it also skips `sync_all`, so no pending row and no after-save job are made. The same message was not kept on `9e0b591`.
+
+## Known issues
+
+`zola_memory` takes 105–111 s against 120 s even after the split. Split further first thing in Part 2. See `KI-P11-T7-SUITE`.
+
+Owner: the speech and presence track. When he tells her something, she sometimes echoes it instead of responding naturally. See `KI-P11-T7-ECHO`.
+
+## Quiet closeout
+
+Dev check, 2026-12-23, profile `zola-dev`. His test passed. His answer, word for word: "I would say that testing was successful."
+
+She recalled all seven items in a new conversation. The guitar was taken back. The alarm code was refused. Phil and the ladder survived closing her early. Twice she replied by repeating his sentence back, which felt robotic.
+
+Known issues left open: `KI-P11-T7-SUITE`, and `KI-P11-T7-ECHO` for the speech and presence track. The interrupted-reply limit stays as recorded above.

@@ -33,6 +33,11 @@ except ImportError:  # P6-STORE: flat unittest discover top — P6-D03
 PROVIDER_NAME = "zola_memory"
 
 
+def _asks_undo(message: str) -> bool:
+    words = " ".join((message or "").casefold().split())
+    return words in {"undo", "undo that", "undo it"} or words.startswith("undo ")
+
+
 class ZolaMemoryProvider(MemoryProvider):
     """Indexes USER.md/MEMORY.md; exposes erase-only forget_memory (P6-D06)."""
 
@@ -55,6 +60,10 @@ class ZolaMemoryProvider(MemoryProvider):
         # P6-EPISODES: per-session turn index (ordering metadata only; not dedupe) — P6-D04
         self._turn_index = 0
         self._save_turn_index: Optional[int] = None
+        self._turn_id = ""
+        self._previous_turn_id = ""
+        self._take_back: Optional[Dict[str, Any]] = None
+        self._take_back_for = ""
         self._last_forget_result: Dict[str, Any] = {
             "ok": False,
             "state": "nothing_committed",
@@ -150,6 +159,11 @@ class ZolaMemoryProvider(MemoryProvider):
 
         with self._lock:
             self._shutting_down = False
+            try:
+                from .world import after_save as _after_save
+            except ImportError:
+                from world import after_save as _after_save
+            _after_save.start()
             self._conn = store.open_store(hermes_home)
             result = fact_index.run_file_check(self._conn, hermes_home, force=True)
             self._initialized = True
@@ -169,6 +183,11 @@ class ZolaMemoryProvider(MemoryProvider):
             backlog = 0
         if backlog:
             consolidate.request_consolidate(self, "initialize")
+        try:
+            from .world import after_save as _after_save
+        except ImportError:
+            from world import after_save as _after_save
+        _after_save.retry(self)
         memlog.write_event(
             memlog.LOG_EVENT_INITIALIZE,
             ok=True,
@@ -261,6 +280,44 @@ class ZolaMemoryProvider(MemoryProvider):
             extra = str(self._last_forget_result.get("disclosure") or "")
             forget.note_forget(self._session_id or "", forget.same_turn_notice(spoken, extra))
 
+    def note_turn_id(self, turn_id: str) -> None:
+        """Remember this turn. The one before it is what a take-back removes."""
+        tid = str(turn_id or "")
+        if not tid or tid == self._turn_id:
+            return
+        self._previous_turn_id = self._turn_id
+        self._turn_id = tid
+
+    def take_back_previous_if_asked(self, message: str) -> None:
+        """Cancel an unfinished job, and take back the previous turn when he asked."""
+        spoken = message if isinstance(message, str) else ""
+        try:
+            from .world import after_save as _after_save
+            from .world import save_gate as _save_gate
+            from .world import notebook as _notebook
+        except ImportError:
+            from world import after_save as _after_save
+            from world import save_gate as _save_gate
+            from world import notebook as _notebook
+        session_id = self._session_id or ""
+        if (
+            _save_gate._refuses_keep(spoken)
+            or forget.has_forget_intent(spoken)
+            or _asks_undo(spoken)
+        ):
+            _after_save.cancel_session(self, session_id, "later_turn")
+        if not _save_gate._refuses_keep(spoken):
+            return
+        if self._take_back_for and self._take_back_for == self._turn_id:
+            return
+        if self._conn is None or self._hermes_home is None:
+            self._take_back = {"ok": False, "state": "failed", "reason": "no_store"}
+        else:
+            self._take_back = _notebook.take_back_turn(
+                self._conn, self._hermes_home, session_id, self._previous_turn_id
+            )
+        self._take_back_for = self._turn_id
+
     def on_turn_start(self, turn_number: int, message: str, **kwargs) -> None:
         # P6-STORE: keep current user message in memory only for forget-intent — P6-D06
         with self._lock:
@@ -281,19 +338,22 @@ class ZolaMemoryProvider(MemoryProvider):
                 msg_len=len(self._current_user_message),
             )
             # P9-STORE: Hermes does not pass turn_id; the permit lookup is inside the hook — P8-D02
-            tid = str(kwargs.get("turn_id") or "")
+            # pre_llm_call already has this turn's id. An empty value here must not wipe it.
+            self.note_turn_id(str(kwargs.get("turn_id") or ""))
+            spoken = self._current_user_message
+            self.take_back_previous_if_asked(spoken)
             try:
                 from .world import outside
             except ImportError:
                 from world import outside
-            outside.note_turn(session_id, tid or str(self._save_turn_index))
+            outside.note_turn(session_id, self._turn_id or str(self._save_turn_index))
             try:
                 from .world import heard as _heard
             except ImportError:
                 from world import heard as _heard
             _heard.note(session_id, self._current_user_message)
             forget.on_turn_start_forget_hooks(
-                self, self._current_user_message, turn_id=tid
+                self, self._current_user_message, turn_id=self._turn_id
             )
             if self._conn is not None and self._hermes_home is not None:
                 # P6-EPISODES: retry deferred G-ERASE WAL TRUNCATE — P6-D04
@@ -332,6 +392,7 @@ class ZolaMemoryProvider(MemoryProvider):
                 user_len=len(user_content or ""),
                 assistant_len=len(assistant_content or ""),
             )
+            queued = False
             if (
                 self._conn is not None
                 and forget.is_brian_conversation(
@@ -362,8 +423,33 @@ class ZolaMemoryProvider(MemoryProvider):
                         assistant_time=assistant_time,
                         disposition=decision,
                     )
+                try:
+                    from .world import after_save as _after_save
+                    from .world import save_gate as _save_gate
+                except ImportError:
+                    from world import after_save as _after_save
+                    from world import save_gate as _save_gate
                 if written:
                     consolidate.note_pending_write()
+                    if not _save_gate._refuses_keep(user_content or ""):
+                        snap = _after_save.take_turn_end(sid, user_content or "")
+                        if snap is None:
+                            snap = {
+                                "session_id": sid,
+                                "turn_id": "",
+                                "lineage_key": "",
+                                "coverage": "unknown",
+                            }
+                        _after_save.queue(self, written, snap)
+                        queued = True
+            if not queued:
+                try:
+                    from .world import after_save as _after_save
+                except ImportError:
+                    from world import after_save as _after_save
+                _after_save.drop_turn_end(
+                    session_id or self._session_id or "", user_content or ""
+                )
             if self._conn is not None and not self._shutting_down:
                 sid = session_id or self._session_id or ""
                 if sid:
@@ -385,6 +471,11 @@ class ZolaMemoryProvider(MemoryProvider):
                 self._conn, self._session_id or ""
             )
             consolidate.request_consolidate(self, "session_end")
+        try:
+            from .world import after_save as _after_save
+        except ImportError:
+            from world import after_save as _after_save
+        _after_save.clear_turn_ends(self._session_id or "")
         memlog.write_event(
             memlog.LOG_EVENT_ON_SESSION_END,
             session_id="-",
@@ -407,6 +498,11 @@ class ZolaMemoryProvider(MemoryProvider):
         except ImportError:
             from world import outside
         outside.clear_shown(old)
+        try:
+            from .world import after_save as _after_save
+        except ImportError:
+            from world import after_save as _after_save
+        _after_save.clear_turn_ends(old)
         # P6-TIME: re-key session→provider registry on switch — P6-D05
         registry.rekey(old, new, self)
         self._session_id = new
@@ -459,6 +555,10 @@ class ZolaMemoryProvider(MemoryProvider):
         except ImportError:
             from world import outside
         outside.clear_shown()
+        try:
+            from .world import after_save as _after_save
+        except ImportError:
+            from world import after_save as _after_save
         # S51M-FIX: mark closed under provider lock, then close while holding store.locked
         # (lock order: provider._lock → store.locked). D1=(A): wait only for the current
         # protected DB block; never clear another provider's consolidate lease.
@@ -472,6 +572,9 @@ class ZolaMemoryProvider(MemoryProvider):
                     return
                 self._shutting_down = True
                 consolidate.unregister_live_provider(self)
+            _after_save.stop(self)
+            _after_save.clear_turn_ends(self._session_id or "")
+            with self._lock:
                 self._forget_state.clear_on_shutdown()
                 conn = self._conn
                 self._conn = None

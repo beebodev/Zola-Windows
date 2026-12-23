@@ -713,7 +713,7 @@ class CutoverTests(unittest.TestCase):
                 (mem / "USER.md").write_text("An old line from schema %s." % version, encoding="utf-8")
                 (mem / "MEMORY.md").write_text("", encoding="utf-8")
                 store.migrate(conn)
-                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "13")
+                self.assertEqual(store.meta_get(conn, store.META_SCHEMA_VERSION), "15")
                 first = notebook_import.run_import(conn, folder)
                 second = notebook_import.run_import(conn, folder)
                 self.assertEqual(first["imported"], 1)
@@ -898,7 +898,7 @@ class CutoverTests(unittest.TestCase):
     def test_switch_keeps_session_search(self) -> None:
         self._enable()
         names = [item["name"] for item in memory_tools.schemas()]
-        self.assertEqual(names, ["zola_save", "zola_undo", "zola_forget_scope"])
+        self.assertEqual(names, ["zola_save", "zola_kept_today", "zola_undo", "zola_forget_scope"])
         self.assertNotIn("session_search", names)
 
     def test_pending_answers_use_production_schema_fields(self) -> None:
@@ -949,7 +949,7 @@ class CutoverTests(unittest.TestCase):
             sort_keys=True,
         )
         digest = hashlib.sha256(blob.encode()).hexdigest()
-        self.assertEqual(digest, "e3052cade642655e97c6d7ba711133cb48c8bf4a48d1ad6aa86378afda198a42")
+        self.assertEqual(digest, "23cbcf314adf282efe2180379544e268b922d41888790d3c19c0dd9e80d6f306")
 
     def test_old_rule_table_equals_base_capture(self) -> None:
         stored = json.loads((_CAPTURE).read_text(encoding="utf-8"))
@@ -1336,7 +1336,8 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_held_save_on_a_lift_turn_asks_for_bring_back(self) -> None:
         approved = {
-            "zola_save": "8fe28dd4dc4e8c07b4cb9f09bb7973fac7fd88506e54f21de1ff8ebc20219373",
+            "zola_save": "14d2a925e1fc4352b5a9e3bba4e5d394ab1de5f560a09029b455b38c0d5582f9",
+            "zola_kept_today": "ef557cd6b300d8f3c953727d67597a4659ef286f12293c99beaf11bfc28466d9",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
             "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
         }
@@ -1490,7 +1491,8 @@ class CutoverTests(unittest.TestCase):
 
     def test_a_lift_names_the_next_step_and_a_save_names_the_row(self) -> None:
         approved = {
-            "zola_save": "8fe28dd4dc4e8c07b4cb9f09bb7973fac7fd88506e54f21de1ff8ebc20219373",
+            "zola_save": "14d2a925e1fc4352b5a9e3bba4e5d394ab1de5f560a09029b455b38c0d5582f9",
+            "zola_kept_today": "ef557cd6b300d8f3c953727d67597a4659ef286f12293c99beaf11bfc28466d9",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
             "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
         }
@@ -1532,7 +1534,7 @@ class CutoverTests(unittest.TestCase):
         ))
         self.assertEqual(
             saved["guidance"],
-            "Kept as a note. Quote stored_text and nothing else. "
+            "He asked you to keep it. Confirm in a few words of your own. "
             "Do not say you kept it unless state is complete.",
         )
         row = self.conn.execute(

@@ -46,6 +46,8 @@ Counting rule for serve crashes (S51M, 2026-11-16): faulting PID is a `superviso
 | KI-MEMFILE-RESET | `hermes memory reset` and the dashboard reset are restored | memory | low | no | candidate | Those commands unlink the files and do not load this plugin, so `on_memory_write` does not run. The next Zola check puts the index back. Forget should go through Zola. serious=no. |
 | KI-MEMFILE-TERMINAL | A terminal command can build the notebook name at run time | memory | low | no | candidate | The terminal guard blocks when the command text names `USER.md` or `MEMORY.md`. A command that builds the name at run time is not blocked. The next check puts the file back and does not index the outside text. serious=no. |
 | KI-TAINT-REMOVE | After outside content, a memory remove has no check | memory | low | no | candidate | `_memory_ops_to_check` (`guards.py` 494–513) returns nothing for a remove, and `evaluate_memory_taint` (705–709) returns None. Closes in Phase 11 when the memory toolset is disabled and forget goes only through Zola. No code change. serious=no. |
+| KI-P11-T7-SUITE | `zola_memory` takes 105–111 s against 120 s | memory/tests | medium | no | open | After the `zola_memory_after` split, `zola_memory` still takes 105–111 s against TimeoutSec 120. Split further first thing in Part 2. serious=no. |
+| KI-P11-T7-ECHO | She sometimes echoes what he told her | speech/presence | low | no | open | Owner: the speech and presence track. When he tells her something, she sometimes echoes it instead of responding naturally. On the 2026-12-23 dev check she did this twice. serious=no. |
 
 ### Dated status lines
 
@@ -67,3 +69,6 @@ Counting rule for serve crashes (S51M, 2026-11-16): faulting PID is a `superviso
 - **2026-12-04 — KI-PROC1-WT.** Annotated: leftover folder `zola-windows-pretool-speak` (git worktree pruned; disk folder Permission denied — Cursor lock).
 - **2026-12-04 — KI-MEMFILE-CRASH / KI-MEMFILE-RESET / KI-MEMFILE-TERMINAL.** Status: **candidate**. Recorded from MEMFILE-GUARD Phase 3 and Phase 4. Not serious. Forget of the notebook should go through Zola, not `hermes memory reset` or the dashboard reset.
 - **2026-12-05 — KI-TAINT-REMOVE.** Status: **candidate**. Brian: leave until Phase 11. A tainted memory remove is allowed with no check (`guards.py` 494–513, 705–709). Not serious.
+- **2026-12-21 — KI-P11-T7-SUITE.** Status: **open**. `zola_memory` ran 735 tests in 103.351 s, against the 105 s idle line. Plan `zola_memory_after` for the after-reply tests before Part 2 adds tests. Floor for that suite is the count it moves. Do not move them into `zola_memory_slow`. TimeoutSec stays 120.
+- **2026-12-22 — KI-P11-T7-SUITE.** Status: **open**. After the split, `zola_memory` takes 105–111 s against 120 s. Split further first thing in Part 2.
+- **2026-12-23 — KI-P11-T7-ECHO.** Status: **open**. Owner: the speech and presence track. When he tells her something, she sometimes echoes it instead of responding naturally. serious=no.

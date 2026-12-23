@@ -81,6 +81,20 @@
             Command          = @()
         }
         @{
+            Name             = 'zola_memory_after'
+            WorkingDirectory = 'hermes-plugins\zola_memory'
+            Kind             = 'unittest'
+            TimeoutSec       = 120
+            NeedsZolaClosed  = $false
+            PromoteOnly      = $false
+            NeedsPythonPath  = $true
+            NeedsAndroid     = $false
+            DiscoverS        = 'aftertests'
+            DiscoverT        = '.'
+            ScriptRelative   = ''
+            Command          = @()
+        }
+        @{
             Name             = 'zola_memory_slow'
             WorkingDirectory = 'hermes-plugins\zola_memory'
             Kind             = 'unittest'

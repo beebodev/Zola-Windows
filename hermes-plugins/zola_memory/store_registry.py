@@ -237,6 +237,7 @@ OBJECTS = (
     _obj("memory", "episode_entities", "table", forget_key="deleted with the episode or the entity", writers=("consolidate",), note="ids only"),
     _obj("memory", "episode_fact_refs", "table", forget_key="deleted with the episode or the fact", writers=("consolidate",), note="ids only"),
     _obj("memory", "pending_turns", "table", personal=True, forget_key="pending id, the saving turn, or term match of a not-yet-consolidated turn", writers=("pending",), content=("user_text", "assistant_text")),
+    _obj("memory", "after_saves", "table", forget_key="pending id", writers=("world.after_save",), note="job state, coverage, and lineage; the words stay on the pending turn"),
     _obj("memory", "identity_links", "table", personal=True, forget_key="entity id", writers=("identity",), content=("value",), note="name or identifier; reversal is a new row"),
     _obj("memory", "identity_mentions", "table", personal=True, forget_key="subject entity id", writers=("identity",), content=("text_form",), note="subject_entity_id is the entity the mention was recorded for"),
     _obj("memory", "identity_mention_candidates", "table", personal=True, forget_key="entity id or mention id", writers=("identity",), content=("reason",), note="a candidate is not a link"),

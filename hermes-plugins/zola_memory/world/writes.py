@@ -182,6 +182,11 @@ def write_undo(**_forged: Any) -> str:
     if ctx["conn"] is None:
         return _unavailable("not_undone")
     try:
+        from . import after_save
+    except ImportError:
+        from world import after_save
+    after_save.cancel_conn(ctx["conn"], str(ctx.get("session_id") or ""), "undo")
+    try:
         from . import notebook
     except ImportError:
         from world import notebook

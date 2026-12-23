@@ -398,11 +398,19 @@ sealed class ChatSocket : IDisposable
             throw new InvalidOperationException("session.create has not finished.");
         }
 
-        var reply = await CallAsync("prompt.submit", new Dictionary<string, string?>
+        RpcReply reply;
+        try
         {
-            ["session_id"] = SessionId,
-            ["text"] = text,
-        }).ConfigureAwait(false);
+            reply = await CallAsync("prompt.submit", new Dictionary<string, string?>
+            {
+                ["session_id"] = SessionId,
+                ["text"] = text,
+            }).ConfigureAwait(false);
+        }
+        catch
+        {
+            throw;
+        }
         if (!reply.Ok)
         {
             throw new InvalidOperationException(reply.Error ?? "prompt.submit failed.");

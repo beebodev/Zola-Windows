@@ -133,6 +133,7 @@ def _decisions():
 
 def _episode_inputs():
     sys.path.insert(0, str(_MEMORY))
+    saved = {name: sys.modules.get(name) for name in ("log", "store", "consolidate")}
     for name in ("log", "store", "consolidate"):
         sys.modules.pop(name, None)
     import store
@@ -182,6 +183,11 @@ def _episode_inputs():
         return fingerprints
     finally:
         mem.close()
+        for name, module in saved.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
 
 
 class OldRulePinTests(unittest.TestCase):

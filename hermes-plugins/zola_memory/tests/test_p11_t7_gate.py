@@ -433,7 +433,7 @@ class GateTests(unittest.TestCase):
             "SELECT text, source_label, source_channel, subject_entity_id FROM notebook_entries"
         ).fetchone()
         shown = notebook.recalled_line(row)
-        self.assertTrue(shown.startswith("Kessa Vale's email (name as shown): "))
+        self.assertTrue(shown.startswith("Kept. Kessa Vale's email (name as shown): "))
         self.assertIn(body, shown)
         self.assertEqual(len(outside.clean_shown_name("N" * 200)), 80)
         self.assertEqual(outside.shown_name({"sender_display_name": "Nia Cole"}, "text"), "Nia Cole")
@@ -595,11 +595,15 @@ class GateTests(unittest.TestCase):
         outside.note_turn("s-gate", "t1")
         outside._remember("s-gate", {"messages": [{"body": body}]}, "t1", channel="email")
         request = "Keep the line about the cashier's check."
-        kept = self._save({"said": request}, message=request)
+        kept = self._save(
+            {"said": "Bring the signed deed and a cashier's check.", "pointing": True},
+            message=request,
+        )
         self.assertEqual(kept["state"], "complete", kept)
         self.assertEqual(kept["stored_text"], "Bring the signed deed and a cashier's check.")
         self.assertNotIn(request, kept["stored_text"])
-        self.assertIn("stored_text", kept["guidance"])
+        self.assertIn("few words of your own", kept["guidance"])
+        self.assertNotIn("Quote stored_text", kept["guidance"])
         row = self.conn.execute(
             "SELECT text, source_channel, source_label FROM notebook_entries"
         ).fetchone()
@@ -615,13 +619,18 @@ class GateTests(unittest.TestCase):
         self.assertEqual(later["stored_text"], "Bring the signed deed and a cashier's check.")
         self.assertNotEqual(later.get("reason"), "not_his_words")
         vague = self._save({"said": "Keep what it says."}, message="Keep what it says.")
-        self.assertEqual(vague["state"], "ask", vague)
+        self.assertNotEqual(vague["state"], "complete", vague)
         reworded = self._save(
             {"said": "Please bring a bank check for the deed."},
             message="Keep the line about the cashier's check.",
         )
         self.assertNotEqual(reworded["state"], "complete", reworded)
-        self.assertNotEqual(reworded.get("reason"), "not_his_words")
+        self.assertFalse(
+            self.conn.execute(
+                "SELECT id FROM notebook_entries WHERE text = ?",
+                ("Please bring a bank check for the deed.",),
+            ).fetchone()
+        )
         for step in range(3, 7):
             outside.note_turn("s-gate", "t%d" % step)
         still = self._save(
@@ -822,7 +831,7 @@ class GateTests(unittest.TestCase):
         schema = next(item for item in memory_tools.schemas() if item["name"] == "zola_save")
         self.assertEqual(
             set(schema["parameters"]["properties"]),
-            {"said", "about", "sensitivity", "topic"},
+            {"said", "about", "sensitivity", "topic", "pointing"},
         )
         self.assertNotIn("confirm", schema["description"])
         asked = self._save(

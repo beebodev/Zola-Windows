@@ -138,20 +138,18 @@ class Stop10Tests(unittest.TestCase):
             }],
         )
 
-    def _save(self, said: str, message: str, session_id: str, turn_id: str) -> dict:
+    def _save(self, said: str, message: str, session_id: str, turn_id: str, pointing: bool = False) -> dict:
         from tools.approval_context import _approval_turn_id
 
         self._records[turn_id] = types.SimpleNamespace(
             user_message=message, session_id=session_id, zola_context=False
         )
         token = _approval_turn_id.set(turn_id)
+        body = {"said": said, "about": "world", "sensitivity": "ordinary"}
+        if pointing:
+            body["pointing"] = True
         try:
-            return json.loads(
-                memory_tools.handle(
-                    "zola_save",
-                    {"said": said, "about": "world", "sensitivity": "ordinary"},
-                )
-            )
+            return json.loads(memory_tools.handle("zola_save", body))
         finally:
             _approval_turn_id.reset(token)
 
@@ -366,9 +364,16 @@ class Stop10Tests(unittest.TestCase):
             "Keep the line about the porch light.",
             session,
             "turn-two",
+            pointing=True,
         )
-        self.assertEqual(asked.get("state"), "ask", asked)
-        self.assertIn("which", str(asked.get("guidance") or "").lower())
+        self.assertNotEqual(asked.get("state"), "complete", asked)
+        self.assertIn("Open that email", str(asked.get("guidance") or ""))
+        self.assertIsNone(
+            self.conn.execute(
+                "SELECT id FROM notebook_entries WHERE text = ?",
+                ("Keep the line about the porch light.",),
+            ).fetchone()
+        )
 
 
 if __name__ == "__main__":

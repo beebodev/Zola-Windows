@@ -29,6 +29,7 @@ _EXPECTED = [
     "post_tool_call:forward_post_tool",
     "pre_tool_call:forward_pre_tool",
     "transform_tool_result:forward_transform",
+    "post_llm_call:forward_post_llm",
 ]
 
 _SCRIPT = textwrap.dedent(
@@ -186,6 +187,43 @@ _SCRIPT = textwrap.dedent(
         session_id=session_id,
         turn_id="turn-3",
     )
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    def _reply(text):
+        message = SimpleNamespace(
+            content=text,
+            tool_calls=None,
+            role="assistant",
+            reasoning=None,
+            reasoning_content=None,
+            reasoning_details=None,
+        )
+        choice = SimpleNamespace(message=message, finish_reason="stop")
+        return SimpleNamespace(choices=[choice], model="test-model", usage=None)
+
+    after_save = importlib.import_module(package_name + ".world.after_save")
+    after_save.set_model_for_tests(
+        lambda message, previous: {
+            "proposals": [
+                {
+                    "said": hinge,
+                    "about": "world",
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                }
+            ]
+        }
+    )
+    agent.client = MagicMock()
+    agent.client.chat.completions.create.return_value = _reply("The hinge pin is brass.")
+    agent.compression_enabled = False
+    agent.save_trajectories = False
+    reply = agent.run_conversation(hinge)
+    agent._memory_manager.flush_pending(5)
+    job = live._conn.execute(
+        "SELECT pending_id, coverage, state FROM after_saves ORDER BY rowid DESC LIMIT 1"
+    ).fetchone()
     import sqlite3
     import threading
     import time
@@ -209,6 +247,17 @@ _SCRIPT = textwrap.dedent(
     )
     live._conn.commit()
     fps = importlib.import_module(package_name + ".world.fingerprints")
+    forward = None
+    for callback in manager._hooks.get("on_session_end", []):
+        module_name = getattr(callback, "__module__", "") or ""
+        if getattr(callback, "__name__", "") == "forward_session_end" and "zola_memory" in module_name:
+            forward = sys.modules.get(module_name)
+            break
+    if forward is not None:
+        prior = forward._MAINTAIN_THREAD
+        if prior is not None:
+            prior.join(3)
+        forward._MAINTAIN_LAST = 0.0
     release_maintain = threading.Event()
     started_maintain = threading.Event()
     real_maintain = fps.maintain_off_turn
@@ -256,6 +305,10 @@ _SCRIPT = textwrap.dedent(
         "mode": "full",
         "save_state": saved.get("state"),
         "save_reason": saved.get("reason"),
+        "reply_completed": bool(reply.get("completed")) and bool(reply.get("final_response")),
+        "snapshot_coverage": None if job is None else job["coverage"],
+        "job_queued": job is not None,
+        "job_state": None if job is None else job["state"],
         "has_marker": MARKER in first,
         "has_time": "[Time:" in first,
         "has_line": LINE in second,
@@ -322,6 +375,9 @@ class HookLiveOrderTests(unittest.TestCase):
             restart = run("restart")
         self.assertEqual(full["registered"], _EXPECTED, full)
         self.assertEqual(full["missing_hooks"], [], full)
+        self.assertTrue(full["reply_completed"], full)
+        self.assertTrue(full["job_queued"], full)
+        self.assertNotEqual(full["snapshot_coverage"], "unknown", full)
         self.assertEqual(full["save_state"], "complete", full)
         self.assertTrue(full["has_marker"], full)
         self.assertTrue(full["has_time"], full)

@@ -420,7 +420,7 @@ class CensusPlantTests(unittest.TestCase):
         self.assertEqual(callers["end_relationship"], ["claim_writer.py"])
         self.assertEqual(callers["record_dispute"], ["claim_writer.py"])
         names = [item["name"] for item in memory_tools.schemas()]
-        self.assertEqual(names, ["zola_save", "zola_undo", "zola_forget_scope"])
+        self.assertEqual(names, ["zola_save", "zola_kept_today", "zola_undo", "zola_forget_scope"])
 
     def test_planted_second_writer_background_model_and_state(self) -> None:
         from test_p11_t0_census import census_problems, parse_writes

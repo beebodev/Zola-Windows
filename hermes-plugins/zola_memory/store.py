@@ -44,7 +44,7 @@ _MARKER_WAIT_HOOK = None
 _META_CONSOLIDATION_GENERATION = "consolidation_generation"
 
 # P6-STORE: schema and path constants — P6-D03
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 15
 DB_DIRNAME = "zola_memory"
 DB_FILENAME = "zola_memory.db"
 META_SCHEMA_VERSION = "schema_version"
@@ -514,6 +514,34 @@ def migrate(conn: sqlite3.Connection) -> None:
                 "INSERT INTO meta (key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (META_SCHEMA_VERSION, "13"),
+            )
+            current = 13
+        if current < 14:
+            # After-reply save jobs. The words stay on the pending turn.
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS after_saves ("
+                "  pending_id TEXT PRIMARY KEY,"
+                "  session_id TEXT NOT NULL,"
+                "  state TEXT NOT NULL,"
+                "  attempts INTEGER NOT NULL DEFAULT 0,"
+                "  coverage TEXT NOT NULL DEFAULT '',"
+                "  lineage_key TEXT NOT NULL DEFAULT '',"
+                "  turn_id TEXT NOT NULL DEFAULT ''"
+                ")"
+            )
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (META_SCHEMA_VERSION, "14"),
+            )
+            current = 14
+        if current < 15:
+            # Each note names the turn that first created it.
+            claim_schema.apply_v15(conn)
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (META_SCHEMA_VERSION, "15"),
             )
         conn.execute("COMMIT")
     except Exception:
