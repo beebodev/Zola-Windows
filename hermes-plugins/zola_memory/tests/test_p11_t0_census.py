@@ -608,7 +608,12 @@ def claim_read_problems(reads):
         ):
             continue
         # The save path reads one claim to revise it or to find which one he meant.
-        if module == "world.save_gate" and function in ("_revise", "_resolve_claim", "_stored_vehicles"):
+        if module == "world.save_gate" and function in (
+            "_revise",
+            "_resolve_claim",
+            "_stored_vehicles",
+            "_matching_active_claims",
+        ):
             continue
         # Consolidate reuses the one claimed entity with that name.
         if module == "consolidate" and function == "_claimed_entity":
