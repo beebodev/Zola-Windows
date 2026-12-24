@@ -547,6 +547,87 @@ def _claim_spec(conn, payload: dict, ctx: dict) -> dict | str:
     }
 
 
+def _end_earlier_fact(payload: dict, ctx: dict, decision: dict) -> str | None:
+    """End this person's one earlier matching fact. Two matches ask once. Nothing is deleted."""
+    conn = ctx.get("conn")
+    if conn is None:
+        return None
+    who = str(payload.get("who") or payload.get("subject") or "")
+    predicate = str(payload.get("predicate") or "")
+    what = str(payload.get("what") or "")
+    sale = bool(bound.is_sale(str(payload.get("said") or ""))) and predicate == "owns"
+    end_named = bool(decision.get("end_named")) or sale
+    found = _matching_active_claims(conn, who, predicate, what, same_object=end_named)
+    if len(found) > 1:
+        _remember_ask(conn, str(ctx.get("session_id") or ""), "Which one do you mean?")
+        return json.dumps(
+            {
+                "ok": False,
+                "state": "ask",
+                "reason": "which_one",
+                "guidance": "Which one do you mean?",
+            }
+        )
+    if len(found) == 1:
+        ended = json.loads(_revise(ctx, found[0], payload, "end"))
+        if not ended.get("ok") and ended.get("state") not in {"complete", None}:
+            if ended.get("state") == "ask":
+                return json.dumps(ended)
+    if end_named:
+        return json.dumps(
+            {
+                "ok": True,
+                "state": "complete",
+                "stored_as": "claim",
+                "label": "claim",
+                "predicate": predicate,
+            }
+        )
+    return None
+
+
+def _matching_active_claims(conn, who: str, predicate: str, what: str, same_object: bool) -> list:
+    who_key = " ".join(str(who or "").split()).casefold()
+    what_key = " ".join(str(what or "").split()).casefold()
+    pred = str(predicate or "")
+    found = []
+    try:
+        rows = conn.execute(
+            "SELECT c.id, sub.name, COALESCE(obj.name, '') "
+            "FROM claims c JOIN entities sub ON sub.id = c.subject_id "
+            "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
+            "WHERE c.record_state = 'active' AND c.predicate = ? "
+            "AND (c.valid_to IS NULL OR c.valid_to = '')",
+            (pred,),
+        ).fetchall()
+    except Exception:
+        return []
+    for row in rows:
+        subject = str(row[1] or "").casefold()
+        obj = str(row[2] or "").casefold()
+        if who_key and who_key not in {subject, obj}:
+            continue
+        if same_object:
+            if what_key and not _same_vehicle(what_key, obj) and not _same_vehicle(what_key, subject):
+                continue
+        elif what_key and (_same_vehicle(what_key, obj) or _same_vehicle(what_key, subject)):
+            continue
+        found.append(str(row[0]))
+    return found
+
+
+def _same_vehicle(left: str, right: str) -> bool:
+    a = " ".join(str(left or "").split()).casefold()
+    b = " ".join(str(right or "").split()).casefold()
+    if not a or not b:
+        return False
+    if a in b or b in a:
+        return True
+    head_a = bound._vehicle_head(a)
+    head_b = bound._vehicle_head(b)
+    return bool(head_a) and head_a == head_b
+
+
 def _store_claim(payload: dict, ctx: dict) -> str:
     """A real claim, only when the test harness has this predicate on."""
     try:
@@ -631,6 +712,13 @@ def _revise(ctx: dict, target: str, payload: dict, kind: str) -> str:
         "lineage_root": "turn/%s" % (ctx.get("turn_id") or ""),
         "observed_at": row["observed_at"],
     }
+    if kind == "end":
+        try:
+            from .. import time_context
+        except ImportError:
+            import time_context
+        spec["valid_to"] = time_context.marker_iso(time_context.capture_now())
+        spec["valid_to_basis"] = "stated"
     what = str(payload.get("what") or "")
     if kind == "correct" and what and row["object_kind"] == "entity":
         obj_kind = "vehicle" if row["predicate"] in {"owns", "uses", "leases"} else "person"
@@ -1059,6 +1147,10 @@ def _save(payload: dict, ctx: dict) -> str:
             }
         )
     predicate = str(payload.get("predicate") or "")
+    if label == "claim" and predicate and stages.allows(predicate) and decision.get("ended"):
+        ended_result = _end_earlier_fact(payload, ctx, decision)
+        if ended_result is not None:
+            return ended_result
     if label == "claim" and predicate and stages.allows(predicate):
         stored = _store_claim(payload, ctx)
         try:

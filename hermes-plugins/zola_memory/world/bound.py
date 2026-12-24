@@ -332,7 +332,7 @@ def _vehicle_owner(phrase: str, said: str, person: str = "") -> str:
 
 
 def known_vehicles(previous: str, stored: list | None = None) -> list:
-    records = []
+    """Vehicles from the previous message and the store. A stored phrase is not counted twice."""
     blob = str(previous or "")
     owner_guess = ""
     people = _people(blob)
@@ -340,7 +340,15 @@ def known_vehicles(previous: str, stored: list | None = None) -> list:
         owner_guess = people[0]
     elif _self_present(blob) and not people:
         owner_guess = SELF
+    stored_phrases = {
+        str(item.get("phrase") or item.get("name") or "").casefold()
+        for item in (stored or [])
+        if str(item.get("phrase") or item.get("name") or "")
+    }
+    records = []
     for phrase in _vehicles(blob):
+        if phrase.casefold() in stored_phrases:
+            continue
         records.append(
             {
                 "phrase": phrase,
@@ -552,6 +560,15 @@ def check_fact(
     if predicate == "uses" and folded & {"renting", "rents", "rent", "rented"}:
         who_s = "I" if _is_self(subject) or subject in {"I", "i"} else (subject or "someone")
         return "%s is renting %s." % (who_s, shown_obj or "something")
+    if predicate == "uses" and ended:
+        who_s = "I" if _is_self(subject) or subject in {"I", "i"} else (subject or "someone")
+        if folded & {"drives", "drive", "driving", "drove"}:
+            if who_s == "I":
+                return "I no longer drive %s." % (shown_obj or "something")
+            return "%s no longer drives %s." % (who_s, shown_obj or "something")
+        if who_s == "I":
+            return "I no longer use %s." % (shown_obj or "something")
+        return "%s no longer uses %s." % (who_s, shown_obj or "something")
     if predicate == "uses" and folded & {"drives", "drive", "driving", "drove"}:
         if _is_self(subject) or subject in {"I", "i"}:
             return "I drive %s." % (shown_obj or "something")
@@ -799,12 +816,24 @@ def decide(
     needs_who = predicate in _BOTH
     if (needs_who and not subject) or not obj:
         return {"label": "note", "reason": "not_in_words", "parts": []}
-    ended = is_sale(text) and predicate == "owns"
-    fact = render_fact(predicate, subject, obj, text, ended=ended)
-    seen = check_fact(predicate, subject, obj, text, ended=ended, who=who, what=what)
+    sale_ended = is_sale(text) and predicate == "owns"
+    prior_ended = str(proposal.get("ended") or "").strip().casefold() in {"1", "true", "yes"} or proposal.get("ended") is True
+    ended = sale_ended or prior_ended
+    fact = render_fact(predicate, subject, obj, text, ended=sale_ended)
+    seen = check_fact(predicate, subject, obj, text, ended=sale_ended, who=who, what=what)
     answer = meaning.agrees(
         text, seen, previous if _needs_previous(text) else "", untrusted=untrusted
     )
+    end_named = False
+    if answer != "yes" and prior_ended and not sale_ended and not untrusted:
+        seen_end = check_fact(predicate, subject, obj, text, ended=True, who=who, what=what)
+        answer = meaning.agrees(
+            text, seen_end, previous if _needs_previous(text) else "", untrusted=untrusted
+        )
+        if answer == "yes":
+            end_named = True
+            seen = seen_end
+            fact = seen_end
     if answer != "yes" or untrusted:
         return {
             "label": "note",
@@ -818,4 +847,5 @@ def decide(
         "fact": fact,
         "parts": [{"who": subject, "what": obj, "predicate": predicate}],
         "ended": ended,
+        "end_named": end_named or sale_ended,
     }

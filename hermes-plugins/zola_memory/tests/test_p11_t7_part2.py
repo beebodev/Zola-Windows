@@ -20,7 +20,7 @@ sys.path.insert(0, str(_MEMORY))
 from world import after_save, bound, meaning, stages
 
 _KEEP_SHA = "e235971ea5ef3a5d003af11d888c2eaa0c546acda1678df83da82eddfd21f58b"
-_FACT_SHA = "cc71e5f9e5bbe054cfd459565bb39c167309fae58531d4f287f87b38e942dbe2"
+_FACT_SHA = "c0b734478170a7f599a640a8dd2c2ee76ee3a3c80c5dc23f52469d3c17fd3e0d"
 _SKIP_DIRS = {
     "tests", "slowtests", "slowlive", "aftertests", "cutovertests",
     "slowforget", "hold", "__pycache__",

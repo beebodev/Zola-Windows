@@ -482,6 +482,8 @@ def _entity_anchored_lines(conn: sqlite3.Connection, query: str) -> List[str]:
                 for held_row in held_rows:
                     if not isinstance(held_row, dict):
                         continue
+                    if str(held_row.get("reason") or "") in {"ended", "no_evidence"}:
+                        continue
                     vehicle = _entity_name(conn, str(held_row.get("value") or held_row.get("object_entity_id") or ""))
                     if vehicle:
                         lines.append("%s %s %s." % (name or "He", "uses" if predicate == "uses" else "owns", vehicle))

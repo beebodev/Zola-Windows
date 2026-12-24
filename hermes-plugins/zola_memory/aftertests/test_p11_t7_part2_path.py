@@ -255,6 +255,176 @@ class Part2PathTests(unittest.TestCase):
         found = {(row[0], row[1], row[2]) for row in self._claims()}
         self.assertTrue(any(row[0] == "uses" and row[1] == "Corin" and "Tacoma" in str(row[2]) for row in found), found)
 
+    def test_a_correction_ends_the_earlier_matching_vehicle(self) -> None:
+        first = "My son Corin drives a green Outback."
+        correction = "Actually Corin drives the Tacoma now."
+        after_save.set_model_for_tests(
+            lambda message, previous: {
+                "proposals": [{
+                    "said": message,
+                    "about": "brian_or_people",
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                }]
+            }
+        )
+        after_save.set_fact_model_for_tests(
+            lambda said, previous: {
+                "proposals": (
+                    [
+                        {"who": "I", "predicate": "parent_of", "what": "Corin"},
+                        {"who": "Corin", "predicate": "uses", "what": "a green Outback"},
+                    ]
+                    if "Outback" in said
+                    else [{"who": "Corin", "predicate": "uses", "what": "the Tacoma", "ended": True}]
+                )
+            }
+        )
+        self._turn(first)
+        self._turn(correction)
+        conn = store.open_store(self.home)
+        try:
+            current = conn.execute(
+                "SELECT obj.name FROM claims c "
+                "JOIN entities sub ON sub.id = c.subject_id "
+                "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
+                "WHERE c.predicate = 'uses' AND sub.name = 'Corin' "
+                "AND c.record_state = 'active' AND (c.valid_to IS NULL OR c.valid_to = '')"
+            ).fetchall()
+            history = conn.execute(
+                "SELECT c.record_state, obj.name, c.valid_to FROM claims c "
+                "JOIN entities sub ON sub.id = c.subject_id "
+                "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
+                "WHERE c.predicate = 'uses' AND sub.name = 'Corin'"
+            ).fetchall()
+        finally:
+            conn.close()
+        current_names = [str(row[0]) for row in current]
+        self.assertTrue(any("Tacoma" in name for name in current_names), current_names)
+        self.assertFalse(any("Outback" in name for name in current_names), current_names)
+        self.assertTrue(any("Outback" in str(row[1]) for row in history), history)
+        self.assertTrue(
+            any("Outback" in str(row[1]) and (row[0] != "active" or row[2]) for row in history),
+            history,
+        )
+
+    def test_a_correction_with_two_earlier_vehicles_asks_once(self) -> None:
+        first = "My son Corin drives a green Outback."
+        second = "Corin also drives the Ridge."
+        correction = "Actually Corin drives the Tacoma now."
+        after_save.set_model_for_tests(
+            lambda message, previous: {
+                "proposals": [{
+                    "said": message,
+                    "about": "brian_or_people",
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                }]
+            }
+        )
+
+        def facts(said, previous):
+            if "Outback" in said:
+                return {
+                    "proposals": [
+                        {"who": "I", "predicate": "parent_of", "what": "Corin"},
+                        {"who": "Corin", "predicate": "uses", "what": "a green Outback"},
+                    ]
+                }
+            if "Ridge" in said:
+                return {"proposals": [{"who": "Corin", "predicate": "uses", "what": "the Ridge"}]}
+            return {"proposals": [{"who": "Corin", "predicate": "uses", "what": "the Tacoma", "ended": True}]}
+
+        after_save.set_fact_model_for_tests(facts)
+        self._turn(first)
+        self._turn(second)
+        self._turn(correction)
+        self.assertIn(correction, self._notes())
+        active = {(row[0], row[1], row[2]) for row in self._claims()}
+        self.assertTrue(any("Outback" in str(row[2]) for row in active), active)
+        self.assertTrue(any("Ridge" in str(row[2]) for row in active), active)
+        conn = store.open_store(self.home)
+        try:
+            asked = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="Anything else?",
+                budget_chars=2000,
+            )
+            again = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="Anything else?",
+                budget_chars=2000,
+            )
+        finally:
+            conn.close()
+        self.assertIn("Which one do you mean?", asked.text)
+        self.assertNotIn("Which one do you mean?", again.text)
+
+    def test_anymore_ends_the_named_vehicle_and_keeps_history(self) -> None:
+        first = "My son Corin drives a green Outback."
+        ending = "Corin does not drive the Outback anymore."
+        after_save.set_model_for_tests(
+            lambda message, previous: {
+                "proposals": [{
+                    "said": message,
+                    "about": "brian_or_people",
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                }]
+            }
+        )
+        after_save.set_fact_model_for_tests(
+            lambda said, previous: {
+                "proposals": (
+                    [
+                        {"who": "I", "predicate": "parent_of", "what": "Corin"},
+                        {"who": "Corin", "predicate": "uses", "what": "a green Outback"},
+                    ]
+                    if "Outback" in said and "anymore" not in said
+                    else [{"who": "Corin", "predicate": "uses", "what": "the Outback", "ended": True}]
+                )
+            }
+        )
+
+        def checker(clause, fact, previous=""):
+            text = str(fact or "").lower()
+            said = str(clause or "").lower()
+            if "anymore" in said or "no longer" in said:
+                return "yes" if "no longer" in text else "no"
+            return "yes"
+
+        meaning.set_checker_for_tests(checker)
+        self._turn(first)
+        self._turn(ending)
+        conn = store.open_store(self.home)
+        try:
+            current = conn.execute(
+                "SELECT obj.name FROM claims c "
+                "JOIN entities sub ON sub.id = c.subject_id "
+                "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
+                "WHERE c.predicate = 'uses' AND sub.name = 'Corin' "
+                "AND c.record_state = 'active' AND (c.valid_to IS NULL OR c.valid_to = '')"
+            ).fetchall()
+            history = conn.execute(
+                "SELECT c.record_state, obj.name, c.valid_to FROM claims c "
+                "JOIN entities sub ON sub.id = c.subject_id "
+                "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
+                "WHERE c.predicate = 'uses' AND sub.name = 'Corin'"
+            ).fetchall()
+        finally:
+            conn.close()
+        current_names = [str(row[0]) for row in current]
+        self.assertFalse(any("Outback" in name for name in current_names), current_names)
+        self.assertTrue(any("Outback" in str(row[1]) for row in history), history)
+        self.assertTrue(
+            any("Outback" in str(row[1]) and (row[0] != "active" or row[2]) for row in history),
+            history,
+        )
+
     def test_an_asked_save_writes_each_fact_once(self) -> None:
         line = "Remember that my daughter Nia drives a Civic."
         after_save.set_model_for_tests(
