@@ -1657,3 +1657,155 @@ Floors held. TimeoutSec stayed 120. Gate log search: no FAILED or ERROR.
 Diff since the base: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Part2_StopB.diff`.
 
 STOP. Phase C is not started.
+
+## Part 2 STOP B review
+
+The review file `claude/P11-T7_Part2_StopB_Review_v1.0.md` was not on disk; the items in the review message were the binding list. Phase C is not started. Base remains `d3c9c91`. Keep prompt SHA-256 `e235971ea5ef3a5d003af11d888c2eaa0c546acda1678df83da82eddfd21f58b`, length 811. Fact prompt stripped SHA-256 `c0b734478170a7f599a640a8dd2c2ee76ee3a3c80c5dc23f52469d3c17fd3e0d`, length 2542.
+
+### Unfinished
+
+- No whole-profile backup from before the first live check was found. Cleanup removed only rows this track created.
+- Title-bar Close did not exit Zola. The live close-after-reply step used `kill_app` after after_save had already finished.
+- The first turn of the new live check injected mail (`surface reason=ok gap=1 chars=887 older=9`). Her spoken reply was "All right." and did not mention the mail.
+- "Remember that my daughter Sable drives a blue Crosstrek." wrote parent_of and uses twice. The same double write happened on the first Ivy line. The later Nola line wrote each fact once.
+- One full `zola_memory` run failed `test_the_same_sentences_in_every_outside_state` (`whats_pending` / `steps_pending` / `seal`). The isolated test passed, and the next full run passed.
+- Pass mark wrong facts at most 1 in 50 is missed: N27 and N33. The 122 rows and the exam were not retuned.
+- Known issue, keep prompt not retuned: "She drives it." after "Pia owns the Civic." is not kept by Part 1's keep step.
+
+### Fixes
+
+1. A repeated sentence still runs the fact step, with that occasion's previous message. Notes stay one per text. Commit `2332330`.
+2. A correction that says the earlier fact is over ends that person's one earlier matching fact. The old row becomes history. Two earlier matches keep a note and ask once. Commit `48a7148`.
+3. With more than one matching child, assemble names each one and says "More than one person matches. Name each one, or ask which." Commit `5fa2198`.
+4. Consolidate may commit when a new pending turn arrives during the run. A bare generation bump with the same pending ids still discards. Commit `90da34d`.
+5. Census allows `save_gate._matching_active_claims` to read claims. Commit `f3d118b`.
+
+### Item 3, what she was given
+
+Session `20261224_123638_8978f3`, "What does my son drive?", assemble `item_count=6` `returned_len=384`:
+
+```
+[Background from earlier. Already kept. Not his current message.]
+Kept. [preference] Before drafting any message...
+Kept. Said 2026-12-17. Keep what it says about the deed.
+Related: Rowan (uncertain)
+Rowan uses a green 4Runner.
+Related: Pax (uncertain)
+Pax uses a green Bronco.
+```
+
+She answered Pax and added a correction story that was not in that text. After the fix, the new live turn is below.
+
+### Item 4
+
+Cause: initialize and session_end snapshot every pending id and the generation. During the model call a new turn writes a pending row, and after_save can bump generation. The old `can_commit` then failed with `generation_or_ids`. Turns were delayed, not lost. Episodes were not doubled. Live examples: 12:36:38 initialize, 12:36:45 pending write, 12:36:51 discard.
+
+### Re-freeze and re-runs
+
+Private set 30 rows, prompt `c0b73447…`. P28–P30 ended true and became facts.
+
+Keep: private 22/22, exam 10/10, Kell kept, lost keeps none.
+
+122 rows, one pass, 503.118 s, mean 823.8 tokens and 4.124 s: facts 67, clear 65/72, wrong facts 2 (N27, N33), reversed 0, heard 0. Clear misses: C18 nothing, C60 nothing, C27 note, C29 note, N29 note, N60 note, N61 nothing. C13 became a fact. N45 ended true.
+
+Claude exam, one pass: E08 only running_state fact. E13 note, ended true, role unresolved. E16 nothing. E25 Ivy owns ended true stayed a note.
+
+### Dev cleanup
+
+Removed only rows this track created, through production forget. Before: entities 174, claims 12, notebook_entries 145, notebook_active 138, episodes 114, pending 0, after_saves 112, facts 9, identity_mentions 52, claim_batches 12. After: entities 158, claims 0, notebook_entries 145, notebook_active 129, episodes 108, pending 0, after_saves 112, facts 9, identity_mentions 46, claim_batches 0.
+
+### Live check
+
+Names checked free first: Ellis, Sable, Tamsin, Passport, Crosstrek, Ascent, Sportage.
+
+Session `20261224_145430_a284e7`:
+
+| Said | Her words | Time | Background | Stored |
+|---|---|---|---|---|
+| My son's name is Ellis. | All right. | 7.5 s | saved=2 4555 ms | note; parent_of principal → Ellis |
+| He drives a green Passport. | Got it. | 4.1 s | saved=2 6191 ms | note; uses Ellis → a green Passport |
+| The weather is fine today. | Good. | 4.4 s | proposals=0 | nothing new |
+| Remember that my daughter Sable drives a blue Crosstrek. | I'll remember that Sable drives a blue Crosstrek. | 5.7 s | saved=4 10733 ms | note; parent_of and uses written twice |
+
+Closed after that reply. Next start: consolidate initialize turns=4 episodes=2 ok=true.
+
+Session `20261224_145720_e5d4fd`:
+
+| Said | Her words | Time |
+|---|---|---|
+| What does my son drive? | Ellis drives a green Passport. | 3.6 s |
+| Who drives the Crosstrek? | Your daughter, Sable, drives the blue Crosstrek. | 1.5 s |
+| What do you know about Ellis? | Ellis is your son. You mentioned today that he drives a green Passport. | 2.3 s |
+| Actually Ellis drives the Ascent now. | Got it — Ellis drives an Ascent now. | 9.5 s |
+| What does Ellis drive? | Ellis drives an Ascent. | 1.7 s |
+| My son's name is Tamsin. | Understood — your son is Tamsin. | 7.0 s |
+| He drives a silver Sportage. | Tamsin drives a silver Sportage. | 7.6 s |
+| What does my son drive? | Do you mean Ellis or Tamsin? | 3.0 s |
+
+Correction after_save: saved=2 4651 ms. Passport uses superseded; closing row `valid_to` stated. Ascent uses active.
+
+Two-son turn assemble `returned_len=612`:
+
+```
+[Memory note: Since this conversation began, some remembered details were corrected or removed. Treat older mentions in the chat history as possibly out of date.]
+
+[Background from earlier. Already kept. Not his current message.]
+Kept. [preference] Before drafting any message, ask who it is for and what it should say; create drafts only and never send unless separately directed.
+
+Kept. Said 2026-12-17. Keep what it says about the deed.
+
+More than one person matches. Name each one, or ask which.
+
+Related: Ellis (uncertain)
+
+Ellis uses the Ascent.
+
+Related: Tamsin (uncertain)
+
+Tamsin uses a silver Sportage.
+```
+
+### Suite times
+
+Full memory suites, Zola closed, after the census fix. Passing `zola_memory` run:
+
+| Suite | Result | Tests | Wall | Unittest |
+|---|---|---|---|---|
+| zola_memory | OK | 600 | 76.183 s | 74.891 s |
+| zola_memory_cutover | OK | 115 | 41.086 s | 40.743 s |
+| zola_memory_after | OK | 54 | 23.896 s | 23.119 s |
+| zola_memory_slow | OK | 47 | 64.300 s | 63.625 s |
+| zola_memory_slow_forget | OK | 3 | 34.145 s | 33.926 s |
+| zola_memory_slow_live | OK | 1 | 17.235 s | 17.040 s |
+| zola_workspace | OK | 630 | 99.648 s | 98.777 s |
+
+Log search: those passing suite logs had no FAILED or ERROR. `zola_memory` stayed under TimeoutSec 120.
+
+### Promote gate
+
+No other job was running. Zola was closed. Run `20261224-151847`. OVERALL PASS, exit 0. Commit `f3d118b179827e74a26d1576c210f3944cf6641a`, dirty false before and after.
+
+| Suite | Result | Pass | Floor | Seconds |
+|---|---|---|---|---|
+| client_checks | PASS | 438 | 424 | 31.116 |
+| stable_scripts | PASS | 60 | 60 | 199.144 |
+| dev_tools | PASS | 16 | 16 | 4.661 |
+| zola_workspace | PASS | 630 | 630 | 97.6 |
+| zola_memory | PASS | 600 | 529 | 77.621 |
+| zola_memory_cutover | PASS | 115 | 115 | 46.781 |
+| zola_memory_after | PASS | 54 | 36 | 26.792 |
+| zola_memory_slow | PASS | 47 | 47 | 70.109 |
+| zola_memory_slow_forget | PASS | 3 | 3 | 33.927 |
+| zola_memory_slow_live | PASS | 1 | 1 | 16.911 |
+| zola_tools | PASS | 44 | 44 | 0.456 |
+| zola_phone | PASS | 72 | 72 | 26.675 |
+| speech_owner | PASS | 69 | 69 | 4.316 |
+| kotlin_unit | PASS | 98 | 98 | 27.635 |
+| assemble_debug | PASS | 1 | 1 | 15.801 |
+| gate_self | PASS | 34 | 34 | 55.635 |
+
+Floors held. TimeoutSec stayed 120. Gate log search: no FAILED or ERROR.
+
+Diff since the base: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Part2_StopB.diff` (UTF-8).
+
+STOP. Phase C is not started.
