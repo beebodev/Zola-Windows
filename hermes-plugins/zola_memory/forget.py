@@ -716,13 +716,20 @@ def can_commit(conn: sqlite3.Connection, token: Dict[str, Any]) -> bool:
     # P6-FORGET: cannot commit while pending_erasures non-empty — P6-D06
     if _load_pending(conn):
         return False
-    if get_consolidation_generation(conn) != int(token.get("generation", -1)):
-        return False
     current = sorted(
         str(r["id"])
         for r in conn.execute("SELECT id FROM pending_turns").fetchall()
     )
-    return current == list(token.get("pending_ids") or [])
+    started = list(token.get("pending_ids") or [])
+    if not set(started) <= set(current):
+        return False
+    generation_same = get_consolidation_generation(conn) == int(token.get("generation", -1))
+    if generation_same and current == started:
+        return True
+    # A later turn may arrive while this run is in flight. Keep the earlier rows.
+    if set(current) > set(started):
+        return True
+    return False
 
 
 def is_suppressed(conn: sqlite3.Connection, record_ids: Sequence[str]) -> Set[str]:
