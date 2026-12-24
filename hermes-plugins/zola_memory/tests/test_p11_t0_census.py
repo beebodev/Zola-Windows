@@ -608,7 +608,10 @@ def claim_read_problems(reads):
         ):
             continue
         # The save path reads one claim to revise it or to find which one he meant.
-        if module == "world.save_gate" and function in ("_revise", "_resolve_claim"):
+        if module == "world.save_gate" and function in ("_revise", "_resolve_claim", "_stored_vehicles"):
+            continue
+        # Consolidate reuses the one claimed entity with that name.
+        if module == "consolidate" and function == "_claimed_entity":
             continue
         if (
             module == "world.claim_engine"
@@ -971,5 +974,6 @@ class CensusTests(unittest.TestCase):
         self.assertEqual(harness_calls(), [])
         from world import stages
 
-        self.assertTrue(all(value is None for value in stages.PREDICATE_STAGE.values()))
+        self.assertTrue(stages.allows("parent_of"))
+        self.assertFalse(stages.allows("friend_of"))
         self.assertEqual(store_registry.STAGE_SWITCHES, ())

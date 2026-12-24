@@ -60,7 +60,7 @@ _held_ids: dict = {}
 
 _ANCHORS = (
     (vocabulary.ANCHOR_SELF_ID, "Zola", "self"),
-    (vocabulary.ANCHOR_PRINCIPAL_ID, "Brian", "principal"),
+    (vocabulary.ANCHOR_PRINCIPAL_ID, "principal", "principal"),
 )
 
 
@@ -264,6 +264,23 @@ def _insert_anchors(conn: sqlite3.Connection) -> None:
             (entity_id,),
         ).fetchone()
         if found is not None:
+            current = conn.execute(
+                "SELECT name FROM entities WHERE id = ?",
+                (entity_id,),
+            ).fetchone()
+            if current is not None and str(current["name"] or "") != name:
+                conn.execute(
+                    "UPDATE entities SET name = ? WHERE id = ?",
+                    (name, entity_id),
+                )
+                conn.execute(
+                    "DELETE FROM entities_fts WHERE entity_id = ?",
+                    (entity_id,),
+                )
+                conn.execute(
+                    "INSERT INTO entities_fts (entity_id, name) VALUES (?, ?)",
+                    (entity_id, name),
+                )
             continue
         conn.execute(
             "INSERT INTO entities ("

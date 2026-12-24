@@ -16,7 +16,7 @@ except ImportError:  # P6-TIME: flat unittest discover top — P6-D05
     import registry
     import store
 
-# P6-TIME: only genuine Brian TUI turns update the marker — P6-D05
+# P6-TIME: only genuine the speaker TUI turns update the marker — P6-D05
 USER_TURN_PLATFORMS = frozenset({"tui"})
 
 # P6-TIME: tunable gap threshold (minutes) — P6-D05
@@ -273,7 +273,7 @@ def build_turn_time_context(now: datetime, last_interaction_at: Optional[str]) -
     last_local = localize_marker(last)
     relative = format_relative(now, last)
     past_body = format_stamp_body(last_local)
-    gap = f"[Gap: Brian's last message to me was {relative} ({past_body}).]"
+    gap = f"[Gap: the speaker's last message to me was {relative} ({past_body}).]"
     return stamp + "\n" + gap
 
 
@@ -396,8 +396,8 @@ def handle_pre_llm_call(provider: Any, **kwargs: Any) -> Optional[dict]:
                 from . import forget as forget_mod
             except ImportError:
                 import forget as forget_mod
-            # A background fork and a non-Brian platform build no notice.
-            if forget_mod.is_brian_conversation(platform, parent_session_id):
+            # A background fork and a non-the speaker platform build no notice.
+            if forget_mod.is_speaker_conversation(platform, parent_session_id):
                 pending = fact_index.pending_notebook_notice(conn)
                 sid = str(kwargs.get("session_id") or "")
                 if pending and fact_index.notice_told_to_someone_else(sid):
@@ -456,7 +456,7 @@ def handle_post_llm_call(**kwargs: Any) -> None:
 
 
 def on_session_end_hook(**kwargs: Any) -> None:
-    """Clear a delivered notebook note after a finished Brian turn."""
+    """Clear a delivered notebook note after a finished the speaker turn."""
     sid = str(kwargs.get("session_id") or "")
     try:
         try:

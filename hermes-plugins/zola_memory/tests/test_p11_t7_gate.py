@@ -95,14 +95,14 @@ class BoundTests(unittest.TestCase):
             {"predicate": "parent_of", "who": "Ruth", "what": "me"},
             "Ruth is my mom.",
         )
-        self.assertEqual(kept["fact"], "Ruth is Brian's parent.")
+        self.assertEqual(kept["fact"], "Ruth is my parent.")
         self.assertEqual(kept["label"], "claim")
         meaning.set_checker_for_tests(lambda *_args: "no")
         backwards = bound.decide(
-            {"predicate": "parent_of", "who": "Brian", "what": "Ruth"},
+            {"predicate": "parent_of", "who": "I", "what": "Ruth"},
             "Ruth is my mom.",
         )
-        self.assertEqual(backwards["fact"], "Brian is Ruth's parent.")
+        self.assertEqual(backwards["fact"], "I am Ruth's parent.")
         self.assertEqual(backwards["label"], "note")
         self.assertNotIn("resolved", memory_tools.schemas()[0]["parameters"]["properties"])
         meaning.set_checker_for_tests(None)
@@ -230,7 +230,7 @@ class GateTests(unittest.TestCase):
             "WHERE c.record_state = 'active'"
         ).fetchall()
         found = {(row[0], row[1], row[2]) for row in rows}
-        self.assertIn(("parent_of", "Brian", "Tobin"), found)
+        self.assertIn(("parent_of", "principal", "Tobin"), found)
         self.assertTrue(any(row[0] in {"uses", "owns"} and row[2] == "4Runner" for row in rows), rows)
         with stages.use_harness(("uses", "parent_of")):
             corrected = self._save(
@@ -247,7 +247,7 @@ class GateTests(unittest.TestCase):
                 {
                     "op": "end",
                     "text": "Tobin is my son.",
-                    "who": "Brian",
+                    "who": "I",
                     "predicate": "parent_of",
                     "what": "Tobin",
                 }
@@ -259,7 +259,8 @@ class GateTests(unittest.TestCase):
         self.assertTrue(undone.get("ok"), undone)
 
     def test_a_claim_is_a_note_and_the_stage_stays_off(self) -> None:
-        self.assertTrue(all(value is None for value in stages.PREDICATE_STAGE.values()))
+        self.assertTrue(stages.allows("parent_of"))
+        self.assertFalse(stages.allows("leases"))
         first = self._save({
             "text": "Tobin is my son.", "subject": "Tobin", "kind": "person", "predicate": "parent_of",
         })
@@ -692,7 +693,7 @@ class GateTests(unittest.TestCase):
 
     def test_parent_direction_names_the_parent(self) -> None:
         def check(_clause, fact, _previous):
-            return "no" if str(fact).startswith("Brian is Ruth") else "yes"
+            return "no" if str(fact).startswith("I am Ruth") else "yes"
 
         meaning.set_checker_for_tests(check)
         with stages.use_harness(("parent_of",)):
@@ -701,7 +702,7 @@ class GateTests(unittest.TestCase):
             )
             self.assertEqual(mom.get("stored_as"), "claim", mom)
             back = self._save(
-                {"text": "Ruth is my mom.", "who": "Brian", "what": "Ruth", "predicate": "parent_of"}
+                {"text": "Ruth is my mom.", "who": "I", "what": "Ruth", "predicate": "parent_of"}
             )
             self.assertEqual(back.get("stored_as"), "note", back)
         rows = self.conn.execute(
@@ -710,8 +711,8 @@ class GateTests(unittest.TestCase):
             "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
             "WHERE c.predicate = 'parent_of' AND c.record_state = 'active'"
         ).fetchall()
-        self.assertIn(("Ruth", "Brian"), {tuple(row) for row in rows})
-        self.assertNotIn(("Brian", "Ruth"), {tuple(row) for row in rows})
+        self.assertIn(("Ruth", "principal"), {tuple(row) for row in rows})
+        self.assertNotIn(("principal", "Ruth"), {tuple(row) for row in rows})
 
     def test_no_match_does_not_end_another_fact(self) -> None:
         self._plant_claim("car", "Tobin", "owns", "Jetta")
@@ -874,8 +875,8 @@ class GateTests(unittest.TestCase):
             {"text": "Ruth is my mom.", "who": "Ruth", "what": "me", "predicate": "parent_of"},
             hidden=True,
         )
-        self.assertEqual(fact.get("stored_as"), "note", fact)
-        self.assertEqual(called["n"], 0)
+        self.assertEqual(fact.get("stored_as"), "claim", fact)
+        self.assertGreater(called["n"], 0)
 
     def test_a_credential_needs_a_noun_and_a_value(self) -> None:
         description = next(item["description"] for item in memory_tools.schemas() if item["name"] == "zola_save")

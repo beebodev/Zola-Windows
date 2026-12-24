@@ -223,7 +223,7 @@ class QuietSaveTests(unittest.TestCase):
         listed = json.loads(memory_tools.handle("zola_kept_today", {"day": "2026-12-18"}))
         texts = [item["text"] for item in listed["notes"]]
         self.assertEqual(texts, [first])
-        self.assertEqual(listed["notes"][0]["whose"], "Brian")
+        self.assertEqual(listed["notes"][0]["whose"], "him")
         self.assertEqual(listed["private_count"], 1)
         blob = json.dumps(listed)
         self.assertNotIn("A private line.", blob)

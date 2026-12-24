@@ -53,7 +53,7 @@ WEEKDAYS = {
     "sunday": 6,
 }
 
-SUMMARIZER_INSTRUCTIONS = """You consolidate Brian's recent conversation turns into zero or more memory episodes for Zola.
+SUMMARIZER_INSTRUCTIONS = """You consolidate the speaker's recent conversation turns into zero or more memory episodes for Zola.
 
 Rules:
 - Small talk, greetings, arithmetic, and passing chatter produce NO episode.
@@ -63,17 +63,17 @@ Rules:
 - Do not create an episode merely because Zola restated or recalled something from memory context. Only something new that happened or was decided in the source turns justifies an episode.
 - Open items and future plans belong in open_items on the episode they belong to — not as their own episodes.
 - A plan, next step, or follow-up about the same thing as an event or decision in this stretch belongs in that episode's open_items, not in its own episode. A plan is its own episode only when nothing else in the stretch is about the same thing.
-- Example: Brian says he took the car in for brakes, then that they'll do the tires next week → ONE episode (the shop visit), with the tire work as an open_item — not a second episode.
+- Example: the speaker says he took the car in for brakes, then that they'll do the tires next week → ONE episode (the shop visit), with the tire work as an open_item — not a second episode.
 - Multiple fact_refs about the same thing belong on one episode; do not split an episode per fact_ref.
 - Entity names and aliases must appear exactly as written in the source turns or in the provided active facts (no expanding abbreviations or inventing canonical names).
-- event_time: only when Brian used a time phrase in a user turn. Set event_time_basis to "stated" and set event_time_evidence to his exact phrase. Never infer times from when the message was sent. A future plan is not an event_time (use basis "unknown" and nulls). Prefer referencing existing fact_refs when an episode concerns a stored fact.
+- event_time: only when the speaker used a time phrase in a user turn. Set event_time_basis to "stated" and set event_time_evidence to his exact phrase. Never infer times from when the message was sent. A future plan is not an event_time (use basis "unknown" and nulls). Prefer referencing existing fact_refs when an episode concerns a stored fact.
 - source_turn_range must use pending turn ids from the input list.
 - If nothing qualifies, return {"episodes": []}."""
 
 # P8-CONNECT: episode attribution when Workspace-tainted / unavailable — P8-D09
 WORKSPACE_ATTRIBUTION_LINE = (
     'If any source turn is Workspace-tainted, attribute external content as something Zola read '
-    '(for example: "Zola read a calendar event that said…"), never as Brian\'s own statement.'
+    '(for example: "Zola read a calendar event that said…"), never as the speaker\'s own statement.'
 )
 
 
@@ -1288,6 +1288,9 @@ def _upsert_entity(
         model_kind = "other"
     elif kind == "org":
         mapped = "organisation"
+    claimed = _claimed_entity(conn, name, mapped)
+    if claimed:
+        return claimed
     return identity.propose_entity(
         conn,
         name,
@@ -1297,6 +1300,34 @@ def _upsert_entity(
         "consolidator",
         model_kind=model_kind,
     )
+
+
+def _claimed_entity(conn: sqlite3.Connection, name: str, kind: str) -> str:
+    """Reuse the one claimed entity with this name. Two claimed people stay two."""
+    key = " ".join(str(name or "").split()).casefold()
+    if not key:
+        return ""
+    rows = conn.execute(
+        "SELECT id, name, kind FROM entities WHERE status = 'active'"
+    ).fetchall()
+    matches = [
+        str(row["id"])
+        for row in rows
+        if str(row["kind"] or "") == kind
+        and " ".join(str(row["name"] or "").split()).casefold() == key
+    ]
+    claimed = []
+    for entity_id in matches:
+        hit = conn.execute(
+            "SELECT 1 FROM claims WHERE record_state = 'active' "
+            "AND (subject_id = ? OR object_entity_id = ?) LIMIT 1",
+            (entity_id, entity_id),
+        ).fetchone()
+        if hit is not None:
+            claimed.append(entity_id)
+    if len(claimed) == 1:
+        return claimed[0]
+    return ""
 
 
 # --- lease ------------------------------------------------------------------------

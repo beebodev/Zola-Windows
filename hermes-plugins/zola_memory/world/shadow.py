@@ -176,7 +176,7 @@ def _evaluate(session_id: str, turn_id: str) -> dict:
     spans = decision.get("spans") or []
     quoted = sum(1 for span in spans if span.get("reason") == "outside")
     return {
-        "writer_decision": decision.get("label") or "not_brian",
+        "writer_decision": decision.get("label") or "not_speaker",
         "reason": decision.get("reason") or "shadow_failed",
         "span_count": len(spans),
         "quoted_span_count": quoted,

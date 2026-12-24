@@ -41,7 +41,7 @@ def _work(provider: Any, kwargs: Dict[str, Any]) -> str:
     session_id = str(kwargs.get("session_id") or "")
     turn_id = str(kwargs.get("turn_id") or "")
     user_message = kwargs.get("user_message") if isinstance(kwargs.get("user_message"), str) else ""
-    if not forget_mod.is_brian_conversation(platform, parent):
+    if not forget_mod.is_speaker_conversation(platform, parent):
         return ""
     if not forget_mod.origin_allows_recall(
         query=user_message,

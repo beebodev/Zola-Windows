@@ -49,7 +49,7 @@ DB_DIRNAME = "zola_memory"
 DB_FILENAME = "zola_memory.db"
 META_SCHEMA_VERSION = "schema_version"
 META_FILES_SHA256 = "files_sha256"
-# MEMFILE-GUARD: one-shot, content-free "tell Brian" flag. Not a copy of the notebook.
+# MEMFILE-GUARD: one-shot, content-free "tell the speaker" flag. Not a copy of the notebook.
 META_NOTEBOOK_NOTICE = "notebook_notice_pending"
 # Set once when a new database finds an old seal and we refuse to index the files.
 META_NOTEBOOK_REBUILD_HELD = "notebook_rebuild_held"
@@ -543,6 +543,7 @@ def migrate(conn: sqlite3.Connection) -> None:
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (META_SCHEMA_VERSION, "15"),
             )
+        identity._insert_anchors(conn)
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")

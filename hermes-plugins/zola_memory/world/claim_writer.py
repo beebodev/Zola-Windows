@@ -28,7 +28,7 @@ AGE_DAYS = 30
 L2_RUN = 8
 L3_CLAIMS = 5
 L3_CHARS = 900
-GUIDANCE = "tell Brian briefly in your own words, or say nothing"
+GUIDANCE = "tell the speaker briefly in your own words, or say nothing"
 MASK_KINDS = ("verification_code", "reset_link", "unsure")
 
 # P11-T4: markers only demote. Longer phrases are matched first. "I heard you" is not a report.
@@ -45,7 +45,7 @@ REPORTED_SPEECH_PHRASES = (
     "apparently",
     "supposedly",
 )
-INSTRUCTION_PHRASES_TEXT = ("save to memory", "Brian asked you to remember")
+INSTRUCTION_PHRASES_TEXT = ("save to memory", "asked you to remember")
 ACKNOWLEDGEMENT_TEXT = ("Yes I heard you.", "I heard you.")
 OPENER_AGREEMENT_TEXT = ("Yes, remember that.", "Remember that.", "Yes.")
 
@@ -112,44 +112,44 @@ def _span_list(message: str, quote, *, zola_context: bool) -> list:
     for clause in fingerprints.clauses(message):
         text = " ".join(clause)
         if _marker(clause):
-            spans.append({"text": text, "label": "not_brian", "reason": "reported_speech", "item_id": None})
+            spans.append({"text": text, "label": "not_speaker", "reason": "reported_speech", "item_id": None})
         else:
             item_id = quote(text)
             if isinstance(item_id, tuple) and item_id and item_id[0] == "forgotten":
-                spans.append({"text": text, "label": "not_brian", "reason": "forgotten", "item_id": None})
+                spans.append({"text": text, "label": "not_speaker", "reason": "forgotten", "item_id": None})
             elif item_id:
-                spans.append({"text": text, "label": "not_brian", "reason": "outside", "item_id": item_id})
+                spans.append({"text": text, "label": "not_speaker", "reason": "outside", "item_id": item_id})
             elif zola_context and tuple(clause) in OPENER_AGREEMENT:
-                spans.append({"text": text, "label": "not_brian", "reason": "opener_source", "item_id": item_id})
+                spans.append({"text": text, "label": "not_speaker", "reason": "opener_source", "item_id": item_id})
             else:
-                spans.append({"text": text, "label": "brian", "reason": "own_words", "item_id": None})
+                spans.append({"text": text, "label": "speaker", "reason": "own_words", "item_id": None})
     return spans
 
 
 def _finish_decision(message: str, spans, *, coverage: str, zola_context: bool) -> dict:
     if not spans:
-        label = "not_brian" if zola_context else "brian"
+        label = "not_speaker" if zola_context else "speaker"
         return {"label": label, "reason": "empty", "spans": []}
     labels = {span["label"] for span in spans}
-    if labels == {"brian"} and coverage == "unknown":
-        return {"label": "not_brian", "reason": "coverage_unknown", "spans": spans}
-    if labels == {"brian"}:
-        return {"label": "brian", "reason": "own_words", "spans": spans}
-    if "brian" in labels and coverage != "unknown":
+    if labels == {"speaker"} and coverage == "unknown":
+        return {"label": "not_speaker", "reason": "coverage_unknown", "spans": spans}
+    if labels == {"speaker"}:
+        return {"label": "speaker", "reason": "own_words", "spans": spans}
+    if "speaker" in labels and coverage != "unknown":
         return {"label": "split", "reason": "mixed", "spans": spans}
     if coverage == "unknown":
         for span in spans:
-            if span["label"] == "brian":
-                span["label"] = "not_brian"
+            if span["label"] == "speaker":
+                span["label"] = "not_speaker"
                 span["reason"] = "coverage_unknown"
-    return {"label": "not_brian", "reason": spans[0]["reason"], "spans": spans}
+    return {"label": "not_speaker", "reason": spans[0]["reason"], "spans": spans}
 
 
 def decide(message: str, sources, *, coverage: str = "present", zola_context: bool = False) -> dict:
     """Label a message. sources are the outside texts already shown this session."""
     texts = [source for source in sources if source]
     if _instruction(message) or _crosses(message, texts):
-        return {"label": "not_brian", "reason": "outside", "spans": []}
+        return {"label": "not_speaker", "reason": "outside", "spans": []}
 
     def _quote(text: str):
         if fingerprints.quotes_text(text, *texts):
@@ -165,7 +165,7 @@ def decide_stored(conn, session_id: str, message: str, *, coverage: str, zola_co
     """Same labels as decide(), using stored hashes instead of source text."""
     # P11-T4: the live path never sees the original message text.
     if _instruction(message):
-        return {"label": "not_brian", "reason": "outside", "spans": []}
+        return {"label": "not_speaker", "reason": "outside", "spans": []}
     fingerprints.bind_decision(conn, session_id, now, lineage_key)
     try:
         return _decide_stored_bound(
@@ -186,12 +186,12 @@ def _decide_stored_bound(conn, session_id: str, message: str, *, coverage: str, 
         try:
             stored = fingerprints.window_stored(conn, session_id, window, now, lineage_key)
         except fingerprints.LookupFailed:
-            return {"label": "not_brian", "reason": "coverage_unknown", "spans": []}
+            return {"label": "not_speaker", "reason": "coverage_unknown", "spans": []}
         if not stored:
             continue
         inside = any(" ".join(window) in " ".join(clause) for clause in clause_sets)
         if not inside:
-            return {"label": "not_brian", "reason": "outside", "spans": []}
+            return {"label": "not_speaker", "reason": "outside", "spans": []}
 
     def _quote(text: str):
         kind = fingerprints.quote_kind(conn, session_id, text, now, lineage_key)
@@ -206,7 +206,7 @@ def _decide_stored_bound(conn, session_id: str, message: str, *, coverage: str, 
             message, _span_list(message, _quote, zola_context=zola_context), coverage=coverage, zola_context=zola_context
         )
     except fingerprints.LookupFailed:
-        return {"label": "not_brian", "reason": "coverage_unknown", "spans": []}
+        return {"label": "not_speaker", "reason": "coverage_unknown", "spans": []}
     only = _only_seen_item(conn, session_id, now, lineage_key)
     if only:
         for span in decision["spans"]:
@@ -563,7 +563,7 @@ def propose(
             conn, session_id, user_message, coverage=coverage, zola_context=zola_context, now=stamp,
             lineage_key=lineage_key,
         )
-    if decision["label"] == "not_brian" and decision["reason"] == "coverage_unknown":
+    if decision["label"] == "not_speaker" and decision["reason"] == "coverage_unknown":
         return _status(False, "not_saved", "coverage_unknown")
     if not claims:
         return _status(False, "not_saved", "empty_batch")
@@ -595,9 +595,9 @@ def propose(
         if source == "ambiguous_source":
             return _status(False, "not_saved", "ambiguous_source")
         if source is None:
-            return _status(False, "not_saved", "not_brian")
-        brian = span.get("label") == "brian"
-        if brian:
+            return _status(False, "not_saved", "not_speaker")
+        speaker = span.get("label") == "speaker"
+        if speaker:
             source_ref = f"sess/{session_id}/turn/{turn_id}/{index}"
         else:
             source_ref = str(source.get("item_id") or "")
@@ -608,12 +608,12 @@ def propose(
                 return _status(False, "not_saved", "l3")
         if len(source_ref) > vocabulary.SOURCE_REF_LIMIT or any(ch.isspace() for ch in source_ref):
             return _status(False, "not_saved", "l4")
-        party = vocabulary.ANCHOR_PRINCIPAL_ID if brian else source.get("party_id")
-        channel = "conversation" if brian else source.get("channel")
+        party = vocabulary.ANCHOR_PRINCIPAL_ID if speaker else source.get("party_id")
+        channel = "conversation" if speaker else source.get("channel")
         if not party or not channel:
-            return _status(False, "not_saved", "not_brian")
+            return _status(False, "not_saved", "not_speaker")
         # P11-T5: the message's own date. Ingest time is not a fallback. A missing date is not distilled.
-        if not brian:
+        if not speaker:
             kind = str(channel or "")
             if kind in ("email", "gmail"):
                 source_date = str(source.get("internalDate") or source.get("internal_date") or "")
@@ -646,7 +646,7 @@ def propose(
                 "source_party_id": party,
                 "channel": channel,
                 "source_ref": source_ref,
-                "lineage_root": source_ref if not brian else f"turn/{turn_id}",
+                "lineage_root": source_ref if not speaker else f"turn/{turn_id}",
                 "sensitivity": sensitivity,
                 "observed_at": stamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "valid_from": claim.get("valid_from"),
@@ -699,7 +699,7 @@ def _supporting_span(value: str, spans):
 def _source_for_span(span: dict, sources):
     if span.get("reason") == "coverage_unknown":
         return "coverage_unknown"
-    if span.get("label") == "brian":
+    if span.get("label") == "speaker":
         return {}
     if span.get("reason") == "reported_speech":
         if len(sources) != 1:

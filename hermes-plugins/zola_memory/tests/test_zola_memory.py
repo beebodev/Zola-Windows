@@ -892,7 +892,7 @@ class TestTimeContextBuildAndHook(_TempHome):
         self.assertEqual(
             block,
             "[Time: Fri Oct 2, 3:45 PM PDT (UTC\u221207:00)]\n"
-            "[Gap: Brian's last message to me was 2 days ago "
+            "[Gap: the speaker's last message to me was 2 days ago "
             "(Wed Sep 30, 9:14 PM PDT (UTC\u221207:00)).]",
         )
 

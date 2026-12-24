@@ -80,7 +80,7 @@ FORGET_HOLD_MAX_MINUTES = 30
 DISPOSITION_ENTRY_TTL_MINUTES = 30
 HOLD_MAX_TURNS = 3
 
-# P6-FORGET: same Brian-conversation predicate as time_context — P6-D06
+# P6-FORGET: same the speaker-conversation predicate as time_context — P6-D06
 USER_TURN_PLATFORMS = frozenset({"tui"})
 
 TOOL_NAME = "forget_memory"
@@ -91,15 +91,15 @@ _TOKEN_TTL_SECONDS = 60.0
 _tokens: Dict[str, Tuple[str, str, str, str, float]] = {}
 _token_lock = threading.Lock()
 
-# P6-EPISODES: G3 confirm=false / ask_brian=true + confirm=true guard block — P6-D04
+# P6-EPISODES: G3 confirm=false / ask_speaker=true + confirm=true guard block — P6-D04
 MSG_ASK_BRIAN_MULTI = (
-    "These look like different things. Ask Brian which one he means before calling "
+    "These look like different things. Ask the speaker which one he means before calling "
     "confirm=true. Do not use the memory tool to remove or replace anything until he "
     "answers — those calls are blocked until then."
 )
 # P6-EPISODES: G2 memory remove/replace block while ask pending — P6-D04
 MSG_ASK_BRIAN_MEMORY_BLOCK = (
-    "Brian hasn't said which one yet — ask him which he means before removing anything."
+    "the speaker hasn't said which one yet — ask him which he means before removing anything."
 )
 MSG_NOTHING_CHANGED = "I didn't change anything."
 MSG_NO_NUMBER = (
@@ -111,12 +111,12 @@ MSG_PERSON_FORGET_MEMORY_BLOCK = (
 )
 
 TOOL_DESCRIPTION = (
-    "Erase what Brian asked to forget. One person is one candidate and one question: their "
+    "Erase what the speaker asked to forget. One person is one candidate and one question: their "
     "contact numbers and emails, the matching memory entity, the episodes, the pending turns, "
     "and the notebook facts in USER.md and MEMORY.md that name them. Those notebook facts are "
     "removed inside this tool, through the memory tool's remove action. Do not call the memory "
     "tool yourself on a person-forget turn. Two steps: confirm=false to list candidates; "
-    "confirm=true with the target_ids Brian chose. If candidates are different subjects, ask "
+    "confirm=true with the target_ids the speaker chose. If candidates are different subjects, ask "
     "him which one before confirming. When the result includes must_tell, convey each fact in "
     "your own words. Do not recite a set sentence. Notifications are matched by display name "
     "only, so some may remain. When he has a number, the texts are still on the phone. "
@@ -132,7 +132,7 @@ FORGET_MEMORY_SCHEMA: Dict[str, Any] = {
         "properties": {
             "description": {
                 "type": "string",
-                "description": "What Brian wants forgotten (his words or a short paraphrase).",
+                "description": "What the speaker wants forgotten (his words or a short paraphrase).",
             },
             "confirm": {
                 "type": "boolean",
@@ -211,7 +211,7 @@ _STOPWORDS = frozenset(
         "can",
         "could",
         "should",
-        "brian",
+        "speaker",
         "zola",
         "forget",
         "delete",
@@ -343,17 +343,17 @@ def new_id() -> str:
     return str(uuid.uuid4())
 
 
-def is_brian_conversation(platform: Optional[str], parent_session_id: Optional[str]) -> bool:
+def is_speaker_conversation(platform: Optional[str], parent_session_id: Optional[str]) -> bool:
     # P6-FORGET: tui + empty parent only — P6-D06
     return (platform or "").lower() in USER_TURN_PLATFORMS and not (parent_session_id or "")
 
 
-# P9-FIX-ARM: tests that build a Brian turn set this; production reads the workspace ticket — P8-D02
+# P9-FIX-ARM: tests that build a the speaker turn set this; production reads the workspace ticket — P8-D02
 _origin_override: Optional[bool] = None
 _origin_mod: Any = None
 
 MSG_ORIGIN_REFUSE = (
-    "This turn was not sent from Brian's app, so memory changes and forget_memory are refused."
+    "This turn was not sent from the speaker's app, so memory changes and forget_memory are refused."
 )
 
 
@@ -425,10 +425,10 @@ def origin_allows_recall(
     turn_id: str = "",
     background_judgment: bool = False,
 ) -> bool:
-    """P8-D02 ticket: bound brian turn_id or exactly one permit match."""
+    """P8-D02 ticket: bound speaker turn_id or exactly one permit match."""
     if background_judgment:
         return True
-    if not is_brian_conversation(platform, parent_session_id):
+    if not is_speaker_conversation(platform, parent_session_id):
         return False
     if _origin_override is not None:
         return bool(_origin_override)
@@ -436,7 +436,7 @@ def origin_allows_recall(
     if tc is None:
         return False
     tid = str(turn_id or "")
-    if tid and callable(getattr(tc, "is_brian_turn", None)) and tc.is_brian_turn(tid):
+    if tid and callable(getattr(tc, "is_user_turn", None)) and tc.is_user_turn(tid):
         return True
     return bool(tc.resolve_turn_from_permit(query or ""))
 
@@ -535,14 +535,14 @@ def _take_origin_token(args: Dict[str, Any], provider: Any) -> bool:
     else:
         tc = _turn_context_module()
         try:
-            still_brian = bool(tc is not None and tc.is_brian_turn(turn_id))
+            still_speaker = bool(tc is not None and tc.is_user_turn(turn_id))
         except Exception:
-            still_brian = False
-        if still_brian:
+            still_speaker = False
+        if still_speaker:
             setattr(provider, "_forget_turn_id", turn_id)
             _log_origin_token("consumed")
             return True
-        reason = "not_brian"
+        reason = "not_speaker"
     _log_origin_token("refused", reason)
     _log_origin_unresolved("forget_memory", reason)
     return False
@@ -554,17 +554,17 @@ def _mint_modify(kwargs: Dict[str, Any], args: Any) -> Optional[Dict[str, str]]:
     tid = str(kwargs.get("turn_id") or "")
     tc = _turn_context_module()
     try:
-        brian = bool(tc is not None and tc.is_brian_turn(tid))
+        speaker = bool(tc is not None and tc.is_user_turn(tid))
     except Exception:
-        brian = False
-    if not brian:
+        speaker = False
+    if not speaker:
         mod = _origin_module()
         try:
             bound = bool(tid and mod is not None and mod.turn_is_bound(tid))
         except Exception:
             bound = False
         if bound:
-            _log_origin_unresolved("forget_memory", "not_brian")
+            _log_origin_unresolved("forget_memory", "not_speaker")
         return None
     token = _mint_origin_token(tid, str(kwargs.get("tool_call_id") or ""), args)
     return {"action": "modify", "args": {_ORIGIN_TOKEN_KEY: token}}
@@ -1153,7 +1153,7 @@ class ForgetSessionState:
     # The contact resolved for this candidate list. The yes uses it as stored.
     bound_contact: Optional[Dict[str, Any]] = None
     # P6-EPISODES: multi-group ask unresolved — gates memory remove/replace + confirm=true — P6-D04
-    ask_brian_pending: bool = False
+    ask_speaker_pending: bool = False
 
     def clear_hold_process(self) -> None:
         self.hold_user_texts.clear()
@@ -1162,7 +1162,7 @@ class ForgetSessionState:
         self.candidate_ids.clear()
         self.candidate_meta.clear()
         self.bound_contact = None
-        self.ask_brian_pending = False
+        self.ask_speaker_pending = False
 
     def clear_on_shutdown(self) -> None:
         self.disposition_drops.clear()
@@ -1378,7 +1378,7 @@ def _search_candidates_unlocked(
 
 
 def group_candidates(candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Group by label (full disambiguator); mark ask_brian when >1 group."""
+    """Group by label (full disambiguator); mark ask_speaker when >1 group."""
     groups: Dict[str, List[Dict[str, Any]]] = {}
     for c in candidates:
         # P6-FORGET: full label keeps same-name subjects distinguishable (e.g. Mara) — P6-D06
@@ -1400,7 +1400,7 @@ def group_candidates(candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         result.append(
             {
                 "subject_key": f"g{i}",
-                "ask_brian": ask,
+                "ask_speaker": ask,
                 "candidates": clean,
             }
         )
@@ -1516,7 +1516,7 @@ _STANDING = (
     "Don't use it again. The words are still in this conversation."
 )
 _TRANSCRIPT_LINE = (
-    "Some things Brian asked you to forget may still appear in old conversation transcripts. "
+    "Some things the speaker asked you to forget may still appear in old conversation transcripts. "
     "Forget removes what you know, not the transcripts. "
     "Say so when you search past chats, or when it is relevant, and not otherwise."
 )
@@ -1660,7 +1660,7 @@ def entities_matching(conn: sqlite3.Connection, description: str) -> List[Dict[s
     found: List[Dict[str, str]] = []
     seen: Set[str] = set()
     for entity in conn.execute("SELECT id, name FROM entities"):
-        # Anchors are named Zola and Brian. Those words occur in ordinary
+        # Anchors are named Zola and the speaker. Those words occur in ordinary
         # turns, and a match here starts a forget hold. The row stays anyway.
         if _is_anchor(entity["id"]):
             continue
@@ -2371,12 +2371,12 @@ def handle_forget_memory(
             )
         return json.dumps(payload, separators=(",", ":"))
 
-    if not is_brian_conversation(provider._platform, provider._parent_session_id):
+    if not is_speaker_conversation(provider._platform, provider._parent_session_id):
         return _done(
             {
                 "ok": False,
                 "refused_reason": "platform",
-                "message": "Forget is only available in Brian's interactive conversation.",
+                "message": "Forget is only available in the speaker's interactive conversation.",
             },
             refused="platform",
         )
@@ -2528,21 +2528,21 @@ def handle_forget_memory(
                 held_count=len(state.hold_user_texts),
                 ok=True,
             )
-        ask_brian = bool(groups) and any(g.get("ask_brian") for g in groups)
-        if ask_brian:
-            state.ask_brian_pending = True
+        ask_speaker = bool(groups) and any(g.get("ask_speaker") for g in groups)
+        if ask_speaker:
+            state.ask_speaker_pending = True
             msg = MSG_ASK_BRIAN_MULTI
         elif cands:
-            state.ask_brian_pending = False
-            msg = "One match. Ask Brian to confirm before erasing."
+            state.ask_speaker_pending = False
+            msg = "One match. Ask the speaker to confirm before erasing."
         elif number_status == "nothing_held":
-            state.ask_brian_pending = False
+            state.ask_speaker_pending = False
             msg = MSG_NOTHING_HELD_FOR_NUMBER
         elif number_status == "no_number":
-            state.ask_brian_pending = False
+            state.ask_speaker_pending = False
             msg = MSG_NO_NUMBER
         else:
-            state.ask_brian_pending = False
+            state.ask_speaker_pending = False
             msg = "No matches."
         missing_name = (
             _spoken_person(query)
@@ -2557,7 +2557,7 @@ def handle_forget_memory(
                 else msg
             )
         # P9-STORE: no mapped person means the pending list is untouched — P9-D06
-        elif not ask_brian and not entities_matching(conn, query) and not any(
+        elif not ask_speaker and not entities_matching(conn, query) and not any(
             c.get("kind") in ("contact", KIND_PERSON) for c in cands
         ):
             msg = msg + " " + MSG_PROACTIVE_UNMAPPED
@@ -2634,12 +2634,12 @@ def handle_forget_memory(
             )
     target_ids = [str(x) for x in (args.get("target_ids") or [])]
     authority = has_forget_intent(provider._current_user_message or "") or hold_active(state)
-    if not authority or not is_brian_conversation(provider._platform, provider._parent_session_id):
+    if not authority or not is_speaker_conversation(provider._platform, provider._parent_session_id):
         return _done(
             {
                 "ok": False,
                 "refused_reason": "authority",
-                "message": "Confirm erase only after Brian asks to forget or while clarifying which item.",
+                "message": "Confirm erase only after the speaker asks to forget or while clarifying which item.",
             },
             refused="authority",
         )
@@ -2914,13 +2914,13 @@ def handle_forget_memory(
             )
         elif len(entity_hits) != 1:
             message = (
-                "Erased from provider memory. Tell Brian plainly it is gone from your memory; "
+                "Erased from provider memory. Tell the speaker plainly it is gone from your memory; "
                 "conversation logs still have it. "
                 + MSG_PROACTIVE_UNMAPPED
             )
         else:
             message = (
-                "Erased from provider memory. Tell Brian plainly it is gone from your memory; "
+                "Erased from provider memory. Tell the speaker plainly it is gone from your memory; "
                 "conversation logs still have it."
                 + MSG_PROACTIVE_INCLUDED
             )
@@ -2963,8 +2963,8 @@ def end_hold_if_candidate_removed(
 ) -> None:
     """E3: memory-tool remove of a candidate-set fact ends the hold."""
     state: ForgetSessionState = provider._forget_state
-    # P6-EPISODES: never clear hold/ask via memory remove while ask_brian pending — P6-D04
-    if state.ask_brian_pending:
+    # P6-EPISODES: never clear hold/ask via memory remove while ask_speaker pending — P6-D04
+    if state.ask_speaker_pending:
         return
     if fact_id not in state.candidate_ids:
         return
@@ -3049,9 +3049,9 @@ def on_turn_start_forget_hooks(provider: Any, message: str, turn_id: str = "") -
     expire_disposition_drops(state)
     expire_orphan_hold_on_restart(provider)
 
-    # P6-EPISODES: next Brian turn ends ask_brian_pending (turn boundary; no content parse) — P6-D04
-    if state.ask_brian_pending:
-        state.ask_brian_pending = False
+    # P6-EPISODES: next the speaker turn ends ask_speaker_pending (turn boundary; no content parse) — P6-D04
+    if state.ask_speaker_pending:
+        state.ask_speaker_pending = False
 
     if has_forget_intent(message or ""):
         mark_drop(state, message or "")
@@ -3073,7 +3073,7 @@ def on_turn_start_forget_hooks(provider: Any, message: str, turn_id: str = "") -
 def _expire_hold(provider: Any, *, reason: str) -> None:
     state: ForgetSessionState = provider._forget_state
     held_n = len(state.hold_user_texts)
-    # Marks stay; only clear hold process + meta (+ ask_brian_pending)
+    # Marks stay; only clear hold process + meta (+ ask_speaker_pending)
     state.clear_hold_process()
     conn = provider._conn
     if conn is not None:
@@ -3127,7 +3127,7 @@ def pre_tool_call_hook(
     args: Any = None,
     **kwargs: Any,
 ) -> Optional[Dict[str, str]]:
-    """G2: while ask_brian_pending, block memory remove/replace and forget_memory confirm=true.
+    """G2: while ask_speaker_pending, block memory remove/replace and forget_memory confirm=true.
 
     Resolves provider via session registry only (``session_id`` kwarg from
     ``tool_hook_ids`` / ``inline_tool_executors.py`` L18–26). Never reads module ``_provider``.
@@ -3156,7 +3156,7 @@ def pre_tool_call_hook(
             )
             return {"action": "block", "message": MSG_ORIGIN_REFUSE}
         return None
-    if not is_brian_conversation(
+    if not is_speaker_conversation(
         getattr(provider, "_platform", "") or "",
         getattr(provider, "_parent_session_id", "") or "",
     ):
@@ -3168,7 +3168,7 @@ def pre_tool_call_hook(
     if name == MEMORY_TOOL_NAME:
         if not _memory_args_are_remove_or_replace(args):
             return None
-        if state.ask_brian_pending:
+        if state.ask_speaker_pending:
             memlog.write_event(
                 memlog.LOG_EVENT_FORGET_GUARD,
                 action="blocked",
@@ -3195,7 +3195,7 @@ def pre_tool_call_hook(
     if name == TOOL_NAME:
         if not isinstance(args, dict) or not bool(args.get("confirm")):
             return _mint_modify(kwargs, args)
-        if state.ask_brian_pending:
+        if state.ask_speaker_pending:
             memlog.write_event(
                 memlog.LOG_EVENT_FORGET_GUARD,
                 action="blocked",
@@ -3226,7 +3226,7 @@ def load_hold_meta_safe(provider: Any) -> bool:
 
 # --- P11-T5 scopes -----------------------------------------------------------
 
-_ANCHOR_REFUSAL = "self and Brian stay"
+_ANCHOR_REFUSAL = "self and the speaker stay"
 
 
 def _anchors() -> set:

@@ -120,6 +120,22 @@ def assemble(
                 )
             )
 
+    try:
+        from . import save_gate
+    except ImportError:
+        from world import save_gate
+    pending = save_gate.take_ask(conn)
+    if pending:
+        items.append(
+            AssembledItem(
+                kind="which_x",
+                text="Ask once: %s" % pending,
+                state="unknown",
+                reason="which_vehicle",
+                sensitivity_class="ordinary",
+            )
+        )
+
     claim_items, claim_withheld = _claim_items(
         conn,
         caller=caller,
@@ -406,6 +422,26 @@ def _candidate_mention_count(conn: sqlite3.Connection) -> int:
     return int(row[0]) if row else 0
 
 
+def _child_fits_role(conn: sqlite3.Connection, name: str, role: str) -> bool:
+    """A child fits when his words tied that name to the role, or the name itself does."""
+    folded = (name or "").lower()
+    if role in folded:
+        return True
+    try:
+        from . import notebook
+    except ImportError:
+        from world import notebook
+    try:
+        rows = notebook.active_entries(conn)
+    except sqlite3.Error:
+        return False
+    for row in rows:
+        text = str(row["text"] or "").lower()
+        if folded and folded in text and role in text:
+            return True
+    return False
+
+
 def _entity_name(conn: sqlite3.Connection, entity_id: Optional[str]) -> str:
     eid = str(entity_id or "")
     if not eid:
@@ -430,8 +466,23 @@ def _entity_anchored_lines(conn: sqlite3.Connection, query: str) -> List[str]:
             continue
         child_id = row.get("value")
         name = _entity_name(conn, str(child_id) if child_id is not None else "")
-        if "son" in q and name and "son" not in name.lower():
+        if "son" in q and name and not _child_fits_role(conn, name, "son"):
+            continue
+        if "daughter" in q and name and not _child_fits_role(conn, name, "daughter"):
             continue
         if name:
             lines.append(f"Related: {name} ({row.get('state', 'unknown')})")
+        child_id = str(child_id) if child_id is not None else ""
+        if child_id and any(token in q for token in ("drive", "drives", "car", "truck", "van")):
+            for predicate in ("uses", "owns"):
+                if not stages.allows(predicate):
+                    continue
+                held = believed.believed(conn, child_id, predicate, at=time_context.capture_now())
+                held_rows = held if isinstance(held, list) else [held]
+                for held_row in held_rows:
+                    if not isinstance(held_row, dict):
+                        continue
+                    vehicle = _entity_name(conn, str(held_row.get("value") or held_row.get("object_entity_id") or ""))
+                    if vehicle:
+                        lines.append("%s %s %s." % (name or "He", "uses" if predicate == "uses" else "owns", vehicle))
     return lines

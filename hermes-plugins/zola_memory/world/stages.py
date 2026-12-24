@@ -1,4 +1,4 @@
-"""Stage table. Every predicate is off. Tests opt in through the harness."""
+"""Stage table. Stage 1 predicates are on. Tests may still opt in through the harness."""
 
 from __future__ import annotations
 
@@ -10,9 +10,12 @@ try:
 except ImportError:
     import vocabulary
 
-# P11-T2: nothing is switched on. STAGE_SWITCHES stays empty so the zero-caller check holds.
+# Stage 1: family, ownership, use, and vehicle condition. leases stays off; lease and rent are uses.
+_STAGE_ONE = frozenset({
+    "parent_of", "partner_of", "owns", "uses", "running_state", "in_shop",
+})
 PREDICATE_STAGE = {
-    predicate: None
+    predicate: (1 if predicate in _STAGE_ONE else None)
     for predicate in vocabulary.STORED_PREDICATES + vocabulary.CONDITIONS
 }
 

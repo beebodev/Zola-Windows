@@ -72,7 +72,7 @@ class StoredHashTests(unittest.TestCase):
             user_message="Remember that the puppy has a blue collar.",
         )
         fields = shadow._evaluate("sess-corpus", "turn-q")
-        self.assertEqual(fields["writer_decision"], "not_brian")
+        self.assertEqual(fields["writer_decision"], "not_speaker")
         self.assertEqual(fields["reason"], "outside")
         self.assertGreater(fields["message_len"], 0)
         self.assertIsNotNone(shadow.load_turn_context())
@@ -404,7 +404,7 @@ class HandlerTests(unittest.TestCase):
             coverage="present",
             now=now,
         )
-        self.assertEqual(decision["label"], "not_brian")
+        self.assertEqual(decision["label"], "not_speaker")
         self.assertEqual(decision["reason"], "outside")
         rows = self.conn.execute(
             "SELECT item_id FROM fingerprint_seen WHERE session_id = 'sess-h'"
@@ -456,7 +456,7 @@ class HandlerTests(unittest.TestCase):
                     ],
                 },
             )
-        self.assertEqual(json.loads(raw)["reason"], "not_brian")
+        self.assertEqual(json.loads(raw)["reason"], "not_speaker")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 0)
 
     def test_candidate_only_identifier_is_not_a_party(self) -> None:
@@ -505,7 +505,7 @@ class HandlerTests(unittest.TestCase):
                     ],
                 },
             )
-        self.assertEqual(json.loads(raw)["reason"], "not_brian")
+        self.assertEqual(json.loads(raw)["reason"], "not_speaker")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 0)
 
 
@@ -612,7 +612,7 @@ class ProofTests(unittest.TestCase):
         decision = claim_writer.decide_stored(
             self.conn, "sess", "The starter on Vehicle 1 is gone.", coverage="unknown", now=self.now
         )
-        self.assertEqual(decision["label"], "not_brian")
+        self.assertEqual(decision["label"], "not_speaker")
         self.assertNotEqual(decision["reason"], "own_words")
 
     def test_fingerprints_survive_restart(self) -> None:
@@ -658,7 +658,7 @@ class ProofTests(unittest.TestCase):
             now=self.now,
         )
         self.assertEqual(decision["reason"], "opener_source")
-        self.assertNotEqual(decision["label"], "brian")
+        self.assertNotEqual(decision["label"], "speaker")
         self.assertEqual(decision["spans"][0]["item_id"], "t1")
 
     def test_p3_no_extra_model_call(self) -> None:
@@ -706,7 +706,7 @@ class ProofTests(unittest.TestCase):
             sort_keys=True,
         )
         digest = hashlib.sha256(blob.encode()).hexdigest()
-        self.assertEqual(digest, "23cbcf314adf282efe2180379544e268b922d41888790d3c19c0dd9e80d6f306")
+        self.assertEqual(digest, "9fb43873be53d76ea1d0ef81df3fab93e32084badd6cecb15cbdeae4de230c21")
 
     def test_production_bump_stale_context(self) -> None:
         from tools.approval_context import _approval_turn_id

@@ -249,7 +249,7 @@ class RestoreTests(_Home):
         self.assertIn("\n\n" + fact_index.NOTEBOOK_NOTICE, ctx)
         self.assertLess(ctx.index("[Time:"), ctx.index(fact_index.NOTEBOOK_NOTICE))
         self.assertNotIn("<memory-context>", ctx)
-        self.assertTrue(fact_index.NOTEBOOK_NOTICE.startswith("[Tell Brian this turn"))
+        self.assertTrue(fact_index.NOTEBOOK_NOTICE.startswith("[Tell the speaker this turn"))
         self.assertNotIn(SYN_TAMPER, ctx)
         self.assertEqual(store.meta_get(provider._conn, store.META_NOTEBOOK_NOTICE), "1")
         self.assertIsNone(

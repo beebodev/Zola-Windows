@@ -41,6 +41,14 @@ _CLAIM = {
     },
 }
 
+def _about_token() -> str:
+    try:
+        from . import after_save
+    except ImportError:
+        from world import after_save
+    return after_save.speaker_about()
+
+
 _SCHEMAS = (
     {
         "name": "zola_save",
@@ -106,7 +114,7 @@ _SCHEMAS = (
                 "topic": {"type": "string"},
                 "about": {
                     "type": "string",
-                    "enum": ["brian_or_people", "world"],
+                    "enum": [_about_token(), "world"],
                 },
                 "sensitivity": {
                     "type": "string",
@@ -154,7 +162,7 @@ _SCHEMAS = (
     {
         "name": "zola_forget_scope",
         "description": (
-            "Forget what Brian named. You pick the scope kind. "
+            "Forget what the speaker named. You pick the scope kind. "
             "about is his words for the target. "
             "Say it is gone only when the result state is complete."
         ),
@@ -212,9 +220,7 @@ def save_call_shape() -> Dict[str, Any]:
 
 
 def schemas() -> tuple[Dict[str, Any], ...]:
-    """While the stage is off, a save offers only what a note needs."""
-    if not _stage_off():
-        return _SCHEMAS
+    """A reply save offers only what a note needs. Facts are written after the reply."""
     offered = []
     for item in _SCHEMAS:
         if item["name"] != "zola_save":

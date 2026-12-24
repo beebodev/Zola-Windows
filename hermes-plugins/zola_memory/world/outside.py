@@ -417,7 +417,7 @@ def before_tool(**kwargs):
 
 
 def _his_name(role) -> bool:
-    return str(role or "").strip().lower() in ("user", "brian")
+    return str(role or "").strip().lower() in ("user", "speaker")
 
 
 def _add_text(bucket: dict, text, role) -> None:

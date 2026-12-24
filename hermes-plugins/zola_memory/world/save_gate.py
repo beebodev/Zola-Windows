@@ -19,6 +19,14 @@ except ImportError:
 _WHICH = "Which %s do you mean?"
 
 
+def after_save_about() -> str:
+    try:
+        from . import after_save
+    except ImportError:
+        from world import after_save
+    return after_save.speaker_about()
+
+
 def _turn_for_save(ctx: dict, session_id: str) -> str:
     turn_id = str(ctx.get("turn_id") or "")
     if turn_id:
@@ -136,7 +144,10 @@ _CONTENT_WORDS = {
 
 def _refers_back(message: str) -> bool:
     norm = _norm(message)
-    if norm in {"yes", "yeah", "right", "that's right", "thats right", "correct"}:
+    if norm in {
+        "yes", "yeah", "right", "that's right", "thats right", "correct",
+        "yes that's right", "yes thats right", "yes that is right",
+    }:
         return True
     return any(phrase in norm for phrase in ("what i said", "like i said", "i told you", "as i said"))
 
@@ -374,7 +385,7 @@ def _attribute(payload: dict, ctx: dict):
             lineage_key=str(ctx.get("lineage_key") or ""),
         )
         # A store with no outside rows has coverage none. A missing key is not outside content.
-        if stored.get("label") == "brian" or (
+        if stored.get("label") == "speaker" or (
             coverage == "none" and stored.get("reason") == "coverage_unknown"
         ):
             return {"stored": said, "his": True, "item": None}
@@ -410,12 +421,76 @@ def _attribute(payload: dict, ctx: dict):
     return None
 
 
+def _stored_vehicles(conn) -> list:
+    if conn is None:
+        return []
+    found = []
+    try:
+        rows = conn.execute(
+            "SELECT id, name FROM entities WHERE status = 'active' AND kind = 'vehicle'"
+        ).fetchall()
+    except Exception:
+        return []
+    for row in rows:
+        owner = ""
+        try:
+            claim = conn.execute(
+                "SELECT subject_id FROM claims WHERE object_entity_id = ? "
+                "AND predicate IN ('owns', 'uses') AND record_state = 'active' LIMIT 1",
+                (row["id"],),
+            ).fetchone()
+            if claim is not None:
+                owner = str(claim["subject_id"] or "")
+                named = conn.execute(
+                    "SELECT name FROM entities WHERE id = ?", (owner,)
+                ).fetchone()
+                if named is not None and owner != "principal":
+                    owner = str(named["name"] or owner)
+                elif owner == "principal":
+                    owner = bound.SELF
+        except Exception:
+            owner = ""
+        found.append({"phrase": str(row["name"] or ""), "owner": owner})
+    return found
+
+
+def _remember_ask(conn, session_id: str, ask: str) -> None:
+    if conn is None or not ask:
+        return
+    try:
+        from .. import store
+    except ImportError:
+        import store
+    current = store.meta_get(conn, "pending_ask") or ""
+    if current:
+        return
+    store.meta_set(conn, "pending_ask", ask)
+    if session_id:
+        store.meta_set(conn, "pending_ask_session", session_id)
+    conn.commit()
+
+
+def take_ask(conn) -> str:
+    """The one question waiting for her next reply. Asking clears it."""
+    if conn is None:
+        return ""
+    try:
+        from .. import store
+    except ImportError:
+        import store
+    ask = store.meta_get(conn, "pending_ask") or ""
+    if ask:
+        store.meta_set(conn, "pending_ask", "")
+        conn.commit()
+    return ask
+
+
 def _entity(conn, name: str, kind: str) -> dict:
     """One person or thing. A miss creates it. Two of the name asks."""
     cleaned = " ".join(str(name or "").split())
     if not cleaned:
         return {"status": "none"}
-    if cleaned.casefold() in {"i", "me", "mine", "my"}:
+    if cleaned.casefold() in {"i", "me", "mine", "my", "principal"} or bound._is_self(cleaned):
         return {"status": "one", "id": "principal"}
     found = identity.resolve_spoken(conn, cleaned)
     if found["status"] == "one":
@@ -436,7 +511,7 @@ def _claim_spec(conn, payload: dict, ctx: dict) -> dict | str:
         obj = _entity(conn, what, "person")
         object_kind = "entity"
         object_id = obj.get("id")
-    elif predicate in {"owns", "uses", "leases"}:
+    elif predicate in {"owns", "uses"}:
         subject = _entity(conn, who or "I", "person")
         obj = _entity(conn, what, "vehicle")
         object_kind = "entity"
@@ -452,6 +527,7 @@ def _claim_spec(conn, payload: dict, ctx: dict) -> dict | str:
     for side in sides:
         if side.get("status") == "ask":
             return "which_one"
+    for side in sides:
         if side.get("status") != "one" or (object_kind != "text" and not side.get("id")):
             return "note"
         if object_kind != "text" and not subject.get("id"):
@@ -891,15 +967,20 @@ def _save(payload: dict, ctx: dict) -> str:
     text = attributed["stored"]
     proposal = dict(payload)
     proposal["said"] = text
-    # The stage is off, so a save does not ask the second check. Part 2 owns that call.
-    if str(proposal.get("predicate") or "") and not stages.allows(str(proposal.get("predicate") or "")):
+    if str(proposal.get("predicate") or "") and not stages.allows(
+        bound.map_predicate(str(proposal.get("predicate") or ""), text)
+    ):
         proposal["predicate"] = ""
+    stored_vehicles = _stored_vehicles(ctx.get("conn"))
     decision = bound.decide(
         proposal,
         text,
         previous=str(ctx.get("previous_user_message") or ""),
         untrusted=not attributed.get("his"),
+        stored=stored_vehicles,
     )
+    if decision.get("reason") == "which_vehicle" and decision.get("ask"):
+        _remember_ask(ctx.get("conn"), str(ctx.get("session_id") or ""), str(decision.get("ask") or ""))
     if decision.get("parts"):
         part = decision["parts"][0]
         proposal["who"] = part["who"]
@@ -1011,7 +1092,7 @@ def _save(payload: dict, ctx: dict) -> str:
     if str((item or {}).get("label") or "").startswith("shown:"):
         # The name on the message is not a confirmed person, and it is not linked.
         subject = ""
-    if subject and subject.casefold() not in text.casefold() and subject.casefold() != "brian":
+    if subject and subject.casefold() not in text.casefold() and not bound._is_self(subject):
         subject = ""
     entity_id = ""
     if subject:
@@ -1052,15 +1133,12 @@ def _save(payload: dict, ctx: dict) -> str:
         source_label = resolved or source_channel or heard or "outside"
     else:
         in_file = 0 if source_label else 1
-    # The stage table is off. This does not write a claim.
-    if any(value is not None for value in stages.PREDICATE_STAGE.values()):
-        raise RuntimeError("stage switched on during phase 3A")
     result = notebook.save_entry(
         conn,
         notebook.profile_home(),
         text,
         sensitivity,
-        about=str(payload.get("about") or "brian_or_people"),
+        about=str(payload.get("about") or after_save_about()),
         session_id=session_id,
         task_id=str(ctx.get("task_id") or session_id),
         turn_id=_turn_for_save(ctx, session_id),

@@ -380,7 +380,11 @@ def kept_on(conn: sqlite3.Connection, day: str, include_private: bool = False) -
         label = str(row["source_label"] or "")
         if label.startswith("shown:"):
             label = label[len("shown:"):]
-        whose = label or channel or "Brian"
+        try:
+            from . import bound
+        except ImportError:
+            from world import bound
+        whose = label or channel or bound.speaker_name() or "him"
         came_from = _came_from(channel, label)
         line = recalled_line(row)
         if came_from and came_from not in line.casefold():
@@ -504,7 +508,17 @@ def profile_home() -> Path:
     return Path(get_hermes_home())
 
 
-_ABOUT = {"brian_or_people": store.TARGET_USER, "world": store.TARGET_MEMORY}
+def _about_target(about: str):
+    token = str(about or "")
+    if token == "world":
+        return store.TARGET_MEMORY
+    try:
+        from . import after_save
+    except ImportError:
+        from world import after_save
+    if token in {after_save.speaker_about(), "speaker_or_people"}:
+        return store.TARGET_USER
+    return None
 
 
 def save_entry(
@@ -558,7 +572,7 @@ def save_entry(
             "If he asks to bring it back, call zola_forget_scope with scope bring_back "
             "and the same name, then save again only if he asks.",
         )
-    target = _ABOUT.get(str(about or ""))
+    target = _about_target(about)
     if target is None:
         return _refused("missing_about", "Say you did not keep it.")
     key = import_key(target, cleaned)

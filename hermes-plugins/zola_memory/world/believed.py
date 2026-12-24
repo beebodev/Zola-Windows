@@ -125,7 +125,7 @@ def derived(conn, subject_id: str, at=None) -> list:
 
 
 def pr2_promotes(_row) -> bool:
-    """Gate closed. A Brian statement stays attributed."""
+    """Gate closed. A the speaker statement stays attributed."""
     return False
 
 
@@ -320,7 +320,7 @@ def _expiry(rows, predicate, moment):
 
 
 def _age(rows, moment):
-    # P11-T2: the newest eligible source counts. Brian's row does not hide a later one.
+    # P11-T2: the newest eligible source counts. the speaker's row does not hide a later one.
     news = max(_news(row) for row in rows)
     seconds = (moment - news).total_seconds()
     if seconds < 0:

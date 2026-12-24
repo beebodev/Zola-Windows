@@ -166,7 +166,7 @@ class EngineTests(_Case):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 0)
 
     def test_stage_off_writes_nothing(self) -> None:
-        spec = self._spec(self.vehicle, "running_state", claim_kind="condition", value_text="down")
+        spec = self._spec(self.person, "friend_of", object_id=self.other)
         refused = claim_engine.write_batch(self.conn, "test-writer", [spec])
         self.assertEqual(refused["reason"], "stage_off")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0], 0)
@@ -408,7 +408,7 @@ class UndoTests(_Case):
         self.assertEqual(original[0]["source_party_id"], self.person)
         self.assertEqual(len(closing), 1)
         self.assertEqual(closing[0]["record_state"], "superseded")
-        self.assertEqual(closing[0]["undo_reason"], "undone_by_brian")
+        self.assertEqual(closing[0]["undo_reason"], "undone_by_speaker")
         self.assertIsNotNone(closing[0]["undone_at"])
         self.assertEqual(len(reopened), 1)
         self.assertEqual(reopened[0]["source_party_id"], self.person)
