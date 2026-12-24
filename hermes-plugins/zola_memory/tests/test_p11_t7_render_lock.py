@@ -10,6 +10,7 @@ import unittest
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 _MEMORY = Path(__file__).resolve().parents[1]
 _HERMES = Path(r"C:\Users\test\Dev\hermes-agent")
@@ -152,3 +153,41 @@ class RenderLockTests(unittest.TestCase):
             self.assertIn(line, stored)
             self.assertIn(line, memory)
         self._files_match_store()
+
+    def test_a_save_completes_when_the_seal_replace_is_busy(self) -> None:
+        first = notebook.save_entry(
+            self.conn,
+            self.home,
+            "The porch light is on a timer.",
+            "ordinary",
+            about="world",
+            session_id="s-seal",
+            task_id="s-seal",
+        )
+        self.assertEqual(first.get("state"), "complete", first)
+        real_replace = os.replace
+        seen = {"n": 0}
+
+        def busy_once(src, dst):
+            if str(dst).endswith("notebook.sha256") and seen["n"] == 0:
+                seen["n"] += 1
+                raise PermissionError(5, "Access is denied")
+            return real_replace(src, dst)
+
+        with mock.patch("os.replace", busy_once):
+            saved = notebook.save_entry(
+                self.conn,
+                self.home,
+                "Tobin starts his new job Monday.",
+                "ordinary",
+                about="world",
+                session_id="s-seal",
+                task_id="s-seal",
+            )
+        self.assertEqual(saved.get("state"), "complete", saved)
+        self.assertEqual(saved.get("reason"), "saved", saved)
+        row = self.conn.execute(
+            "SELECT text FROM notebook_entries WHERE text = ?",
+            ("Tobin starts his new job Monday.",),
+        ).fetchone()
+        self.assertIsNotNone(row)

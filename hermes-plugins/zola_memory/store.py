@@ -903,9 +903,23 @@ def write_notebook_seal(hermes_home: Path, digest: str) -> None:
     """Store the content-free fingerprint next to the database. No notebook text."""
     path = notebook_seal_path(hermes_home)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(
+        "%s.%s.%s.tmp" % (path.name, os.getpid(), threading.get_ident())
+    )
     tmp.write_text(digest + "\n", encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+    last = None
+    for attempt in range(8):
+        try:
+            os.replace(tmp, path)
+            return
+        except OSError as exc:
+            last = exc
+            time.sleep(0.01 * (attempt + 1))
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
+    raise last
 
 
 def read_memory_file(path: Path) -> Tuple[str, bool]:
