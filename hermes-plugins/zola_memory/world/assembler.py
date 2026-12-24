@@ -487,4 +487,10 @@ def _entity_anchored_lines(conn: sqlite3.Connection, query: str) -> List[str]:
                     vehicle = _entity_name(conn, str(held_row.get("value") or held_row.get("object_entity_id") or ""))
                     if vehicle:
                         lines.append("%s %s %s." % (name or "He", "uses" if predicate == "uses" else "owns", vehicle))
+    named = [line for line in lines if line.startswith("Related: ")]
+    if len(named) > 1:
+        lines.insert(
+            0,
+            "More than one person matches. Name each one, or ask which.",
+        )
     return lines

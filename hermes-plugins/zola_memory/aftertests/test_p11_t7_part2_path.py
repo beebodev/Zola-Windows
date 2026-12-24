@@ -218,6 +218,74 @@ class Part2PathTests(unittest.TestCase):
         found = {(row[0], row[1], row[2]) for row in self._claims()}
         self.assertTrue(any(row[0] == "uses" and row[1] == "Corin" for row in found), found)
 
+    def test_two_sons_are_both_named_and_no_history_is_invented(self) -> None:
+        first = "My son Corin drives a green Outback."
+        second = "My son Pell drives a blue Leaf."
+        after_save.set_model_for_tests(
+            lambda message, previous: {
+                "proposals": [{
+                    "said": message,
+                    "about": "brian_or_people",
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                }]
+            }
+        )
+
+        def facts(said, previous):
+            if "Pell" in said:
+                return {
+                    "proposals": [
+                        {"who": "I", "predicate": "parent_of", "what": "Pell"},
+                        {"who": "Pell", "predicate": "uses", "what": "a blue Leaf"},
+                    ]
+                }
+            return {
+                "proposals": [
+                    {"who": "I", "predicate": "parent_of", "what": "Corin"},
+                    {"who": "Corin", "predicate": "uses", "what": "a green Outback"},
+                ]
+            }
+
+        after_save.set_fact_model_for_tests(facts)
+        self._turn(first)
+        self._turn(second)
+        conn = store.open_store(self.home)
+        try:
+            notebook.save_entry(
+                conn,
+                self.home,
+                "Actually Corin drives the Tacoma now.",
+                "ordinary",
+                about="brian_or_people",
+                session_id="s-old",
+                turn_id="t-old",
+            )
+            recalled = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="What does my son drive?",
+                budget_chars=4000,
+            )
+        finally:
+            conn.close()
+        self.assertIn("Corin", recalled.text)
+        self.assertIn("Pell", recalled.text)
+        self.assertIn("Outback", recalled.text)
+        self.assertIn("Leaf", recalled.text)
+        lowered = recalled.text.lower()
+        self.assertIn("more than one", lowered, recalled.text)
+        self.assertTrue("which" in lowered or "name each" in lowered, recalled.text)
+        self.assertNotIn("later corrected", lowered)
+        self.assertNotIn("previously mentioned", lowered)
+        self.assertNotIn("corrected it to", lowered)
+        user = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
+        self.assertIn("Corin", user)
+        self.assertIn("Pell", user)
+        self.assertNotIn("later corrected", user.lower())
+        self.assertNotIn("corrected it to", user.lower())
+
     def test_a_correction_writes_the_new_vehicle_use(self) -> None:
         first = "My son Corin drives a green Outback."
         correction = "Actually Corin drives the Tacoma now."
