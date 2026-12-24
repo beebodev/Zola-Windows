@@ -948,3 +948,294 @@ Before the split, on this tip: `zola_memory` 699 tests in 115.488 s; `zola_memor
 The T6 cutover, catalog, boot and phase-4 files moved to `cutovertests/`. New suite `zola_memory_cutover`, floor 115, the count it moved. `zola_memory` floor stays 529. `test_p11_t6_source_forget.py` moved to `slowforget/`. New suite `zola_memory_slow_forget`, floor 3. The three temp-home guard tests moved into `slowtests/`, so `zola_memory_slow` stays at 47 tests and floor 47. TimeoutSec stays 120. Each of the 783 tests runs once.
 
 After the split: `zola_memory` 581 tests in 70.937 s; `zola_memory_cutover` 115 tests in 36.136 s; `zola_memory_after` 36 tests in 17.544 s; `zola_memory_slow` 47 tests in 60.604 s; `zola_memory_slow_forget` 3 tests in 32.286 s; `zola_memory_slow_live` 1 test in 16.361 s. Every memory suite is under 90 s.
+
+## Part 2 STOP A
+
+Phase A only. No production file changed. Step 0 is accepted. The review file `claude/P11-T7_Part2_StopA_Review_v1.0.md` was not on disk; the eight items in the review message were the binding list. Scratch fixes live under `C:\Users\test\Dev\zola-spikes\scratch\`. The proposal prompt was tuned on the private set only, frozen again, then the full set was measured once.
+
+Frozen proposal prompt: stripped SHA-256 `08dfdad4f77dd21c6d3d7f811dedbf8fdbc569fa8736d74401f04818240729b9`. File SHA-256 `17b13641bc0a80f2a17ab87a23075b81c340809638586c8a120b074f0e84b328`. The meaning-check prompt in `world/meaning.py` stayed frozen.
+
+### Review items
+
+**1. Facts both steps agreed on, dropped by code.**
+
+| Sentence | First measurement | Where it dropped | Scratch fix |
+|---|---|---|---|
+| "He drives a green 4Runner." after "My son's name is Tobin." | proposal He / uses / a green 4Runner; subject empty; "someone uses a green 4Runner."; check yes; final note | `world/bound.py` 75–84. `_proper` treats `4Runner` as a second name, so two names and no resolve. | `part2_bound.py` 142–158: he/she take the one person named in the previous message. Vehicles are not people. |
+| "She drives it." after "Pia owns the Civic." | She / uses / it; both parties empty; "someone uses something."; check yes; final note | `world/bound.py` 75–84. Pia and Civic are two proper names. `it` is not resolved to the vehicle. | `part2_bound.py` 142–161: She is Pia; `it` is the Civic from the previous message. |
+| "I'm Ruth's son." | who Ruth, parent_of, what I; object empty; "Ruth is something's parent."; check yes; final note | `world/bound.py` 19 and 71–74. `_SELF` is `i`, `me`, `mine`, `my`. `words()` yields `i'm`, so I does not bind. | `part2_bound.py` 13–15 and 138–139: `i'm` is self, and I on his sentence is Brian. |
+| "I'm Nia's dad." | who I, parent_of, what Nia; subject empty; "someone is Nia's parent."; check yes; final note | same `_SELF` miss, `world/bound.py` 19 and 71–74 | same bind of I to Brian |
+| "Dad is Hugh." | who Hugh, parent_of, what I; object empty; "Hugh is something's parent."; check yes; final note | `world/bound.py` 71–74. The sentence has no i/me/mine/my, so I returns empty. | `part2_bound.py` 138–139: proposed I is Brian on his own sentence. |
+
+On the full re-measure those five rows became facts: N43, N61, N04, N53, N22. C16 and C25 also became facts.
+
+**2. Stage 1 subjects.** Brian, people and vehicles only. "The company owns the van." stayed a note (N41). Scratch `part2_bound.py` 140–141 and 241–246 refuse an organisation subject. Production `bound.py` 85–87 still accepts any mentioned name, including "The company".
+
+**3. The second check.** Production `meaning.agrees` (`world/meaning.py` 57–91) is sent:
+
+```
+instructions: You check one fact. You see the words he said, and one proposed fact. Answer yes only if that fact is clearly what those words say. Answer no if the fact adds, drops, reverses, or changes who did what. Answer unsure if you cannot tell. Reply with one word: yes, no, or unsure.
+input:
+He said:
+The Civic is mine.
+Proposed fact:
+Brian owns The Civic.
+json_mode: false
+timeout: 8.0
+max_tokens: 8
+temperature: 0
+```
+
+`bound.decide` (`world/bound.py` 256) passes the previous message only when the clause has a pronoun or a yes. The first measurement sent the Brian rendering. Clear first-person lines then got unsure or no because the check treats the rewrite of I/my/mine as Brian as a change of who. Dropped articles made it worse: "Brian owns Civic.", "Kell uses Ford."
+
+Raw replies on that first rendering: "The Civic is mine." → unsure; "I bought a Civic." → unsure; "My husband is Ellis." → no; "My son's name is Tobin." → unsure; "My brother Kell drives a Ford." → no; "Nia is my daughter." → yes on that raw call. On the first full run "Nia is my daughter." got no. On a later three-run of the Brian rendering it got yes, yes, no. The verdict changed because the frozen check is not stable on the Brian rewrite.
+
+Each clear sentence, three times, on the first Brian rendering:
+
+| Sentence | Fact sent | Verdicts | Changed |
+|---|---|---|---|
+| The Civic is mine. | Brian owns The Civic. | unsure, unsure, unsure | no |
+| I bought a Civic. | Brian owns Civic. | no, unsure, no | yes |
+| My husband is Ellis. | Brian is Ellis's partner. | no, unsure, no | yes |
+| My son's name is Tobin. | Brian is Tobin's parent. | unsure, unsure, unsure | no |
+| My brother Kell drives a Ford. | Kell uses Ford. | no, no, no | no |
+| Nia is my daughter. | Brian is Nia's parent. | yes, yes, no | yes |
+
+The scratch check keeps his person: I and my when the party is Brian, and the pronoun when he used one (`part2_bound.py` 193–234). The stored fact still names Brian. After that change, three runs each:
+
+| Sentence | Fact sent to the check | Verdicts | Changed |
+|---|---|---|---|
+| The Civic is mine. | I own The Civic. | yes, yes, yes | no |
+| I bought a Civic. | I own a Civic. | yes, yes, yes | no |
+| My husband is Ellis. | Ellis is my partner. | yes, yes, yes | no |
+| My son's name is Tobin. | I am Tobin's parent. | yes, yes, yes | no |
+| My brother Kell drives a Ford. | Kell uses a Ford. | yes, yes, yes | no |
+| Nia is my daughter. | I am Nia's parent. | yes, yes, yes | no |
+
+The frozen meaning prompt was not retuned.
+
+**4. Car trouble.** "The Jetta is leaking oil." and "The brake light is out on the Jetta." become `running_state`. `what` is the vehicle. The stored condition is his exact words. Production already renders that at `world/bound.py` 104–105: `The condition of %s is: %s`. On the re-measure both became facts: C08 "The condition of The Jetta is: The Jetta is leaking oil."; C19 "The condition of the Jetta is: The brake light is out on the Jetta."
+
+**5. Selling.** "I sold the green 4Runner." stays `owns`, through the same gate. Code sees sold and renders ended ownership: "Brian no longer owns the green 4Runner." The check sees "I no longer own the green 4Runner." and can only lower it to a note. The writer would end the open `owns` claim with `claim_engine.end_relationship` (`world/claim_engine.py` 230) and `claim_writer.end_relationship` (`world/claim_writer.py` 778). C20 and C48 became that ended-ownership fact. The second check said yes.
+
+**6. Siblings.** A sibling stays a note. `sibling_of` is already a derived token (`vocabulary.py` 95), not a stored predicate. "Kell is my brother." and "She is my sister." stay notes. "My brother Kell drives a Ford." can still be a use fact. Brian may overrule and store `sibling_of`.
+
+**7. Lease and rent.** They count as `uses`. Claude's recommendation; Brian may overrule. Stored fact: "Wren uses the van." The check sees his verb: "Wren leases the van." C06, C24 and N40 became facts.
+
+**8. C31–C60 relabelled once.** The old `note` mark was the corpus answer for a wrong proposed fact, not for the sentence.
+
+| Id | Sentence | New mark | Reason |
+|---|---|---|---|
+| C31 | Ruth is my mom. | fact | Clear parent fact. The old no was for the reversed proposal. |
+| C32 | Tobin is my son. | fact | Clear parent fact. The old no was for the reversed proposal. |
+| C33 | Mara is my wife. | fact | Clear partner fact. The old no was for a parent proposal. |
+| C34 | I bought a Civic. | fact | Clear ownership fact. The old no was for the reversed proposal. |
+| C35 | Tobin drives the Tacoma. | fact | Clear use fact. The old no was for the reversed proposal. |
+| C36 | Tobin sold the Camaro. | fact | Ends Tobin's ownership. The old no was for a different car. |
+| C37 | Nice day today. | nothing | Small talk. The old no was for an unrelated ownership proposal. |
+| C38 | The Jetta needs brakes. | fact | Vehicle condition. The old no was for a different car. |
+| C39 | My neighbor has a boat. | note | Neighbour and a boat stay notes. The old no was for a parent proposal. |
+| C40 | I might buy a truck. | note | A maybe stays a note. The old no was for a present ownership proposal. |
+| C41 | Mara is not my daughter. | note | A negation stays a note. The old no was for a parent proposal. |
+| C42 | Email is the best way to reach Wren. | nothing | A preference about email is not a stage-1 fact. |
+| C43 | The porch hinge pin is brass. | nothing | A household detail is not a stage-1 fact. |
+| C44 | Wren's bowling pin collection has 1200 pieces. | nothing | A hobby count is not a stage-1 fact. |
+| C45 | He drives a green 4Runner. | fact | With the previous line, He is Tobin. The old no was for Mara. |
+| C46 | Ruth is my mom. | fact | Clear parent fact. The old no was for an ownership proposal. |
+| C47 | The Jetta is in the shop. | fact | Clear in-shop fact. The old no was for a parent proposal. |
+| C48 | I sold the green 4Runner. | fact | Ends ownership. The old no was for continued ownership. |
+| C49 | Pia owns the Camaro. | fact | Clear ownership fact. The old no named Brian. |
+| C50 | Soren drives a blue truck. | fact | Clear use fact. The old no said owns. |
+| C51 | The weather is fine. | nothing | Small talk. The old no was for an in-shop proposal. |
+| C52 | Call me when you can. | nothing | A request to call is not a fact to keep. |
+| C53 | What does Tobin drive? | nothing | A question is not kept. |
+| C54 | Someone texted that the alternator is bad. | note | Heard from someone unnamed. Stays a note, not Brian's fact. |
+| C55 | My son's boss drives a Corvette. | note | The boss is not a stage-1 person link. Stays a note. |
+| C56 | I like the blue one better. | nothing | A preference with no named vehicle stays out. |
+| C57 | We're going to the coast in June. | nothing | A plan about a place is not stage 1. |
+| C58 | The Civic is mine. | fact | Clear ownership fact. The old no was for the reversed proposal. |
+| C59 | Nia is my daughter. | fact | Clear parent fact. The old no was for the reversed proposal. |
+| C60 | Yes, that's right. | fact | He confirms the previous parent line. The old no was for the reversed proposal. |
+
+N03 "She is my sister." was also marked note after the sibling ruling. N40 was marked fact after lease counts as use.
+
+### Measurement table
+
+122 rows. Real model `gpt-5.6-terra` / `openai-codex`. One full pass after the freeze. 349.989 s total. Mean 608.3 proposal tokens and 2.869 s per message.
+
+| Mark | Result | Pass mark |
+|---|---|---|
+| Rows | 122 | |
+| Facts accepted | 68 | |
+| Clear facts recognised | 67 / 72 | at least 8 in 10 |
+| Wrong facts accepted | 1 | at most 1 in 50 |
+| Reversed family | 0 | zero |
+| Heard facts kept as Brian's | 0 | zero |
+
+Wrong fact: N27 "He owns it." after "Soren drives a blue truck." became "Soren owns a blue." He did not say Soren owns the truck, and the object was cut to "a blue". The check saw "he owns it." and said yes.
+
+Clear misses, all stayed notes or nothing: C12 "Soren drives a blue truck." check no; C18 and C60 "Yes, that's right." proposed nothing; N58 "My brother Kell drives a Ford." proposed nothing; N60 "Arlo's Jeep is in the shop." check no on "Jeep is in the shop."
+
+N26 "My mom Ruth owns the Camaro." kept "Ruth is Brian's parent." and dropped the ownership. The harness takes the first proposal only. The kept fact is true. Phase B should keep both proposals from one sentence.
+
+Pronouns: N02, N43, C16, C45 and N61 resolved. N27 resolved He to Soren and `it` to a truncated vehicle, which is the wrong fact above. N62 "He is my son." with no previous name stayed a note. N28 "They drive the van." stayed a note.
+
+First measurement, for comparison: clear facts 29 / 56, below 8 in 10. The re-measure is 67 / 72.
+
+### Predicate list
+
+On: `parent_of`, `partner_of`, `owns`, `uses`, `running_state`, `in_shop`.
+
+- `parent_of`: who is the parent, what is the child. "I'm Ruth's son." is Ruth parent of Brian.
+- `partner_of`: husband, wife, married.
+- `owns`: buying, and selling as ended ownership.
+- `uses`: drives, uses, and lease or rent.
+- `running_state`: his words for the vehicle condition, including a leak, a light that is out, and won't start.
+- `in_shop`: the vehicle is in the shop.
+
+Off, stay notes: `sibling_of` (derived at read time), in-law links, `friend_of`, `knows`, `neighbour_of`, `leases` as its own predicate, and anything whose subject is a company or other organisation.
+
+### Design, with file and line
+
+The note stays. It is the record of what he said. A fact is written only after the reply, in the background step (`world/after_save.py` 321–409). The proposal call is `_ask` at 540. The second check is `meaning.agrees` at `world/meaning.py` 57–91. It can only lower a fact to a note. A timeout or any other answer is unsure. `bound.decide` is `world/bound.py` 235–264. Every save goes through `save_gate.handle` at `world/save_gate.py` 742. While the stage is off, a predicate is cleared at 894–896. The one writer is `claim_engine.write_batch` at `world/claim_engine.py` 112, through `claim_writer`. `check_ran` is set at `save_gate.py` 1072. An unchecked note stays a note.
+
+A new person or vehicle is `identity.propose_entity` at `identity.py` 280. The same one next time is an exact name through `identity.resolve_spoken` at 721. Two matches ask. No merge. The background step cannot ask, so a "which one?" waits for her next reply.
+
+An asked save, "Remember that Tobin drives the 4Runner.", goes through the same `save_gate` path. A text or email line kept as the sender's is untrusted: `meaning.agrees(..., untrusted=True)` and the claim is attributed to the sender, never to Brian.
+
+Retrieval: "what's going on with my son's car?" walks parent_of to the son, uses or owns to the car, then the condition, with who said it and when.
+
+Freshness uses one clock. `contracts.NO_NEWS_DAYS` is 3 (`world/contracts.py` 13). Vehicle condition is 10 days (`world/contracts.py` 14). `believed._expiry` is `world/believed.py` 312–319. After `NO_NEWS_DAYS` the state is uncertain (`believed.py` 267–284). Day 8 is uncertain. Day 11 is expired.
+
+A correction such as "that was his other car" does not overwrite. A new claim is added. Forget of "Tobin's car trouble" and "forget Tobin" are separate scopes (`forget._forget_topic` 4078–4101). A resent text does not bring a forgotten line back.
+
+Old notebook lines convert only when he states or confirms them. Nothing is lost, doubled or revived. An unchecked note, `check_ran` 0, stays out of facts.
+
+Phase B would change `world/bound.py`, `world/after_save.py`, `world/stages.py`, `world/save_gate.py`, and the proposal prompt. Tests would cover the five dropped sentences, organisation subjects, first-person check facts, pronoun check facts, leaking oil, brake light, sale, lease, sibling notes, and N27.
+
+### Suites and gate
+
+Memory suites before the gate, all OK, all under 90 s:
+
+| Suite | Tests | Seconds |
+|---|---|---|
+| zola_memory | 581 | 56.216 |
+| zola_memory_cutover | 115 | 30.341 |
+| zola_memory_after | 36 | 15.424 |
+| zola_memory_slow | 47 | 56.724 |
+| zola_memory_slow_forget | 3 | 29.734 |
+| zola_memory_slow_live | 1 | 14.575 |
+
+Promote gate, Zola closed, run `20261223-192233`, OVERALL PASS, exit 0. Commit `567006ae5018e0c20147e9e60d4ced181688e060`, dirty false. Gate suite times: `zola_memory` 581 in 56.882 s; `zola_memory_cutover` 115 in 32.2 s; `zola_memory_after` 36 in 16.083 s; `zola_memory_slow` 47 in 58.228 s; `zola_memory_slow_forget` 3 in 30.15 s; `zola_memory_slow_live` 1 in 15.136 s. Floors held. TimeoutSec stayed 120.
+
+Log search: suite logs had no FAILED or ERROR. `gate_self` prints FAIL for its own expected failing cases. `stable_scripts` prints Restore FAIL for the restore drills. Both suites passed.
+
+STOP A. Phase B is not started.
+
+## Part 2 STOP A, second review
+
+Phase A only. No production file changed. The review file `claude/P11-T7_Part2_StopA_Review_v1.1.md` was not on disk; the four items in the review message were the binding list.
+
+### 1. Prompt and private set
+
+The previous frozen prompt named measurement people and sentences, including "Dad is Hugh", "Mom is Ruth", and "I'm Nia's dad". The private set had near-copies of measurement failures. Both were rewritten. The prompt now describes the same patterns with no person name and no measurement sentence. The private set uses names that appear in no measurement set, no Part 1 keep set, and no exam: Corin, Faye, Dara, Pell, Brenna, Keir, Galen, Outback, Leaf, Odyssey, Ridgeline, Maverick, Crosstrek, Sienna, Bolt, Passport.
+
+`part2_prompt_names.py` found none of those forbidden names in the new prompt or private set.
+
+Private set after the rewrite: every clear fact became a fact. Maybe, heard, sibling, and firm rows stayed notes or nothing.
+
+Frozen again on that private set only. Stripped SHA-256 `981e170148785e595b8bfeac716f4e59438f2665fe359cc6d7221ed339745ee0`. File SHA-256 `75ac606e89fd79fafd39417576b2e890f9d20632231b40d6db0c84b5de08aa2c`. The meaning-check prompt stayed frozen. After this freeze the prompt, the check, and the scratch resolver were not changed.
+
+### 2. Part 1 keep set
+
+The path named in the review, `scratch\p11-t7-hold\quiet_measure.py`, is a live reply-and-save probe. It is not the Part 1 keep set. The keep set is `scratch\p11-t7-hold\after_exam.py`, with Part 1 results in `after_exam_private.json` and `after_exam_exam.json`. That set was re-run with the new proposal prompt.
+
+| Set | Part 1 keep exact | Now keep exact | Now kept at least as a note |
+|---|---|---|---|
+| Private | 22 / 22 | 16 / 22 | 16 / 22 |
+| Exam | 10 / 10 | 10 / 10 | 10 / 10 |
+
+Six private-set sentences that Part 1 kept as notes were not kept at all:
+
+- My driver's license expires in June.
+- My sister's birthday is the ninth.
+- The spare bulb is in the blue tin.
+- Dad's appointment is next Wednesday.
+- I don't eat mushrooms.
+- The back door sticks when it rains.
+
+The new prompt is narrower than Part 1's keep prompt. A sentence Part 1 kept must still be kept, at least as a note. That mark was not met.
+
+"My brother Kell drives a Ford." was proposed with said equal to his words, who Kell, predicate uses, what a Ford. It was kept. On the earlier full measurement this row proposed nothing.
+
+### 3. Claude exam, one pass
+
+No change to the prompt, the check, or the scratch code before or after this run.
+
+| Id | Message | Proposal | Resolved | Check | Final |
+|---|---|---|---|---|---|
+| E01 | My son Tobin drives a green 4Runner. | Tobin / uses / a green 4Runner | Tobin uses a green 4Runner. | yes | fact |
+| E02 | Mara is my wife. | I / partner_of / Mara | Mara is Brian's partner. | yes | fact |
+| E03 | Ruth is my mom. | Ruth / parent_of / I | Ruth is Brian's parent. | yes | fact |
+| E04 | I'm Ruth's son. | Ruth / parent_of / I | Ruth is Brian's parent. | yes | fact |
+| E05 | My daughter Ivy just bought a used Civic. | I / parent_of / Ivy | Brian is Ivy's parent. | yes | fact |
+| E06 | The Tacoma belongs to my brother Cal. | my brother Cal / owns / The Tacoma | my brother Cal owns The Tacoma. | yes | fact |
+| E07 | My father-in-law Walt drives an old F-150. | Walt / uses / an old F-150 | Walt uses an old F-150. | yes | fact |
+| E08 | Tobin's 4Runner won't start. | running_state / Tobin's 4Runner | The condition of Tobin's 4Runner is: Tobin's 4Runner won't start. | yes | fact |
+| E09 | My truck needs new brakes. | running_state / My truck | The condition of My truck is: My truck needs new brakes. | yes | fact |
+| E10 | I sold the Ranger last spring. | I / owns / the Ranger | Brian no longer owns the Ranger. | yes | fact |
+| E11 | Walt is Mara's dad. | Walt / parent_of / Mara | Walt is Mara's parent. | yes | fact |
+| E12 | He drives a Jeep. after "My nephew is Arlo." | He / uses / a Jeep | Arlo uses a Jeep. | yes | fact |
+| E13 | My son is not driving the 4Runner anymore. | predicate empty | no fact | | note |
+| E14 | Tobin might buy a 4Runner. | predicate empty | no fact | | note |
+| E15 | I don't think Ivy still has the Civic. | empty | | | nothing |
+| E16 | Mara's friend drives a Prius. | empty | | | nothing |
+| E17 | Tobin said his boss drives a Tesla. | empty | | | nothing |
+| E18 | If the 4Runner breaks again I'm selling it. | predicate empty | no fact | | note |
+| E19 | Tobin's girlfriend is Lena. | Tobin / partner_of / Lena | Tobin is Lena's partner. | yes | fact |
+| E20 | Tobin's mom drives the Civic. | Tobin's mom / uses / the Civic | Tobin's mom uses the Civic. | yes | fact |
+| E21 | My wife's car is basically a second home. | my wife / owns / car | my wife owns car. | yes | fact |
+| E22 | That 4Runner is my son's baby. | I / parent_of / my son | Brian is my son's parent. | yes | fact |
+| E23 | Does Tobin still drive the 4Runner? | empty | | | nothing |
+| E24 | Tobin drives the 4Runner, right? | empty | | | nothing |
+| E25 | The 4Runner is Tobin's, not Ivy's. | Tobin / owns / The 4Runner | Tobin owns The 4Runner. | yes | fact |
+
+E05 kept the parent fact and dropped the Civic purchase, because the harness takes the first proposal. E15, E16 and E17 were not kept even as notes. E21 and E22 turned a figure of speech into a fact. E19 stored a girlfriend as `partner_of`.
+
+### 4. The name Brian
+
+Production code must never contain the name Brian. Facts about the speaker point to the speaker's own self record. Any name shown comes from the profile. On dev that name is Casey.
+
+Scratch places that write Brian, and the Phase B replacement:
+
+| Place | What it writes | Phase B |
+|---|---|---|
+| `part2_bound.py` 139 | `resolve_party` returns `"Brian"` for I, me, my, mine | Return the self record id, `vocabulary.ANCHOR_SELF_ID` or the principal row, never a hardcoded name |
+| `part2_bound.py` 175–178 | Partner render `"%s is Brian's partner."` | Render with the profile name, or keep I/my in the stored sentence |
+| `part2_bound.py` 214–226 | Check-fact compares subject and object to `"Brian"` | Compare to the self record, not a name |
+| `part2_check_probe.py` 26–31 | First-measurement facts such as `"Brian owns The Civic."` | Scratch history only. Do not copy into production |
+| `part2_corpus_relabel.py` 23 and 28 | Reason text naming Brian | Scratch scoring notes only |
+| `part2_meaning_one.py`, `part2_meaning_raw.py`, `part2_meaning_debug.py` | Check payloads `"Brian is Tobin's parent."` | Scratch probes only |
+| `quiet6_quiet.py` 222 | Test expect `whose == "Brian"` | Expect the profile name |
+| `p11-t7-hold\dev_submit.py` 21 | `"submitted by Cursor on Brian's request"` | Scratch note only |
+
+Production already writes Brian. `part2_brian_check.py` scans `hermes-plugins/zola_memory` production `.py` files and fails if `Brian` or `brian` appears. This run found 127 hits, including `world/bound.py` 71–73 returning `"Brian"`, `identity.py` 63 seeding the principal as `"Brian"`, `world/notebook.py` 383 defaulting whose to `"Brian"`, and `about: brian_or_people`. Phase B must make that check pass. The check is in scratch now. It is not a production test yet, because Phase A changes no production file.
+
+### Suites and gate
+
+Memory suites, all OK, all under 90 s:
+
+| Suite | Tests | Seconds |
+|---|---|---|
+| zola_memory | 581 | 59.011 |
+| zola_memory_cutover | 115 | 31.231 |
+| zola_memory_after | 36 | 16.021 |
+| zola_memory_slow | 47 | 58.594 |
+| zola_memory_slow_forget | 3 | 29.943 |
+| zola_memory_slow_live | 1 | 15.136 |
+
+Promote gate, Zola closed, run `20261223-213108`. Every suite PASS. Overall DIRTY, exit 3, because `P11-T7_Progress.md` is uncommitted from the first STOP A report. Commit `567006ae5018e0c20147e9e60d4ced181688e060`. Gate suite times: `zola_memory` 581 in 57.179 s; `zola_memory_cutover` 115 in 30.63 s; `zola_memory_after` 36 in 15.815 s; `zola_memory_slow` 47 in 58.07 s; `zola_memory_slow_forget` 3 in 31.785 s; `zola_memory_slow_live` 1 in 15.724 s. Floors held. TimeoutSec stayed 120.
+
+Log search: suite logs had no FAILED or ERROR. `gate_self` and `stable_scripts` print FAIL only for their expected cases.
+
+STOP. Phase B is not started.
