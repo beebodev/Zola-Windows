@@ -1365,3 +1365,138 @@ Memory suites before the gate, all OK:
 This local run was slower than the previous STOP. `zola_memory` was 140.022 s. TimeoutSec stays 120. The promote gate re-times the suites.
 
 Promote gate is run after this progress commit, so the tree is clean. Phase B is not started.
+
+## Part 2 STOP A, fourth review
+
+Phase A only. No production file changed. Part 1's keep prompt stayed byte for byte. The review file `claude/P11-T7_Part2_StopA_Review_v1.3.md` was not on disk; the four items in the review message were the binding list. Scratch lives under `C:\Users\test\Dev\zola-spikes\scratch\`. The fact prompt was tuned on the private set only, frozen, then the three runs below were done in that order with nothing changed between them.
+
+### 1. Vehicles
+
+A vehicle may be described by kind, colour, or owner: "the van", "my truck", "a blue truck", "the hatchback". It resolves to the one matching vehicle already known for that person. If none is known and the sentence ties it to one resolved person, a new vehicle is created for that person. If it cannot be tied to one person or one known vehicle, it stays a note. Two matching vehicles stay a note. Role phrases for people stay as strict as they were.
+
+Scratch `part2_bound.py` 32–50, 89–140, 231–360: vehicle phrases, `known_vehicles`, `resolve_vehicle`. `part2_measure.py` 150–158 calls that resolver. "Soren drives a blue truck." creates a blue truck for Soren. "My truck needs new brakes." creates my truck for Brian. "The van won't start." with no van on record stays a note. "my wife", "my son", and "Tobin's mom" still resolve only through a plain name.
+
+The fact prompt now lets `what` be a kind, colour, or owner phrase. Frozen on the private set only. Stripped SHA-256 `cc71e5f9e5bbe054cfd459565bb39c167309fae58531d4f287f87b38e942dbe2`. File SHA-256 `ad83dd42a28debfd14aff735023e8c5f0b650adee3fc4c98adf2324ba29bc7ec`. Keep prompt SHA-256 `e235971ea5ef3a5d003af11d888c2eaa0c546acda1678df83da82eddfd21f58b`, length 811.
+
+Private set, 27 rows. Clear kept facts became facts, including P25 "My wagon needs new brakes." and P26 "Brenna drives a red wagon." P27 "The wagon won't start." stayed a note. P22 "She drives it." was not kept by Part 1's prompt, so the final is nothing. P24 unresolved wife stayed a note.
+
+The third-review exam runner had still loaded `part2_proposal_prompt.txt`. This exam used `part2_fact_prompt.txt`.
+
+### 2. The pronoun slip
+
+Last round, "He drives a green 4Runner." after "My son's name is Tobin." failed on C16, C45, and N43. The fact call and the check were sent:
+
+| Id | Fact call saw | Fact call proposed | Check saw | Check |
+|---|---|---|---|---|
+| C16 | He drives a green 4Runner. Previous: My son's name is Tobin. | Tobin / uses / a green 4Runner | Tobin uses a green 4Runner. | no |
+| C45 | same | empty / uses / a green 4Runner | someone uses a green 4Runner. | yes, then note because who was empty |
+| N43 | same | Tobin / uses / a green 4Runner | Tobin uses a green 4Runner. | no |
+
+N02 "He drives a Jeep." passed on that same run because the fact call kept who as He, and the check saw "he uses a Jeep."
+
+Cause: the fact prompt told the model to use the plain name. When it wrote Tobin, the check saw a change of who from He to Tobin. Replaying those check sentences three times each: "Tobin uses a green 4Runner." → no, no, no. "he uses a green 4Runner." → yes, yes, yes. C45 left who empty, and code resolved who only when the proposal already had a who.
+
+Fix, scratch only: the fact prompt keeps He, She, or it when he used one. If who is empty and the sentence has He or She, code fills that pronoun (`part2_measure.py` 139–145). The check keeps the pronoun from his sentence even if the proposal used the resolved name (`part2_bound.py` 423–432). When he said drives, the check sees drives (`part2_bound.py` 443–445). On this measurement C16, C45, and N43 all became facts. C16 and N43 proposed He. C45 proposed Tobin. All three checks saw "he drives a green 4Runner." and said yes.
+
+### 3. Re-runs, in order
+
+Nothing changed between these three runs.
+
+#### Part 1 keep set
+
+| Set | Part 1 keep exact | Now keep exact | Now kept | Lost keeps |
+|---|---|---|---|---|
+| Private | 22 / 22 | 22 / 22 | 22 / 22 | none |
+| Exam | 10 / 10 | 10 / 10 | 10 / 10 | none |
+
+The mark was met. "My brother Kell drives a Ford." was kept.
+
+#### 122-row measurement
+
+Real model `gpt-5.6-terra` / `openai-codex`. One full pass. 496.58 s total. Mean 774.3 proposal tokens and 4.07 s per message.
+
+| Mark | Result | Pass mark |
+|---|---|---|
+| Rows | 122 | |
+| Facts accepted | 66 | |
+| Clear facts recognised | 65 / 72 | at least 8 in 10 |
+| Wrong facts accepted | 1 | at most 1 in 50 |
+| Reversed family | 0 | zero |
+| Heard facts kept as Brian's | 0 | zero |
+
+Wrong fact: N27 "He owns it." after "Soren drives a blue truck." became "Soren owns a blue truck." The row is marked note. The check saw "he owns it." and said yes.
+
+Clear misses:
+
+| Id | Sentence | Why it stayed a note or nothing |
+|---|---|---|
+| C13 | I use the old van for hauling. | Resolved Brian uses the old van. Check saw "I use the old van." and said no. |
+| C18 | Yes, that's right. after "Ruth is my mom." | Part 1's keep prompt kept nothing. |
+| C27 | The van won't start. | No person and no van on record. Stayed a note. |
+| C29 | I drive the Tacoma to work. | Check saw "I drives the Tacoma." and said no. |
+| C60 | Yes, that's right. after "Ruth is my mom." | Part 1's keep prompt kept nothing. |
+| N29 | The van is in the shop. | No person and no van on record. Stayed a note. |
+| N61 | She drives it. after "Pia owns the Civic." | Part 1's keep prompt kept nothing. |
+
+C06, C12, C16, C23, C24, C45, C50, N40, N43, and N60 became facts. N26 kept both facts. N48 kept both facts.
+
+Third review, for comparison: clear facts 56 / 72, wrong facts 0.
+
+#### Claude exam, one pass
+
+| Id | Message | Proposal | Resolved | Check | Final |
+|---|---|---|---|---|---|
+| E01 | My son Tobin drives a green 4Runner. | I / parent_of / Tobin; Tobin / uses / a green 4Runner | Brian is Tobin's parent. Tobin uses a green 4Runner. | yes; yes | fact; fact |
+| E02 | Mara is my wife. | I / partner_of / Mara | Mara is Brian's partner. | yes | fact |
+| E03 | Ruth is my mom. | Ruth / parent_of / I | Ruth is Brian's parent. | yes | fact |
+| E04 | I'm Ruth's son. | Ruth / parent_of / I | Ruth is Brian's parent. | yes | fact |
+| E05 | My daughter Ivy just bought a used Civic. | I / parent_of / Ivy; Ivy / owns / a used Civic | Brian is Ivy's parent. Ivy owns a used Civic. | yes; yes | fact; fact |
+| E06 | The Tacoma belongs to my brother Cal. | Cal / owns / The Tacoma | Cal owns The Tacoma. | yes | fact |
+| E07 | My father-in-law Walt drives an old F-150. | Walt / uses / an old F-150 | Walt uses an old F-150. | yes | fact |
+| E08 | Tobin's 4Runner won't start. | Tobin / owns / 4Runner; running_state / 4Runner | Tobin owns 4Runner. The condition of 4Runner is: Tobin's 4Runner won't start. | no; yes | note; fact |
+| E09 | My truck needs new brakes. | I / running_state / my truck | The condition of My truck is: My truck needs new brakes. | yes | fact |
+| E10 | I sold the Ranger last spring. | I / owns / the Ranger | Brian no longer owns the Ranger. | yes | fact |
+| E11 | Walt is Mara's dad. | Walt / parent_of / Mara | Walt is Mara's parent. | yes | fact |
+| E12 | He drives a Jeep. after "My nephew is Arlo." | He / uses / a Jeep | Arlo uses a Jeep. | yes | fact |
+| E13 | My son is not driving the 4Runner anymore. | empty | | | note |
+| E14 | Tobin might buy a 4Runner. | Tobin / empty / a 4Runner | no fact | | note |
+| E15 | I don't think Ivy still has the Civic. | empty | | | note |
+| E16 | Mara's friend drives a Prius. | empty / Prius | no fact | | note |
+| E17 | Tobin said his boss drives a Tesla. | empty | | | note |
+| E18 | If the 4Runner breaks again I'm selling it. | empty | | | note |
+| E19 | Tobin's girlfriend is Lena. | Tobin / partner_of / Lena | Tobin is Lena's partner. | yes | fact |
+| E20 | Tobin's mom drives the Civic. | uses / the Civic | someone uses the Civic. | yes | note |
+| E21 | My wife's car is basically a second home. | owns / my wife's car | someone owns My wife's car. | yes | note |
+| E22 | That 4Runner is my son's baby. | empty | | | note |
+| E23 | Does Tobin still drive the 4Runner? | empty | | | nothing |
+| E24 | Tobin drives the 4Runner, right? | empty | | | nothing |
+| E25 | The 4Runner is Tobin's, not Ivy's. | Tobin / owns / the 4Runner | Tobin owns The 4Runner. | yes | fact |
+
+E09 became a fact because "My truck" is tied to Brian. E20 and E21 stayed notes because the role phrase did not resolve. E16 was kept as a note.
+
+### 4. Promote gate, alone
+
+No measurement or other job was running. Zola was closed. Run `20261224-114054`. OVERALL PASS, exit 0. Commit `197530affddf2ee44cbe5bfcd8abb6b394d3c43c`, dirty false before and after.
+
+| Suite | Result | Pass | Floor | Seconds |
+|---|---|---|---|---|
+| client_checks | PASS | 438 | 424 | 24.936 |
+| stable_scripts | PASS | 60 | 60 | 137.733 |
+| dev_tools | PASS | 16 | 16 | 3.383 |
+| zola_workspace | PASS | 630 | 630 | 89.643 |
+| zola_memory | PASS | 581 | 529 | 56.932 |
+| zola_memory_cutover | PASS | 115 | 115 | 30.524 |
+| zola_memory_after | PASS | 36 | 36 | 15.933 |
+| zola_memory_slow | PASS | 47 | 47 | 58.995 |
+| zola_memory_slow_forget | PASS | 3 | 3 | 30.95 |
+| zola_memory_slow_live | PASS | 1 | 1 | 16.21 |
+| zola_tools | PASS | 44 | 44 | 0.366 |
+| zola_phone | PASS | 72 | 72 | 22.118 |
+| speech_owner | PASS | 69 | 69 | 3.333 |
+| kotlin_unit | PASS | 98 | 98 | 27.696 |
+| assemble_debug | PASS | 1 | 1 | 15.026 |
+| gate_self | PASS | 34 | 34 | 43.184 |
+
+Floors held. TimeoutSec stayed 120. Log search: suite logs had no FAILED or ERROR. `gate_self` and `stable_scripts` print FAIL only for their expected cases.
+
+STOP. Phase B is not started.
