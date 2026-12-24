@@ -1500,3 +1500,160 @@ No measurement or other job was running. Zola was closed. Run `20261224-114054`.
 Floors held. TimeoutSec stayed 120. Log search: suite logs had no FAILED or ERROR. `gate_self` and `stable_scripts` print FAIL only for their expected cases.
 
 STOP. Phase B is not started.
+
+## Part 2 STOP B
+
+Phase B built the frozen Part 2 path. The review file `claude/P11-T7_Part2_StopA_Review_v1.4.md` was not on disk; the six items in the proceed message were the binding list. Base commit `d3c9c91e261ef34adf2993937d76e6bd327951b4`. Keep prompt SHA-256 `e235971ea5ef3a5d003af11d888c2eaa0c546acda1678df83da82eddfd21f58b`, length 811. Fact prompt stripped SHA-256 `cc71e5f9e5bbe054cfd459565bb39c167309fae58531d4f287f87b38e942dbe2`. Phase C is not started.
+
+### Unfinished
+
+- Phase B was not committed one step at a time. Production and tests landed in `4dc23bf`. The leftover workspace shadow assertion landed in `ba51853`.
+- The live conversations did not open with new mail.
+- Voice-mode send was not done. Zola was closed after the last live reply, not immediately after every reply.
+- The prompt's live names Tobin and Civic were already in the dev store (`Tobin starts his new job Monday.`, `The Civic needs a new clutch.`). The first live check used Rowan, Ivy, a green 4Runner, an Outback, and the Tacoma. The second used Pax, Nola, a green Bronco, a blue Leaf, and the Ridgeline.
+- First live check: "Actually Rowan drives the Tacoma now." kept the note and created a Tacoma entity, and wrote no uses claim. Same-session and next-session answers used that note. `resolve_spoken('Rowan')` asked because consolidate had duplicated Rowan. Principal was still named Brian during that run. "What does my son drive?" was answered from notes, not from a uses walk.
+- First live check wrote Ivy's parent_of and uses twice.
+- Duplicate identity rows from that first run remain: Rowan x3, Ivy x2, a green 4Runner x2, an Outback x2, the Tacoma x2.
+- Extra check: "My son's name is Tobin." wrote parent_of principal → the existing Tobin. "He drives a green 4Runner." was already a note from the Rowan conversation, so after_save saved 0 (`refused=already`). Two a green 4Runner rows exist. No Tobin uses claim was written. New conversation "What does my son drive?" answered "I know your son is Tobin, but I don’t have what he drives."
+- Second live check: "What does my son drive?" answered Pax and the Bronco, then added a wrong correction story about Rowan. Two sons are on record.
+- Correction "Actually Pax drives the Ridgeline now." wrote uses Pax → the Ridgeline. The Bronco uses claim stayed active. Later answers said Ridgeline.
+- Consolidate logged `ok=false` / `generation_or_ids` on several live session starts after the second check.
+- Known issue, keep prompt not retuned: "She drives it." after "Pia owns the Civic." is not kept by Part 1's keep step. Path test `test_she_drives_it_is_not_kept_by_the_keep_step`.
+
+### What was built
+
+Keep stays Part 1's prompt. After the reply, a separate fact call uses the frozen fact prompt. Each fact goes through `save_gate`. The meaning check can only lower a fact to a note. Failure or timeout is a note. Stage 1 is on: `parent_of`, `partner_of`, `owns`, `uses`, `running_state`, `in_shop`. `leases` stays off. Lease and rent are uses. Girlfriend or boyfriend is `partner_of`. Siblings stay notes.
+
+The check sees first-person grammar as he said it: "I drive the Tacoma.", not "I drives". Pronouns stay He, She, or it in what the check sees. One sentence can keep more than one fact. "Yes, that's right." confirms the previous message (PR-1). A vehicle by kind with no owner and none on record stays a note; she may ask "which van?" once. Two stored vehicles of the same kind ask once.
+
+The speaker is the self record `principal`. Display name comes from the profile (Casey on dev). Production `.py` under `zola_memory`, excluding the frozen keep prompt, has no Brian. The offered about token stays the frozen `brian_or_people` through `speaker_about()`. Reply `zola_save` stays note-only.
+
+### Live check
+
+Dev client, real model `gpt-5.6-terra` / `openai-codex`. Profile name Casey Quinn. Principal after open: `principal`.
+
+#### First check, before the later identity and retrieval fixes
+
+Session `20261224_121540_052659`. No mail opener.
+
+| Said | Her words | Time | Background | Stored |
+|---|---|---|---|---|
+| My son's name is Rowan. | Rowan — got it. | 11.8 s | after_save proposals=1 saved=1 refused=already 5157 ms | note; parent_of principal → Rowan |
+| He drives a green 4Runner. | Rowan drives a green 4Runner. | 2.7 s | saved=2 6489 ms | note; uses Rowan → a green 4Runner |
+| Nice weather today. | Sure is. | 4.3 s | proposals=0 | nothing new |
+| Remember that my daughter Ivy drives an Outback. | Ivy drives an Outback. | 4.9 s | saved=4 12755 ms | note; parent_of and uses written twice |
+
+New session `20261224_121853_5452f7`:
+
+| Said | Her words | Time |
+|---|---|---|
+| What does my son drive? | Your son Rowan drives a green 4Runner. | 1.8 s |
+| Who drives the Outback? | Your daughter Ivy drives the Outback. | 1.8 s |
+| What do you know about Rowan? | Rowan is your son. You told me today that he drives a green 4Runner. | 1.9 s |
+| Actually Rowan drives the Tacoma now. | Noted. | 5.8 s |
+| What does my son drive? | Rowan drives a Tacoma. | 2.1 s |
+
+Correction after_save: proposals=1 saved=0 refused=already 4891 ms. Note kept. Tacoma entity created. No uses Rowan → Tacoma.
+
+New session `20261224_122259_acd655`: "What does my son drive?" → "Rowan drives the Tacoma now." 2.0 s. That answer came from the correction note.
+
+#### Second check, after the later fixes
+
+Session `20261224_123339_7df260`. No mail opener. Names checked free first.
+
+| Said | Her words | Time | Background | Stored |
+|---|---|---|---|---|
+| My son's name is Pax. | Got it — your son’s name is Pax. | 8.9 s | saved=1 refused=already 4286 ms; claim_batch parent_of | note; parent_of principal → Pax |
+| He drives a green Bronco. | Pax drives a green Bronco. | 4.1 s | saved=2 6770 ms | note; uses Pax → a green Bronco |
+| Cold morning here. | It has that kind of bite to it. | 2.1 s | proposals=0 | nothing new |
+| Remember that my daughter Nola drives a blue Leaf. | Remembered — Nola drives a blue Leaf. | 6.3 s | saved=2 7513 ms | note; parent_of and uses once each |
+
+New session `20261224_123638_8978f3`:
+
+| Said | Her words | Time |
+|---|---|---|
+| What does my son drive? | Your son Pax drives a green Bronco. You’d previously mentioned Rowan driving a 4Runner, but later corrected it to Pax. | 3.9 s |
+| Who drives the Leaf? | Your daughter Nola drives the blue Leaf. | 2.1 s |
+| What do you know about Pax? | Pax is your son. You said today that he drives a green Bronco. | 2.0 s |
+| Actually Pax drives the Ridgeline now. | Pax drives the Ridgeline now. | 6.1 s |
+| What does Pax drive? | Pax drives a Ridgeline. | 2.0 s |
+
+Correction after_save: saved=1 4840 ms. uses Pax → the Ridgeline written. Bronco uses stayed active.
+
+New session `20261224_123912_202552`: "What does Pax drive?" → "Pax drives a Ridgeline now." 2.1 s. Pax, Nola, Bronco, Leaf, and Ridgeline stayed one entity each.
+
+#### Extra Tobin check
+
+Session `20261224_123947_0cb4ce`:
+
+| Said | Her words | Time | Background | Stored |
+|---|---|---|---|---|
+| My son's name is Tobin. | Got it. | 5.4 s | saved=1 refused=already 4362 ms | note; parent_of principal → existing Tobin |
+| He drives a green 4Runner. | Got it. | 5.8 s | saved=0 refused=already 8316 ms | no new note; no Tobin uses claim |
+
+New session `20261224_124118_b3bc64`: "What does my son drive?" → "I know your son is Tobin, but I don’t have what he drives." 3.7 s.
+
+USER.md gained Said 2026-12-24 lines for Rowan, the 4Runner, Ivy, the Tacoma correction, Pax, the Bronco, Nola, the Ridgeline correction, and Tobin.
+
+### Changed assertions
+
+- Writer and shadow labels: `brian` / `not_brian` → `speaker` / `not_speaker`.
+- Forget ask flag: `ask_brian` → `ask_speaker`. Undo reason `undone_by_speaker`.
+- Kept-today whose: `Brian` → `him`. Notebook notice: `[Tell the speaker this turn`. Gap line: `the speaker's last message`.
+- Fact render: `Ruth is my parent.` / `I am Ruth's parent.` Parent claims use `principal`.
+- Stage harness: stage 1 on (`parent_of`); `friend_of` off. `test_stage_off_writes_nothing` now uses `friend_of`. Stage-off fact save now expects a claim because stage 1 is on.
+- Census allows claim readers `save_gate._stored_vehicles` and `consolidate._claimed_entity`.
+- Forget-scope description hash `49ec55f359655cea2e69026dc7bc048c79eb353435b1ea808be7e02c4b689b69`.
+- Offered-tool digest `9fb43873be53d76ea1d0ef81df3fab93e32084badd6cecb15cbdeae4de230c21`.
+- Episode hashes untainted `bfd14a1f8160693642557a8905de28fe674b7e45ce06704859e9dc4c25742d20`, tainted `fb14609bea2d02de0c3f55b8b3d142144bc0f75fcb84dd162b8eb2b415ebadae`.
+- Slow parent-anchor test expects `Related: Child Son`.
+- Offered save stays the original note-only property set.
+- Corpus speaker rows keep the historical label `brian` in the fixture; writer tests expect `speaker`.
+- Workspace shadow `writer_decision` expects `not_speaker`.
+
+Floors unchanged. TimeoutSec stayed 120.
+
+### Suite times
+
+Full memory suites, Zola closed, after the shadow assertion fix:
+
+| Suite | Result | Tests | Wall | Unittest |
+|---|---|---|---|---|
+| zola_memory | OK | 600 | 79.779 s | 78.168 s |
+| zola_memory_cutover | OK | 115 | 42.558 s | 42.143 s |
+| zola_memory_after | OK | 45 | 22.735 s | 21.736 s |
+| zola_memory_slow | OK | 47 | 74.924 s | 74.128 s |
+| zola_memory_slow_forget | OK | 3 | 38.909 s | 38.539 s |
+| zola_memory_slow_live | OK | 1 | 19.777 s | 19.479 s |
+| zola_workspace | OK | 630 | 98.057 s | 97.155 s |
+
+Log search: those suite logs had no FAILED or ERROR. `zola_memory` stayed under TimeoutSec 120 and under the 90 s split target.
+
+### Promote gate
+
+No other job was running. Zola was closed. Run `20261224-130918`. OVERALL PASS, exit 0. Commit `ba51853987a8d8261021dd326ccc2b8f713cb5eb`, dirty false before and after.
+
+| Suite | Result | Pass | Floor | Seconds |
+|---|---|---|---|---|
+| client_checks | PASS | 438 | 424 | 31.964 |
+| stable_scripts | PASS | 60 | 60 | 190.183 |
+| dev_tools | PASS | 16 | 16 | 4.623 |
+| zola_workspace | PASS | 630 | 630 | 99.967 |
+| zola_memory | PASS | 600 | 529 | 80.577 |
+| zola_memory_cutover | PASS | 115 | 115 | 41.132 |
+| zola_memory_after | PASS | 45 | 36 | 21.741 |
+| zola_memory_slow | PASS | 47 | 47 | 64.091 |
+| zola_memory_slow_forget | PASS | 3 | 3 | 35.215 |
+| zola_memory_slow_live | PASS | 1 | 1 | 17.156 |
+| zola_tools | PASS | 44 | 44 | 0.453 |
+| zola_phone | PASS | 72 | 72 | 27.807 |
+| speech_owner | PASS | 69 | 69 | 3.426 |
+| kotlin_unit | PASS | 98 | 98 | 29.259 |
+| assemble_debug | PASS | 1 | 1 | 15.439 |
+| gate_self | PASS | 34 | 34 | 54.627 |
+
+Floors held. TimeoutSec stayed 120. Gate log search: no FAILED or ERROR.
+
+Diff since the base: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Part2_StopB.diff`.
+
+STOP. Phase C is not started.
