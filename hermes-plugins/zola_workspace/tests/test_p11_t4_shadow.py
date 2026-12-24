@@ -68,7 +68,7 @@ class ShadowTests(unittest.TestCase):
         self.assertIn("attribution_shadow", names)
         fields = next(fields for event, fields in self.events if event == "attribution_shadow")
         self.assertEqual(fields["old_decision"], "allow")
-        self.assertEqual(fields["writer_decision"], "not_brian")
+        self.assertEqual(fields["writer_decision"], "not_speaker")
         blob = str(fields)
         self.assertNotIn("puppy", blob)
         self.assertNotIn("collar", blob)
