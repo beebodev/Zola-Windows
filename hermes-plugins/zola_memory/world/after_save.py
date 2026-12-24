@@ -497,7 +497,12 @@ def _run(provider, pending_id: str) -> None:
                 already = _already(conn, said)
                 if already:
                     refused.append("already")
-                    result = {"state": "complete", "reason": "already", "stored_text": said}
+                    row = conn.execute(
+                        "SELECT text FROM notebook_entries WHERE record_state = 'active' AND text = ?",
+                        (said,),
+                    ).fetchone()
+                    stored = str(row["text"] or said) if row is not None else said
+                    result = {"state": "complete", "reason": "already", "stored_text": stored}
                 else:
                     result = json.loads(
                         save_gate.handle(
@@ -517,11 +522,12 @@ def _run(provider, pending_id: str) -> None:
             elif result.get("state") != "complete":
                 refused.append(str(result.get("reason") or "refused"))
                 continue
+            kept_text = str(result.get("stored_text") or said).strip() or said
             tokens, cancelled_facts = _write_facts(
                 provider,
                 pending_id,
                 conn,
-                said,
+                kept_text,
                 previous,
                 ctx,
                 item,
@@ -530,6 +536,7 @@ def _run(provider, pending_id: str) -> None:
                 tokens,
             )
             fact_done.add(said)
+            fact_done.add(kept_text)
             if cancelled_facts:
                 break
         if not refused or "cancelled" not in refused:

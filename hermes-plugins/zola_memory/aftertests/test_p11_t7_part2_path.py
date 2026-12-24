@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -25,7 +26,7 @@ import forget
 import log as memlog
 import store
 from provider import ZolaMemoryProvider
-from world import after_save, assembler, meaning, notebook
+from world import after_save, assembler, meaning, memory_tools, notebook
 
 
 class Part2PathTests(unittest.TestCase):
@@ -924,3 +925,78 @@ class Part2PathTests(unittest.TestCase):
         if asked_once:
             self.assertNotIn("Which one do you mean?", again.text)
             self.assertNotIn("which 4runner?", again.text.lower())
+
+    def _asked_save(self, line: str, turn_id: str) -> dict:
+        from tools.approval_context import _approval_session_id, _approval_turn_id
+
+        records = {
+            turn_id: types.SimpleNamespace(
+                user_message=line, session_id="s-p2", zola_context=False
+            )
+        }
+        turn = types.ModuleType("hermes_plugins.zola_workspace.turn_context")
+        turn.get_record = lambda tid: records.get(tid)
+        previous = sys.modules.get("hermes_plugins.zola_workspace.turn_context")
+        sys.modules["hermes_plugins.zola_workspace.turn_context"] = turn
+        session_token = _approval_session_id.set("s-p2")
+        turn_token = _approval_turn_id.set(turn_id)
+        try:
+            return json.loads(
+                memory_tools.handle(
+                    "zola_save",
+                    {"said": line, "about": "brian_or_people", "sensitivity": "ordinary"},
+                )
+            )
+        finally:
+            _approval_turn_id.reset(turn_token)
+            _approval_session_id.reset(session_token)
+            if previous is None:
+                sys.modules.pop("hermes_plugins.zola_workspace.turn_context", None)
+            else:
+                sys.modules["hermes_plugins.zola_workspace.turn_context"] = previous
+
+    def test_an_asked_save_and_the_background_step_write_each_fact_once(self) -> None:
+        line = "Remember that my daughter Liora drives a blue Hatch."
+        kept = "my daughter Liora drives a blue Hatch."
+        after_save.set_model_for_tests(
+            lambda message, previous: {
+                "proposals": [{
+                    "said": kept,
+                    "about": "brian_or_people",
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                }]
+            }
+        )
+        after_save.set_fact_model_for_tests(
+            lambda said, previous: {
+                "proposals": [
+                    {"who": "I", "predicate": "parent_of", "what": "Liora"},
+                    {"who": "Liora", "predicate": "uses", "what": "a blue Hatch"},
+                ]
+            }
+        )
+        self._turn_n += 1
+        turn_id = "t-p2-%s" % self._turn_n
+        self.provider.on_turn_start(self._turn_n, line, turn_id=turn_id)
+        saved = self._asked_save(line, turn_id)
+        self.assertEqual(saved.get("state"), "complete", saved)
+        after_save.note_turn_end(self.provider, "s-p2", turn_id, line)
+        self.provider.sync_turn(line, "Kept.", session_id="s-p2")
+        deadline = time.perf_counter() + 4
+        while time.perf_counter() < deadline:
+            conn = store.open_store(self.home)
+            try:
+                pending = conn.execute(
+                    "SELECT COUNT(*) FROM after_saves WHERE state = 'pending'"
+                ).fetchone()[0]
+            finally:
+                conn.close()
+            if pending == 0:
+                break
+            time.sleep(0.05)
+        rows = list(self._claims())
+        uses = [row for row in rows if row[0] == "uses" and row[1] == "Liora"]
+        parents = [row for row in rows if row[0] == "parent_of" and row[2] == "Liora"]
+        self.assertEqual(len(uses), 1, rows)
+        self.assertEqual(len(parents), 1, rows)
