@@ -449,3 +449,240 @@ class Part2PathTests(unittest.TestCase):
             conn.close()
         self.assertIn("Which one do you mean?", asked.text)
         self.assertNotIn("Which one do you mean?", again.text)
+
+    def test_a_repeated_sentence_still_writes_this_occasion_fact(self) -> None:
+        earlier = "He drives a green 4Runner."
+        name = "My son's name is Tobin."
+        seen_previous = []
+
+        def keep(message, previous):
+            said = earlier if earlier in message else name
+            return {
+                "proposals": [{
+                    "said": said,
+                    "about": "brian_or_people",
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                }]
+            }
+
+        def facts(said, previous):
+            seen_previous.append(str((previous or {}).get("user") or ""))
+            if "Tobin" in said:
+                return {"proposals": [{"who": "I", "predicate": "parent_of", "what": "Tobin"}]}
+            who = "Tobin" if "Tobin" in str((previous or {}).get("user") or "") else "He"
+            return {"proposals": [{"who": who, "predicate": "uses", "what": "a green 4Runner"}]}
+
+        after_save.set_model_for_tests(keep)
+        after_save.set_fact_model_for_tests(facts)
+        conn = store.open_store(self.home)
+        try:
+            notebook.save_entry(
+                conn,
+                self.home,
+                earlier,
+                "ordinary",
+                about="brian_or_people",
+                session_id="s-old",
+                turn_id="t-old",
+            )
+        finally:
+            conn.close()
+        self._turn(name)
+        self._turn(earlier)
+        notes = [text for text in self._notes() if text == earlier]
+        self.assertEqual(len(notes), 1, self._notes())
+        found = {(row[0], row[1], row[2]) for row in self._claims()}
+        self.assertTrue(
+            any(row[0] == "uses" and row[1] == "Tobin" and "4Runner" in str(row[2]) for row in found),
+            found,
+        )
+        self.assertIn(name, seen_previous)
+
+    def test_a_repeated_sentence_with_two_same_vehicles_asks_once(self) -> None:
+        import identity
+
+        earlier = "He drives a green 4Runner."
+        name = "My son's name is Tobin."
+
+        def keep(message, previous):
+            said = earlier if earlier in message else name
+            return {
+                "proposals": [{
+                    "said": said,
+                    "about": "brian_or_people",
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                }]
+            }
+
+        def facts(said, previous):
+            if "Tobin" in said:
+                return {"proposals": [{"who": "I", "predicate": "parent_of", "what": "Tobin"}]}
+            return {"proposals": [{"who": "He", "predicate": "uses", "what": "a green 4Runner"}]}
+
+        after_save.set_model_for_tests(keep)
+        after_save.set_fact_model_for_tests(facts)
+        conn = store.open_store(self.home)
+        try:
+            notebook.save_entry(
+                conn,
+                self.home,
+                earlier,
+                "ordinary",
+                about="brian_or_people",
+                session_id="s-old",
+                turn_id="t-old",
+            )
+            identity.propose_entity(conn, "a green 4Runner", "vehicle")
+            identity.propose_entity(conn, "a green 4Runner", "vehicle")
+            conn.commit()
+        finally:
+            conn.close()
+        self._turn(name)
+        self._turn(earlier)
+        notes = [text for text in self._notes() if text == earlier]
+        self.assertEqual(len(notes), 1, self._notes())
+        conn = store.open_store(self.home)
+        try:
+            asked = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="Anything else?",
+                budget_chars=2000,
+            )
+        finally:
+            conn.close()
+        self.assertTrue(
+            "which 4runner?" in asked.text.lower() or "Which one do you mean?" in asked.text,
+            asked.text,
+        )
+
+    def test_a_repeated_sentence_runs_facts_when_keep_proposes_nothing(self) -> None:
+        earlier = "He drives a green 4Runner."
+        name = "My son's name is Tobin."
+        seen = []
+
+        def keep(message, previous):
+            if earlier in message:
+                return {"proposals": []}
+            return {
+                "proposals": [{
+                    "said": name,
+                    "about": "brian_or_people",
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                }]
+            }
+
+        def facts(said, previous):
+            seen.append((said, str((previous or {}).get("user") or "")))
+            if "Tobin" in said:
+                return {"proposals": [{"who": "I", "predicate": "parent_of", "what": "Tobin"}]}
+            return {"proposals": [{"who": "He", "predicate": "uses", "what": "a green 4Runner"}]}
+
+        after_save.set_model_for_tests(keep)
+        after_save.set_fact_model_for_tests(facts)
+        conn = store.open_store(self.home)
+        try:
+            notebook.save_entry(
+                conn,
+                self.home,
+                earlier,
+                "ordinary",
+                about="brian_or_people",
+                session_id="s-old",
+                turn_id="t-old",
+            )
+        finally:
+            conn.close()
+        self._turn(name)
+        self._turn(earlier)
+        notes = [text for text in self._notes() if text == earlier]
+        self.assertEqual(len(notes), 1, self._notes())
+        found = {(row[0], row[1], row[2]) for row in self._claims()}
+        self.assertTrue(
+            any(row[0] == "uses" and row[1] == "Tobin" and "4Runner" in str(row[2]) for row in found),
+            found,
+        )
+        self.assertTrue(any(said == earlier and prev == name for said, prev in seen), seen)
+
+    def test_a_repeated_sentence_asks_when_two_vehicles_share_the_name(self) -> None:
+        import identity
+
+        earlier = "He drives a green 4Runner."
+        name = "My son's name is Tobin."
+
+        def keep(message, previous):
+            said = earlier if earlier in message else name
+            return {
+                "proposals": [{
+                    "said": said,
+                    "about": "brian_or_people",
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                }]
+            }
+
+        def facts(said, previous):
+            if "Tobin" in said:
+                return {"proposals": [{"who": "I", "predicate": "parent_of", "what": "Tobin"}]}
+            return {"proposals": [{"who": "He", "predicate": "uses", "what": "a green 4Runner"}]}
+
+        after_save.set_model_for_tests(keep)
+        after_save.set_fact_model_for_tests(facts)
+        conn = store.open_store(self.home)
+        try:
+            notebook.save_entry(
+                conn,
+                self.home,
+                earlier,
+                "ordinary",
+                about="brian_or_people",
+                session_id="s-old",
+                turn_id="t-old",
+            )
+            identity.propose_entity(conn, "Rowan", "person")
+            identity.propose_entity(conn, "a green 4Runner", "vehicle")
+            identity.propose_entity(conn, "a green 4Runner", "vehicle")
+            conn.commit()
+        finally:
+            conn.close()
+        self._turn(name)
+        self._turn(earlier)
+        notes = [text for text in self._notes() if text == earlier]
+        self.assertEqual(len(notes), 1, self._notes())
+        found = {(row[0], row[1], row[2]) for row in self._claims()}
+        wrote = any(row[0] == "uses" and row[1] == "Tobin" and "4Runner" in str(row[2]) for row in found)
+        conn = store.open_store(self.home)
+        try:
+            asked = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="What does my son drive?",
+                budget_chars=2000,
+            )
+        finally:
+            conn.close()
+        asked_once = (
+            "which 4runner?" in asked.text.lower()
+            or "Which one do you mean?" in asked.text
+        )
+        self.assertTrue(wrote or asked_once, (found, asked.text))
+        again = None
+        conn = store.open_store(self.home)
+        try:
+            again = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="Anything else?",
+                budget_chars=2000,
+            )
+        finally:
+            conn.close()
+        if asked_once:
+            self.assertNotIn("Which one do you mean?", again.text)
+            self.assertNotIn("which 4runner?", again.text.lower())

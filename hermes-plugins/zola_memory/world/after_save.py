@@ -530,8 +530,13 @@ def _run(provider, pending_id: str) -> None:
             fact_done.add(said)
             if cancelled_facts:
                 break
-        if (not refused or "cancelled" not in refused) and not fact_done:
-            for said in _notes_this_turn(conn, snap.get("session_id") or "", snap.get("turn_id") or ""):
+        if not refused or "cancelled" not in refused:
+            pending_said = []
+            pending_said.extend(
+                _notes_this_turn(conn, snap.get("session_id") or "", snap.get("turn_id") or "")
+            )
+            pending_said.extend(_already_in_message(conn, message))
+            for said in pending_said:
                 if said in fact_done:
                     continue
                 ctx = {
@@ -632,6 +637,21 @@ def _previous(conn, session_id: str, turn_index: int) -> Dict[str, str]:
     if row is None:
         return {"user": "", "assistant": ""}
     return {"user": str(row["user_text"] or ""), "assistant": str(row["assistant_text"] or "")}
+
+
+def _already_in_message(conn, message: str) -> List[str]:
+    """A sentence already kept still gets this occasion's fact step."""
+    if conn is None or not message:
+        return []
+    found = []
+    rows = conn.execute(
+        "SELECT text FROM notebook_entries WHERE record_state = 'active'"
+    ).fetchall()
+    for row in rows:
+        text = str(row["text"] or "").strip()
+        if text and text in message and text not in found:
+            found.append(text)
+    return found
 
 
 def _notes_this_turn(conn, session_id: str, turn_id: str) -> List[str]:
