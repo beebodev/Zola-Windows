@@ -1809,3 +1809,84 @@ Floors held. TimeoutSec stayed 120. Gate log search: no FAILED or ERROR.
 Diff since the base: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Part2_StopB.diff` (UTF-8).
 
 STOP. Phase C is not started.
+
+## Part 2 STOP B review, second pass
+
+The review file `claude/P11-T7_Part2_StopB_Review_v1.1.md` was not on disk; the items in the review message were the binding list. Phase C is not started. Base remains `d3c9c91`. Keep prompt SHA-256 `e235971ea5ef3a5d003af11d888c2eaa0c546acda1678df83da82eddfd21f58b`, length 811. Fact prompt stripped SHA-256 `c0b734478170a7f599a640a8dd2c2ee76ee3a3c80c5dc23f52469d3c17fd3e0d`, length 2542.
+
+### Fixes
+
+1. Asked save and the background step now write each fact once. Live, `zola_save` stored the full sentence. Keep then copied a shorter clause from the same message. The gate stored the covering sentence, found it already kept, and ran facts on the shorter clause. The later note pass saw the stored full sentence and ran facts again. `after_save` now runs facts on the stored text and marks both strings done. Commit `8115be6`.
+2. `test_the_same_sentences_in_every_outside_state` failed once with `steps_pending` / `seal`. `notebook.save_entry` writes the note, then render writes `notebook.sha256` with `os.replace`. On Windows that replace raises `PermissionError` when the seal file is busy. A held handle reproduced the same `WinError 5`. Two writers sharing `notebook.sha256.tmp` reproduced `WinError 32`. The isolated test passed because the busy window is brief. The seal write now uses a unique temp name and retries the replace. Commit `b0fa5f4`.
+3. A parent link said today rendered as `Related: Ellis (uncertain)`. `parent_of` freshness is None, so the link had not expired. `believed` still returns `uncertain` / `single_source` because promotion stays closed. The assembler printed that state. A current parent link now renders without that label. Commit `11f211d`.
+
+### Item 2, five `zola_memory` runs
+
+| Run | Result | Tests | Wall | Unittest |
+|---|---|---|---|---|
+| 1 | OK | 601 | 75.947 s | 74.560 s |
+| 2 | OK | 601 | 76.391 s | 74.790 s |
+| 3 | OK | 601 | 80.361 s | 78.905 s |
+| 4 | OK | 601 | 79.488 s | 78.205 s |
+| 5 | OK | 601 | 77.597 s | 76.249 s |
+
+Those logs had no FAILED or ERROR.
+
+### Item 3, new rendered text
+
+```
+Related: Corin
+```
+
+### Known issue
+
+N33, "I think the Jetta is leaking oil.", became a fact. Recorded. The 122 rows and the exam were not retuned.
+
+### Dev
+
+This pass did not open Zola and did not write the dev store. The Stop B live-check rows remain: Ellis, Sable, Tamsin, Passport, Crosstrek, Ascent, Sportage. The earlier Sable double claims are still there. Zola is closed. No `-wal` or `-shm` beside the database.
+
+### Suite times
+
+Full memory suites, Zola closed, after the three fixes:
+
+| Suite | Result | Tests | Wall | Unittest |
+|---|---|---|---|---|
+| zola_memory | OK | 601 | 78.211 s | 76.945 s |
+| zola_memory_cutover | OK | 115 | 42.591 s | 42.228 s |
+| zola_memory_after | OK | 56 | 23.222 s | 22.471 s |
+| zola_memory_slow | OK | 47 | 65.908 s | 65.188 s |
+| zola_memory_slow_forget | OK | 3 | 35.484 s | 35.262 s |
+| zola_memory_slow_live | OK | 1 | 16.557 s | 16.339 s |
+| zola_workspace | OK | 630 | 98.503 s | 97.553 s |
+
+Log search: those suite logs had no FAILED or ERROR. `zola_memory` stayed under TimeoutSec 120.
+
+### Promote gate
+
+No other job was running. Zola was closed. Run `20261224-160641`. OVERALL PASS, exit 0. Commit `11f211d87d1a47413ca08eb14887ea193d6a26c6`, dirty false before and after.
+
+| Suite | Result | Pass | Floor | Seconds |
+|---|---|---|---|---|
+| client_checks | PASS | 438 | 424 | 29.483 |
+| stable_scripts | PASS | 60 | 60 | 189.176 |
+| dev_tools | PASS | 16 | 16 | 5.291 |
+| zola_workspace | PASS | 630 | 630 | 98.236 |
+| zola_memory | PASS | 601 | 529 | 79.778 |
+| zola_memory_cutover | PASS | 115 | 115 | 42.115 |
+| zola_memory_after | PASS | 56 | 36 | 24.378 |
+| zola_memory_slow | PASS | 47 | 47 | 65.709 |
+| zola_memory_slow_forget | PASS | 3 | 3 | 36.284 |
+| zola_memory_slow_live | PASS | 1 | 1 | 16.884 |
+| zola_tools | PASS | 44 | 44 | 0.454 |
+| zola_phone | PASS | 72 | 72 | 27.682 |
+| speech_owner | PASS | 69 | 69 | 3.5 |
+| kotlin_unit | PASS | 98 | 98 | 27.741 |
+| assemble_debug | PASS | 1 | 1 | 15.799 |
+| gate_self | PASS | 34 | 34 | 51.162 |
+
+Floors held. TimeoutSec stayed 120. Gate log search: no FAILED or ERROR.
+
+Diff since the base: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Part2_StopB.diff` (UTF-8).
+
+STOP. Phase C is not started.
