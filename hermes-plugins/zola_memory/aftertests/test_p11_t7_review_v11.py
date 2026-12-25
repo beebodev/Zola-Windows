@@ -327,3 +327,30 @@ class ReviewV11Tests(unittest.TestCase):
         shown = self._search("ribbon")
         self.assertNotIn("ribbon", shown, shown)
         self.assertTrue(self._transcript_has("ribbon"))
+
+    def test_the_person_named_just_before_is_meant(self) -> None:
+        self._keep(
+            "My son's name is Hale.",
+            lambda said: [{"who": "I", "predicate": "parent_of", "what": "Hale"}],
+        )
+        first = "My son's name is Corin."
+        self._keep(first, lambda said: [{"who": "I", "predicate": "parent_of", "what": "Corin"}])
+        self._turn(first, reply="Got it — your son's name is Corin.")
+        pronoun = "He drives a green Outback."
+        self.provider.on_turn_start(self._turn_n + 1, pronoun, turn_id="t-pronoun")
+        conn = store.open_store(self.home)
+        try:
+            previous = assembler._previous_exchange(conn, "s-v11")
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query=pronoun,
+                budget_chars=4000,
+                session_id="s-v11",
+            )
+        finally:
+            conn.close()
+        self.assertIn("Corin", previous)
+        self.assertIn("He means Corin.", shown.text, shown.text)
+        self.assertNotIn("More than one person matches.", shown.text, shown.text)

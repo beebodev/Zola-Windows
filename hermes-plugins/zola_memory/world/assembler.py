@@ -461,20 +461,36 @@ def _query_pronoun(query: str) -> bool:
     return bool(words & {"he", "she", "him", "her", "his"})
 
 
-def _previous_exchange(conn, session_id: str) -> str:
+def _previous_row(conn, session_id: str):
     if not session_id:
-        return ""
+        return None
     try:
-        row = conn.execute(
+        return conn.execute(
             "SELECT user_text, assistant_text FROM pending_turns "
             "WHERE session_id = ? ORDER BY turn_index DESC LIMIT 1",
             (session_id,),
         ).fetchone()
     except sqlite3.Error:
-        return ""
+        return None
+
+
+def _previous_exchange(conn, session_id: str) -> str:
+    row = _previous_row(conn, session_id)
     if row is None:
         return ""
     return (str(row["user_text"] or "") + "\n" + str(row["assistant_text"] or "")).strip()
+
+
+def _known_people(conn, names: list) -> list:
+    found = []
+    for name in names:
+        row = conn.execute(
+            "SELECT id FROM entities WHERE name = ? LIMIT 1",
+            (name,),
+        ).fetchone()
+        if row is not None and name not in found:
+            found.append(name)
+    return found
 
 
 def _pronoun_referent(conn, query: str, session_id: str) -> dict:
@@ -485,13 +501,20 @@ def _pronoun_referent(conn, query: str, session_id: str) -> dict:
         from . import bound
     except ImportError:
         from world import bound
-    previous = _previous_exchange(conn, session_id)
-    if not previous:
+    row = _previous_row(conn, session_id)
+    if row is None:
         return {}
-    people = bound._people(previous)
+    said = str(row["user_text"] or "")
+    people = bound._people(said)
     if len(people) == 1:
         return {"name": people[0]}
     if len(people) > 1:
+        return {"ask": True}
+    reply = str(row["assistant_text"] or "")
+    named = _known_people(conn, bound._people(reply))
+    if len(named) == 1:
+        return {"name": named[0]}
+    if len(named) > 1:
         return {"ask": True}
     return {}
 
