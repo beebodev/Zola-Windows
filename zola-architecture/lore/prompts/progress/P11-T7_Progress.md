@@ -1920,3 +1920,76 @@ Dev profile now: `user_char_limit` **4000**, `memory_char_limit` **4400**. Uncha
 Those files are loaded into the system-prompt snapshot when the profile flags are on. A larger limit lets the renderer show more characters on every turn of that session. Hermes' own note is about 1375 characters for about 500 tokens, so 4000 characters is about 1450 tokens and 4400 is about 1600. Raising both limits by 2000 would add up to 4000 characters, about 1450 tokens, to that snapshot. Local format of those blocks is under 0.01 ms. Live model time for the extra tokens was not measured.
 
 Recommend keeping 4000 / 4400. The store now keeps a line even when the file is full, and a matching question still finds a line the file left out. Brian decides.
+
+### What was built
+
+Commits `9ef8b8a` and `4218113`. Nothing he says is refused because the notebook is full. The renderer shows what fits, in the decided order, and never writes a file over the limit. A correction hides the replaced line from the file; the old row stays. An over-full notebook at start stays ready. A left-out line is still found by a matching question. Family and vehicle names for the show-first band come from `believed`. A correction hides a line through `notebook.hide_from_file`. A busy `memory_status.json` is retried with a unique temp name.
+
+The Frontier cause was the missing previous exchange. Assemble now reads the latest pending turn. One person named there adds "He means NAME." / "She means NAME." Two people add "More than one person matches. Name each one, or ask which." The fact step uses the previous user line when it names exactly one person, else that line plus her reply.
+
+### Forget, then the live check
+
+Production forget on zola-dev, before: `USER.md` 3996, `MEMORY.md` 3353, 18 matching active notes, 4 brother Hollis notes. After: `USER.md` 3272, `MEMORY.md` 3253. Test notes left the active notes and both files. Brother Hollis notes stayed: "My brother Hollis is moving to Tulsa.", "Hollis starts his new job on Monday.", "Hollis and Mara got engaged.", "I told Hollis he could borrow the trailer in July." Friend Hollis `2ba27c7b-fca2-4c84-a286-e2d93f19bf2f` is archived. Unarchived test entities: none. Test episodes and claims remain in the store; archive hides them.
+
+The name check is `C:\Users\test\Dev\zola-spikes\scratch\p11_t7_name_check.py`. It refused filler phrases already in dev. Live names Perrin, blue Outback, and Tacoma were free.
+
+Filler brought `USER.md` to 3999 / 4000, with 84 saved lines left out. Worktree Release client, session `f0e2c08c`, memory ready `startup_id` 8084.
+
+- "My son's name is Perrin." → "Good to know. Also, the notebook was changed outside my memory and then restored."
+- "He drives a blue Outback." → "Perrin drives a blue Outback."
+- "Actually Perrin drives the Tacoma now." → "Got it — Perrin drives the Tacoma now."
+- "The Tacoma won't start." → "That's unfortunate."
+
+She did not mention space. The store kept all four lines. "He drives a blue Outback." stayed in the store with `in_file` 0. Facts written: `parent_of` Perrin, `uses` the Tacoma, `running_state` "The Tacoma won't start."
+
+Closed and reopened. New session `c0e5ee61`, memory ready `startup_id` 1492. `USER.md` 3992, `MEMORY.md` 3296.
+
+- "What does Perrin drive?" → "Perrin drives the Tacoma."
+- "What's wrong with the car?" → "The Tacoma won't start."
+
+She answered from what was kept, and did not mention space. Zola is closed.
+
+### Suite times
+
+Full memory suites, Zola closed, after the census and status-write fix:
+
+| Suite | Result | Tests | Unittest |
+|---|---|---|---|
+| zola_memory | OK | 601 | 60.425 s |
+| zola_memory_cutover | OK | 118 | 34.982 s |
+| zola_memory_after | OK | 59 | 19.872 s |
+| zola_memory_slow | OK | 47 | 62.227 s |
+| zola_memory_slow_forget | OK | 3 | 32.275 s |
+| zola_memory_slow_live | OK | 1 | 17.112 s |
+| zola_workspace | OK | 630 | 89.437 s |
+
+Those suite logs had no FAILED or ERROR. `zola_memory` stayed under TimeoutSec 120.
+
+### Promote gate
+
+No other job was running. Zola was closed. Run `20261225-092320`. OVERALL PASS, exit 0. Commit `42181135f4bb79a72d9cba62307c16a3e37cf83d`, dirty false before and after.
+
+| Suite | Result | Pass | Floor | Seconds |
+|---|---|---|---|---|
+| client_checks | PASS | 438 | 424 | 28.044 |
+| stable_scripts | PASS | 60 | 60 | 178.985 |
+| dev_tools | PASS | 16 | 16 | 4.116 |
+| zola_workspace | PASS | 630 | 630 | 90.641 |
+| zola_memory | PASS | 601 | 529 | 104.361 |
+| zola_memory_cutover | PASS | 118 | 115 | 42.159 |
+| zola_memory_after | PASS | 59 | 36 | 28.995 |
+| zola_memory_slow | PASS | 47 | 47 | 61.453 |
+| zola_memory_slow_forget | PASS | 3 | 3 | 32.547 |
+| zola_memory_slow_live | PASS | 1 | 1 | 16.129 |
+| zola_tools | PASS | 44 | 44 | 0.274 |
+| zola_phone | PASS | 72 | 72 | 21.219 |
+| speech_owner | PASS | 69 | 69 | 3.302 |
+| kotlin_unit | PASS | 98 | 98 | 28.378 |
+| assemble_debug | PASS | 1 | 1 | 15 |
+| gate_self | PASS | 34 | 34 | 43.461 |
+
+Floors held. TimeoutSec stayed 120. Gate log search: no FAILED or ERROR.
+
+Diff since the last Stop B report: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Notebook_Full_StopB.diff` (UTF-8).
+
+STOP. Phase C is not started.
