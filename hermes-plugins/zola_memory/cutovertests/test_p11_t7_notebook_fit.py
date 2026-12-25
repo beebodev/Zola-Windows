@@ -6,6 +6,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 import uuid
 from datetime import datetime, timezone
@@ -122,3 +123,22 @@ class NotebookFitTests(unittest.TestCase):
         self.assertLessEqual(len(user), 260)
         self.assertEqual(self._snapshot(), before)
         self.assertGreater(len(before), 0)
+
+    def test_status_write_survives_a_busy_status_file(self) -> None:
+        notebook.write_status(self.home, ready=False, startup_id="1", reason="startup")
+        path = notebook.status_path(self.home)
+        held = open(path, "r+b")
+        closer = threading.Timer(0.03, held.close)
+        closer.start()
+        try:
+            notebook.write_status(self.home, ready=True, startup_id="2", reason="ok")
+        finally:
+            closer.cancel()
+            try:
+                held.close()
+            except OSError:
+                pass
+        status = notebook.read_status(self.home)
+        self.assertTrue(status.get("ready"), status)
+        self.assertEqual(status.get("startup_id"), "2")
+        self.assertEqual(status.get("reason"), "ok")

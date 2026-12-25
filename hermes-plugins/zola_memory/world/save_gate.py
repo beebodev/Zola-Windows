@@ -697,29 +697,47 @@ def _store_claim(payload: dict, ctx: dict) -> str:
     )
 
 
+def _claim_party_names(conn, claim_id: str) -> tuple:
+    try:
+        from . import claim_engine
+    except ImportError:
+        from world import claim_engine
+    rows = claim_engine.load_claims_by_ids(conn, [claim_id])
+    if not rows:
+        return "", ""
+    row = rows[0]
+    person = ""
+    subject_id = str(row.get("subject_id") or "")
+    if subject_id and subject_id != "principal":
+        found = conn.execute(
+            "SELECT name FROM entities WHERE id = ?", (subject_id,)
+        ).fetchone()
+        if found is not None:
+            person = str(found["name"] or "")
+    old = str(row.get("value_text") or "")
+    object_id = str(row.get("object_entity_id") or "")
+    if object_id:
+        found = conn.execute(
+            "SELECT name FROM entities WHERE id = ?", (object_id,)
+        ).fetchone()
+        if found is not None:
+            old = str(found["name"] or "") or old
+    return person, old
+
+
 def _hide_replaced_line(ctx: dict, claim_id: str, payload: dict) -> None:
     """A correction hides the line it replaced. The old row stays as history."""
     conn = ctx.get("conn")
     if conn is None or not claim_id:
         return
-    row = conn.execute(
-        "SELECT c.predicate, sub.name, COALESCE(obj.name, '') "
-        "FROM claims c JOIN entities sub ON sub.id = c.subject_id "
-        "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
-        "WHERE c.id = ?",
-        (claim_id,),
-    ).fetchone()
-    if row is None:
-        return
-    person = str(row[1] or "")
-    old = str(row[2] or "")
+    person, old = _claim_party_names(conn, claim_id)
     new = str(payload.get("what") or "")
     if not old:
         return
     old_key = old.casefold()
     new_key = new.casefold()
     person_key = person.casefold()
-    hidden = 0
+    hide_ids = []
     for note in conn.execute(
         "SELECT id, text FROM notebook_entries WHERE record_state = 'active' AND in_file = 1"
     ):
@@ -735,14 +753,9 @@ def _hide_replaced_line(ctx: dict, claim_id: str, payload: dict) -> None:
             words = bound.words(text)
             if not words or words[0] not in {"he", "she", "him", "her", "his"}:
                 continue
-        conn.execute(
-            "UPDATE notebook_entries SET in_file = 0 WHERE id = ?",
-            (note["id"],),
-        )
-        hidden += 1
-    if hidden:
-        conn.commit()
-        notebook.render(conn, notebook.profile_home())
+        hide_ids.append(note["id"])
+    if hide_ids:
+        notebook.hide_from_file(conn, notebook.profile_home(), hide_ids)
 
 
 def _revise(ctx: dict, target: str, payload: dict, kind: str) -> str:

@@ -6,6 +6,8 @@ import hashlib
 import os
 import re
 import sqlite3
+import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -248,9 +250,23 @@ def write_status(hermes_home: Path, *, ready: bool, startup_id: str, reason: str
         '{"ready":%s,"startup_id":"%s","reason":"%s"}\n'
         % ("true" if ready else "false", startup_id, reason)
     )
-    tmp = path.with_suffix(".json.tmp")
+    tmp = path.with_name(
+        "%s.%s.%s.tmp" % (path.name, os.getpid(), threading.get_ident())
+    )
     tmp.write_text(body, encoding="utf-8")
-    os.replace(tmp, path)
+    last = None
+    for attempt in range(8):
+        try:
+            os.replace(tmp, path)
+            return
+        except OSError as exc:
+            last = exc
+            time.sleep(0.01 * (attempt + 1))
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
+    raise last
 
 
 def read_status(hermes_home: Path) -> Dict[str, Any]:
@@ -499,27 +515,67 @@ def _row_stamp(row: Any) -> Tuple[str, str, str]:
     )
 
 
+def _entity_name(conn: sqlite3.Connection, entity_id: str) -> str:
+    if not entity_id or entity_id == "principal":
+        return ""
+    try:
+        row = conn.execute(
+            "SELECT name FROM entities WHERE id = ?", (entity_id,)
+        ).fetchone()
+    except sqlite3.Error:
+        return ""
+    if row is None:
+        return ""
+    return str(row["name"] or "").strip()
+
+
+def _judged_values(judged) -> list:
+    if isinstance(judged, list):
+        return judged
+    if isinstance(judged, dict):
+        return [judged]
+    return []
+
+
 def _family_vehicle_names(conn: sqlite3.Connection) -> set:
     names = set()
     try:
-        rows = conn.execute(
-            "SELECT c.predicate, sub.name, COALESCE(obj.name, '') "
-            "FROM claims c JOIN entities sub ON sub.id = c.subject_id "
-            "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
-            "WHERE c.record_state = 'active' AND (c.valid_to IS NULL OR c.valid_to = '')"
-        ).fetchall()
+        from . import believed
+    except ImportError:
+        from world import believed
+    try:
+        rows = conn.execute("SELECT id, name FROM entities").fetchall()
     except sqlite3.Error:
         return names
-    family = {"parent_of", "partner_of"}
-    vehicle = {"owns", "uses", "running_state", "in_shop"}
+    predicates = (
+        "parent_of",
+        "partner_of",
+        "owns",
+        "uses",
+        "running_state",
+        "in_shop",
+    )
     for row in rows:
-        predicate = str(row[0] or "")
-        if predicate not in family and predicate not in vehicle:
-            continue
-        for name in (row[1], row[2]):
-            text = str(name or "").strip()
-            if text and text != "principal":
-                names.add(text)
+        entity_id = str(row["id"] or "")
+        subject = str(row["name"] or "").strip()
+        if subject and subject != "principal":
+            subject_name = subject
+        else:
+            subject_name = ""
+        for predicate in predicates:
+            try:
+                judged = believed.believed(conn, entity_id, predicate)
+            except Exception:
+                continue
+            for item in _judged_values(judged):
+                if item.get("state") in (None, "unknown") or item.get("reason") == "ended":
+                    continue
+                if subject_name:
+                    names.add(subject_name)
+                value = item.get("value")
+                object_name = _entity_name(conn, str(value or ""))
+                if object_name:
+                    names.add(object_name)
     return names
 
 
@@ -818,6 +874,27 @@ def latest_note_stamp(conn: sqlite3.Connection, session_id: str) -> str:
     if row is None or not row["indexed_at"]:
         return ""
     return str(row["indexed_at"])
+
+
+def hide_from_file(conn: sqlite3.Connection, hermes_home: Path, entry_ids: Sequence[str]) -> int:
+    """Hide notes from the notebook file. The rows stay in the store."""
+    ids = [str(entry_id) for entry_id in entry_ids if entry_id]
+    if not ids:
+        return 0
+    hidden = 0
+    with store.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        for entry_id in ids:
+            cur = conn.execute(
+                "UPDATE notebook_entries SET in_file = 0 "
+                "WHERE id = ? AND record_state = 'active' AND in_file = 1",
+                (entry_id,),
+            )
+            hidden += int(cur.rowcount or 0)
+        conn.commit()
+    if hidden:
+        render(conn, hermes_home)
+    return hidden
 
 
 def drop_session_text(conn: sqlite3.Connection, hermes_home: Path, session_id: str, text: str) -> bool:
