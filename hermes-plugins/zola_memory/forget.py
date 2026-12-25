@@ -1597,6 +1597,144 @@ def transform_tool_result_hook(*, tool_name: str = "", result: Any = None, **kwa
     return None
 
 
+_SEARCH_HIDES = "search_hides"
+
+
+def _hide_phrases(conn: sqlite3.Connection) -> List[str]:
+    found: List[str] = []
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    raw = _store.meta_get(conn, _SEARCH_HIDES) or "[]"
+    try:
+        stored = json.loads(raw)
+    except Exception:
+        stored = []
+    if isinstance(stored, list):
+        for item in stored:
+            text = " ".join(str(item or "").split())
+            if text and text not in found:
+                found.append(text)
+    try:
+        for row in conn.execute(
+            "SELECT e.name FROM suppression s JOIN entities e ON e.id = s.entity_id "
+            "WHERE s.record_kind = 'archive' AND s.lifted_at IS NULL"
+        ):
+            text = " ".join(str(row[0] or "").split())
+            if text and text not in found:
+                found.append(text)
+    except sqlite3.Error:
+        pass
+    try:
+        for row in conn.execute(
+            "SELECT text FROM notebook_entries WHERE record_state IN ('forgotten', 'set_aside')"
+        ):
+            text = " ".join(str(row[0] or "").split())
+            if text and text not in found:
+                found.append(text)
+    except sqlite3.Error:
+        pass
+    found.sort(key=len, reverse=True)
+    return found
+
+
+def remember_search_hides(conn: sqlite3.Connection, phrases: Sequence[str]) -> None:
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    current = _hide_phrases(conn)
+    for phrase in phrases:
+        text = " ".join(str(phrase or "").split())
+        if len(text) < 3:
+            continue
+        if text not in current:
+            current.append(text)
+    _store.meta_set(conn, _SEARCH_HIDES, json.dumps(current, ensure_ascii=False))
+
+
+def hide_forgotten_search(result: Any) -> Any:
+    """Drop forgotten names and lines from a session_search result. Transcripts stay."""
+    if not isinstance(result, str) or not result:
+        return result
+    home = os.environ.get("HERMES_HOME") or ""
+    if not home:
+        return result
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    conn = None
+    try:
+        conn = _store.open_store(Path(home))
+        needles = _hide_phrases(conn)
+    except Exception:
+        return result
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    try:
+        payload = json.loads(result)
+    except Exception:
+        payload = None
+    if isinstance(payload, dict):
+        query = str(payload.get("query") or "")
+        if query and any(query.casefold() in needle.casefold() or needle.casefold() in query.casefold() for needle in needles):
+            payload["query"] = ""
+        kept = []
+        for item in payload.get("results") or []:
+            blob = json.dumps(item, ensure_ascii=False).replace(">>>", "").replace("<<<", "")
+            if any(needle.casefold() in blob.casefold() for needle in needles if len(needle) >= 3):
+                continue
+            kept.append(item)
+        if "results" in payload:
+            payload["results"] = kept
+            payload["count"] = len(kept)
+        hidden = json.dumps(payload, ensure_ascii=False)
+    else:
+        hidden = result
+    for needle in needles:
+        if len(needle) < 3:
+            continue
+        hidden = re.sub(re.escape(needle), "", hidden, flags=re.IGNORECASE)
+    return hidden
+
+
+def _source_hide_phrases(conn: sqlite3.Connection, item_id: str, item_hash: str) -> List[str]:
+    found: List[str] = []
+    try:
+        for row in conn.execute("SELECT source_ref, value_text FROM claims"):
+            ref = str(row["source_ref"] or "")
+            if ref and _plain_hash(ref) == item_hash:
+                text = " ".join(str(row["value_text"] or "").split())
+                if text:
+                    found.append(text)
+    except sqlite3.Error:
+        pass
+    proactive = _open_proactive()
+    if proactive is not None:
+        try:
+            for row in proactive.execute("SELECT idempotency_key, subject, body FROM items"):
+                key = str(row["idempotency_key"] or "")
+                if key and (_plain_hash(key) == item_hash or key == item_id or key.endswith(item_id)):
+                    for field in ("subject", "body"):
+                        text = " ".join(str(row[field] or "").split())
+                        if text:
+                            found.append(text)
+        except Exception:
+            pass
+        finally:
+            try:
+                proactive.close()
+            except Exception:
+                pass
+    return found
+
+
 def _audit_cutoff() -> str:
     from datetime import datetime, timedelta, timezone
 
@@ -3474,6 +3612,13 @@ def _empty(reason: str, state: str = "complete") -> Dict[str, Any]:
 def _open_proactive():
     mod = _proactive_module()
     if mod is None:
+        try:
+            import proactive_store as mod
+        except ImportError:
+            return None
+        if getattr(mod, "PROACTIVE_STORE_MARKER", None) != "p9-store":
+            return None
+    if mod is None:
         return None
     home = os.environ.get("HERMES_HOME") or ""
     if not home:
@@ -3775,6 +3920,11 @@ def run_source_forget(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[st
     key = str(spec.get("source_key") or ("gmail:" + item_id))
     digest = _plain_hash(key)
     try:
+        remember_search_hides(conn, _source_hide_phrases(conn, item_id, _plain_hash(item_id)))
+        conn.commit()
+    except Exception:
+        pass
+    try:
         from . import store as _store
     except ImportError:
         import store as _store
@@ -3948,6 +4098,16 @@ def _archive(conn: sqlite3.Connection, entity_id: str) -> Dict[str, Any]:
             "VALUES (?, ?, NULL, NULL, 'archive', ?, NULL)",
             (new_id(), entity_id, _now_stamp()),
         )
+    named = conn.execute("SELECT name FROM entities WHERE id = ?", (entity_id,)).fetchone()
+    hides = [str(named[0] or "")] if named is not None else []
+    if named is not None and named[0]:
+        for row in conn.execute(
+            "SELECT text FROM notebook_entries WHERE record_state = 'active'"
+        ):
+            text = str(row[0] or "")
+            if str(named[0]).casefold() in text.casefold():
+                hides.append(text)
+    remember_search_hides(conn, hides)
     _recovery(conn, "archive", "complete", "done")
     _audit(conn, "archive", {"removed": 0})
     return {
@@ -4097,13 +4257,24 @@ def _forget_topic(conn: sqlite3.Connection, subject_id: str, group: str) -> Dict
         ):
             subjects.add(row["object_entity_id"])
     doomed: Set[str] = set()
+    hides: List[str] = []
     for predicate in predicates:
         for owner in subjects:
             for row in conn.execute(
-                "SELECT id FROM claims WHERE subject_id = ? AND predicate = ?",
+                "SELECT c.id, c.value_text, COALESCE(obj.name, '') FROM claims c "
+                "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
+                "WHERE c.subject_id = ? AND c.predicate = ?",
                 (owner, predicate),
             ):
-                doomed.add(row["id"])
+                doomed.add(row[0])
+                if row[1]:
+                    hides.append(str(row[1]))
+                if row[2]:
+                    hides.append(str(row[2]))
+                    head = str(row[2]).split()[-1]
+                    if head:
+                        hides.append(head)
+    remember_search_hides(conn, hides)
     removed = _delete_claim_ids(conn, doomed)
     _audit(conn, "topic", {"removed": removed})
     return {"ok": True, "state": "complete", "reason": "forgotten", "removed": removed, "disclosure": ""}

@@ -326,6 +326,26 @@ def forward_pre_tool(**kwargs):
     return _provider_hook("forget", "pre_tool_call_hook", "pre_tool", kwargs)
 
 
+def forward_tool_execution(**kwargs):
+    """Wrap a tool call. session_search results lose anything he asked to forget."""
+    next_call = kwargs.get("next_call")
+    args = kwargs.get("args")
+    if not callable(next_call):
+        return None
+    result = next_call(args if isinstance(args, dict) else {})
+    if str(kwargs.get("tool_name") or "") != "session_search":
+        return result
+    try:
+        package = one_provider()
+        if package is not None:
+            forget_mod = importlib.import_module(package.__name__ + ".forget")
+        else:
+            import forget as forget_mod
+        return forget_mod.hide_forgotten_search(result)
+    except Exception:
+        return result
+
+
 def forward_transform(**kwargs):
     # Capture after the tool. The result string is left to the forget hook.
     try:
