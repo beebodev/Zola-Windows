@@ -569,23 +569,13 @@ def _end_earlier_fact(payload: dict, ctx: dict, decision: dict) -> str | None:
     sale = bool(bound.is_sale(str(payload.get("said") or ""))) and predicate == "owns"
     end_named = bool(decision.get("end_named")) or sale
     found = _matching_active_claims(conn, who, predicate, what, same_object=end_named)
-    if len(found) > 1:
-        _remember_ask(conn, str(ctx.get("session_id") or ""), "Which one do you mean?")
-        return json.dumps(
-            {
-                "ok": False,
-                "state": "ask",
-                "reason": "which_one",
-                "guidance": "Which one do you mean?",
-            }
-        )
-    if len(found) == 1:
-        ended = json.loads(_revise(ctx, found[0], payload, "end"))
+    for claim_id in found:
+        ended = json.loads(_revise(ctx, claim_id, payload, "end"))
         if not ended.get("ok") and ended.get("state") not in {"complete", None}:
             if ended.get("state") == "ask":
                 return json.dumps(ended)
         else:
-            _hide_replaced_line(ctx, found[0], payload)
+            _hide_replaced_line(ctx, claim_id, payload)
     if end_named:
         return json.dumps(
             {
@@ -655,6 +645,24 @@ def _store_claim(payload: dict, ctx: dict) -> str:
         )
     if not isinstance(spec, dict):
         return json.dumps({"ok": False, "state": "refused", "reason": "not_written", "stored_as": ""})
+    already = _matching_active_claims(
+        conn,
+        str(payload.get("who") or payload.get("subject") or ""),
+        str(payload.get("predicate") or ""),
+        str(payload.get("what") or ""),
+        True,
+    )
+    if already:
+        return json.dumps(
+            {
+                "ok": True,
+                "state": "complete",
+                "stored_as": "claim",
+                "label": "claim",
+                "predicate": spec["predicate"],
+                "claim_ids": already,
+            }
+        )
     if conn.in_transaction:
         with store.locked(conn):
             conn.commit()

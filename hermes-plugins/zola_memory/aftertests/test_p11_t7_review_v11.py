@@ -354,3 +354,67 @@ class ReviewV11Tests(unittest.TestCase):
         self.assertIn("Corin", previous)
         self.assertIn("He means Corin.", shown.text, shown.text)
         self.assertNotIn("More than one person matches.", shown.text, shown.text)
+
+    def test_clarification_does_not_duplicate_and_correction_ends_every_match(self) -> None:
+        self._keep(
+            "My son's name is Hale.",
+            lambda said: [{"who": "I", "predicate": "parent_of", "what": "Hale"}],
+        )
+        first = "My son's name is Corin."
+        pronoun = "He drives a green Outback."
+        answer = "Corin."
+        correction = "Actually Corin drives the Tacoma now."
+        after_save.set_model_for_tests(
+            lambda message, previous: {
+                "proposals": [{
+                    "said": message,
+                    "about": "brian_or_people",
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                }]
+            }
+        )
+        after_save.set_fact_model_for_tests(
+            lambda said, previous: {
+                "proposals": (
+                    [{"who": "I", "predicate": "parent_of", "what": "Corin"}]
+                    if "name is Corin" in said
+                    else [{"who": "Corin", "predicate": "uses", "what": "a green Outback"}]
+                    if "Outback" in said or said.strip() == "Corin."
+                    else [{"who": "Corin", "predicate": "uses", "what": "the Tacoma", "ended": True}]
+                    if "Tacoma" in said
+                    else []
+                )
+            }
+        )
+        self._turn(first, reply="Got it — your son's name is Corin.")
+        self._turn(pronoun, reply="Which son do you mean?")
+        self._turn(answer, reply="Corin drives a green Outback.")
+        conn = store.open_store(self.home)
+        try:
+            after_answer = conn.execute(
+                "SELECT obj.name FROM claims c "
+                "JOIN entities sub ON sub.id = c.subject_id "
+                "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
+                "WHERE c.predicate = 'uses' AND sub.name = 'Corin' "
+                "AND c.record_state = 'active' AND (c.valid_to IS NULL OR c.valid_to = '')"
+            ).fetchall()
+        finally:
+            conn.close()
+        outbacks = [str(row[0]) for row in after_answer if "Outback" in str(row[0])]
+        self.assertEqual(len(outbacks), 1, after_answer)
+        self._turn(correction, reply="Corin drives the Tacoma now.")
+        conn = store.open_store(self.home)
+        try:
+            current = conn.execute(
+                "SELECT obj.name FROM claims c "
+                "JOIN entities sub ON sub.id = c.subject_id "
+                "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
+                "WHERE c.predicate = 'uses' AND sub.name = 'Corin' "
+                "AND c.record_state = 'active' AND (c.valid_to IS NULL OR c.valid_to = '')"
+            ).fetchall()
+        finally:
+            conn.close()
+        names = [str(row[0]) for row in current]
+        self.assertTrue(any("Tacoma" in name for name in names), names)
+        self.assertFalse(any("Outback" in name for name in names), names)
