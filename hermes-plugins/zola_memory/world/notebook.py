@@ -482,13 +482,17 @@ def recalled_line(row: Any) -> str:
     return "Kept. " + said_on(row) + text
 
 
+_AGE_SUFFIX = re.compile(r" · \d+ days?$")
+
+
 def stored_line(entry: str) -> str:
-    """The notebook text inside a rendered line. The date is not part of it."""
-    if entry.startswith("Said ") and len(entry) >= 17 and entry[15:17] == ". ":
-        day = entry[5:15]
+    """The notebook text inside a rendered line. The date and age are not part of it."""
+    text = entry
+    if text.startswith("Said ") and len(text) >= 17 and text[15:17] == ". ":
+        day = text[5:15]
         if day[4] == "-" and day[7] == "-" and day[:4].isdigit() and day[5:7].isdigit() and day[8:10].isdigit():
-            return entry[17:]
-    return entry
+            text = text[17:]
+    return _AGE_SUFFIX.sub("", text)
 
 
 def line_for(row: sqlite3.Row, clock: datetime) -> str:
@@ -1013,10 +1017,12 @@ def _import_file_lines_before_write(conn: sqlite3.Connection, hermes_home: Path)
             except OSError:
                 continue
             try:
+                # Any line the store has held, including forgotten, set-aside,
+                # and lines the renderer left out, is not an outside edit.
                 known = {
                     str(row["text"])
                     for row in conn.execute(
-                        "SELECT text FROM notebook_entries WHERE target = ? AND record_state = 'active'",
+                        "SELECT text FROM notebook_entries WHERE target = ?",
                         (target,),
                     )
                 }

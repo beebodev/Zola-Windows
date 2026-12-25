@@ -385,29 +385,8 @@ def handle_pre_llm_call(provider: Any, **kwargs: Any) -> Optional[dict]:
             session_id=kwargs.get("session_id") or "-",
             observer=1,
         )
-        # MEMFILE-GUARD: standalone note after the time line. Cleared at turn end.
+        # Internal notebook notices stay off the speaker turn. Restore stays silent.
         notice = ""
-        try:
-            try:
-                from . import fact_index
-            except ImportError:
-                import fact_index
-            try:
-                from . import forget as forget_mod
-            except ImportError:
-                import forget as forget_mod
-            # A background fork and a non-the speaker platform build no notice.
-            if forget_mod.is_speaker_conversation(platform, parent_session_id):
-                pending = fact_index.pending_notebook_notice(conn)
-                sid = str(kwargs.get("session_id") or "")
-                if pending and fact_index.notice_told_to_someone_else(sid):
-                    fact_index.consume_notebook_notice(conn)
-                    fact_index.clear_notice_delivered()
-                elif pending:
-                    notice = "\n\n" + pending
-                    fact_index.mark_notice_delivered(sid)
-        except Exception:
-            notice = ""
         taken = getattr(provider, "_take_back", None)
         if isinstance(taken, dict):
             if taken.get("ok"):
