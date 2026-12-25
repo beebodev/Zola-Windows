@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from dataclasses import dataclass, field
@@ -341,12 +342,13 @@ def _claim_items(
                     continue
                 if str(row.get("reason") or "") == "no_evidence":
                     continue
+                object_id = _claim_object_id(conn, row)
                 if forget.claim_withheld(
                     conn,
                     subject_id,
                     predicate,
                     str(row.get("sensitivity") or ""),
-                    str(row.get("object_entity_id") or ""),
+                    object_id,
                     str(row.get("source_party_id") or ""),
                 ):
                     continue
@@ -362,7 +364,7 @@ def _claim_items(
                 value = row.get("value")
                 if episode_text and value is not None and str(value) in episode_text:
                     continue
-                text = _render_claim(row, predicate)
+                text = _render_claim(conn, row, predicate)
                 if not text:
                     continue
                 items.append(
@@ -378,13 +380,44 @@ def _claim_items(
     return items, withheld
 
 
-def _render_claim(row: dict, predicate: str) -> str:
+_ENTITY_ID = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+
+def _claim_object_id(conn: sqlite3.Connection, row: dict) -> str:
+    named = str(row.get("object_entity_id") or "")
+    if named:
+        return named
+    value = str(row.get("value") or "")
+    if not value:
+        return ""
+    found = conn.execute("SELECT id FROM entities WHERE id = ?", (value,)).fetchone()
+    return str(found[0]) if found else ""
+
+
+def _shown_claim_value(conn: sqlite3.Connection, value) -> str:
+    text = "" if value is None else str(value)
+    if not text:
+        return ""
+    name = _entity_name(conn, text)
+    if name:
+        return name
+    if _ENTITY_ID.match(text):
+        return ""
+    return text
+
+
+def _render_claim(conn: sqlite3.Connection, row: dict, predicate: str) -> str:
     state = row.get("state") or "unknown"
     reason = row.get("reason") or ""
     value = row.get("value")
     if value is None and not row.get("named"):
         return ""
-    core = f"{predicate}: {value!s}" if value is not None else predicate
+    shown = _shown_claim_value(conn, value) if value is not None else ""
+    if value is not None and not shown:
+        return ""
+    core = f"{predicate}: {shown}" if shown else predicate
     channel = str(row.get("channel") or "").strip()
     observed = str(row.get("observed_at") or "").strip()
     if state == "disputed":
@@ -485,7 +518,10 @@ def _facts_for_name(conn, name: str) -> List[str]:
                 continue
             if str(held_row.get("reason") or "") in {"ended", "no_evidence"}:
                 continue
-            other = _entity_name(conn, str(held_row.get("value") or held_row.get("object_entity_id") or ""))
+            other_id = str(held_row.get("value") or held_row.get("object_entity_id") or "")
+            if forget.claim_withheld(conn, entity_id, predicate, str(held_row.get("sensitivity") or ""), other_id):
+                continue
+            other = _entity_name(conn, other_id)
             if other:
                 lines.append("%s %s %s." % (name, predicate, other))
     return lines
@@ -503,6 +539,11 @@ def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: b
     try:
         rows = notebook.active_entries(conn)
         archived = notebook._archived_ids(conn)
+        archived_names = {
+            _entity_name(conn, entity_id).casefold()
+            for entity_id in archived
+            if _entity_name(conn, entity_id)
+        }
     except sqlite3.Error:
         return items, withheld
     for row in rows:
@@ -510,6 +551,9 @@ def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: b
         if subject and subject in archived:
             continue
         text = str(row["text"] or "")
+        folded = text.casefold()
+        if any(name and name in folded for name in archived_names):
+            continue
         label = str(row["source_label"] or "")
         if label.startswith("shown:"):
             label = label[len("shown:"):]
@@ -591,6 +635,14 @@ def _entity_anchored_lines(conn: sqlite3.Connection, query: str) -> List[str]:
         if not isinstance(row, dict):
             continue
         child_id = row.get("value")
+        if forget.claim_withheld(
+            conn,
+            vocabulary.ANCHOR_PRINCIPAL_ID,
+            "parent_of",
+            str(row.get("sensitivity") or ""),
+            str(child_id or ""),
+        ):
+            continue
         name = _entity_name(conn, str(child_id) if child_id is not None else "")
         if "son" in q and name and not _child_fits_role(conn, name, "son"):
             continue
