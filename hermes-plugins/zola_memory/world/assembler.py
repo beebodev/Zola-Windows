@@ -432,6 +432,8 @@ def _render_claim(conn: sqlite3.Connection, row: dict, predicate: str) -> str:
         return f"{core} (disputed — {reason})"
     if channel and observed:
         core = f"{core} — {channel}, {observed}"
+    if predicate == "parent_of" and state == "uncertain":
+        return core
     if state == "uncertain":
         return f"{core} (uncertain — {reason})"
     if state == "expired":

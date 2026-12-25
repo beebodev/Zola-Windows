@@ -418,3 +418,23 @@ class ReviewV11Tests(unittest.TestCase):
         names = [str(row[0]) for row in current]
         self.assertTrue(any("Tacoma" in name for name in names), names)
         self.assertFalse(any("Outback" in name for name in names), names)
+
+    def test_a_parent_link_said_today_never_reads_uncertain(self) -> None:
+        self._keep(
+            "My son's name is Corin.",
+            lambda said: [{"who": "I", "predicate": "parent_of", "what": "Corin"}],
+        )
+        conn = store.open_store(self.home)
+        try:
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="Who is Corin?",
+                budget_chars=4000,
+            )
+        finally:
+            conn.close()
+        self.assertIn("parent_of: Corin", shown.text, shown.text)
+        self.assertNotIn("uncertain", shown.text.casefold(), shown.text)
+        self.assertNotIn("single_source", shown.text, shown.text)
