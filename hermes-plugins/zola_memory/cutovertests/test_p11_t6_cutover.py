@@ -299,7 +299,7 @@ class CutoverTests(unittest.TestCase):
     def test_renderer_never_drops_refuses_overflow(self) -> None:
         _insert(self.conn, store.TARGET_USER, "short line")
         before = self.conn.execute("SELECT COUNT(*) FROM notebook_entries").fetchone()[0]
-        refused = notebook.save_entry(
+        saved = notebook.save_entry(
             self.conn,
             self.home,
             "x" * 5000,
@@ -308,12 +308,14 @@ class CutoverTests(unittest.TestCase):
             session_id="s-clean",
             task_id="s-clean",
         )
-        self.assertEqual(refused["reason"], "notebook_full")
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM notebook_entries").fetchone()[0], before)
-        _insert(self.conn, store.TARGET_USER, "y" * 2000)
+        self.assertEqual(saved["state"], "complete")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM notebook_entries").fetchone()[0], before + 1)
         rendered = notebook.render(self.conn, self.home, limits=(20, 20))
-        self.assertEqual(rendered["status"], "import_overflow")
-        self.assertFalse(rendered["ready"])
+        self.assertTrue(rendered["ready"])
+        user = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
+        memory = (self.home / "memories" / "MEMORY.md").read_text(encoding="utf-8")
+        self.assertLessEqual(len(user), 20)
+        self.assertLessEqual(len(memory), 20)
         self.assertEqual(
             self.conn.execute("SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'active'").fetchone()[0],
             before + 1,
@@ -803,15 +805,17 @@ class CutoverTests(unittest.TestCase):
     def test_startup_failure_blocks_session(self) -> None:
         self._enable()
         mem = self.home / "memories"
-        mem.mkdir()
+        mem.mkdir(exist_ok=True)
         (mem / "USER.md").write_text("z" * 4000, encoding="utf-8")
         (mem / "MEMORY.md").write_text("", encoding="utf-8")
         completed = self._cold_serve()
         self.assertEqual(completed.returncode, 0, completed.stderr)
         name, ready, matched = completed.stdout.splitlines()[-3:]
         self.assertEqual(name, _SERVE_NAME)
-        self.assertEqual(ready, "0")
+        self.assertEqual(ready, "1")
         self.assertEqual(matched, "1")
+        user = (mem / "USER.md").read_text(encoding="utf-8")
+        self.assertLessEqual(len(user), 1375)
 
     def test_rollback_pre_cutover_backup(self) -> None:
         line = "The pre-cutover latch."

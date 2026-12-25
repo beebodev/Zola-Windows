@@ -479,6 +479,7 @@ def _run(provider, pending_id: str) -> None:
                 "turn_id": snap["turn_id"],
                 "user_message": message,
                 "previous_user_message": previous.get("user") or "",
+                "previous_assistant_message": previous.get("assistant") or "",
                 "coverage": snap["coverage"],
                 "lineage_key": snap["lineage_key"],
                 "sources": [],
@@ -521,7 +522,6 @@ def _run(provider, pending_id: str) -> None:
                 pass
             elif result.get("state") != "complete":
                 refused.append(str(result.get("reason") or "refused"))
-                continue
             kept_text = str(result.get("stored_text") or said).strip() or said
             tokens, cancelled_facts = _write_facts(
                 provider,
@@ -554,6 +554,7 @@ def _run(provider, pending_id: str) -> None:
                     "turn_id": snap["turn_id"],
                     "user_message": message,
                     "previous_user_message": previous.get("user") or "",
+                    "previous_assistant_message": previous.get("assistant") or "",
                     "coverage": snap["coverage"],
                     "lineage_key": snap["lineage_key"],
                     "sources": [],

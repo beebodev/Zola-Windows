@@ -491,6 +491,121 @@ def body_for(rows: Sequence[sqlite3.Row], target: str, clock: datetime) -> str:
     return store.ENTRY_DELIMITER.join(parts)
 
 
+def _row_stamp(row: Any) -> Tuple[str, str, str]:
+    return (
+        _field(row, "indexed_at"),
+        _field(row, "import_key"),
+        _field(row, "id"),
+    )
+
+
+def _family_vehicle_names(conn: sqlite3.Connection) -> set:
+    names = set()
+    try:
+        rows = conn.execute(
+            "SELECT c.predicate, sub.name, COALESCE(obj.name, '') "
+            "FROM claims c JOIN entities sub ON sub.id = c.subject_id "
+            "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
+            "WHERE c.record_state = 'active' AND (c.valid_to IS NULL OR c.valid_to = '')"
+        ).fetchall()
+    except sqlite3.Error:
+        return names
+    family = {"parent_of", "partner_of"}
+    vehicle = {"owns", "uses", "running_state", "in_shop"}
+    for row in rows:
+        predicate = str(row[0] or "")
+        if predicate not in family and predicate not in vehicle:
+            continue
+        for name in (row[1], row[2]):
+            text = str(name or "").strip()
+            if text and text != "principal":
+                names.add(text)
+    return names
+
+
+def _identity_or_preference(text: str) -> bool:
+    folded = str(text or "").strip().casefold()
+    return folded.startswith("[identity]") or folded.startswith("[preference]")
+
+
+def _family_or_vehicle_line(text: str, names: set) -> bool:
+    blob = str(text or "")
+    folded = blob.casefold()
+    if any(name and name.casefold() in folded for name in names):
+        return True
+    try:
+        from . import bound
+    except ImportError:
+        from world import bound
+    if bound._vehicles(blob):
+        return True
+    return bool(set(bound.words(blob)) & bound._ROLE)
+
+
+def _newest_save_id(rows: Sequence[Any], target: str) -> str:
+    newest = None
+    for row in rows:
+        if _field(row, "target") != target or _field(row, "origin_class") != "save":
+            continue
+        if newest is None or _row_stamp(row) > _row_stamp(newest):
+            newest = row
+    return _field(newest, "id") if newest is not None else ""
+
+
+def _drop_band(row: Any, *, newest_id: str, names: set) -> int:
+    """Lower drops first. Show-first lines stay until the lower bands are gone."""
+    origin = _field(row, "origin_class")
+    text = _field(row, "text")
+    row_id = _field(row, "id")
+    try:
+        in_file = row["in_file"]
+    except (KeyError, IndexError, TypeError):
+        in_file = 1
+    if in_file is not None and int(in_file) == 0:
+        return 2
+    if row_id and row_id == newest_id:
+        return 100
+    if _family_or_vehicle_line(text, names):
+        return 90
+    if _identity_or_preference(text):
+        return 80
+    if origin == "unknown":
+        return 0
+    if origin == "notify":
+        return 1
+    return 3
+
+
+def fitted_rows(
+    conn: sqlite3.Connection,
+    rows: Sequence[Any],
+    target: str,
+    limit: int,
+    clock: datetime,
+) -> List[Any]:
+    """Rows for one file that fit the limit. The store is not changed."""
+    chosen = [row for row in rows if _field(row, "target") == target]
+    if len(body_for(chosen, target, clock)) <= limit:
+        return chosen
+    names = _family_vehicle_names(conn)
+    newest_id = _newest_save_id(chosen, target)
+    kept = list(chosen)
+    order = sorted(
+        kept,
+        key=lambda row: (
+            _drop_band(row, newest_id=newest_id, names=names),
+            _row_stamp(row),
+        ),
+    )
+    for row in order:
+        if len(body_for(kept, target, clock)) <= limit:
+            break
+        kept = [item for item in kept if _field(item, "id") != _field(row, "id")]
+    if len(body_for(kept, target, clock)) > limit:
+        return []
+    return kept
+
+
 _TEST_HOME: Optional[Path] = None
 
 
@@ -540,7 +655,7 @@ def save_entry(
     ensure_entity=None,
     check_ran: int = 1,
 ) -> Dict[str, Any]:
-    """One notebook save. Sensitivity is required. A full notebook is refused."""
+    """One notebook save. Sensitivity is required. A full notebook still keeps the line."""
     # P11-T6: the old save rule runs on this text, then the store, then the renderer.
     cleaned = normalize_text(text)
     if not cleaned:
@@ -576,17 +691,6 @@ def save_entry(
     if target is None:
         return _refused("missing_about", "Say you did not keep it.")
     key = import_key(target, cleaned)
-    extra = {
-        "target": target,
-        "origin_class": "save",
-        "text": cleaned,
-        "about_time": "",
-        "sensitivity": sensitivity,
-        "subject_entity_id": "",
-        "name_key": "",
-    }
-    if sensitivity != "sensitive" and not fits(conn, hermes_home, extra=extra):
-        return _refused("notebook_full", "Say the notebook is full and you did not keep it.")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with store.locked(conn):
         conn.execute("BEGIN IMMEDIATE")
@@ -870,7 +974,7 @@ def render(
     startup_id: str = "",
     block_target: str = "",
 ) -> Dict[str, Any]:
-    """Write both notebook files from the store. Never drops a stored entry."""
+    """Write both notebook files from the store. Omit lines to fit. Do not change the store."""
     # The lock covers the file check, the rows, both files, the seal row and the seal file.
     # It is re-entrant, so a caller that already holds it is fine.
     with store.locked(conn):
@@ -903,12 +1007,14 @@ def _render_locked(
     moment = clock or datetime.now(timezone.utc)
     user_limit, memory_limit = limits or char_limits(home)
     rows = rendered_rows(conn)
-    user_body = body_for(rows, store.TARGET_USER, moment)
-    memory_body = body_for(rows, store.TARGET_MEMORY, moment)
-    if len(user_body) > user_limit or len(memory_body) > memory_limit:
-        write_status(home, ready=False, startup_id=startup_id or str(os.getpid()), reason="import_overflow")
-        memlog.write_event("zola_memory.render_failed", reason="import_overflow")
-        return {"ok": False, "status": "import_overflow", "ready": False}
+    user_rows = fitted_rows(conn, rows, store.TARGET_USER, user_limit, moment)
+    memory_rows = fitted_rows(conn, rows, store.TARGET_MEMORY, memory_limit, moment)
+    user_body = body_for(user_rows, store.TARGET_USER, moment)
+    memory_body = body_for(memory_rows, store.TARGET_MEMORY, moment)
+    if len(user_body) > user_limit:
+        user_body = ""
+    if len(memory_body) > memory_limit:
+        memory_body = ""
     mem_dir = store.memories_dir(home)
     user_path = mem_dir / "USER.md"
     memory_path = mem_dir / "MEMORY.md"

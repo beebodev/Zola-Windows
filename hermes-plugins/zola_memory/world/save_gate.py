@@ -19,6 +19,17 @@ except ImportError:
 _WHICH = "Which %s do you mean?"
 
 
+def _previous_for_party(ctx: dict) -> str:
+    """The previous user line, plus her reply when that line names no one person."""
+    user = str(ctx.get("previous_user_message") or "")
+    assistant = str(ctx.get("previous_assistant_message") or "")
+    if len(bound._people(user)) == 1:
+        return user
+    if assistant:
+        return (user + "\n" + assistant).strip()
+    return user
+
+
 def after_save_about() -> str:
     try:
         from . import after_save
@@ -573,6 +584,8 @@ def _end_earlier_fact(payload: dict, ctx: dict, decision: dict) -> str | None:
         if not ended.get("ok") and ended.get("state") not in {"complete", None}:
             if ended.get("state") == "ask":
                 return json.dumps(ended)
+        else:
+            _hide_replaced_line(ctx, found[0], payload)
     if end_named:
         return json.dumps(
             {
@@ -682,6 +695,54 @@ def _store_claim(payload: dict, ctx: dict) -> str:
             "claim_ids": result.get("claim_ids") or [],
         }
     )
+
+
+def _hide_replaced_line(ctx: dict, claim_id: str, payload: dict) -> None:
+    """A correction hides the line it replaced. The old row stays as history."""
+    conn = ctx.get("conn")
+    if conn is None or not claim_id:
+        return
+    row = conn.execute(
+        "SELECT c.predicate, sub.name, COALESCE(obj.name, '') "
+        "FROM claims c JOIN entities sub ON sub.id = c.subject_id "
+        "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
+        "WHERE c.id = ?",
+        (claim_id,),
+    ).fetchone()
+    if row is None:
+        return
+    person = str(row[1] or "")
+    old = str(row[2] or "")
+    new = str(payload.get("what") or "")
+    if not old:
+        return
+    old_key = old.casefold()
+    new_key = new.casefold()
+    person_key = person.casefold()
+    hidden = 0
+    for note in conn.execute(
+        "SELECT id, text FROM notebook_entries WHERE record_state = 'active' AND in_file = 1"
+    ):
+        text = str(note["text"] or "")
+        folded = text.casefold()
+        if old_key not in folded and not _same_vehicle(old_key, folded):
+            head = bound._vehicle_head(old)
+            if not head or head not in folded:
+                continue
+        if new_key and new_key in folded:
+            continue
+        if person_key and person_key not in folded:
+            words = bound.words(text)
+            if not words or words[0] not in {"he", "she", "him", "her", "his"}:
+                continue
+        conn.execute(
+            "UPDATE notebook_entries SET in_file = 0 WHERE id = ?",
+            (note["id"],),
+        )
+        hidden += 1
+    if hidden:
+        conn.commit()
+        notebook.render(conn, notebook.profile_home())
 
 
 def _revise(ctx: dict, target: str, payload: dict, kind: str) -> str:
@@ -1063,7 +1124,7 @@ def _save(payload: dict, ctx: dict) -> str:
     decision = bound.decide(
         proposal,
         text,
-        previous=str(ctx.get("previous_user_message") or ""),
+        previous=_previous_for_party(ctx),
         untrusted=not attributed.get("his"),
         stored=stored_vehicles,
     )
@@ -1080,7 +1141,7 @@ def _save(payload: dict, ctx: dict) -> str:
             str(payload.get("who") or ""),
             str(payload.get("what") or ""),
             text,
-            str(ctx.get("previous_user_message") or ""),
+            _previous_for_party(ctx),
         ):
             return _refuse("not_his_words", "Say you did not change it. That was not in his words.")
         found = _resolve_claim(
@@ -1106,7 +1167,7 @@ def _save(payload: dict, ctx: dict) -> str:
             if meaning.agrees(
                 text,
                 str(payload.get("value_text") or text),
-                str(ctx.get("previous_user_message") or ""),
+                _previous_for_party(ctx),
                 not attributed.get("his"),
             ) == "yes":
                 return _dispatch_op(payload, ctx)

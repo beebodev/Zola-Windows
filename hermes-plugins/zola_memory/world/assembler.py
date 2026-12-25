@@ -75,6 +75,7 @@ def assemble(
     turn_id: str = "",
     policy_ok: bool = True,
     resumed_note: str = "",
+    session_id: str = "",
 ) -> AssembleResult:
     t0 = time.perf_counter()
     gen = read_gen.current_read_generation(conn)
@@ -146,11 +147,47 @@ def assemble(
     )
     withheld += claim_withheld
     items.extend(claim_items)
+    pronoun = _pronoun_referent(conn, query or "", session_id)
     note_items, note_withheld = _notebook_items(
-        conn, caller=caller, purpose=purpose, query=query or "", policy_ok=policy_ok
+        conn,
+        caller=caller,
+        purpose=purpose,
+        query=query or "",
+        policy_ok=policy_ok,
+        referent=pronoun.get("name") or "",
     )
     withheld += note_withheld
     items.extend(note_items)
+    if pronoun.get("ask"):
+        items.append(
+            AssembledItem(
+                kind="which_x",
+                text="More than one person matches. Name each one, or ask which.",
+                state="unknown",
+                reason="ambiguous_pronoun",
+                sensitivity_class="ordinary",
+            )
+        )
+    elif pronoun.get("name"):
+        items.append(
+            AssembledItem(
+                kind="entity_anchor",
+                text="He means %s." % pronoun["name"] if _he_pronoun(query or "") else "She means %s." % pronoun["name"],
+                state="recalled",
+                reason="clear_pronoun",
+                sensitivity_class="ordinary",
+            )
+        )
+        for line in _facts_for_name(conn, pronoun["name"]):
+            items.append(
+                AssembledItem(
+                    kind="entity_anchor",
+                    text=line,
+                    state="recalled",
+                    reason="clear_pronoun",
+                    sensitivity_class="ordinary",
+                )
+            )
 
     read_gen.invoke_assemble_mid_hook(conn)
     if read_gen.is_stale(conn, gen):
@@ -373,7 +410,88 @@ def _render_claim(row: dict, predicate: str) -> str:
     return f"{core} (unknown — {reason})"
 
 
-def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: bool):
+def _he_pronoun(query: str) -> bool:
+    try:
+        from . import bound
+    except ImportError:
+        from world import bound
+    words = bound.words(query)
+    return bool(words) and words[0] in {"he", "him", "his"}
+
+
+def _query_pronoun(query: str) -> bool:
+    try:
+        from . import bound
+    except ImportError:
+        from world import bound
+    words = set(bound.words(query))
+    return bool(words & {"he", "she", "him", "her", "his"})
+
+
+def _previous_exchange(conn, session_id: str) -> str:
+    if not session_id:
+        return ""
+    try:
+        row = conn.execute(
+            "SELECT user_text, assistant_text FROM pending_turns "
+            "WHERE session_id = ? ORDER BY turn_index DESC LIMIT 1",
+            (session_id,),
+        ).fetchone()
+    except sqlite3.Error:
+        return ""
+    if row is None:
+        return ""
+    return (str(row["user_text"] or "") + "\n" + str(row["assistant_text"] or "")).strip()
+
+
+def _pronoun_referent(conn, query: str, session_id: str) -> dict:
+    """One person named in the line just before. Two people ask once."""
+    if not _query_pronoun(query):
+        return {}
+    try:
+        from . import bound
+    except ImportError:
+        from world import bound
+    previous = _previous_exchange(conn, session_id)
+    if not previous:
+        return {}
+    people = bound._people(previous)
+    if len(people) == 1:
+        return {"name": people[0]}
+    if len(people) > 1:
+        return {"ask": True}
+    return {}
+
+
+def _facts_for_name(conn, name: str) -> List[str]:
+    lines: List[str] = []
+    if not name:
+        return lines
+    row = conn.execute(
+        "SELECT id FROM entities WHERE name = ? ORDER BY created_at DESC LIMIT 1",
+        (name,),
+    ).fetchone()
+    if row is None:
+        return lines
+    entity_id = str(row[0])
+    moment = time_context.capture_now()
+    for predicate in ("uses", "owns", "parent_of"):
+        if not stages.allows(predicate):
+            continue
+        held = believed.believed(conn, entity_id, predicate, at=moment)
+        held_rows = held if isinstance(held, list) else [held]
+        for held_row in held_rows:
+            if not isinstance(held_row, dict):
+                continue
+            if str(held_row.get("reason") or "") in {"ended", "no_evidence"}:
+                continue
+            other = _entity_name(conn, str(held_row.get("value") or held_row.get("object_entity_id") or ""))
+            if other:
+                lines.append("%s %s %s." % (name, predicate, other))
+    return lines
+
+
+def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: bool, referent: str = ""):
     """Notebook lines are recalled when the question matches. Sensitive stays off the file."""
     # P11-T6: a sensitive save is served only on a matching question, under the disclosure policy.
     try:
@@ -397,6 +515,14 @@ def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: b
             label = label[len("shown:"):]
         if not notebook.entry_matches_query(text, query) and not notebook.entry_matches_query(label, query):
             continue
+        if referent and _query_pronoun(query):
+            try:
+                from . import bound
+            except ImportError:
+                from world import bound
+            words = bound.words(text)
+            if words and words[0] in {"he", "she", "him", "her", "his"} and referent.casefold() not in text.casefold():
+                continue
         text = notebook.recalled_line(row)
         sens = str(row["sensitivity"] or "ordinary")
         if sens == "sensitive" and not policy_ok:

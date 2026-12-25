@@ -1890,3 +1890,33 @@ Floors held. TimeoutSec stayed 120. Gate log search: no FAILED or ERROR.
 Diff since the base: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Part2_StopB.diff` (UTF-8).
 
 STOP. Phase C is not started.
+
+## Full notebook decision
+
+Brian: "I agree on the fix." Nothing he says is refused because the notebook is full. The store keeps the line, facts are still written, and the renderer chooses what to show. She says nothing about space. A correction hides the line it replaced; the old row stays. An over-full notebook renders what fits and memory stays ready. `user_char_limit` and `memory_char_limit` were not changed.
+
+### Stable, from code and sizes only
+
+No live read of stable.
+
+T6 was never promoted, so stable still uses Hermes `MemoryStore`, not this notebook gate. Hermes refuses an add that would pass the limit and leaves existing entries loaded (`memory_tool_store.py` 237–253). It does not drop old lines. An over-full file on load stays loaded and later adds are refused (`memory_tool_store.py` 134–140).
+
+Last recorded stable sizes, from the T6 close with stable closed: `USER.md` **2320**, `MEMORY.md` **244**. Lore says the live profile should use 4000 / 4400. Against those limits, those sizes are not near the cap: 2320 / 4000 and 244 / 4400. Against Hermes defaults 1375 / 2200, that `USER.md` size would already be over 1375. T6 did not open stable's `config.yaml`, so which pair stable actually applies is not confirmed here. Current size after 16 Dec is unknown without a live read.
+
+### Frontier pronoun
+
+The Frontier line was not the turn right after "My son's name is Dorian." On that first turn assemble showed Ellis and Tamsin as sons, plus "More than one person matches." She asked whether Dorian was another son. He said "He is another son." Then "He drives a green Frontier."
+
+On the Frontier turn she was given the current line, an episode that Ellis drives a green Passport, four `parent_of` rows as raw ids, and kept notes including "He drives a green Passport.", "He drives a silver Sportage.", and "He is another son". The Dorian name line was not in that matched background. The previous user line had no name. The previous reply had already named Dorian.
+
+She replied: "Do you mean Dorian drives the green Frontier?"
+
+Cause: the injected notes and the Ellis episode made "He" look underspecified, even though the line just before had named Dorian. The fact step had the same gap: it resolved "He" from the previous user line only, and that line was "He is another son."
+
+### Limits
+
+Dev profile now: `user_char_limit` **4000**, `memory_char_limit` **4400**. Unchanged.
+
+Those files are loaded into the system-prompt snapshot when the profile flags are on. A larger limit lets the renderer show more characters on every turn of that session. Hermes' own note is about 1375 characters for about 500 tokens, so 4000 characters is about 1450 tokens and 4400 is about 1600. Raising both limits by 2000 would add up to 4000 characters, about 1450 tokens, to that snapshot. Local format of those blocks is under 0.01 ms. Live model time for the extra tokens was not measured.
+
+Recommend keeping 4000 / 4400. The store now keeps a line even when the file is full, and a matching question still finds a line the file left out. Brian decides.

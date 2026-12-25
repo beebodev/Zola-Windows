@@ -87,6 +87,7 @@ def read_context(
         turn_id=turn_id,
         policy_ok=policy_ok,
         resumed_note=note or "",
+        session_id=session_id,
     )
     memlog.write_event(
         LOG_READ,
