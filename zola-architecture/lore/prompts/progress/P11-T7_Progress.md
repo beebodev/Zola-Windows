@@ -1992,4 +1992,102 @@ Floors held. TimeoutSec stayed 120. Gate log search: no FAILED or ERROR.
 
 Diff since the last Stop B report: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Notebook_Full_StopB.diff` (UTF-8).
 
+## Notebook full review (2026-12-25)
+
+Claude's review `claude/P11-T7_Notebook_Full_Review_v1.0.md` was not on disk. The message was binding. Notebook size stayed 4000 / 4400.
+
+### 1. The spoken notebook notice
+
+On the first live turn of the previous check she said: "Also, the notebook was changed outside my memory and then restored."
+
+That line is `fact_index.NOTEBOOK_NOTICE`. `time_context.handle_pre_llm_call` put the pending notice on the speaker turn. The notice was set because `notebook._import_file_lines_before_write` copied `USER.md` aside. Dev log: `zola_memory.notebook_file_aside` at 2026-12-25 08:42:24–08:42:58, during the filler, six times. Startup at 08:45 did not aside. The first live turn at 08:45:20 delivered the pending notice.
+
+The renderer leaving lines out was not the unknown-line cause. Omit removes lines from the file. The unknown check flags extra file lines.
+
+The filler is when the aside fired. The forget is why. The first `USER.md` aside still held forgotten and set-aside live-check lines, and held no filler lines. Those lines were no longer active store text, so the check treated them as an outside edit. A later render with a matching seal skips that check. The live aside needed the seal to miss as well.
+
+A temp-home repro of forget without render left the old line in the file and the seal still matched, so the next save rewrote the file with no notice. The live file at aside time was not the post-filler renderer output.
+
+The renderer also writes an age suffix ` · N days`. `stored_line` stripped only the `Said YYYY-MM-DD. ` prefix. When the seal missed, a renderer line with an age looked unknown.
+
+Fix, commit `731ae93`: `stored_line` also strips the age suffix. The known set is every notebook text the store has held for that file, including forgotten and set-aside rows. Renderer output and a forgotten line left in the file are not outside changes. A real outside line is still copied aside and put back. `time_context` no longer puts `NOTEBOOK_NOTICE` on the speaker turn. Brian does not hear the internal notice.
+
+After the plugin sync, the live check and the filler-sized notebook produced no new `notebook_file_aside`.
+
+### 2. Names, never ids
+
+On the Frontier turn she was given four `parent_of` rows as raw ids. `_render_claim` printed `believed` `value`, and for `parent_of` that value is the child entity id. `_claim_items` also passed `object_entity_id`, which `believed` does not return, so archive on the child did not withhold the row.
+
+Fix, commit `ddc6b4d`: assembled claims show the entity name. A value that is an entity id with no name is left out. Archive withholding uses the child id. A notebook line that names an archived person is not recalled.
+
+### 3. Leftover test people
+
+New dev conversation, session `4bc0caed`, after plugin sync. Assemble and episode retrieve for each question:
+
+- "Who is Dorian?" Assemble length 3734, 58 items. No ids. No Dorian, Callum, Ellis, Frontier, Passport, or Ranger. Claim line given: `parent_of: Perrin — conversation, 2026-12-25T08:45:31Z (uncertain — single_source)`. Episode retrieve: none. She said: "I don't have Dorian in my notes, but I'll check our earlier chats. Dorian is your son. You told me last night that he drives a green Frontier." `session_search` completed, 6107 chars.
+- "What does Callum drive?" Assemble length 359, 3 items. Same Perrin `parent_of` line, plus two kept notes that do not name Callum. No ids. Episode retrieve: none. She said: "Callum drives a red Ranger." This turn did not call `session_search`. The earlier search result was still in this conversation.
+- "Who is Ellis?" Assemble length 3734, 58 items. Same as Dorian: no leftover names, no ids, Perrin `parent_of` only. Episode retrieve: none. She said: "I'll check the earlier conversation to make sure I've got that right. Ellis is your son. You mentioned yesterday that he drives a green Passport." `session_search` completed, 6959 chars.
+
+Leftover episodes and claims gave her nothing about Dorian, Callum, or Ellis. Old conversation transcripts still did, through `session_search`. Forget does not delete transcripts. Hermes is pinned, so this pass did not change `session_search`.
+
+### Live check
+
+Name check: Harlan, Ridgeline, Pilot free. `USER.md` 3992 / 4000, 88 saved lines left out. Worktree Release client, session `cb88e6ef`, memory ready `startup_id` 24772.
+
+- "My son's name is Harlan." → "Got it — your son’s name is Harlan."
+- "He drives a green Ridgeline." → "Which son do you mean—Harlan or Perrin?" Assemble gave both sons and "More than one person matches. Name each one, or ask which." Perrin is still an open son from the previous live check.
+- "Harlan." → "Harlan drives a green Ridgeline."
+- "Actually Harlan drives the Pilot now." → "Harlan drives the Pilot now."
+
+The store kept the three Harlan lines. "He drives a green Ridgeline." stayed with `in_file` 0. Facts: `parent_of` Harlan, `uses` the Pilot. The Ridgeline `uses` row is superseded, and a second Ridgeline `uses` row is still active.
+
+Closed and reopened. New session `a586c9e9`, memory ready `startup_id` 11520. `USER.md` 3976, `MEMORY.md` 3296.
+
+- "What does Harlan drive?" → "Harlan drives the Pilot. You clarified that this morning."
+
+Assemble gave `uses: the Pilot` and the ended Ridgeline use, plus the Harlan notes. She did not mention the notebook. Zola is closed.
+
+### Suite times
+
+Full memory suites, Zola closed:
+
+| Suite | Result | Tests | Unittest |
+|---|---|---|---|
+| zola_memory | OK | 601 | 56.017 s |
+| zola_memory_cutover | OK | 121 | 30.699 s |
+| zola_memory_after | OK | 61 | 20.822 s |
+| zola_memory_slow | OK | 47 | 56.982 s |
+| zola_memory_slow_forget | OK | 3 | 29.488 s |
+| zola_memory_slow_live | OK | 1 | 14.406 s |
+| zola_workspace | OK | 630 | 89.101 s |
+
+Those suite logs had no unittest FAILED or ERROR. `zola_memory` stayed under TimeoutSec 120.
+
+### Promote gate
+
+No other job was running. Zola was closed. Run `20261225-103400`. OVERALL PASS, exit 0. Commit `ddc6b4d0458cc4faec8268f35da8e6a6ae1b47eb`, dirty false before and after.
+
+| Suite | Result | Pass | Floor | Seconds |
+|---|---|---|---|---|
+| client_checks | PASS | 438 | 424 | 27.986 |
+| stable_scripts | PASS | 60 | 60 | 142.563 |
+| dev_tools | PASS | 16 | 16 | 4.027 |
+| zola_workspace | PASS | 630 | 630 | 88.969 |
+| zola_memory | PASS | 601 | 529 | 54.505 |
+| zola_memory_cutover | PASS | 121 | 115 | 31.155 |
+| zola_memory_after | PASS | 61 | 36 | 20.818 |
+| zola_memory_slow | PASS | 47 | 47 | 57.165 |
+| zola_memory_slow_forget | PASS | 3 | 3 | 30.506 |
+| zola_memory_slow_live | PASS | 1 | 1 | 15.241 |
+| zola_tools | PASS | 44 | 44 | 0.311 |
+| zola_phone | PASS | 72 | 72 | 21.007 |
+| speech_owner | PASS | 69 | 69 | 3.232 |
+| kotlin_unit | PASS | 98 | 98 | 24.551 |
+| assemble_debug | PASS | 1 | 1 | 13.775 |
+| gate_self | PASS | 34 | 34 | 43.184 |
+
+Floors held. TimeoutSec stayed 120. Product gate logs had no unittest FAILED or ERROR. `gate_self` logs include the self-test's own FAIL cases.
+
+Diff since the last Stop B report: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Notebook_Full_Review.diff` (UTF-8).
+
 STOP. Phase C is not started.
