@@ -2090,4 +2090,99 @@ Floors held. TimeoutSec stayed 120. Product gate logs had no unittest FAILED or 
 
 Diff since the last Stop B report: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Notebook_Full_Review.diff` (UTF-8).
 
+## Notebook full review v1.1 (2026-12-25)
+
+Claude's review `claude/P11-T7_Notebook_Full_Review_v1.1.md` was not on disk. The message was binding. Brian's decision `claude/P11-T7_Decision_Forget_Old_Chats_2026-12-25.md` was not on disk. His choice, as the message quotes it: "Forget hides it from old-chat search (Recommended)". Notebook size stayed 4000 / 4400. Phase C is not started. Base remains `c1b7ed6`.
+
+### Supported session_search route
+
+Hermes stayed pinned at `345cd2b`. `session_search` is inline: `agent/inline_tool_executors.py` 96–111, and `INVOKE_TOOL_PRE_MEMORY_MANAGER_NAMES` includes it at 205. The concurrent path `invoke_tool` runs that inline executor, then `run_tool_execution_middleware` at `agent/agent_runtime_helpers.py` 2300–2305. The sequential path dispatches inline at `agent/tool_executor.py` 1506–1510 and runs sequential tool-execution middleware at 1594. `transform_tool_result` is applied in `model_tools.py` 834–851, which inline `session_search` never reaches (`agent/tool_executor.py` 1639–1643). `post_tool_call` is observer-only (`website/docs/developer-guide/observer-hooks.md` 64, 175). The supported replace route is `ctx.register_middleware("tool_execution", ...)` (`hermes_cli/plugins.py` 908–913; `website/docs/developer-guide/middleware.md` 37, 55). That middleware wraps the actual tool call and can replace the result.
+
+### 1. Forget reaches old-chat search
+
+Failing tests first: person, topic, and source forget still left the forgotten words in `invoke_tool` `session_search`. Fix, commit `0a3ae09`: discovery registers `tool_execution` middleware (`hermes-plugins/zola_memory/__init__.py` 333–334). `forward_tool_execution` replaces a `session_search` result with `hide_forgotten_search` (`command_forward.py` 329–347). Forgotten people, topics, and sources are recorded in `search_hides`. Matching hits are dropped. Transcripts stay. Commit `0268423` registered `search_hides` and kept the imports on the allowed path.
+
+### 2. The person named just before a pronoun
+
+Live session `20261225_101758_8300c8`: "My son's name is Harlan." then "He drives a green Ridgeline." She asked "Which son do you mean—Harlan or Perrin?" Assemble gave both sons and "More than one person matches. Name each one, or ask which." `_people` on the combined previous exchange treated `Got` as a person plus Harlan.
+
+Failing test first. Fix, commit `fbe8b0a`: `_pronoun_referent` (`assembler.py` 498–521) uses the previous user line first. One person there is meant. Two people ask. If that line names nobody, known people in the assistant reply are used.
+
+### 3. One current vehicle fact
+
+After "Actually Harlan drives the Pilot now.", a second Ridgeline `uses` row stayed active. Failing test first. Fix, commit `77b3c5e`: `_store_claim` does not write a fact that is already current (`save_gate.py` 648–664). `_end_earlier_fact` ends every matching earlier fact (`save_gate.py` 561–578). Commit `0268423` updated the older two-vehicle correction test to that rule.
+
+### 4. A parent link never reads uncertain
+
+Claim lines still said `(uncertain — single_source)` for a parent link said today. Failing test first. Fix, commit `6b5a7b4`: `_render_claim` returns a `parent_of` line with no uncertain label (`assembler.py` 435–436).
+
+### 5. Leftover who-questions
+
+Production `phrase_scope` forget on zola-dev archived Perrin, Harlan, a green Ridgeline, the Pilot, the Tacoma, and a blue Outback. Assemble and `session_search` for "Who is Dorian?", "Who is Ellis?", and "Who is Perrin?" had none of those names. Transcripts still held Dorian 18, Ellis 15, Perrin 8.
+
+### Live check
+
+Name check: Niall, Bronco, Sequoia free. Worktree Release client, session `d8624946`, memory ready `startup_id` 16884. `USER.md` later 3991, then 3999.
+
+- "My son's name is Niall." → "Niall—got it."
+- "He drives a green Bronco." → "Niall drives a green Bronco." Assemble on that turn: length 234, 2 items. The previous user line named only Niall.
+- "Actually Niall drives the Sequoia now." → "I'll update that. Niall drives the Sequoia now."
+
+The store kept one current Sequoia `uses` row. The Bronco `uses` row is ended. `parent_of: Niall` was given with no uncertain label.
+
+Closed and reopened. New session `a8d96ff2`, memory ready `startup_id` 24780.
+
+- "What does Niall drive?" → "Niall drives the Sequoia."
+
+"Forget Niall." She asked to remove two saved notes. "yes." She said: "Done — I set the older notes aside too. This can be undone; the old chat history still exists."
+
+Closed and reopened. New session `a80891d8`, memory ready `startup_id` 19056.
+
+- "What does Niall drive?" → "I don’t have that in my notes. I’ll check our earlier chats. I can’t find anything about Niall in my notes or earlier chats." `session_search` completed, 451 chars. Assemble and search had no Niall, Bronco, or Sequoia. Transcripts still held Niall 10, Bronco 6, Sequoia 4.
+
+Zola is closed.
+
+### Suite times
+
+Full memory suites, Zola closed:
+
+| Suite | Result | Tests | Unittest |
+|---|---|---|---|
+| zola_memory | OK | 601 | 70.543 s |
+| zola_memory_cutover | OK | 121 | 36.585 s |
+| zola_memory_after | OK | 67 | 29.432 s |
+| zola_memory_slow | OK | 47 | 63.111 s |
+| zola_memory_slow_forget | OK | 3 | 33.121 s |
+| zola_memory_slow_live | OK | 1 | 15.952 s |
+| zola_workspace | OK | 630 | 94.358 s |
+
+Those suite logs had no unittest FAILED or ERROR. `zola_memory` stayed under TimeoutSec 120.
+
+### Promote gate
+
+No other job was running. Zola was closed. Two earlier runs failed `stable_scripts` 58 / 60: cleanup could not remove a temp `Zola.lnk` because another process held it. The drill itself had passed. A later `stable_scripts` run alone passed 60. Run `20261225-120644`. OVERALL PASS, exit 0. Commit `0268423dfd8aada8e4e170a5f601448170658156`, dirty false before and after.
+
+| Suite | Result | Pass | Floor | Seconds |
+|---|---|---|---|---|
+| client_checks | PASS | 438 | 424 | 24.739 |
+| stable_scripts | PASS | 60 | 60 | 170.22 |
+| dev_tools | PASS | 16 | 16 | 4.085 |
+| zola_workspace | PASS | 630 | 630 | 96.096 |
+| zola_memory | PASS | 601 | 529 | 69.395 |
+| zola_memory_cutover | PASS | 121 | 115 | 37.267 |
+| zola_memory_after | PASS | 67 | 36 | 27.991 |
+| zola_memory_slow | PASS | 47 | 47 | 61.873 |
+| zola_memory_slow_forget | PASS | 3 | 3 | 33.303 |
+| zola_memory_slow_live | PASS | 1 | 1 | 15.791 |
+| zola_tools | PASS | 44 | 44 | 0.345 |
+| zola_phone | PASS | 72 | 72 | 27.42 |
+| speech_owner | PASS | 69 | 69 | 3.611 |
+| kotlin_unit | PASS | 98 | 98 | 29.264 |
+| assemble_debug | PASS | 1 | 1 | 15.549 |
+| gate_self | PASS | 34 | 34 | 48.532 |
+
+Floors held. TimeoutSec stayed 120. Product gate logs had no unittest FAILED or ERROR. `gate_self` logs include the self-test's own FAIL cases.
+
+Diff since the last notebook-full review report: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Notebook_Full_Review_v1.1.diff` (UTF-8).
+
 STOP. Phase C is not started.
