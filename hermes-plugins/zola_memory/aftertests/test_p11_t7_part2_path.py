@@ -1000,3 +1000,35 @@ class Part2PathTests(unittest.TestCase):
         parents = [row for row in rows if row[0] == "parent_of" and row[2] == "Liora"]
         self.assertEqual(len(uses), 1, rows)
         self.assertEqual(len(parents), 1, rows)
+
+    def test_a_parent_link_said_today_is_not_rendered_uncertain(self) -> None:
+        line = "My son's name is Corin."
+        after_save.set_model_for_tests(
+            lambda message, previous: {
+                "proposals": [{
+                    "said": line,
+                    "about": "brian_or_people",
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                }]
+            }
+        )
+        after_save.set_fact_model_for_tests(
+            lambda said, previous: {
+                "proposals": [{"who": "I", "predicate": "parent_of", "what": "Corin"}]
+            }
+        )
+        self._turn(line)
+        conn = store.open_store(self.home)
+        try:
+            recalled = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="What does my son drive?",
+                budget_chars=2000,
+            )
+        finally:
+            conn.close()
+        self.assertIn("Related: Corin", recalled.text)
+        self.assertNotIn("uncertain", recalled.text.lower(), recalled.text)

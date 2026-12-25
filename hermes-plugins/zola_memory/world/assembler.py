@@ -471,7 +471,12 @@ def _entity_anchored_lines(conn: sqlite3.Connection, query: str) -> List[str]:
         if "daughter" in q and name and not _child_fits_role(conn, name, "daughter"):
             continue
         if name:
-            lines.append(f"Related: {name} ({row.get('state', 'unknown')})")
+            # parent_of has no freshness window. A current link is not stale.
+            state = str(row.get("state") or "unknown")
+            if state in {"disputed", "ended", "expired", "unknown"}:
+                lines.append(f"Related: {name} ({state})")
+            else:
+                lines.append(f"Related: {name}")
         child_id = str(child_id) if child_id is not None else ""
         if child_id and any(token in q for token in ("drive", "drives", "car", "truck", "van")):
             for predicate in ("uses", "owns"):
