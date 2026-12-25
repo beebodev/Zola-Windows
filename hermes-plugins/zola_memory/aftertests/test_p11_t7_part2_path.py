@@ -377,7 +377,7 @@ class Part2PathTests(unittest.TestCase):
             history,
         )
 
-    def test_a_correction_with_two_earlier_vehicles_asks_once(self) -> None:
+    def test_a_correction_with_two_earlier_vehicles_ends_every_match(self) -> None:
         first = "My son Corin drives a green Outback."
         second = "Corin also drives the Ridge."
         correction = "Actually Corin drives the Tacoma now."
@@ -409,19 +409,16 @@ class Part2PathTests(unittest.TestCase):
         self._turn(second)
         self._turn(correction)
         self.assertIn(correction, self._notes())
-        active = {(row[0], row[1], row[2]) for row in self._claims()}
-        self.assertTrue(any("Outback" in str(row[2]) for row in active), active)
-        self.assertTrue(any("Ridge" in str(row[2]) for row in active), active)
         conn = store.open_store(self.home)
         try:
+            current = conn.execute(
+                "SELECT obj.name FROM claims c "
+                "JOIN entities sub ON sub.id = c.subject_id "
+                "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
+                "WHERE c.predicate = 'uses' AND sub.name = 'Corin' "
+                "AND c.record_state = 'active' AND (c.valid_to IS NULL OR c.valid_to = '')"
+            ).fetchall()
             asked = assembler.assemble(
-                conn,
-                caller="hermes_turn",
-                purpose="conversation",
-                query="Anything else?",
-                budget_chars=2000,
-            )
-            again = assembler.assemble(
                 conn,
                 caller="hermes_turn",
                 purpose="conversation",
@@ -430,8 +427,11 @@ class Part2PathTests(unittest.TestCase):
             )
         finally:
             conn.close()
-        self.assertIn("Which one do you mean?", asked.text)
-        self.assertNotIn("Which one do you mean?", again.text)
+        names = [str(row[0]) for row in current]
+        self.assertTrue(any("Tacoma" in name for name in names), names)
+        self.assertFalse(any("Outback" in name for name in names), names)
+        self.assertFalse(any("Ridge" in name for name in names), names)
+        self.assertNotIn("Which one do you mean?", asked.text)
 
     def test_anymore_ends_the_named_vehicle_and_keeps_history(self) -> None:
         first = "My son Corin drives a green Outback."

@@ -340,7 +340,10 @@ def forward_tool_execution(**kwargs):
         if package is not None:
             forget_mod = importlib.import_module(package.__name__ + ".forget")
         else:
-            import forget as forget_mod
+            try:
+                from . import forget as forget_mod
+            except ImportError:
+                import forget as forget_mod
         return forget_mod.hide_forgotten_search(result)
     except Exception:
         return result

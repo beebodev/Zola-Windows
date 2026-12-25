@@ -559,7 +559,7 @@ def _claim_spec(conn, payload: dict, ctx: dict) -> dict | str:
 
 
 def _end_earlier_fact(payload: dict, ctx: dict, decision: dict) -> str | None:
-    """End this person's one earlier matching fact. Two matches ask once. Nothing is deleted."""
+    """End every matching earlier fact for this person. Nothing is deleted."""
     conn = ctx.get("conn")
     if conn is None:
         return None

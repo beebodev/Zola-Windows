@@ -3612,11 +3612,15 @@ def _empty(reason: str, state: str = "complete") -> Dict[str, Any]:
 def _open_proactive():
     mod = _proactive_module()
     if mod is None:
-        try:
-            import proactive_store as mod
-        except ImportError:
-            return None
-        if getattr(mod, "PROACTIVE_STORE_MARKER", None) != "p9-store":
+        import sys
+
+        for name, loaded in list(sys.modules.items()):
+            if name != "proactive_store" and not str(name).endswith(".proactive_store"):
+                continue
+            if getattr(loaded, "PROACTIVE_STORE_MARKER", None) == "p9-store":
+                mod = loaded
+                break
+        if mod is None:
             return None
     if mod is None:
         return None

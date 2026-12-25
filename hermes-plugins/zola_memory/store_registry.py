@@ -157,6 +157,7 @@ META_KEYS = (
     {"store": "memory", "key": "files_sha256", "writers": ("store", "fact_index", "world.notebook")},
     {"store": "memory", "key": "notebook_import_done", "writers": ("world.notebook_import",)},
     {"store": "memory", "key": "forget_hold", "writers": ("forget",)},
+    {"store": "memory", "key": "search_hides", "writers": ("forget",)},
     {"store": "memory", "key": "pending_ask", "writers": ("world.save_gate",)},
     {"store": "memory", "key": "pending_ask_session", "writers": ("world.save_gate",)},
     {
