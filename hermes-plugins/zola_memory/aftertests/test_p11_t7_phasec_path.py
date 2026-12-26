@@ -739,6 +739,15 @@ class PhaseCPathTests(unittest.TestCase):
                 session_id="s-porch",
                 turn_id="t-porch",
             )
+            notebook.save_entry(
+                conn,
+                self.home,
+                "Piers is my son.",
+                "ordinary",
+                about="brian_or_people",
+                session_id="s-son",
+                turn_id="t-son",
+            )
             shown = assembler.assemble(
                 conn,
                 caller="hermes_turn",
@@ -754,6 +763,7 @@ class PhaseCPathTests(unittest.TestCase):
         text = shown.text or ""
         self.assertIn("slate", text.casefold(), text)
         self.assertNotIn("porch light", text.casefold(), text)
+        self.assertNotIn("piers", text.casefold(), text)
         self.assertLess(len(text), 4000, len(text))
 
     def test_a_leftover_vehicle_named_that_does_not_hide_his_color(self) -> None:

@@ -1330,14 +1330,14 @@ def entry_matches_query(text: str, query: str) -> bool:
     for size in range(1, 5):
         for index in range(0, len(words) - size + 1):
             run = words[index : index + size]
-            if size == 1 and len(run[0]) < 5:
+            if not any(len(word) >= 5 for word in run):
                 continue
             held.add(" ".join(run))
     asked = _query_words(query)
     for size in range(1, 5):
         for index in range(0, len(asked) - size + 1):
             run = asked[index : index + size]
-            if size == 1 and len(run[0]) < 5:
+            if not any(len(word) >= 5 for word in run):
                 continue
             if " ".join(run) in held:
                 return True
