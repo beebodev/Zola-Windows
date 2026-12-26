@@ -919,6 +919,14 @@ def _link_shown_name(conn, identity, session_id: str, name: str) -> None:
     conn.commit()
 
 
+def _name_said(name: str, text: str) -> bool:
+    try:
+        from . import notebook
+    except ImportError:
+        from world import notebook
+    return notebook.name_spoken(name, text)
+
+
 def _note_same_name(conn, message: str) -> None:
     """A second person with a name already in use. The next question asks which."""
     folded = (message or "").casefold()
@@ -935,7 +943,7 @@ def _note_same_name(conn, message: str) -> None:
         "SELECT name FROM entities WHERE status = 'active' AND kind = 'person'"
     ):
         name = str(row["name"] or "").strip()
-        if name and name.casefold() in folded and name not in matched:
+        if name and _name_said(name, folded) and name not in matched:
             matched.append(name)
     chosen = ""
     for name in matched:
@@ -978,7 +986,7 @@ def _move_other_car(conn, message: str, previous: Dict[str, str], snap: Dict[str
         "SELECT id, name FROM entities WHERE status = 'active' AND kind = 'person'"
     ):
         name = str(row["name"] or "").strip()
-        if name and name.casefold() in blob:
+        if name and _name_said(name, blob):
             people.append(str(row["id"]))
     if len(people) != 1:
         return

@@ -480,3 +480,148 @@ class PhaseCPathTests(unittest.TestCase):
         self.assertFalse(notes, notes)
         self.assertNotIn("won't start", (shown.text or "").casefold(), shown.text)
         self.assertFalse(self._running(), self._running())
+
+    def test_a_short_name_inside_another_word_does_not_block_the_other_car(self) -> None:
+        conn = store.open_store(self.home)
+        try:
+            identity.propose_entity(conn, "Sam", "person")
+            conn.commit()
+        finally:
+            conn.close()
+        self._setup_two_cars()
+        ridge = self._vehicle("Ridge")
+        self._turn(
+            "What's going on with Pell's car?",
+            reply="Pell said it wouldn't start, around the same time.",
+        )
+        self._turn("That was his other car.", reply="I'll put that with the other car.")
+        after = self._running()
+        moved = [row for row in after if str(row["subject_id"]) == ridge]
+        self.assertTrue(moved, after)
+        for row in moved:
+            self.assertEqual(str(row["channel"]), "text")
+            self.assertIn("won't start", str(row["value_text"] or ""))
+
+    def test_asking_if_the_car_is_fixed_still_shows_the_earlier_report(self) -> None:
+        self._setup_two_cars()
+        body = "The Outback is fixed."
+
+        def facts(said, previous):
+            if "won't start" in said or "fixed" in said:
+                return {"proposals": [{"who": "", "predicate": "running_state", "what": "Outback"}]}
+            return {"proposals": []}
+
+        self._models(
+            (
+                "My son's name is Pell.",
+                "He drives a green Outback.",
+                "He also drives a Ridge.",
+                body,
+            ),
+            facts,
+        )
+        self._turn(
+            "Any news on Pell's car?",
+            reply="I'll look.",
+            shown={
+                "source": "sms",
+                "id": "sms-pell-fixed",
+                "body": body,
+                "sender_hash": "phonehash-pell-c",
+                "sender_address_hash": "phonehash-pell-c",
+                "when_ms": int(datetime.now(timezone.utc).timestamp() * 1000),
+                "person_name": "Pell",
+            },
+        )
+        conn = store.open_store(self.home)
+        try:
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="Is the Outback fixed?",
+                budget_chars=4000,
+            )
+        finally:
+            conn.close()
+        text = (shown.text or "").casefold()
+        self.assertIn("won't start", text, shown.text)
+        self.assertIn("fixed", text, shown.text)
+        self.assertIn("pell", text, shown.text)
+
+    def test_a_car_name_is_not_the_person_whose_name_it_contains(self) -> None:
+        named = "My son's name is Pell."
+        drove = "He drives a green Pellon."
+        other = "My brother is also named Pell."
+        body = "The Pellon won't start."
+
+        def facts(said, previous):
+            if "name is Pell" in said and "brother" not in said:
+                return {"proposals": [{"who": "I", "predicate": "parent_of", "what": "Pell"}]}
+            if "Pellon" in said:
+                return {"proposals": [{"who": "He", "predicate": "uses", "what": "a green Pellon"}]}
+            if "won't start" in said:
+                return {"proposals": [{"who": "", "predicate": "running_state", "what": "Pellon"}]}
+            return {"proposals": []}
+
+        self._models((named, drove, other, body), facts)
+        self._turn(named)
+        self._turn(drove, reply="Pell drives a green Pellon.")
+        son = self._person("Pell")
+        digest = "phonehash-pellon-c"
+        conn = store.open_store(self.home)
+        try:
+            identity._hold(conn, son)
+            identity.add_identifier(conn, son, "phone", digest, identity.SOURCE_CAME_FROM)
+            conn.commit()
+        finally:
+            conn.close()
+        self._turn(
+            "What's going on with the Pellon?",
+            reply="I'll look.",
+            shown={
+                "source": "sms",
+                "id": "sms-pellon-c",
+                "body": body,
+                "sender_hash": digest,
+                "sender_address_hash": digest,
+                "when_ms": int(datetime.now(timezone.utc).timestamp() * 1000),
+                "person_name": "Pell",
+            },
+        )
+        self._turn(other)
+        conn = store.open_store(self.home)
+        try:
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="Who said the Pellon wouldn't start?",
+                budget_chars=4000,
+            )
+        finally:
+            conn.close()
+        text = shown.text or ""
+        self.assertIn("won't start", text.casefold(), text)
+        self.assertIn("Pell", text, text)
+        self.assertNotIn("more than one person", text.casefold(), text)
+
+    def test_forget_car_trouble_asks_when_the_name_is_shared(self) -> None:
+        self._setup_two_cars()
+        self._turn("My brother is also named Pell.")
+        conn = store.open_store(self.home)
+        try:
+            forgotten = json.loads(
+                phrase_scope.handle(
+                    conn,
+                    self.home,
+                    scope="topic",
+                    about="Pell's car trouble",
+                    session_id="s-c",
+                )
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertEqual(forgotten.get("state"), "ask", forgotten)
+        self.assertTrue(self._running(), self._running())

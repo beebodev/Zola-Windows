@@ -487,11 +487,20 @@ def _forget_named_scope(conn, home, about, kind) -> str:
     entity = ""
     keys = set(notebook.run_keys(about))
     folded_about = about.casefold()
-    for row in conn.execute("SELECT id, name FROM entities"):
+    matched = []
+    for row in conn.execute("SELECT id, name FROM entities WHERE status = 'active'"):
         name = str(row["name"] or "")
-        if notebook.name_key(name) in keys or (name and name.casefold() in folded_about):
-            entity = str(row["id"])
-            break
+        if notebook.name_key(name) in keys or (name and notebook.name_spoken(name, folded_about)):
+            matched.append(str(row["id"]))
+    if len(matched) > 1:
+        return _result(
+            "ask",
+            "which",
+            "Ask which one, in your own words. Do not remove any until he chooses.",
+            count=len(matched),
+        )
+    if matched:
+        entity = matched[0]
     if not entity:
         return _result("refused", "not_in_store", "Say you do not have that. Do not say anything was removed.")
     if kind == "health":

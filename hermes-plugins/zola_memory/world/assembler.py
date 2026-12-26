@@ -321,7 +321,7 @@ def _subjects_for_query(conn: sqlite3.Connection, query: str) -> List[str]:
     shared = _shared_names(conn, query)
     for row in conn.execute("SELECT id, name, kind FROM entities"):
         name = str(row[1] or "").lower()
-        if name and name in text:
+        if name and _name_said(name, text):
             if str(row[2] or "") == "person" and str(row[1] or "") in shared:
                 continue
             subjects.append(str(row[0]))
@@ -329,7 +329,41 @@ def _subjects_for_query(conn: sqlite3.Connection, query: str) -> List[str]:
                 named.append(str(row[0]))
     for person_id in named:
         subjects.extend(_vehicles_of(conn, person_id))
+    subjects.extend(_vehicles_named_in(conn, text))
     return list(dict.fromkeys(subjects))
+
+
+def _name_said(name: str, text: str) -> bool:
+    try:
+        from . import notebook
+    except ImportError:
+        from world import notebook
+    return notebook.name_spoken(name, text)
+
+
+def _vehicles_named_in(conn: sqlite3.Connection, text: str) -> List[str]:
+    """A car named by its own word, when only one car has that word."""
+    heads: Dict[str, List[str]] = {}
+    for row in conn.execute(
+        "SELECT id, name FROM entities WHERE status = 'active' AND kind = 'vehicle'"
+    ):
+        bare = " ".join(
+            part
+            for part in str(row[1] or "").casefold().split()
+            if part not in {"a", "an", "the", "my", "his", "her"}
+        )
+        parts = bare.split()
+        if not parts:
+            continue
+        heads.setdefault(parts[-1], []).append(str(row[0]))
+        if bare and _name_said(bare, text):
+            heads.setdefault(bare, []).append(str(row[0]))
+    found = []
+    for head, ids in heads.items():
+        unique = list(dict.fromkeys(ids))
+        if len(unique) == 1 and _name_said(head, text):
+            found.append(unique[0])
+    return found
 
 
 def _vehicles_of(conn: sqlite3.Connection, person_id: str) -> List[str]:
@@ -372,7 +406,7 @@ def _named_people(conn: sqlite3.Connection, query: str) -> List[str]:
     found = []
     for row in conn.execute("SELECT name, kind FROM entities WHERE status = 'active'"):
         name = str(row[0] or "")
-        if str(row[1] or "") == "person" and name and name.casefold() in text:
+        if str(row[1] or "") == "person" and name and _name_said(name, text):
             found.append(name)
     return found
 
@@ -505,7 +539,7 @@ def _render_claim(conn: sqlite3.Connection, row: dict, predicate: str) -> str:
                 side_bits.append(", ".join(bits))
         if side_bits:
             core = f"{predicate}: {'; '.join(side_bits)}"
-        return f"{core} (disputed)"
+        return f"{core} (these reports do not agree)"
     party = str(row.get("source_party_id") or "")
     who = ""
     if party and party != vocabulary.ANCHOR_PRINCIPAL_ID:
@@ -731,7 +765,7 @@ def _child_fits_role(conn: sqlite3.Connection, name: str, role: str) -> bool:
 def _note_about_people(conn: sqlite3.Connection, text: str, people: List[str]) -> bool:
     folded = (text or "").casefold()
     for name in people:
-        if name.casefold() in folded:
+        if _name_said(name, folded):
             return True
         row = conn.execute(
             "SELECT id FROM entities WHERE name = ? AND kind = 'person' AND status = 'active'",

@@ -175,6 +175,22 @@ def _v1_name_key(words: List[str]) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def name_spoken(name: str, text: str) -> bool:
+    """True when the name is said as its own words, not as part of another word."""
+    wanted = [part for part in _WORD.findall((name or "").casefold()) if part]
+    if not wanted:
+        return False
+    words = _WORD.findall((text or "").casefold())
+    width = len(wanted)
+    for index in range(0, len(words) - width + 1):
+        piece = words[index : index + width]
+        if piece[:-1] == wanted[:-1] and (
+            piece[-1] == wanted[-1] or piece[-1] == wanted[-1] + "'s"
+        ):
+            return True
+    return False
+
+
 def name_key(phrase: str) -> str:
     """One key for a suppression, a set-aside, a save match, and a lift."""
     words = _without_leading_articles(_name_words(phrase))
