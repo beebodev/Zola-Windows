@@ -423,6 +423,61 @@ class PhaseCPathTests(unittest.TestCase):
         self.assertIn("Greer", str(row["source_label"] or ""))
         self.assertNotEqual(str(row["source_party_id"] or ""), "principal")
 
+    def test_remember_that_keeps_the_shown_email_when_the_save_rewords_it(self) -> None:
+        body = "The choir practice is at 7."
+        self._turn("What did Greer email?", reply="I'll look.")
+        outside.note_turn("s-c", "t-mail-reword")
+        outside.after_tool(
+            tool_name="gmail_read",
+            session_id="s-c",
+            turn_id="t-mail-reword",
+            result={
+                "text": body,
+                "from_name": "Greer",
+                "from_address": "greer@example.test",
+                "id": "mail-greer-reword",
+            },
+        )
+        self._turn_n += 1
+        turn_id = "t-c-%s" % self._turn_n
+        message = "Remember that."
+        self.provider.on_turn_start(self._turn_n, message, turn_id=turn_id)
+        conn = store.open_store(self.home)
+        try:
+            saved = json.loads(
+                save_gate.handle(
+                    {
+                        "said": "Greer said in an email that choir practice is at 7.",
+                        "about": "brian_or_people",
+                        "sensitivity": "ordinary",
+                        "topic": "",
+                        "pointing": False,
+                    },
+                    {
+                        "conn": conn,
+                        "session_id": "s-c",
+                        "turn_id": turn_id,
+                        "user_message": message,
+                        "previous_user_message": "What did Greer email?",
+                        "coverage": "present",
+                        "lineage_key": "",
+                        "sources": [],
+                        "zola_context": False,
+                    },
+                )
+            )
+            row = conn.execute(
+                "SELECT text, source_channel, source_label FROM notebook_entries "
+                "WHERE record_state = 'active' AND text = ?",
+                (body,),
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(saved.get("state"), "complete", saved)
+        self.assertIsNotNone(row, saved)
+        self.assertEqual(str(row["source_channel"] or ""), "email")
+        self.assertIn("Greer", str(row["source_label"] or ""))
+
     def test_remember_that_keeps_the_one_email_he_was_shown(self) -> None:
         body = "The hall meeting is at 6."
         self._models((), lambda said, previous: {"proposals": []})
