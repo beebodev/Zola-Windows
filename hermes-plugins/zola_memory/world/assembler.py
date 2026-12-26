@@ -301,11 +301,46 @@ def _subjects_for_query(conn: sqlite3.Connection, query: str) -> List[str]:
     text = (query or "").strip().lower()
     if not text:
         return subjects
-    for row in conn.execute("SELECT id, name FROM entities"):
+    named = []
+    for row in conn.execute("SELECT id, name, kind FROM entities"):
         name = str(row[1] or "").lower()
         if name and name in text:
             subjects.append(str(row[0]))
+            if str(row[2] or "") == "person":
+                named.append(str(row[0]))
+    for person_id in named:
+        subjects.extend(_vehicles_of(conn, person_id))
     return list(dict.fromkeys(subjects))
+
+
+def _vehicles_of(conn: sqlite3.Connection, person_id: str) -> List[str]:
+    found = []
+    try:
+        rows = conn.execute(
+            "SELECT object_entity_id FROM claims WHERE subject_id = ? "
+            "AND predicate IN ('owns', 'uses') AND record_state = 'active' "
+            "AND (valid_to IS NULL OR valid_to = '') AND object_entity_id IS NOT NULL",
+            (person_id,),
+        ).fetchall()
+    except sqlite3.Error:
+        return found
+    for row in rows:
+        vehicle_id = str(row[0] or "")
+        if vehicle_id:
+            found.append(vehicle_id)
+    return found
+
+
+def _named_people(conn: sqlite3.Connection, query: str) -> List[str]:
+    text = (query or "").strip().lower()
+    if not text:
+        return []
+    found = []
+    for row in conn.execute("SELECT name, kind FROM entities WHERE status = 'active'"):
+        name = str(row[0] or "")
+        if str(row[1] or "") == "person" and name and name.casefold() in text:
+            found.append(name)
+    return found
 
 
 def _kinship_query(query: str) -> bool:
@@ -340,7 +375,9 @@ def _claim_items(
             for row in rows:
                 if not isinstance(row, dict):
                     continue
-                if str(row.get("reason") or "") == "no_evidence":
+                if str(row.get("reason") or "") in {"no_evidence", "ended"}:
+                    continue
+                if str(row.get("state") or "") == "ended":
                     continue
                 object_id = _claim_object_id(conn, row)
                 if forget.claim_withheld(
@@ -429,20 +466,20 @@ def _render_claim(conn: sqlite3.Connection, row: dict, predicate: str) -> str:
         ]
         if side_bits:
             core = f"{core} — {'; '.join(side_bits)}" if core else "; ".join(side_bits)
-        return f"{core} (disputed — {reason})"
+        return f"{core} (disputed)"
     if channel and observed:
         core = f"{core} — {channel}, {observed}"
     if predicate == "parent_of" and state == "uncertain":
         return core
     if state == "uncertain":
-        return f"{core} (uncertain — {reason})"
+        return f"{core} (uncertain)"
     if state == "expired":
-        return f"{core} (as of last evidence — {reason})"
+        return f"{core} (as of last evidence)"
     if state == "established":
-        return f"{core} ({reason})"
+        return core
     if state == "ended":
-        return f"{core} (ended — {reason})"
-    return f"{core} (unknown — {reason})"
+        return ""
+    return core
 
 
 def _he_pronoun(query: str) -> bool:
@@ -582,7 +619,11 @@ def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: b
         label = str(row["source_label"] or "")
         if label.startswith("shown:"):
             label = label[len("shown:"):]
-        if not notebook.entry_matches_query(text, query) and not notebook.entry_matches_query(label, query):
+        people = _named_people(conn, query)
+        if people:
+            if not _note_about_people(conn, text, people):
+                continue
+        elif not notebook.entry_matches_query(text, query) and not notebook.entry_matches_query(label, query):
             continue
         if referent and _query_pronoun(query):
             try:
@@ -634,6 +675,28 @@ def _child_fits_role(conn: sqlite3.Connection, name: str, role: str) -> bool:
         text = str(row["text"] or "").lower()
         if folded and folded in text and role in text:
             return True
+    return False
+
+
+def _note_about_people(conn: sqlite3.Connection, text: str, people: List[str]) -> bool:
+    folded = (text or "").casefold()
+    for name in people:
+        if name.casefold() in folded:
+            return True
+        row = conn.execute(
+            "SELECT id FROM entities WHERE name = ? AND kind = 'person' AND status = 'active'",
+            (name,),
+        ).fetchone()
+        if row is None:
+            continue
+        for vehicle_id in _vehicles_of(conn, str(row[0])):
+            vehicle = _entity_name(conn, vehicle_id)
+            bare = " ".join(
+                part for part in vehicle.casefold().split()
+                if part not in {"a", "an", "the", "my", "his", "her"}
+            )
+            if bare and bare in folded:
+                return True
     return False
 
 
