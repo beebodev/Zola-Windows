@@ -485,8 +485,11 @@ def _forget_fact(conn, home, about, session_hash) -> str:
 
 def _forget_named_scope(conn, home, about, kind) -> str:
     entity = ""
+    keys = set(notebook.run_keys(about))
+    folded_about = about.casefold()
     for row in conn.execute("SELECT id, name FROM entities"):
-        if notebook.name_key(str(row["name"] or "")) in notebook.run_keys(about):
+        name = str(row["name"] or "")
+        if notebook.name_key(name) in keys or (name and name.casefold() in folded_about):
             entity = str(row["id"])
             break
     if not entity:
@@ -499,10 +502,13 @@ def _forget_named_scope(conn, home, about, kind) -> str:
             from . import contracts
         except ImportError:
             from world import contracts
+        folded_about = about.casefold()
         for name in contracts.PREDICATE_GROUPS:
-            if name.replace("_", " ") in about.casefold() or name in about.casefold():
+            if name.replace("_", " ") in folded_about or name in folded_about:
                 group = name
                 break
+        if not group and ("car trouble" in folded_about or "vehicle condition" in folded_about):
+            group = "vehicle_condition"
         if not group:
             return _result("refused", "not_in_store", "Say you do not have that. Do not say anything was removed.")
         spec = {"scope_kind": "topic", "subject_id": entity, "predicate_group": group}

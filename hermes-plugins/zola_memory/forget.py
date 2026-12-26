@@ -4262,6 +4262,7 @@ def _forget_topic(conn: sqlite3.Connection, subject_id: str, group: str) -> Dict
             subjects.add(row["object_entity_id"])
     doomed: Set[str] = set()
     hides: List[str] = []
+    conditions: List[str] = []
     for predicate in predicates:
         for owner in subjects:
             for row in conn.execute(
@@ -4273,12 +4274,24 @@ def _forget_topic(conn: sqlite3.Connection, subject_id: str, group: str) -> Dict
                 doomed.add(row[0])
                 if row[1]:
                     hides.append(str(row[1]))
+                    conditions.append(str(row[1]))
                 if row[2]:
                     hides.append(str(row[2]))
                     head = str(row[2]).split()[-1]
                     if head:
                         hides.append(head)
     remember_search_hides(conn, hides)
+    condition_keys = {item.casefold() for item in conditions if item}
+    if condition_keys:
+        for note in conn.execute(
+            "SELECT id, text FROM notebook_entries WHERE record_state = 'active'"
+        ):
+            folded = str(note["text"] or "").casefold()
+            if folded in condition_keys or any(key and key in folded for key in condition_keys):
+                conn.execute(
+                    "UPDATE notebook_entries SET record_state = 'set_aside' WHERE id = ?",
+                    (note["id"],),
+                )
     removed = _delete_claim_ids(conn, doomed)
     _audit(conn, "topic", {"removed": removed})
     return {"ok": True, "state": "complete", "reason": "forgotten", "removed": removed, "disclosure": ""}

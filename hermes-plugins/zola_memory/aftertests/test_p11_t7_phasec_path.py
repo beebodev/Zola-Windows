@@ -1,0 +1,361 @@
+"""Phase C path: correction, conflict, same name, email keep, and forget."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import time
+import types
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+_MEMORY = Path(__file__).resolve().parents[1]
+_WORKSPACE = _MEMORY.parent / "zola_workspace"
+_HERMES = Path(r"C:\Users\test\Dev\hermes-agent")
+for _entry in (str(_HERMES), str(_WORKSPACE), str(_MEMORY)):
+    while _entry in sys.path:
+        sys.path.remove(_entry)
+    sys.path.insert(0, _entry)
+
+import forget
+import identity
+import log as memlog
+import store
+from provider import ZolaMemoryProvider
+from world import after_save, assembler, believed, meaning, outside, phrase_scope, save_gate
+
+
+class PhaseCPathTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._dir = tempfile.TemporaryDirectory(prefix="p11t7c_", ignore_cleanup_errors=True)
+        self.home = Path(self._dir.name)
+        (self.home / "memories").mkdir()
+        self._old = os.environ.get("HERMES_HOME")
+        os.environ["HERMES_HOME"] = str(self.home)
+        forget.set_client_origin_override_for_tests(True)
+        meaning.set_checker_for_tests(lambda *_args: "yes")
+        self._saved = {}
+        for name in list(sys.modules):
+            if name == "taint" or name.endswith(".taint") or name == "ranker" or name.endswith(".ranker"):
+                self._saved[name] = sys.modules.pop(name)
+        taint = types.ModuleType("hermes_plugins.zola_workspace.taint")
+        taint.is_tainted = lambda session_id="": False
+        taint.lineage_root = lambda session_id: session_id
+        taint.mark_tainted = lambda session_id, task_id=None: None
+        ranker = types.ModuleType("hermes_plugins.zola_workspace.ranker")
+        ranker._redact = lambda text: text
+        guards = types.ModuleType("hermes_plugins.zola_workspace.guards")
+        guards.evaluate_memory_taint = lambda *args, **kwargs: None
+        sys.modules[taint.__name__] = taint
+        sys.modules[ranker.__name__] = ranker
+        sys.modules[guards.__name__] = guards
+        self.provider = ZolaMemoryProvider()
+        self.provider.initialize("s-c", hermes_home=str(self.home), platform="tui")
+        self._turn_n = 0
+
+    def tearDown(self) -> None:
+        after_save.set_model_for_tests(None)
+        after_save.set_fact_model_for_tests(None)
+        meaning.set_checker_for_tests(None)
+        outside.clear_shown("s-c")
+        self.provider.shutdown()
+        after_save.reset_for_tests()
+        memlog.reset_log_handler_for_tests()
+        forget.set_client_origin_override_for_tests(None)
+        for name, module in self._saved.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+        if self._old is None:
+            os.environ.pop("HERMES_HOME", None)
+        else:
+            os.environ["HERMES_HOME"] = self._old
+        self._dir.cleanup()
+
+    def _turn(self, message: str, reply: str = "All right.", shown=None) -> None:
+        self._turn_n += 1
+        turn_id = "t-c-%s" % self._turn_n
+        self.provider.on_turn_start(self._turn_n, message, turn_id=turn_id)
+        if shown is not None:
+            outside.record_surfaced("s-c", [shown], turn_id=turn_id)
+        after_save.note_turn_end(self.provider, "s-c", turn_id, message)
+        self.provider.sync_turn(message, reply, session_id="s-c")
+        deadline = time.perf_counter() + 4
+        while time.perf_counter() < deadline:
+            conn = store.open_store(self.home)
+            try:
+                pending = conn.execute(
+                    "SELECT COUNT(*) FROM after_saves WHERE state = 'pending'"
+                ).fetchone()[0]
+            finally:
+                conn.close()
+            if pending == 0:
+                return
+            time.sleep(0.05)
+
+    def _models(self, lines, facts):
+        def keep(message, previous):
+            said = ""
+            for line in lines:
+                if line in message:
+                    said = line
+                    break
+            if not said:
+                return {"proposals": []}
+            return {
+                "proposals": [{
+                    "said": said,
+                    "about": "brian_or_people",
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                }]
+            }
+
+        after_save.set_model_for_tests(keep)
+        after_save.set_fact_model_for_tests(facts)
+
+    def _person(self, name):
+        conn = store.open_store(self.home)
+        try:
+            row = conn.execute(
+                "SELECT id FROM entities WHERE name = ? AND kind = 'person' AND status = 'active'",
+                (name,),
+            ).fetchone()
+            return None if row is None else str(row["id"])
+        finally:
+            conn.close()
+
+    def _vehicle(self, fragment):
+        conn = store.open_store(self.home)
+        try:
+            row = conn.execute(
+                "SELECT id FROM entities WHERE kind = 'vehicle' AND status = 'active' AND name LIKE ?",
+                ("%" + fragment + "%",),
+            ).fetchone()
+            return None if row is None else str(row["id"])
+        finally:
+            conn.close()
+
+    def _running(self):
+        conn = store.open_store(self.home)
+        try:
+            return conn.execute(
+                "SELECT subject_id, source_party_id, channel, value_text, record_state "
+                "FROM claims WHERE predicate = 'running_state' AND record_state = 'active'"
+            ).fetchall()
+        finally:
+            conn.close()
+
+    def _setup_two_cars(self):
+        named = "My son's name is Pell."
+        first = "He drives a green Outback."
+        second = "He also drives a Ridge."
+        body = "The Outback won't start."
+
+        def facts(said, previous):
+            if "name is Pell" in said:
+                return {"proposals": [{"who": "I", "predicate": "parent_of", "what": "Pell"}]}
+            if "green Outback" in said:
+                return {"proposals": [{"who": "He", "predicate": "uses", "what": "a green Outback"}]}
+            if "Ridge" in said:
+                return {"proposals": [{"who": "He", "predicate": "uses", "what": "a Ridge"}]}
+            if "won't start" in said:
+                return {"proposals": [{"who": "", "predicate": "running_state", "what": "Outback"}]}
+            if "running now" in said:
+                return {"proposals": [{"who": "", "predicate": "running_state", "what": "Outback"}]}
+            return {"proposals": []}
+
+        self._models((named, first, second, "The Outback is running now."), facts)
+        self._turn(named)
+        self._turn(first, reply="Pell drives a green Outback.")
+        self._turn(second, reply="Pell also drives a Ridge.")
+        son = self._person("Pell")
+        self.assertIsNotNone(son)
+        digest = "phonehash-pell-c"
+        conn = store.open_store(self.home)
+        try:
+            identity._hold(conn, son)
+            identity.add_identifier(conn, son, "phone", digest, identity.SOURCE_CAME_FROM)
+            conn.commit()
+        finally:
+            conn.close()
+        self._turn(
+            "What's going on with Pell's car?",
+            reply="I'll look.",
+            shown={
+                "source": "sms",
+                "id": "sms-pell-c",
+                "body": body,
+                "sender_hash": digest,
+                "sender_address_hash": digest,
+                "when_ms": int(datetime.now(timezone.utc).timestamp() * 1000),
+                "person_name": "Pell",
+            },
+        )
+        return son, body
+
+    def test_his_other_car_keeps_the_report_as_the_senders(self) -> None:
+        son, body = self._setup_two_cars()
+        outback = self._vehicle("Outback")
+        ridge = self._vehicle("Ridge")
+        before = self._running()
+        self.assertTrue(any(str(row["subject_id"]) == outback for row in before), before)
+        self._turn("That was his other car.", reply="I'll put that with the other car.")
+        after = self._running()
+        moved = [row for row in after if str(row["subject_id"]) == ridge]
+        self.assertTrue(moved, after)
+        for row in moved:
+            self.assertEqual(str(row["source_party_id"]), son)
+            self.assertEqual(str(row["channel"]), "text")
+            self.assertIn("won't start", str(row["value_text"] or ""))
+        self.assertTrue(any(str(row["subject_id"]) == outback for row in after), after)
+        self.assertTrue(all(str(row["source_party_id"]) != "principal" for row in after), after)
+
+    def test_a_later_conflict_stays_disputed(self) -> None:
+        self._setup_two_cars()
+        self._turn("The Outback is running now.", reply="All right.")
+        outback = self._vehicle("Outback")
+        rows = [row for row in self._running() if str(row["subject_id"]) == outback]
+        self.assertGreaterEqual(len(rows), 2, rows)
+        conn = store.open_store(self.home)
+        try:
+            held = believed.believed(conn, outback, "running_state")
+        finally:
+            conn.close()
+        self.assertEqual(held.get("state"), "disputed", held)
+
+    def test_a_second_person_with_the_same_name_asks_which(self) -> None:
+        named = "My son's name is Pell."
+        drove = "He drives a green Outback."
+        other = "My brother is also named Pell."
+
+        def facts(said, previous):
+            if "name is Pell" in said and "brother" not in said:
+                return {"proposals": [{"who": "I", "predicate": "parent_of", "what": "Pell"}]}
+            if "Outback" in said:
+                return {"proposals": [{"who": "He", "predicate": "uses", "what": "a green Outback"}]}
+            return {"proposals": []}
+
+        self._models((named, drove, other), facts)
+        self._turn(named)
+        self._turn(drove, reply="Pell drives a green Outback.")
+        self._turn(other)
+        conn = store.open_store(self.home)
+        try:
+            people = conn.execute(
+                "SELECT id FROM entities WHERE name = 'Pell' AND kind = 'person' AND status = 'active'"
+            ).fetchall()
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="What does Pell drive?",
+                budget_chars=4000,
+            )
+        finally:
+            conn.close()
+        self.assertGreaterEqual(len(people), 2, people)
+        self.assertIn("which", (shown.text or "").casefold(), shown.text)
+
+    def test_remember_that_keeps_the_email_as_the_senders(self) -> None:
+        body = "The hall meeting is at 6."
+        self._turn("What did Greer email?", reply="I'll look.")
+        outside.note_turn("s-c", "t-mail")
+        outside.after_tool(
+            tool_name="gmail_read",
+            session_id="s-c",
+            turn_id="t-mail",
+            result={
+                "text": body,
+                "from_name": "Greer",
+                "from_address": "greer@example.test",
+                "id": "mail-greer-c",
+            },
+        )
+        self._turn_n += 1
+        turn_id = "t-c-%s" % self._turn_n
+        message = "Remember that."
+        self.provider.on_turn_start(self._turn_n, message, turn_id=turn_id)
+        conn = store.open_store(self.home)
+        try:
+            saved = json.loads(
+                save_gate.handle(
+                    {"said": body, "about": "brian_or_people", "sensitivity": "ordinary", "topic": ""},
+                    {
+                        "conn": conn,
+                        "session_id": "s-c",
+                        "turn_id": turn_id,
+                        "user_message": message,
+                        "previous_user_message": "What did Greer email?",
+                        "coverage": "present",
+                        "lineage_key": "",
+                        "sources": [],
+                        "zola_context": False,
+                    },
+                )
+            )
+            row = conn.execute(
+                "SELECT text, source_channel, source_label, source_party_id FROM notebook_entries "
+                "WHERE record_state = 'active' AND text = ?",
+                (body,),
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(saved.get("state"), "complete", saved)
+        self.assertIsNotNone(row, saved)
+        self.assertEqual(str(row["source_channel"] or ""), "email")
+        self.assertIn("Greer", str(row["source_label"] or ""))
+        self.assertNotEqual(str(row["source_party_id"] or ""), "principal")
+
+    def test_forget_car_trouble_and_a_resend_does_not_bring_it_back(self) -> None:
+        son, body = self._setup_two_cars()
+        conn = store.open_store(self.home)
+        try:
+            forgotten = json.loads(
+                phrase_scope.handle(
+                    conn,
+                    self.home,
+                    scope="topic",
+                    about="Pell's car trouble",
+                    session_id="s-c",
+                )
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertEqual(forgotten.get("state"), "complete", forgotten)
+        self._turn(
+            "What's going on with Pell's car?",
+            reply="I'll look.",
+            shown={
+                "source": "sms",
+                "id": "sms-pell-c-resend",
+                "body": body,
+                "sender_hash": "phonehash-pell-c",
+                "sender_address_hash": "phonehash-pell-c",
+                "when_ms": int(datetime.now(timezone.utc).timestamp() * 1000),
+                "person_name": "Pell",
+            },
+        )
+        conn = store.open_store(self.home)
+        try:
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="What's going on with Pell's car?",
+                budget_chars=4000,
+            )
+            notes = conn.execute(
+                "SELECT text FROM notebook_entries WHERE record_state = 'active' AND text = ?",
+                (body,),
+            ).fetchall()
+        finally:
+            conn.close()
+        self.assertFalse(notes, notes)
+        self.assertNotIn("won't start", (shown.text or "").casefold(), shown.text)
+        self.assertFalse(self._running(), self._running())

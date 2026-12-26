@@ -747,6 +747,25 @@ def save_entry(
             "If he asks to bring it back, call zola_forget_scope with scope bring_back "
             "and the same name, then save again only if he asks.",
         )
+    held = conn.execute(
+        "SELECT record_state FROM notebook_entries WHERE text = ? AND record_state != 'active'",
+        (cleaned,),
+    ).fetchone()
+    if held is not None:
+        try:
+            from . import phrase_scope
+        except ImportError:
+            from world import phrase_scope
+        if phrase_scope._turn_asks_lift(session_id):
+            return _refused(
+                "use_bring_back",
+                "He asked to bring it back. Call zola_forget_scope with scope bring_back first.",
+            )
+        return _refused(
+            "suppressed",
+            "Say you did not keep it. That line is set aside. "
+            "If he asks to bring it back, call zola_forget_scope with scope bring_back first.",
+        )
     target = _about_target(about)
     if target is None:
         return _refused("missing_about", "Say you did not keep it.")

@@ -595,6 +595,8 @@ def _run(provider, pending_id: str) -> None:
             _undo_attempt(provider, pending_id, attempts)
             return
         conn = provider._conn
+        _note_same_name(conn, message)
+        _move_other_car(conn, message, previous, snap)
         cancelled = False
         with store.locked(conn):
             job = conn.execute(
@@ -857,6 +859,97 @@ def _link_shown_name(conn, identity, session_id: str, name: str) -> None:
     identity._hold(conn, found["id"])
     identity.add_identifier(conn, found["id"], "phone", digest, identity.SOURCE_CAME_FROM)
     conn.commit()
+
+
+def _note_same_name(conn, message: str) -> None:
+    """A second person with a name already in use. The next question asks which."""
+    folded = (message or "").casefold()
+    if "also named" not in folded and "same name" not in folded:
+        return
+    try:
+        from .. import identity
+        from .. import store
+    except ImportError:
+        import identity
+        import store
+    for row in conn.execute(
+        "SELECT name FROM entities WHERE status = 'active' AND kind = 'person'"
+    ):
+        name = str(row["name"] or "").strip()
+        if name and name.casefold() in folded:
+            with store.locked(conn):
+                identity.propose_entity(conn, name, "person")
+                conn.commit()
+            return
+
+
+def _move_other_car(conn, message: str, previous: Dict[str, str], snap: Dict[str, str]) -> None:
+    """The last condition report was the other car. The original source stays."""
+    words = {
+        part.strip(".,!?;:")
+        for part in (message or "").casefold().replace("'", " ").split()
+        if part.strip(".,!?;:")
+    }
+    if "other" not in words or not words.intersection({"car", "truck", "van", "vehicle"}):
+        return
+    try:
+        from . import save_gate
+        from .. import store
+    except ImportError:
+        from world import save_gate
+        import store
+    blob = " ".join(
+        (
+            message or "",
+            previous.get("user") or "",
+            previous.get("assistant") or "",
+        )
+    ).casefold()
+    people = []
+    for row in conn.execute(
+        "SELECT id, name FROM entities WHERE status = 'active' AND kind = 'person'"
+    ):
+        name = str(row["name"] or "").strip()
+        if name and name.casefold() in blob:
+            people.append(str(row["id"]))
+    if len(people) != 1:
+        return
+    vehicles = []
+    for row in conn.execute(
+        "SELECT object_entity_id FROM claims WHERE subject_id = ? "
+        "AND predicate IN ('owns', 'uses') AND record_state = 'active' "
+        "AND object_entity_id IS NOT NULL AND (valid_to IS NULL OR valid_to = '')",
+        (people[0],),
+    ):
+        vehicle_id = str(row["object_entity_id"] or "")
+        if vehicle_id and vehicle_id not in vehicles:
+            vehicles.append(vehicle_id)
+    if len(vehicles) != 2:
+        if len(vehicles) > 2:
+            save_gate._remember_ask(conn, str(snap.get("session_id") or ""), "Which one do you mean?")
+        return
+    latest = None
+    for vehicle_id in vehicles:
+        row = conn.execute(
+            "SELECT id, observed_at FROM claims WHERE subject_id = ? AND predicate = 'running_state' "
+            "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '') "
+            "ORDER BY observed_at DESC",
+            (vehicle_id,),
+        ).fetchone()
+        if row is None:
+            continue
+        if latest is None or str(row["observed_at"] or "") >= str(latest[1] or ""):
+            latest = (str(row["id"]), str(row["observed_at"] or ""), vehicle_id)
+    if latest is None:
+        return
+    other = vehicles[0] if vehicles[1] == latest[2] else vehicles[1]
+    with store.locked(conn):
+        save_gate.reattach_condition(
+            {"conn": conn, "session_id": snap.get("session_id") or "", "turn_id": snap.get("turn_id") or ""},
+            latest[0],
+            other,
+        )
+        conn.commit()
 
 
 def _previous(conn, session_id: str, turn_index: int) -> Dict[str, str]:

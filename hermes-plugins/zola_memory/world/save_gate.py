@@ -589,14 +589,15 @@ def _end_earlier_fact(payload: dict, ctx: dict, decision: dict) -> str | None:
     return None
 
 
-def _matching_active_claims(conn, who: str, predicate: str, what: str, same_object: bool) -> list:
+def _matching_active_claims(conn, who: str, predicate: str, what: str, same_object: bool, value: str = "") -> list:
     who_key = " ".join(str(who or "").split()).casefold()
     what_key = " ".join(str(what or "").split()).casefold()
+    value_key = " ".join(str(value or "").split()).casefold()
     pred = str(predicate or "")
     found = []
     try:
         rows = conn.execute(
-            "SELECT c.id, sub.name, COALESCE(obj.name, '') "
+            "SELECT c.id, sub.name, COALESCE(obj.name, ''), COALESCE(c.value_text, '') "
             "FROM claims c JOIN entities sub ON sub.id = c.subject_id "
             "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
             "WHERE c.record_state = 'active' AND c.predicate = ? "
@@ -608,12 +609,15 @@ def _matching_active_claims(conn, who: str, predicate: str, what: str, same_obje
     for row in rows:
         subject = str(row[1] or "").casefold()
         obj = str(row[2] or "").casefold()
+        held = " ".join(str(row[3] or "").split()).casefold()
         if who_key and who_key not in {subject, obj}:
             continue
         if same_object:
             if what_key and not _same_vehicle(what_key, obj) and not _same_vehicle(what_key, subject):
                 continue
         elif what_key and (_same_vehicle(what_key, obj) or _same_vehicle(what_key, subject)):
+            continue
+        if pred in {"running_state", "in_shop"} and value_key and held and held != value_key:
             continue
         found.append(str(row[0]))
     return found
@@ -651,6 +655,7 @@ def _store_claim(payload: dict, ctx: dict) -> str:
         str(payload.get("predicate") or ""),
         str(payload.get("what") or ""),
         True,
+        str(payload.get("said") or payload.get("text") or payload.get("value_text") or ""),
     )
     if already:
         return json.dumps(
@@ -738,6 +743,56 @@ def _store_claim(payload: dict, ctx: dict) -> str:
             "stored_as": "claim",
             "label": "claim",
             "predicate": spec["predicate"],
+            "claim_ids": result.get("claim_ids") or [],
+        }
+    )
+
+
+def reattach_condition(ctx: dict, claim_id: str, vehicle_id: str) -> str:
+    """Copy one condition onto the other vehicle. The original source stays."""
+    try:
+        from . import claim_engine
+    except ImportError:
+        from world import claim_engine
+    try:
+        from .. import forget
+    except ImportError:
+        import forget
+    conn = ctx.get("conn")
+    if conn is None or not claim_id or not vehicle_id:
+        return _refuse("no_match", "Say you did not find that.", state="none")
+    row = conn.execute("SELECT * FROM claims WHERE id = ?", (claim_id,)).fetchone()
+    if row is None or str(row["predicate"] or "") not in {"running_state", "in_shop"}:
+        return _refuse("no_match", "Say you did not find that.", state="none")
+    if str(row["subject_id"] or "") == vehicle_id:
+        return json.dumps({"ok": True, "state": "complete", "reason": "already", "stored_as": "claim"})
+    spec = {
+        "subject_id": vehicle_id,
+        "predicate": row["predicate"],
+        "claim_kind": row["claim_kind"] or "statement",
+        "object_kind": row["object_kind"] or "text",
+        "object_entity_id": row["object_entity_id"],
+        "value_text": row["value_text"],
+        "sensitivity": row["sensitivity"] or "ordinary",
+        "source_party_id": row["source_party_id"],
+        "channel": row["channel"],
+        "source_ref": row["source_ref"],
+        "lineage_root": row["lineage_root"],
+        "observed_at": row["observed_at"],
+    }
+    result = claim_engine.write_batch(
+        conn,
+        "save_gate",
+        [spec],
+        prepared_generation=forget.get_consolidation_generation(conn),
+    )
+    if not result.get("ok"):
+        return _refuse(str(result.get("reason") or "not_saved"), "Say you did not change it.")
+    return json.dumps(
+        {
+            "ok": True,
+            "state": "complete",
+            "stored_as": "claim",
             "claim_ids": result.get("claim_ids") or [],
         }
     )

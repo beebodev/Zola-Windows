@@ -159,6 +159,22 @@ def assemble(
     )
     withheld += note_withheld
     items.extend(note_items)
+    for name in dict.fromkeys(_named_people(conn, query or "")):
+        same = conn.execute(
+            "SELECT COUNT(*) FROM entities WHERE status = 'active' AND kind = 'person' AND name = ?",
+            (name,),
+        ).fetchone()[0]
+        if int(same or 0) > 1:
+            items.append(
+                AssembledItem(
+                    kind="which_x",
+                    text="More than one person matches. Name each one, or ask which.",
+                    state="unknown",
+                    reason="ambiguous_name",
+                    sensitivity_class="ordinary",
+                )
+            )
+            break
     if pronoun.get("ask"):
         items.append(
             AssembledItem(
