@@ -496,6 +496,30 @@ def take_ask(conn) -> str:
     return ask
 
 
+def _unnamed_car(conn, name: str) -> bool:
+    """A person's car, when he already has one, is not a new vehicle."""
+    folded = " ".join(str(name or "").casefold().split())
+    owner = ""
+    for suffix in ("'s car", "'s truck", " car", " truck"):
+        if folded.endswith(suffix):
+            owner = folded[: -len(suffix)].strip()
+            break
+    if not owner or owner in {"his", "her", "my", "the", "a", "an"}:
+        return False
+    person = conn.execute(
+        "SELECT id FROM entities WHERE status = 'active' AND kind = 'person' AND lower(name) = ?",
+        (owner,),
+    ).fetchone()
+    if person is None:
+        return False
+    held = conn.execute(
+        "SELECT 1 FROM claims WHERE subject_id = ? AND predicate IN ('owns', 'uses') "
+        "AND record_state = 'active' LIMIT 1",
+        (str(person[0]),),
+    ).fetchone()
+    return held is not None
+
+
 def _entity(conn, name: str, kind: str) -> dict:
     """One person or thing. A miss creates it. Two of the name asks."""
     cleaned = " ".join(str(name or "").split())
@@ -504,6 +528,8 @@ def _entity(conn, name: str, kind: str) -> dict:
     if cleaned.casefold() in {"i", "me", "mine", "my", "principal"} or bound._is_self(cleaned):
         return {"status": "one", "id": "principal"}
     if kind == "vehicle" and cleaned.casefold() in {name.casefold() for name in bound._SKIP_NAME}:
+        return {"status": "none"}
+    if kind == "vehicle" and _unnamed_car(conn, cleaned):
         return {"status": "none"}
     found = identity.resolve_spoken(conn, cleaned)
     if found["status"] == "one":

@@ -649,6 +649,28 @@ class PhaseCPathTests(unittest.TestCase):
         user = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
         self.assertNotIn("Outback", user)
 
+    def test_the_other_car_correction_does_not_make_a_vehicle_named_his_car(self) -> None:
+        self._setup_two_cars()
+
+        def facts(said, previous):
+            if "other car" in said:
+                return {"proposals": [{"who": "Pell", "predicate": "owns", "what": "Pell's car"}]}
+            return {"proposals": []}
+
+        self._models(("That was his other car.",), facts)
+        self._turn("That was his other car.", reply="Which car?")
+        conn = store.open_store(self.home)
+        try:
+            names = [
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT name FROM entities WHERE kind = 'vehicle' AND status = 'active'"
+                )
+            ]
+        finally:
+            conn.close()
+        self.assertFalse(any("pell's car" == name.casefold() for name in names), names)
+
     def test_a_car_name_is_not_the_person_whose_name_it_contains(self) -> None:
         named = "My son's name is Pell."
         drove = "He drives a green Pellon."
