@@ -218,6 +218,20 @@ class PhaseCPathTests(unittest.TestCase):
             self.assertIn("won't start", str(row["value_text"] or ""))
         self.assertFalse(any(str(row["subject_id"]) == outback for row in open_rows), open_rows)
         self.assertTrue(all(str(row["source_party_id"]) != "principal" for row in after), after)
+        conn = store.open_store(self.home)
+        try:
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="What's going on with Pell's cars?",
+                budget_chars=4000,
+            )
+        finally:
+            conn.close()
+        claims = "\n".join(item.text for item in shown.items if item.kind == "claim")
+        ridge_lines = [line for line in claims.splitlines() if "ridge" in line.casefold() and "won't start" in line.casefold()]
+        self.assertTrue(ridge_lines, claims)
 
     def test_a_same_day_car_report_is_not_shown_as_uncertain(self) -> None:
         self._setup_two_cars()
@@ -944,4 +958,44 @@ class PhaseCPathTests(unittest.TestCase):
         finally:
             conn.close()
         self.assertEqual(forgotten.get("state"), "complete", forgotten)
+        self.assertFalse(self._running(), self._running())
+
+    def test_a_choice_finishes_a_shared_forget_even_when_the_ask_was_not_saved(self) -> None:
+        self._setup_two_cars()
+        self._turn("My brother is also named Pell.")
+        self._turn("My son.", reply="Which one?")
+        from tools.approval_context import _approval_turn_id
+
+        turn_id = "t-c-%s" % self._turn_n
+        records = {
+            turn_id: types.SimpleNamespace(
+                user_message="My son.", session_id="s-c", zola_context=False
+            )
+        }
+        turn = types.ModuleType("hermes_plugins.zola_workspace.turn_context")
+        turn.get_record = lambda tid: records.get(tid)
+        previous = sys.modules.get("hermes_plugins.zola_workspace.turn_context")
+        sys.modules[turn.__name__] = turn
+        token = _approval_turn_id.set(turn_id)
+        conn = store.open_store(self.home)
+        try:
+            done = json.loads(
+                phrase_scope.handle(
+                    conn,
+                    self.home,
+                    scope="topic",
+                    about="Pell's car trouble",
+                    session_id="s-c",
+                    choice=1,
+                )
+            )
+            conn.commit()
+        finally:
+            conn.close()
+            _approval_turn_id.reset(token)
+            if previous is None:
+                sys.modules.pop(turn.__name__, None)
+            else:
+                sys.modules[turn.__name__] = previous
+        self.assertEqual(done.get("state"), "complete", done)
         self.assertFalse(self._running(), self._running())

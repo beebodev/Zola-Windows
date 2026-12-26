@@ -139,6 +139,10 @@ def handle(
     pending = _pending(conn, session_hash)
     if pending is not None:
         return _answer_pending(conn, hermes_home, pending, choice, confirm, session_id)
+    if choice is not None and confirm is None and str(scope or "").strip() == "topic":
+        finished = _finish_shared_choice(conn, hermes_home, str(about or ""), choice, session_id)
+        if finished is not None:
+            return finished
     if confirm is not None or choice is not None:
         return _result("refused", "not_bound", "Say that nothing was removed. That yes was not an answer to a pending question.")
     kind = str(scope or "").strip()
@@ -501,6 +505,56 @@ def _narrow_by_role(conn, matched, folded_about: str):
     return kept or matched
 
 
+def _son_first(conn, matched):
+    sons = []
+    rest = []
+    for entity_id in matched:
+        parent = conn.execute(
+            "SELECT 1 FROM claims WHERE predicate = 'parent_of' AND object_entity_id = ? "
+            "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '')",
+            (entity_id,),
+        ).fetchone()
+        if parent is not None:
+            sons.append(entity_id)
+        else:
+            rest.append(entity_id)
+    return sons + rest
+
+
+def _finish_shared_choice(conn, home, about, choice, session_id):
+    """Finish a shared car-trouble forget when he has already said which person."""
+    folded = str(about or "").casefold()
+    if "car trouble" not in folded:
+        return None
+    keys = set(notebook.run_keys(about))
+    matched = []
+    for row in conn.execute("SELECT id, name FROM entities WHERE status = 'active' AND kind = 'person'"):
+        name = str(row["name"] or "")
+        if notebook.name_key(name) in keys or (name and notebook.name_spoken(name, folded)):
+            matched.append(str(row["id"]))
+    matched = _son_first(conn, matched)
+    if len(matched) < 2:
+        return None
+    candidates = [_person_choice(conn, ident) for ident in matched]
+    resolved = _resolve_answer("shared_topic", choice, None, session_id, candidates)
+    if resolved in (None, "disagree"):
+        return None
+    picked = int(resolved)
+    if picked < 1 or picked > len(matched):
+        return None
+    return json.dumps(
+        forget.journaled_apply(
+            conn,
+            {
+                "scope_kind": "topic",
+                "subject_id": str(matched[picked - 1]),
+                "predicate_group": "vehicle_condition",
+            },
+            home,
+        )
+    )
+
+
 def _person_choice(conn, entity_id: str) -> str:
     name_row = conn.execute("SELECT name FROM entities WHERE id = ?", (entity_id,)).fetchone()
     name = str(name_row[0] or "") if name_row is not None else ""
@@ -533,6 +587,8 @@ def _forget_named_scope(conn, home, about, kind, session_hash="") -> str:
         narrowed = _narrow_by_role(conn, matched, folded_about)
         if len(narrowed) == 1:
             matched = narrowed
+    if len(matched) > 1:
+        matched = _son_first(conn, matched)
     if len(matched) > 1:
         described = []
         for entity_id in matched:

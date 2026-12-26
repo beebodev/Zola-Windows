@@ -482,7 +482,7 @@ def _claim_items(
                 value = row.get("value")
                 if episode_text and value is not None and str(value) in episode_text:
                     continue
-                text = _render_claim(conn, row, predicate)
+                text = _render_claim(conn, row, predicate, subject_id)
                 if not text:
                     continue
                 items.append(
@@ -526,7 +526,7 @@ def _shown_claim_value(conn: sqlite3.Connection, value) -> str:
     return text
 
 
-def _render_claim(conn: sqlite3.Connection, row: dict, predicate: str) -> str:
+def _render_claim(conn: sqlite3.Connection, row: dict, predicate: str, subject_id: str = "") -> str:
     state = row.get("state") or "unknown"
     reason = row.get("reason") or ""
     value = row.get("value")
@@ -535,7 +535,15 @@ def _render_claim(conn: sqlite3.Connection, row: dict, predicate: str) -> str:
     shown = _shown_claim_value(conn, value) if value is not None else ""
     if value is not None and not shown:
         return ""
-    core = f"{predicate}: {shown}" if shown else predicate
+    vehicle = ""
+    if predicate in {"running_state", "in_shop"} and subject_id:
+        vehicle = _entity_name(conn, subject_id)
+    if vehicle and shown:
+        core = f"{predicate} of {vehicle}: {shown}"
+    elif vehicle:
+        core = f"{predicate} of {vehicle}"
+    else:
+        core = f"{predicate}: {shown}" if shown else predicate
     channel = str(row.get("channel") or "").strip()
     observed = str(row.get("observed_at") or "").strip()
     if state == "disputed":
@@ -553,7 +561,10 @@ def _render_claim(conn: sqlite3.Connection, row: dict, predicate: str) -> str:
             if bits:
                 side_bits.append(", ".join(bits))
         if side_bits:
-            core = f"{predicate}: {'; '.join(side_bits)}"
+            if vehicle:
+                core = f"{predicate} of {vehicle}: {'; '.join(side_bits)}"
+            else:
+                core = f"{predicate}: {'; '.join(side_bits)}"
         return f"{core} (these reports do not agree)"
     party = str(row.get("source_party_id") or "")
     who = ""
