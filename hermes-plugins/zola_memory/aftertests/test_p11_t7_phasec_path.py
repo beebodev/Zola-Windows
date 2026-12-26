@@ -1002,6 +1002,26 @@ class PhaseCPathTests(unittest.TestCase):
             rows,
         )
 
+    def test_his_after_a_question_still_means_the_one_person_named(self) -> None:
+        self._setup_two_cars()
+        self._turn("What's going on with Pell's car?", reply="The Outback won't start.")
+        conn = store.open_store(self.home)
+        try:
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="That was his other car.",
+                budget_chars=4000,
+                session_id="s-c",
+            )
+        finally:
+            conn.close()
+        text = shown.text or ""
+        self.assertIn("Outback", text, text)
+        self.assertNotIn("More than one person matches", text, text)
+        self.assertNotIn("side gate", text.casefold(), text)
+
     def test_a_claim_ended_at_this_moment_is_no_longer_current(self) -> None:
         when = datetime(2026, 12, 26, 18, 0, tzinfo=timezone.utc)
         time_context.set_clock_for_tests(lambda: when)

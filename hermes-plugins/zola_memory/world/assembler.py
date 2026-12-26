@@ -763,7 +763,7 @@ def _pronoun_referent(conn, query: str, session_id: str) -> dict:
     if row is None:
         return {}
     said = str(row["user_text"] or "")
-    people = bound._people(said)
+    people = _known_people(conn, bound._people(said))
     if len(people) == 1:
         return {"name": people[0]}
     if len(people) > 1:
