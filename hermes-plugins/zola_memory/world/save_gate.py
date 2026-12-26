@@ -780,12 +780,15 @@ def reattach_condition(ctx: dict, claim_id: str, vehicle_id: str) -> str:
     """Copy one condition onto the other vehicle. The original source stays."""
     try:
         from . import claim_engine
+        from . import claim_writer
     except ImportError:
-        from world import claim_engine
+        from world import claim_engine, claim_writer
     try:
         from .. import forget
+        from .. import time_context
     except ImportError:
         import forget
+        import time_context
     conn = ctx.get("conn")
     if conn is None or not claim_id or not vehicle_id:
         return _refuse("no_match", "Say you did not find that.", state="none")
@@ -816,6 +819,20 @@ def reattach_condition(ctx: dict, claim_id: str, vehicle_id: str) -> str:
     )
     if not result.get("ok"):
         return _refuse(str(result.get("reason") or "not_saved"), "Say you did not change it.")
+    ended = dict(spec)
+    ended["subject_id"] = row["subject_id"]
+    ended["valid_to"] = time_context.marker_iso(time_context.capture_now())
+    ended["valid_to_basis"] = "stated"
+    closed = claim_writer.end_relationship(
+        conn,
+        "claim_writer",
+        claim_id,
+        (),
+        ended,
+        prepared_generation=forget.get_consolidation_generation(conn),
+    )
+    if not closed.get("ok"):
+        return _refuse(str(closed.get("reason") or "not_saved"), "Say you did not change it.")
     return json.dumps(
         {
             "ok": True,

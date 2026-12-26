@@ -145,7 +145,7 @@ class PhaseCPathTests(unittest.TestCase):
         conn = store.open_store(self.home)
         try:
             return conn.execute(
-                "SELECT subject_id, source_party_id, channel, value_text, record_state "
+                "SELECT subject_id, source_party_id, channel, value_text, record_state, valid_to "
                 "FROM claims WHERE predicate = 'running_state' AND record_state = 'active'"
             ).fetchall()
         finally:
@@ -207,13 +207,14 @@ class PhaseCPathTests(unittest.TestCase):
         self.assertTrue(any(str(row["subject_id"]) == outback for row in before), before)
         self._turn("That was his other car.", reply="I'll put that with the other car.")
         after = self._running()
-        moved = [row for row in after if str(row["subject_id"]) == ridge]
+        open_rows = [row for row in after if not str(row["valid_to"] or "")]
+        moved = [row for row in open_rows if str(row["subject_id"]) == ridge]
         self.assertTrue(moved, after)
         for row in moved:
             self.assertEqual(str(row["source_party_id"]), son)
             self.assertEqual(str(row["channel"]), "text")
             self.assertIn("won't start", str(row["value_text"] or ""))
-        self.assertTrue(any(str(row["subject_id"]) == outback for row in after), after)
+        self.assertFalse(any(str(row["subject_id"]) == outback for row in open_rows), open_rows)
         self.assertTrue(all(str(row["source_party_id"]) != "principal" for row in after), after)
 
     def test_a_later_conflict_stays_disputed(self) -> None:

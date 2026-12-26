@@ -1024,12 +1024,18 @@ def _move_other_car(conn, message: str, previous: Dict[str, str], snap: Dict[str
     if latest is None:
         return
     other = vehicles[0] if vehicles[1] == latest[2] else vehicles[1]
-    with store.locked(conn):
-        save_gate.reattach_condition(
-            {"conn": conn, "session_id": snap.get("session_id") or "", "turn_id": snap.get("turn_id") or ""},
-            latest[0],
-            other,
+    moving = [
+        str(row["id"])
+        for row in conn.execute(
+            "SELECT id FROM claims WHERE subject_id = ? AND predicate = 'running_state' "
+            "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '')",
+            (latest[2],),
         )
+    ]
+    with store.locked(conn):
+        ctx = {"conn": conn, "session_id": snap.get("session_id") or "", "turn_id": snap.get("turn_id") or ""}
+        for claim_id in moving:
+            save_gate.reattach_condition(ctx, claim_id, other)
         conn.commit()
 
 
