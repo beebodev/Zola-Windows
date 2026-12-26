@@ -899,6 +899,10 @@ def decide(
     answer = meaning.agrees(
         text, seen, previous if _needs_previous(text) else "", untrusted=untrusted
     )
+    if answer == "unsure":
+        answer = meaning.agrees(
+            text, seen, previous if _needs_previous(text) else "", untrusted=untrusted
+        )
     end_named = False
     if answer != "yes" and prior_ended and not sale_ended and not untrusted:
         seen_end = check_fact(predicate, subject, obj, text, ended=True, who=who, what=what)

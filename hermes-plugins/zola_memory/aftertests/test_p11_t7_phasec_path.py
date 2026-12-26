@@ -561,6 +561,51 @@ class PhaseCPathTests(unittest.TestCase):
             self.assertEqual(str(row["channel"]), "text")
             self.assertIn("won't start", str(row["value_text"] or ""))
 
+    def test_an_unsure_check_is_asked_once_more_before_the_fixed_report_stays_a_note(self) -> None:
+        self._setup_two_cars()
+        seen = {"n": 0}
+
+        def checker(clause, fact, previous=""):
+            if "fixed" in str(clause or "").casefold():
+                seen["n"] += 1
+                if seen["n"] <= 2:
+                    return "unsure"
+            return "yes"
+
+        meaning.set_checker_for_tests(checker)
+        body = "The Outback is fixed."
+
+        def facts(said, previous):
+            if "fixed" in said:
+                return {"proposals": [{"who": "", "predicate": "running_state", "what": "Outback"}]}
+            return {"proposals": []}
+
+        self._models(
+            (
+                "My son's name is Pell.",
+                "He drives a green Outback.",
+                "He also drives a Ridge.",
+                body,
+            ),
+            facts,
+        )
+        self._turn(
+            "Any news on Pell's car?",
+            reply="I'll look.",
+            shown={
+                "source": "sms",
+                "id": "sms-pell-unsure",
+                "body": body,
+                "sender_hash": "phonehash-pell-c",
+                "sender_address_hash": "phonehash-pell-c",
+                "when_ms": int(datetime.now(timezone.utc).timestamp() * 1000),
+                "person_name": "Pell",
+            },
+        )
+        rows = [row for row in self._running() if "fixed" in str(row["value_text"] or "").casefold()]
+        self.assertTrue(rows, self._running())
+        self.assertGreaterEqual(seen["n"], 3, seen)
+
     def test_asking_if_the_car_is_fixed_still_shows_the_earlier_report(self) -> None:
         self._setup_two_cars()
         body = "The Outback is fixed."
