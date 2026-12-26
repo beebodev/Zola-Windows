@@ -1184,6 +1184,8 @@ def _save(payload: dict, ctx: dict) -> str:
     else:
         outside.drop_ready_keep(session)
     pointing = payload.get("pointing") is True or str(payload.get("pointing") or "").strip().casefold() == "true"
+    if forced is None and not pointing and _bare_request(message) and len(_held_sentences(session)) == 1:
+        pointing = True
     if forced is None and pointing:
         offered = str(payload.get("said") or payload.get("text") or "").strip()
         exact = _exact_shown_sentence(offered, session) if offered else None
