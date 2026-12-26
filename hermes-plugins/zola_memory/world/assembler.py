@@ -315,19 +315,22 @@ def _subjects_for_query(conn: sqlite3.Connection, query: str) -> List[str]:
 
 def _vehicles_of(conn: sqlite3.Connection, person_id: str) -> List[str]:
     found = []
-    try:
-        rows = conn.execute(
-            "SELECT object_entity_id FROM claims WHERE subject_id = ? "
-            "AND predicate IN ('owns', 'uses') AND record_state = 'active' "
-            "AND (valid_to IS NULL OR valid_to = '') AND object_entity_id IS NOT NULL",
-            (person_id,),
-        ).fetchall()
-    except sqlite3.Error:
-        return found
-    for row in rows:
-        vehicle_id = str(row[0] or "")
-        if vehicle_id:
-            found.append(vehicle_id)
+    moment = time_context.capture_now()
+    for predicate in ("owns", "uses"):
+        if not stages.allows(predicate):
+            continue
+        held = believed.believed(conn, person_id, predicate, at=moment)
+        rows = held if isinstance(held, list) else [held]
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            if str(row.get("reason") or "") in {"ended", "no_evidence"}:
+                continue
+            if str(row.get("state") or "") == "ended":
+                continue
+            vehicle_id = _claim_object_id(conn, row)
+            if vehicle_id:
+                found.append(vehicle_id)
     return found
 
 
@@ -375,9 +378,7 @@ def _claim_items(
             for row in rows:
                 if not isinstance(row, dict):
                     continue
-                if str(row.get("reason") or "") in {"no_evidence", "ended"}:
-                    continue
-                if str(row.get("state") or "") == "ended":
+                if str(row.get("reason") or "") == "no_evidence":
                     continue
                 object_id = _claim_object_id(conn, row)
                 if forget.claim_withheld(
@@ -471,14 +472,14 @@ def _render_claim(conn: sqlite3.Connection, row: dict, predicate: str) -> str:
         core = f"{core} — {channel}, {observed}"
     if predicate == "parent_of" and state == "uncertain":
         return core
+    if state == "ended" or reason == "ended":
+        return f"{core} (ended)"
     if state == "uncertain":
         return f"{core} (uncertain)"
     if state == "expired":
         return f"{core} (as of last evidence)"
     if state == "established":
         return core
-    if state == "ended":
-        return ""
     return core
 
 
