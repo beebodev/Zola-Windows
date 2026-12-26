@@ -217,6 +217,23 @@ class PhaseCPathTests(unittest.TestCase):
         self.assertFalse(any(str(row["subject_id"]) == outback for row in open_rows), open_rows)
         self.assertTrue(all(str(row["source_party_id"]) != "principal" for row in after), after)
 
+    def test_a_same_day_car_report_is_not_shown_as_uncertain(self) -> None:
+        self._setup_two_cars()
+        conn = store.open_store(self.home)
+        try:
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="What's going on with Pell's car?",
+                budget_chars=4000,
+            )
+        finally:
+            conn.close()
+        text = shown.text or ""
+        self.assertIn("won't start", text.casefold(), text)
+        self.assertNotIn("uncertain", text.casefold(), text)
+
     def test_a_later_conflict_stays_disputed(self) -> None:
         self._setup_two_cars()
         self._turn("The Outback is running now.", reply="All right.")

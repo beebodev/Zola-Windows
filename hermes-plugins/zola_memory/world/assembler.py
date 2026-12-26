@@ -570,7 +570,7 @@ def _render_claim(conn: sqlite3.Connection, row: dict, predicate: str) -> str:
     if state == "uncertain" and str(reason).startswith("no_news"):
         return f"{core} (unknown whether this is still so)"
     if state == "uncertain":
-        return f"{core} (uncertain)"
+        return core
     if state == "expired":
         return f"{core} (as of last evidence)"
     if state == "established":
