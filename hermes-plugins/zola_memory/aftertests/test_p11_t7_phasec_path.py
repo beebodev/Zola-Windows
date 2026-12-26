@@ -9,7 +9,7 @@ import tempfile
 import time
 import types
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 _MEMORY = Path(__file__).resolve().parents[1]
@@ -24,6 +24,7 @@ import forget
 import identity
 import log as memlog
 import store
+import time_context
 from provider import ZolaMemoryProvider
 from world import after_save, assembler, believed, meaning, outside, phrase_scope, save_gate
 
@@ -227,6 +228,21 @@ class PhaseCPathTests(unittest.TestCase):
         finally:
             conn.close()
         self.assertEqual(held.get("state"), "disputed", held)
+        conn = store.open_store(self.home)
+        try:
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="What's going on with Pell's cars?",
+                budget_chars=4000,
+            )
+        finally:
+            conn.close()
+        claims = "\n".join(item.text for item in shown.items if item.kind == "claim")
+        self.assertIn("won't start", claims.casefold(), claims)
+        self.assertIn("running now", claims.casefold(), claims)
+        self.assertIn("Pell", claims, claims)
 
     def test_a_second_person_with_the_same_name_asks_which(self) -> None:
         named = "My son's name is Pell."
@@ -260,6 +276,7 @@ class PhaseCPathTests(unittest.TestCase):
             conn.close()
         self.assertGreaterEqual(len(people), 2, people)
         self.assertIn("which", (shown.text or "").casefold(), shown.text)
+        self.assertNotIn("Outback", shown.text or "", shown.text)
 
     def test_a_shared_name_is_the_name_the_sentence_says_is_shared(self) -> None:
         named = "My son's name is Pell."
@@ -371,6 +388,44 @@ class PhaseCPathTests(unittest.TestCase):
         self.assertIsNotNone(row, "remember that did not keep the email")
         self.assertEqual(str(row["source_channel"] or ""), "email")
         self.assertIn("Greer", str(row["source_label"] or ""))
+
+    def test_day_eight_assemble_keeps_the_source_the_date_and_the_doubt(self) -> None:
+        self._setup_two_cars()
+        conn = store.open_store(self.home)
+        try:
+            row = conn.execute(
+                "SELECT observed_at FROM claims WHERE predicate = 'running_state' AND record_state = 'active'"
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNotNone(row)
+        written = datetime.fromisoformat(str(row["observed_at"]).replace("Z", "+00:00"))
+        if written.tzinfo is None:
+            written = written.replace(tzinfo=timezone.utc)
+        later = written + timedelta(days=8)
+        time_context.set_clock_for_tests(lambda: later)
+        try:
+            conn = store.open_store(self.home)
+            try:
+                outback = self._vehicle("Outback")
+                held = believed.believed(conn, outback, "running_state", at=later)
+                shown = assembler.assemble(
+                    conn,
+                    caller="hermes_turn",
+                    purpose="conversation",
+                    query="Did Pell ever fix the Outback?",
+                    budget_chars=4000,
+                )
+            finally:
+                conn.close()
+        finally:
+            time_context.set_clock_for_tests(None)
+        self.assertEqual(held.get("state"), "uncertain", held)
+        text = shown.text or ""
+        self.assertIn("Pell", text, text)
+        self.assertIn(written.date().isoformat(), text, text)
+        self.assertIn("won't start", text.casefold(), text)
+        self.assertIn("unknown", text.casefold(), text)
 
     def test_forget_car_trouble_and_a_resend_does_not_bring_it_back(self) -> None:
         son, body = self._setup_two_cars()

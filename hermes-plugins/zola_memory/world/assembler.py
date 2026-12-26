@@ -318,9 +318,12 @@ def _subjects_for_query(conn: sqlite3.Connection, query: str) -> List[str]:
     if not text:
         return subjects
     named = []
+    shared = _shared_names(conn, query)
     for row in conn.execute("SELECT id, name, kind FROM entities"):
         name = str(row[1] or "").lower()
         if name and name in text:
+            if str(row[2] or "") == "person" and str(row[1] or "") in shared:
+                continue
             subjects.append(str(row[0]))
             if str(row[2] or "") == "person":
                 named.append(str(row[0]))
@@ -348,6 +351,18 @@ def _vehicles_of(conn: sqlite3.Connection, person_id: str) -> List[str]:
             if vehicle_id:
                 found.append(vehicle_id)
     return found
+
+
+def _shared_names(conn: sqlite3.Connection, query: str) -> List[str]:
+    shared = []
+    for name in dict.fromkeys(_named_people(conn, query)):
+        count = conn.execute(
+            "SELECT COUNT(*) FROM entities WHERE status = 'active' AND kind = 'person' AND name = ?",
+            (name,),
+        ).fetchone()[0]
+        if int(count or 0) > 1:
+            shared.append(name)
+    return shared
 
 
 def _named_people(conn: sqlite3.Connection, query: str) -> List[str]:
@@ -476,13 +491,20 @@ def _render_claim(conn: sqlite3.Connection, row: dict, predicate: str) -> str:
     observed = str(row.get("observed_at") or "").strip()
     if state == "disputed":
         sides = row.get("disputed_sides") or []
-        side_bits = [
-            f"{str(side.get('channel') or '').strip()}, {str(side.get('observed_at') or '').strip()}"
-            for side in sides
-            if str(side.get("channel") or "").strip()
-        ]
+        side_bits = []
+        for side in sides:
+            shown_side = _shown_claim_value(conn, side.get("value"))
+            channel_side = str(side.get("channel") or "").strip()
+            observed_side = str(side.get("observed_at") or "").strip()
+            party = str(side.get("source_party_id") or "")
+            who_side = ""
+            if party and party != vocabulary.ANCHOR_PRINCIPAL_ID:
+                who_side = _entity_name(conn, party)
+            bits = [part for part in (shown_side, who_side, channel_side, observed_side) if part]
+            if bits:
+                side_bits.append(", ".join(bits))
         if side_bits:
-            core = f"{core} — {'; '.join(side_bits)}" if core else "; ".join(side_bits)
+            core = f"{predicate}: {'; '.join(side_bits)}"
         return f"{core} (disputed)"
     party = str(row.get("source_party_id") or "")
     who = ""
@@ -496,6 +518,8 @@ def _render_claim(conn: sqlite3.Connection, row: dict, predicate: str) -> str:
         return core
     if state == "ended" or reason == "ended":
         return f"{core} (ended)"
+    if state == "uncertain" and str(reason).startswith("no_news"):
+        return f"{core} (unknown whether this is still so)"
     if state == "uncertain":
         return f"{core} (uncertain)"
     if state == "expired":
@@ -643,6 +667,9 @@ def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: b
         if label.startswith("shown:"):
             label = label[len("shown:"):]
         people = _named_people(conn, query)
+        shared = _shared_names(conn, query)
+        if shared and _note_about_people(conn, text, shared):
+            continue
         if people:
             if not _note_about_people(conn, text, people):
                 continue

@@ -664,6 +664,8 @@ def _disputed_sides(rows):
             {
                 "channel": str(row.get("channel") or ""),
                 "observed_at": str(row.get("observed_at") or ""),
+                "value": _value(row),
+                "source_party_id": str(row.get("source_party_id") or ""),
             }
         )
     return sides
