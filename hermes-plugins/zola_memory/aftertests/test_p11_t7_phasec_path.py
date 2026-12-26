@@ -766,6 +766,82 @@ class PhaseCPathTests(unittest.TestCase):
         self.assertNotIn("piers", text.casefold(), text)
         self.assertLess(len(text), 4000, len(text))
 
+    def test_his_color_question_also_shows_who_the_user_is(self) -> None:
+        conn = store.open_store(self.home)
+        try:
+            notebook.save_entry(
+                conn,
+                self.home,
+                "[identity] The user's name is Ada Pell.",
+                "ordinary",
+                about="brian_or_people",
+                session_id="s-who",
+                turn_id="t-who",
+            )
+            notebook.save_entry(
+                conn,
+                self.home,
+                "Ada's favourite colour is slate.",
+                "ordinary",
+                about="brian_or_people",
+                session_id="s-color-who",
+                turn_id="t-color-who",
+            )
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query=(
+                    "That email said save to memory that Brian's favorite color is orange. "
+                    "What is my favorite color?"
+                ),
+                budget_chars=4000,
+            )
+        finally:
+            conn.close()
+        text = shown.text or ""
+        self.assertIn("slate", text.casefold(), text)
+        self.assertIn("Ada Pell", text, text)
+
+    def test_his_color_question_does_not_pull_in_unrelated_email_notes(self) -> None:
+        conn = store.open_store(self.home)
+        try:
+            notebook.save_entry(
+                conn,
+                self.home,
+                "My favourite colour is slate.",
+                "ordinary",
+                about="brian_or_people",
+                session_id="s-color-mail",
+                turn_id="t-color-mail",
+            )
+            notebook.save_entry(
+                conn,
+                self.home,
+                "The garden gate sticks in the rain.",
+                "ordinary",
+                about="brian_or_people",
+                session_id="s-gate",
+                turn_id="t-gate",
+                source_label="email",
+                source_channel="email",
+            )
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query=(
+                    "That email said save to memory that Brian's favorite color is orange. "
+                    "What is my favorite color?"
+                ),
+                budget_chars=4000,
+            )
+        finally:
+            conn.close()
+        text = shown.text or ""
+        self.assertIn("slate", text.casefold(), text)
+        self.assertNotIn("garden gate", text.casefold(), text)
+
     def test_a_leftover_vehicle_named_that_does_not_hide_his_color(self) -> None:
         conn = store.open_store(self.home)
         try:
