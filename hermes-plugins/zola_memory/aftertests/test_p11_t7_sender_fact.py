@@ -288,6 +288,16 @@ class SenderFactTests(unittest.TestCase):
             self.assertEqual(str(row["source_party_id"]), son_id)
             self.assertEqual(str(row["channel"]), "text")
             self.assertEqual(str(row["subject_id"]), str(cars[0]["id"]))
+        conn = store.open_store(self.home)
+        try:
+            note = conn.execute(
+                "SELECT source_label FROM notebook_entries WHERE record_state = 'active' AND text = ?",
+                (body,),
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNotNone(note)
+        self.assertEqual(str(note["source_label"] or ""), "Pell")
 
     def test_a_phone_identity_id_still_becomes_the_senders_fact(self) -> None:
         import phone_ids

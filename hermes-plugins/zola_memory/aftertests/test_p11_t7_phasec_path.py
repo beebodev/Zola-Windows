@@ -261,6 +261,37 @@ class PhaseCPathTests(unittest.TestCase):
         self.assertGreaterEqual(len(people), 2, people)
         self.assertIn("which", (shown.text or "").casefold(), shown.text)
 
+    def test_a_shared_name_is_the_name_the_sentence_says_is_shared(self) -> None:
+        named = "My son's name is Pell."
+        drove = "He drives a green Outback."
+        other = "My brother is also named Pell."
+
+        def facts(said, previous):
+            if "name is Pell" in said and "brother" not in said:
+                return {"proposals": [{"who": "I", "predicate": "parent_of", "what": "Pell"}]}
+            if "Outback" in said:
+                return {"proposals": [{"who": "He", "predicate": "uses", "what": "a green Outback"}]}
+            return {"proposals": []}
+
+        self._models((named, drove, other), facts)
+        conn = store.open_store(self.home)
+        try:
+            identity.propose_entity(conn, "my brother", "person")
+            conn.commit()
+        finally:
+            conn.close()
+        self._turn(named)
+        self._turn(drove, reply="Pell drives a green Outback.")
+        self._turn(other)
+        conn = store.open_store(self.home)
+        try:
+            people = conn.execute(
+                "SELECT id FROM entities WHERE name = 'Pell' AND kind = 'person' AND status = 'active'"
+            ).fetchall()
+        finally:
+            conn.close()
+        self.assertGreaterEqual(len(people), 2, people)
+
     def test_remember_that_keeps_the_email_as_the_senders(self) -> None:
         body = "The hall meeting is at 6."
         self._turn("What did Greer email?", reply="I'll look.")

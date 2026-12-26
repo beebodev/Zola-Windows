@@ -692,6 +692,8 @@ def _keep_shown_texts(
         _wait_shown_capture(conn, session_id, snap)
         if not label or label in {"text", "sms"}:
             label = _intake_display_name(conn, session_id) or label
+        if label and label not in {"text", "sms"}:
+            outside.relabel(session_id, body, label)
         _link_shown_name(conn, identity, session_id, label)
         ctx = {
             "conn": conn,
@@ -872,15 +874,25 @@ def _note_same_name(conn, message: str) -> None:
     except ImportError:
         import identity
         import store
+    matched = []
     for row in conn.execute(
         "SELECT name FROM entities WHERE status = 'active' AND kind = 'person'"
     ):
         name = str(row["name"] or "").strip()
-        if name and name.casefold() in folded:
-            with store.locked(conn):
-                identity.propose_entity(conn, name, "person")
-                conn.commit()
-            return
+        if name and name.casefold() in folded and name not in matched:
+            matched.append(name)
+    chosen = ""
+    for name in matched:
+        if ("named " + name.casefold()) in folded:
+            chosen = name
+            break
+    if not chosen and len(matched) == 1:
+        chosen = matched[0]
+    if not chosen:
+        return
+    with store.locked(conn):
+        identity.propose_entity(conn, chosen, "person")
+        conn.commit()
 
 
 def _move_other_car(conn, message: str, previous: Dict[str, str], snap: Dict[str, str]) -> None:

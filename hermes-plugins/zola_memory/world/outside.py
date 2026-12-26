@@ -153,6 +153,22 @@ def turn_text(session_id: str) -> list:
     return found
 
 
+def relabel(session_id: str, text: str, label: str) -> None:
+    """The sender name intake resolved for a text that arrived without one."""
+    session_id = str(session_id or "")
+    body = str(text or "")
+    name = str(label or "").strip()
+    if not session_id or not body or not name:
+        return
+    for turn_id in _kept_turns(session_id):
+        key = (session_id, turn_id)
+        texts = _TURN_TEXT.get(key) or []
+        labels = _TURN_LABEL.get(key) or []
+        for index, held in enumerate(texts):
+            if held == body and index < len(labels):
+                labels[index] = name
+
+
 def turn_sources(session_id: str) -> list:
     """Bodies with the channel and a resolved sender name. The name is not hers."""
     session_id = str(session_id or "")
