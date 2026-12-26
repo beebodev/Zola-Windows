@@ -940,6 +940,63 @@ class PhaseCPathTests(unittest.TestCase):
         self.assertEqual(done.get("state"), "complete", done)
         self.assertFalse(self._running(), self._running())
 
+    def test_a_reversed_son_fact_is_kept_the_way_he_said_it(self) -> None:
+        said = "Pell is my son."
+
+        def facts(message, previous):
+            if "is my son" in message:
+                return {"proposals": [{"who": "Pell", "predicate": "parent_of", "what": "I"}]}
+            return {"proposals": []}
+
+        def checker(clause, fact, previous=""):
+            folded = (fact or "").casefold()
+            if "i am pell's parent" in folded or "pell is my son" in folded:
+                return "yes"
+            return "no"
+
+        meaning.set_checker_for_tests(checker)
+        self._models((said,), facts)
+        self._turn(said)
+        conn = store.open_store(self.home)
+        try:
+            rows = list(
+                conn.execute(
+                    "SELECT subject_id, object_entity_id FROM claims "
+                    "WHERE predicate = 'parent_of' AND record_state = 'active'"
+                )
+            )
+            pell = conn.execute(
+                "SELECT id FROM entities WHERE name = 'Pell' AND kind = 'person' AND status = 'active'"
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNotNone(pell)
+        self.assertTrue(
+            any(str(row["subject_id"]) == "principal" and str(row["object_entity_id"]) == str(pell["id"]) for row in rows),
+            rows,
+        )
+        self.assertFalse(
+            any(str(row["subject_id"]) == str(pell["id"]) for row in rows),
+            rows,
+        )
+
+    def test_a_claim_ended_at_this_moment_is_no_longer_current(self) -> None:
+        when = datetime(2026, 12, 26, 18, 0, tzinfo=timezone.utc)
+        time_context.set_clock_for_tests(lambda: when)
+        try:
+            self._setup_two_cars()
+            outback = self._vehicle("Outback")
+            self._turn("That was his other car.", reply="I'll put that with the other car.")
+            conn = store.open_store(self.home)
+            try:
+                held = believed.believed(conn, outback, "running_state", at=when)
+            finally:
+                conn.close()
+            self.assertNotEqual(held.get("state"), "disputed", held)
+            self.assertIn(held.get("reason"), {"ended", "no_evidence"}, held)
+        finally:
+            time_context.set_clock_for_tests(None)
+
     def test_forget_names_the_son_when_the_name_is_shared(self) -> None:
         self._setup_two_cars()
         self._turn("My brother is also named Pell.")

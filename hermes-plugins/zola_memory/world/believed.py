@@ -161,7 +161,7 @@ def _judge_one(conn, rows, predicate, moment, subject_id, *, apply_end=True) -> 
         ended = [
             row
             for row in rows
-            if row["valid_to"] and moment > _parse(row["valid_to"])
+            if row["valid_to"] and moment >= _parse(row["valid_to"])
         ]
         if apply_end and ended:
             return _ended(conn, ended, predicate, moment, subject_id)
@@ -589,7 +589,7 @@ def _in_force(row, moment) -> bool:
         return False
     if row["valid_from"] and _parse(row["valid_from"]) > moment:
         return False
-    if row["valid_to"] and moment > _parse(row["valid_to"]):
+    if row["valid_to"] and moment >= _parse(row["valid_to"]):
         return False
     return True
 

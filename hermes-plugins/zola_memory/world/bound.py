@@ -909,6 +909,23 @@ def decide(
             end_named = True
             seen = seen_end
             fact = seen_end
+    if answer != "yes" and predicate == "parent_of" and who and what:
+        swap_subject = resolve_party(what, text, previous, who) if what else ""
+        swap_obj = resolve_party(who, text, previous, what) if who else ""
+        if swap_subject and swap_obj and not is_role_phrase(swap_subject) and not is_role_phrase(swap_obj):
+            swap_seen = check_fact(
+                predicate, swap_subject, swap_obj, text, ended=sale_ended, who=what, what=who
+            )
+            swap_answer = meaning.agrees(
+                text, swap_seen, previous if _needs_previous(text) else "", untrusted=untrusted
+            )
+            if swap_answer == "yes":
+                subject = swap_subject
+                obj = swap_obj
+                who, what = what, who
+                seen = swap_seen
+                fact = render_fact(predicate, subject, obj, text, ended=sale_ended)
+                answer = "yes"
     if answer != "yes":
         return {
             "label": "note",
