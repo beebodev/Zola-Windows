@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -66,6 +67,7 @@ class PhaseCPathTests(unittest.TestCase):
         after_save.reset_for_tests()
         memlog.reset_log_handler_for_tests()
         forget.set_client_origin_override_for_tests(None)
+        notebook._LIVE_AGENT = None
         for name, module in self._saved.items():
             if module is None:
                 sys.modules.pop(name, None)
@@ -672,6 +674,56 @@ class PhaseCPathTests(unittest.TestCase):
             _session_db=Session(),
         )
         notebook.note_live_agent(agent)
+        self._turn("My brother is also named Pell.")
+        self.assertIsNone(agent._cached_system_prompt)
+        self.assertFalse(stored["prompt"])
+        self.assertGreaterEqual(seen["loaded"], 1)
+        user = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
+        self.assertNotIn("Outback", user)
+
+    def test_a_plugin_thread_hook_notes_the_open_conversation(self) -> None:
+        self._setup_two_cars()
+        seen = {"loaded": 0}
+
+        class Store:
+            def load_from_disk(self) -> None:
+                seen["loaded"] += 1
+
+        stored = {"prompt": "Pell drives a green Outback."}
+
+        class Session:
+            def update_system_prompt(self, session_id, prompt) -> None:
+                stored["prompt"] = prompt
+
+        agent = types.SimpleNamespace(
+            session_id="s-c",
+            _cached_system_prompt="Pell drives a green Outback.",
+            _cached_system_prompt_static="static",
+            _memory_store=Store(),
+            _session_db=Session(),
+        )
+        notebook._LIVE_AGENT = None
+        from world import hermes_adapter
+
+        def caller(agent):
+            done = threading.Event()
+            session_id = str(agent.session_id)
+
+            def worker(session_id: str) -> None:
+                hermes_adapter.pre_llm_call_hook(
+                    session_id=session_id,
+                    user_message="My brother is also named Pell.",
+                    platform="tui",
+                )
+                done.set()
+
+            thread = threading.Thread(target=worker, args=(session_id,))
+            thread.start()
+            self.assertTrue(done.wait(8))
+            thread.join(8)
+
+        caller(agent)
+        self.assertIs(notebook._LIVE_AGENT, agent)
         self._turn("My brother is also named Pell.")
         self.assertIsNone(agent._cached_system_prompt)
         self.assertFalse(stored["prompt"])

@@ -85,6 +85,28 @@ def _work(provider: Any, kwargs: Dict[str, Any]) -> str:
     return text
 
 
+def _note_open_conversation(notebook: Any, sid: str) -> None:
+    """Remember the open conversation. The hook itself runs on a plugin thread."""
+    starts = [sys._getframe()]
+    try:
+        starts.extend(sys._current_frames().values())
+    except Exception:
+        pass
+    seen = set()
+    for start in starts:
+        frame = start
+        while frame is not None:
+            marker = id(frame)
+            if marker in seen:
+                break
+            seen.add(marker)
+            agent = frame.f_locals.get("agent")
+            if agent is not None and getattr(agent, "session_id", None) == sid:
+                notebook.note_live_agent(agent)
+                return
+            frame = frame.f_back
+
+
 def pre_llm_call_hook(**kwargs: Any) -> Optional[Dict[str, str]]:
     t0 = time.perf_counter()
     sid = kwargs.get("session_id") or ""
@@ -95,13 +117,7 @@ def pre_llm_call_hook(**kwargs: Any) -> Optional[Dict[str, str]]:
         from . import notebook
     except ImportError:
         from world import notebook
-    frame = sys._getframe()
-    while frame is not None:
-        agent = frame.f_locals.get("agent")
-        if agent is not None and getattr(agent, "session_id", None) == sid:
-            notebook.note_live_agent(agent)
-            break
-        frame = frame.f_back
+    _note_open_conversation(notebook, str(sid))
     box: Dict[str, Any] = {}
     error: Dict[str, Exception] = {}
 
