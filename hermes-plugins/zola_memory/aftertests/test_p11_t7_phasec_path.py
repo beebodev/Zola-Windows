@@ -636,15 +636,23 @@ class PhaseCPathTests(unittest.TestCase):
             def load_from_disk(self) -> None:
                 seen["loaded"] += 1
 
+        stored = {"prompt": "Osric drives a green Outback."}
+
+        class Session:
+            def update_system_prompt(self, session_id, prompt) -> None:
+                stored["prompt"] = prompt
+
         agent = types.SimpleNamespace(
             session_id="s-c",
             _cached_system_prompt="Osric drives a green Outback.",
             _cached_system_prompt_static="static",
             _memory_store=Store(),
+            _session_db=Session(),
         )
         notebook.note_live_agent(agent)
         self._turn("My brother is also named Pell.")
         self.assertIsNone(agent._cached_system_prompt)
+        self.assertFalse(stored["prompt"])
         self.assertGreaterEqual(seen["loaded"], 1)
         user = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
         self.assertNotIn("Outback", user)

@@ -1290,6 +1290,14 @@ def _refresh_live_prompt() -> None:
         invalidate_system_prompt(agent)
     except Exception:
         return
+    session_db = getattr(agent, "_session_db", None)
+    session_id = getattr(agent, "session_id", None)
+    if session_db is None or not session_id:
+        return
+    try:
+        session_db.update_system_prompt(str(session_id), None)
+    except Exception:
+        return
 
 
 def seal_matches(conn: sqlite3.Connection, hermes_home: Path) -> bool:
