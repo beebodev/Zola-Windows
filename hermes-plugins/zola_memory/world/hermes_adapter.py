@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from typing import Any, Dict, Optional
@@ -90,6 +91,17 @@ def pre_llm_call_hook(**kwargs: Any) -> Optional[Dict[str, str]]:
     provider = registry.get(str(sid))
     if provider is None:
         return None
+    try:
+        from . import notebook
+    except ImportError:
+        from world import notebook
+    frame = sys._getframe()
+    while frame is not None:
+        agent = frame.f_locals.get("agent")
+        if agent is not None and getattr(agent, "session_id", None) == sid:
+            notebook.note_live_agent(agent)
+            break
+        frame = frame.f_back
     box: Dict[str, Any] = {}
     error: Dict[str, Exception] = {}
 

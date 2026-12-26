@@ -1258,6 +1258,7 @@ def _render_locked(
         return {"ok": False, "status": "seal", "ready": False}
     write_status(home, ready=True, startup_id=startup_id or str(os.getpid()), reason="ok")
     memlog.write_event("zola_memory.render", ok=True, reason="matched")
+    _refresh_live_prompt()
     return {
         "ok": True,
         "status": "matched",
@@ -1266,6 +1267,29 @@ def _render_locked(
         "memory_chars": len(memory_body),
         "pair_id": pair,
     }
+
+
+_LIVE_AGENT = None
+
+
+def note_live_agent(agent) -> None:
+    """The open conversation, so a rewritten file is what the next turn reads."""
+    global _LIVE_AGENT
+    _LIVE_AGENT = agent
+
+
+def _refresh_live_prompt() -> None:
+    agent = _LIVE_AGENT
+    if agent is None:
+        return
+    try:
+        from agent.system_prompt import invalidate_system_prompt
+    except ImportError:
+        return
+    try:
+        invalidate_system_prompt(agent)
+    except Exception:
+        return
 
 
 def seal_matches(conn: sqlite3.Connection, hermes_home: Path) -> bool:

@@ -625,6 +625,29 @@ class PhaseCPathTests(unittest.TestCase):
         self.assertNotIn("instead of keeping both versions", folded, soul)
         self.assertIn("do not agree", folded, soul)
         self.assertIn("earlier one", folded, soul)
+        self.assertIn("asked me to forget", folded, soul)
+        self.assertIn("old conversation", folded, soul)
+
+    def test_a_rewritten_file_is_what_the_next_turn_reads(self) -> None:
+        self._setup_two_cars()
+        seen = {"loaded": 0}
+
+        class Store:
+            def load_from_disk(self) -> None:
+                seen["loaded"] += 1
+
+        agent = types.SimpleNamespace(
+            session_id="s-c",
+            _cached_system_prompt="Osric drives a green Outback.",
+            _cached_system_prompt_static="static",
+            _memory_store=Store(),
+        )
+        notebook.note_live_agent(agent)
+        self._turn("My brother is also named Pell.")
+        self.assertIsNone(agent._cached_system_prompt)
+        self.assertGreaterEqual(seen["loaded"], 1)
+        user = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
+        self.assertNotIn("Outback", user)
 
     def test_a_car_name_is_not_the_person_whose_name_it_contains(self) -> None:
         named = "My son's name is Pell."
