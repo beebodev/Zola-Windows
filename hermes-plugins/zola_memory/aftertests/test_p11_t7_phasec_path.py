@@ -614,6 +614,18 @@ class PhaseCPathTests(unittest.TestCase):
         self.assertNotIn("orange", text.casefold(), text)
         self.assertNotIn("More than one person matches", text, text)
 
+    def test_a_later_change_does_not_tell_her_to_drop_the_earlier_report(self) -> None:
+        soul = (
+            Path(__file__).resolve().parents[3]
+            / "zola-architecture"
+            / "identity"
+            / "SOUL.md"
+        ).read_text(encoding="utf-8")
+        folded = soul.casefold()
+        self.assertNotIn("instead of keeping both versions", folded, soul)
+        self.assertIn("do not agree", folded, soul)
+        self.assertIn("earlier one", folded, soul)
+
     def test_a_car_name_is_not_the_person_whose_name_it_contains(self) -> None:
         named = "My son's name is Pell."
         drove = "He drives a green Pellon."
