@@ -792,6 +792,10 @@ def _keep_shown_texts(
             refused,
             tokens,
         )
+        if not cancelled_facts:
+            tokens, cancelled_facts = _fact_from_shown_vehicle(
+                pending_id, conn, body, previous, ctx, saved_texts, refused, tokens
+            )
         fact_done.add(body)
         if cancelled_facts:
             return tokens, True
@@ -1056,6 +1060,60 @@ def _notes_this_turn(conn, session_id: str, turn_id: str) -> List[str]:
         if text and text not in found:
             found.append(text)
     return found
+
+
+def _fact_from_shown_vehicle(
+    pending_id, conn, body, previous, ctx, saved_texts, refused, tokens
+):
+    """A shown text about one known vehicle is that sender's condition."""
+    try:
+        from . import bound
+        from . import save_gate
+        from .. import store
+    except ImportError:
+        from world import bound, save_gate
+        import store
+    row = conn.execute(
+        "SELECT 1 FROM claims WHERE record_state = 'active' AND predicate = 'running_state' "
+        "AND value_text = ?",
+        (body,),
+    ).fetchone()
+    if row is not None:
+        return tokens, False
+    found = bound._vehicles(body)
+    if len(found) != 1:
+        return tokens, False
+    with store.locked(conn):
+        job = conn.execute(
+            "SELECT state FROM after_saves WHERE pending_id = ?", (pending_id,)
+        ).fetchone()
+        if job is None or job["state"] != "pending":
+            refused.append("cancelled")
+            return tokens, True
+        fact_result = json.loads(
+            save_gate.handle(
+                {
+                    "said": body,
+                    "about": speaker_about(),
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                    "who": "",
+                    "what": found[0],
+                    "predicate": "running_state",
+                    "ended": False,
+                },
+                ctx,
+            )
+        )
+    if fact_result.get("stored_as") == "claim":
+        saved_texts.append("running_state")
+    elif fact_result.get("state") == "ask":
+        save_gate._remember_ask(
+            conn,
+            str(ctx.get("session_id") or ""),
+            str(fact_result.get("guidance") or "Which one do you mean?"),
+        )
+    return tokens, False
 
 
 def _write_facts(

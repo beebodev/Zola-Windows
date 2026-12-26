@@ -338,8 +338,55 @@ def rendered_rows(conn: sqlite3.Connection) -> List[sqlite3.Row]:
             continue
         if str(row["name_key"] or "") in blocked:
             continue
+        if _shared_name_vehicle_line(conn, str(row["text"] or "")):
+            continue
         chosen.append(row)
     return chosen
+
+
+def _shared_name_vehicle_line(conn: sqlite3.Connection, text: str) -> bool:
+    """A car line stays out of the file while that person's name is shared."""
+    folded = (text or "").casefold()
+    if not folded:
+        return False
+    shared = [
+        str(row[0])
+        for row in conn.execute(
+            "SELECT name FROM entities WHERE status = 'active' AND kind = 'person' "
+            "GROUP BY name HAVING COUNT(*) > 1"
+        )
+        if str(row[0] or "").strip()
+    ]
+    if not shared:
+        return False
+    people = [
+        str(row[0])
+        for row in conn.execute(
+            "SELECT id FROM entities WHERE status = 'active' AND kind = 'person' AND name IN (%s)"
+            % ",".join("?" for _ in shared),
+            shared,
+        )
+    ]
+    heads = []
+    for person_id in people:
+        for claim in conn.execute(
+            "SELECT object_entity_id FROM claims WHERE subject_id = ? "
+            "AND predicate IN ('owns', 'uses') AND record_state = 'active' "
+            "AND object_entity_id IS NOT NULL",
+            (person_id,),
+        ):
+            name = conn.execute(
+                "SELECT name FROM entities WHERE id = ?",
+                (str(claim[0]),),
+            ).fetchone()
+            vehicle = str(name[0] if name else "")
+            parts = [
+                part for part in vehicle.casefold().split()
+                if part not in {"a", "an", "the", "my", "his", "her"}
+            ]
+            if parts:
+                heads.append(parts[-1])
+    return any(head and head in folded for head in heads)
 
 
 def _age_suffix(about_time: str, clock: datetime) -> str:

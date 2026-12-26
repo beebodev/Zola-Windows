@@ -26,7 +26,7 @@ import log as memlog
 import store
 import time_context
 from provider import ZolaMemoryProvider
-from world import after_save, assembler, believed, meaning, outside, phrase_scope, save_gate
+from world import after_save, assembler, believed, meaning, notebook, outside, phrase_scope, save_gate
 
 
 class PhaseCPathTests(unittest.TestCase):
@@ -272,11 +272,16 @@ class PhaseCPathTests(unittest.TestCase):
                 query="What does Pell drive?",
                 budget_chars=4000,
             )
+            rendered = "\n".join(
+                notebook.line_for(row, datetime.now(timezone.utc))
+                for row in notebook.rendered_rows(conn)
+            )
         finally:
             conn.close()
         self.assertGreaterEqual(len(people), 2, people)
         self.assertIn("which", (shown.text or "").casefold(), shown.text)
         self.assertNotIn("Outback", shown.text or "", shown.text)
+        self.assertNotIn("Outback", rendered, rendered)
 
     def test_a_shared_name_is_the_name_the_sentence_says_is_shared(self) -> None:
         named = "My son's name is Pell."
