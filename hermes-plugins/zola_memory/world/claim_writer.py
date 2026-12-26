@@ -613,7 +613,9 @@ def propose(
             already = _count_item(conn, source_ref)
             if already + outside_count > L3_CLAIMS or outside_chars > L3_CHARS:
                 return _status(False, "not_saved", "l3")
-        if len(source_ref) > vocabulary.SOURCE_REF_LIMIT or any(ch.isspace() for ch in source_ref):
+        # A phone identity joins its parts with a separator that str.isspace treats as blank.
+        # That separator is part of the id. A space or a line break is not.
+        if len(source_ref) > vocabulary.SOURCE_REF_LIMIT or any(ch in " \t\r\n\f\v" for ch in source_ref):
             return _status(False, "not_saved", "l4")
         party = vocabulary.ANCHOR_PRINCIPAL_ID if speaker else source.get("party_id")
         channel = "conversation" if speaker else source.get("channel")
