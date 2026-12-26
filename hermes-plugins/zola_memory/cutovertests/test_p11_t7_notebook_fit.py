@@ -106,6 +106,22 @@ class NotebookFitTests(unittest.TestCase):
         self.assertTrue(second.get("ready"), second)
         self.assertEqual(self._snapshot(), before)
 
+    def test_a_full_profile_still_says_who_the_user_is(self) -> None:
+        identity = "[identity] The user's name is Ada Pell."
+        _insert(self.conn, store.TARGET_USER, identity, origin="unknown", indexed_at="2026-05-01T12:00:00Z")
+        for index in range(8):
+            _insert(
+                self.conn,
+                store.TARGET_USER,
+                "My son Corin drives car number %s." % index,
+                indexed_at="2026-05-%02dT12:00:00Z" % (index + 2),
+            )
+        rendered = notebook.render(self.conn, self.home, clock=NOW)
+        self.assertTrue(rendered.get("ok"), rendered)
+        user = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
+        self.assertLessEqual(len(user), 260)
+        self.assertIn("Ada Pell", user)
+
     def test_overfull_start_is_ready_and_within_the_limit(self) -> None:
         for index in range(12):
             _insert(
