@@ -751,6 +751,9 @@ def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: b
             if words and words[0] in {"he", "she", "him", "her", "his"} and referent.casefold() not in text.casefold():
                 continue
         text = notebook.recalled_line(row)
+        moved = _note_current_vehicle(conn, str(row["text"] or ""))
+        if moved:
+            text = text + " (" + moved + ")"
         if _note_restates_disagreement(conn, str(row["text"] or "")):
             text = text + " (these reports do not agree)"
         sens = str(row["sensitivity"] or "ordinary")
@@ -850,6 +853,45 @@ def _note_about_people(conn: sqlite3.Connection, text: str, people: List[str]) -
             if head and heads.count(head) == 1 and head in note_words:
                 return True
     return False
+
+
+def _note_current_vehicle(conn: sqlite3.Connection, text: str) -> str:
+    """The car a report is on now, when that car is not the one the words named."""
+    folded = " ".join(str(text or "").casefold().split())
+    if not folded:
+        return ""
+    moment = time_context.capture_now()
+    found = []
+    for row in conn.execute(
+        "SELECT id, name FROM entities WHERE status = 'active' AND kind = 'vehicle'"
+    ):
+        held = believed.believed(conn, str(row[0]), "running_state", at=moment)
+        rows = held if isinstance(held, list) else [held]
+        values = []
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("reason") or "") in {"ended", "no_evidence"}:
+                continue
+            if str(item.get("state") or "") == "ended":
+                continue
+            if item.get("value"):
+                values.append(str(item.get("value") or ""))
+            for side in item.get("disputed_sides") or []:
+                values.append(str(side.get("value") or ""))
+        if any(" ".join(value.casefold().split()) == folded for value in values if value):
+            name = str(row[1] or "")
+            bare = " ".join(
+                part for part in name.casefold().split()
+                if part not in {"a", "an", "the", "my", "his", "her"}
+            )
+            head = bare.split()[-1] if bare else ""
+            note_words = set(folded.replace("'", " ").split())
+            if name and head and head not in note_words:
+                found.append(name)
+    if len(found) == 1:
+        return found[0]
+    return ""
 
 
 def _note_restates_disagreement(conn: sqlite3.Connection, text: str) -> bool:
