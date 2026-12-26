@@ -243,6 +243,10 @@ class PhaseCPathTests(unittest.TestCase):
         self.assertIn("won't start", claims.casefold(), claims)
         self.assertIn("running now", claims.casefold(), claims)
         self.assertIn("Pell", claims, claims)
+        self.assertIn("do not agree", claims.casefold(), claims)
+        for item in shown.items:
+            if item.kind == "notebook" and "running now" in item.text.casefold():
+                self.assertIn("do not agree", item.text.casefold(), item.text)
 
     def test_a_second_person_with_the_same_name_asks_which(self) -> None:
         named = "My son's name is Pell."

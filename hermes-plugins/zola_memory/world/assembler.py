@@ -740,6 +740,8 @@ def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: b
             if words and words[0] in {"he", "she", "him", "her", "his"} and referent.casefold() not in text.casefold():
                 continue
         text = notebook.recalled_line(row)
+        if _note_restates_disagreement(conn, str(row["text"] or "")):
+            text = text + " (these reports do not agree)"
         sens = str(row["sensitivity"] or "ordinary")
         if sens == "sensitive" and not policy_ok:
             withheld += 1
@@ -835,6 +837,30 @@ def _note_about_people(conn: sqlite3.Connection, text: str, people: List[str]) -
         note_words = set(folded.replace("'", " ").split())
         for head in heads:
             if head and heads.count(head) == 1 and head in note_words:
+                return True
+    return False
+
+
+def _note_restates_disagreement(conn: sqlite3.Connection, text: str) -> bool:
+    """A note that repeats one side of a disputed report is not the current fact."""
+    folded = " ".join(str(text or "").casefold().split())
+    if not folded:
+        return False
+    moment = time_context.capture_now()
+    for row in conn.execute(
+        "SELECT id FROM entities WHERE status = 'active' AND kind = 'vehicle'"
+    ):
+        held = believed.believed(conn, str(row[0]), "running_state", at=moment)
+        sides = []
+        if isinstance(held, dict) and str(held.get("state") or "") == "disputed":
+            sides = held.get("disputed_sides") or []
+        elif isinstance(held, list):
+            for item in held:
+                if isinstance(item, dict) and str(item.get("state") or "") == "disputed":
+                    sides.extend(item.get("disputed_sides") or [])
+        for side in sides:
+            value = " ".join(str(side.get("value") or "").casefold().split())
+            if value and (value in folded or folded in value):
                 return True
     return False
 
