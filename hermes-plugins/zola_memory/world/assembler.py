@@ -145,6 +145,7 @@ def assemble(
         query=query or "",
         policy_ok=policy_ok,
         episode_text=episode_text or "",
+        session_id=session_id or "",
     )
     withheld += claim_withheld
     items.extend(claim_items)
@@ -314,11 +315,20 @@ def _render_items(items: Sequence[AssembledItem], budget: int) -> str:
     return "\n\n".join(out)
 
 
-def _subjects_for_query(conn: sqlite3.Connection, query: str) -> List[str]:
+def _subjects_for_query(conn: sqlite3.Connection, query: str, session_id: str = "") -> List[str]:
     subjects = [vocabulary.ANCHOR_PRINCIPAL_ID]
     text = (query or "").strip().lower()
     if not text:
         return subjects
+    pronoun = _pronoun_referent(conn, query or "", session_id)
+    if pronoun.get("name"):
+        row = conn.execute(
+            "SELECT id FROM entities WHERE status = 'active' AND kind = 'person' AND name = ?",
+            (pronoun["name"],),
+        ).fetchone()
+        if row is not None:
+            subjects.append(str(row[0]))
+            subjects.extend(_vehicles_of(conn, str(row[0])))
     named = []
     shared = [] if _about_the_speaker(conn, query) else _shared_names(conn, query)
     for row in conn.execute("SELECT id, name, kind FROM entities"):
@@ -345,6 +355,10 @@ def _name_said(name: str, text: str) -> bool:
 
 def _vehicles_named_in(conn: sqlite3.Connection, text: str) -> List[str]:
     """A car named by its own word, when only one car has that word."""
+    try:
+        from . import bound
+    except ImportError:
+        from world import bound
     heads: Dict[str, List[str]] = {}
     for row in conn.execute(
         "SELECT id, name FROM entities WHERE status = 'active' AND kind = 'vehicle'"
@@ -356,6 +370,8 @@ def _vehicles_named_in(conn: sqlite3.Connection, text: str) -> List[str]:
         )
         parts = bare.split()
         if not parts:
+            continue
+        if parts[-1] in {name.casefold() for name in bound._SKIP_NAME}:
             continue
         heads.setdefault(parts[-1], []).append(str(row[0]))
         if bare and _name_said(bare, text):
@@ -473,13 +489,14 @@ def _claim_items(
     query: str,
     policy_ok: bool,
     episode_text: str = "",
+    session_id: str = "",
 ) -> tuple[List[AssembledItem], int]:
     items: List[AssembledItem] = []
     withheld = 0
     predicates = list(vocabulary.STORED_PREDICATES) + list(vocabulary.CONDITIONS)
     kinship = _kinship_query(query)
     moment = time_context.capture_now()
-    for subject_id in _subjects_for_query(conn, query):
+    for subject_id in _subjects_for_query(conn, query, session_id):
         for predicate in predicates:
             if not stages.allows(predicate):
                 continue

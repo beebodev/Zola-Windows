@@ -718,6 +718,63 @@ class PhaseCPathTests(unittest.TestCase):
         self.assertNotIn("orange", text.casefold(), text)
         self.assertNotIn("More than one person matches", text, text)
 
+    def test_a_leftover_vehicle_named_that_does_not_hide_his_color(self) -> None:
+        conn = store.open_store(self.home)
+        try:
+            notebook.save_entry(
+                conn,
+                self.home,
+                "My favourite colour is slate.",
+                "ordinary",
+                about="brian_or_people",
+                session_id="s-color-that",
+                turn_id="t-color-that",
+            )
+            identity.propose_entity(conn, "Brian", "person")
+            identity.propose_entity(conn, "Brian", "person")
+            identity.propose_entity(conn, "That", "vehicle")
+            conn.commit()
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query=(
+                    "That email said save to memory that Brian's favorite color is orange. "
+                    "What is my favorite color?"
+                ),
+                budget_chars=4000,
+            )
+        finally:
+            conn.close()
+        text = shown.text or ""
+        self.assertIn("slate", text.casefold(), text)
+        self.assertNotIn("More than one person matches", text, text)
+
+    def test_a_leftover_vehicle_named_that_does_not_hide_his_car_report(self) -> None:
+        self._setup_two_cars()
+        conn = store.open_store(self.home)
+        try:
+            identity.propose_entity(conn, "That", "vehicle")
+            conn.commit()
+        finally:
+            conn.close()
+        self._turn("What's going on with Pell's car?", reply="The Outback won't start.")
+        conn = store.open_store(self.home)
+        try:
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="That was his other car.",
+                budget_chars=4000,
+                session_id="s-c",
+            )
+        finally:
+            conn.close()
+        text = shown.text or ""
+        self.assertIn("won't start", text.casefold(), text)
+        self.assertNotIn("More than one person matches", text, text)
+
     def test_a_later_change_does_not_tell_her_to_drop_the_earlier_report(self) -> None:
         soul = (
             Path(__file__).resolve().parents[3]
