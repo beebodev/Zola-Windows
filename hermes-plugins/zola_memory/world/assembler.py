@@ -573,22 +573,43 @@ def _shown_running_value(conn: sqlite3.Connection, subject_id: str, value) -> st
     words = set(shown.casefold().replace("'", " ").split())
     if head in words:
         return shown
-    if _other_vehicle_named(conn, shown, subject_id):
-        return "The words were: " + shown
+    other = _other_vehicle_phrase(conn, shown, subject_id)
+    if other:
+        return _replace_phrase(shown, other, vehicle)
     return shown
 
 
-def _other_vehicle_named(conn: sqlite3.Connection, text: str, subject_id: str) -> bool:
+def _other_vehicle_phrase(conn: sqlite3.Connection, text: str, subject_id: str) -> str:
     words = set(str(text or "").casefold().replace("'", " ").split())
+    found = ""
     for row in conn.execute(
         "SELECT id, name FROM entities WHERE status = 'active' AND kind = 'vehicle'"
     ):
         if str(row[0]) == str(subject_id):
             continue
-        head = _vehicle_head(str(row[1] or ""))
+        name = str(row[1] or "")
+        head = _vehicle_head(name)
         if head and head in words:
-            return True
-    return False
+            if found:
+                return ""
+            found = head
+    return found
+
+
+def _replace_phrase(text: str, head: str, vehicle: str) -> str:
+    parts = str(text or "").split()
+    out = []
+    replaced = False
+    for part in parts:
+        bare = part.strip(".,!?;:").casefold()
+        if not replaced and bare == head:
+            out.append(vehicle)
+            replaced = True
+        elif replaced and bare in {"a", "an", "the"}:
+            continue
+        else:
+            out.append(part)
+    return " ".join(out)
 
 
 def _report_open_elsewhere(conn: sqlite3.Connection, subject_id: str, value: str) -> bool:
