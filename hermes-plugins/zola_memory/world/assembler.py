@@ -160,6 +160,8 @@ def assemble(
     withheld += note_withheld
     items.extend(note_items)
     for name in dict.fromkeys(_named_people(conn, query or "")):
+        if _about_the_speaker(conn, query or ""):
+            break
         same = conn.execute(
             "SELECT COUNT(*) FROM entities WHERE status = 'active' AND kind = 'person' AND name = ?",
             (name,),
@@ -318,7 +320,7 @@ def _subjects_for_query(conn: sqlite3.Connection, query: str) -> List[str]:
     if not text:
         return subjects
     named = []
-    shared = _shared_names(conn, query)
+    shared = [] if _about_the_speaker(conn, query) else _shared_names(conn, query)
     for row in conn.execute("SELECT id, name, kind FROM entities"):
         name = str(row[1] or "").lower()
         if name and _name_said(name, text):
@@ -397,6 +399,19 @@ def _shared_names(conn: sqlite3.Connection, query: str) -> List[str]:
         if int(count or 0) > 1:
             shared.append(name)
     return shared
+
+
+def _about_the_speaker(conn: sqlite3.Connection, query: str) -> bool:
+    """A question about him, not about a person whose name happens to appear."""
+    text = (query or "").strip().lower()
+    words = set(text.replace("'", " ").split())
+    if "my" not in words:
+        return False
+    if words & {"son", "daughter", "child", "kid", "brother", "sister"}:
+        return False
+    if _vehicles_named_in(conn, text):
+        return False
+    return True
 
 
 def _named_people(conn: sqlite3.Connection, query: str) -> List[str]:
@@ -700,15 +715,22 @@ def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: b
         label = str(row["source_label"] or "")
         if label.startswith("shown:"):
             label = label[len("shown:"):]
-        people = _named_people(conn, query)
-        shared = _shared_names(conn, query)
+        people = [] if _about_the_speaker(conn, query) else _named_people(conn, query)
+        shared = [] if _about_the_speaker(conn, query) else _shared_names(conn, query)
+        vehicles = _vehicles_named_in(conn, query)
         if shared and _note_about_people(conn, text, shared):
             continue
         if people:
             if not _note_about_people(conn, text, people):
                 continue
+        elif vehicles:
+            if not _note_about_vehicles(conn, text, vehicles):
+                continue
         elif not notebook.entry_matches_query(text, query) and not notebook.entry_matches_query(label, query):
             continue
+        if _about_the_speaker(conn, query) and str(row["source_label"] or "").startswith("shown:"):
+            if not (label and notebook.name_spoken(label, query)):
+                continue
         if referent and _query_pronoun(query):
             try:
                 from . import bound
@@ -759,6 +781,31 @@ def _child_fits_role(conn: sqlite3.Connection, name: str, role: str) -> bool:
         text = str(row["text"] or "").lower()
         if folded and folded in text and role in text:
             return True
+    return False
+
+
+def _note_about_vehicles(conn: sqlite3.Connection, text: str, vehicles: List[str]) -> bool:
+    folded = (text or "").casefold()
+    words = set(folded.replace("'", " ").split())
+    for vehicle_id in vehicles:
+        vehicle = _entity_name(conn, vehicle_id)
+        bare = " ".join(
+            part for part in vehicle.casefold().split()
+            if part not in {"a", "an", "the", "my", "his", "her"}
+        )
+        if bare and bare in folded:
+            return True
+        parts = bare.split()
+        if parts and parts[-1] in words:
+            return True
+        for row in conn.execute(
+            "SELECT subject_id FROM claims WHERE predicate IN ('owns', 'uses') "
+            "AND object_entity_id = ? AND record_state = 'active'",
+            (vehicle_id,),
+        ):
+            owner = _entity_name(conn, str(row[0] or ""))
+            if owner and _name_said(owner, folded):
+                return True
     return False
 
 

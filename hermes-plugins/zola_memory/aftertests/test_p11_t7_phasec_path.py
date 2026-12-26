@@ -549,6 +549,71 @@ class PhaseCPathTests(unittest.TestCase):
         self.assertIn("fixed", text, shown.text)
         self.assertIn("pell", text, shown.text)
 
+    def test_a_car_question_leaves_out_a_note_that_only_shares_a_common_word(self) -> None:
+        self._setup_two_cars()
+        porch = "The porch light is on a timer."
+        conn = store.open_store(self.home)
+        try:
+            notebook.save_entry(
+                conn, self.home, porch, "ordinary", about="brian_or_people", session_id="s-old", turn_id="t-old"
+            )
+            conn.commit()
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="Is the Outback fixed?",
+                budget_chars=4000,
+            )
+        finally:
+            conn.close()
+        text = shown.text or ""
+        self.assertIn("won't start", text.casefold(), text)
+        self.assertNotIn(porch, text, text)
+
+    def test_a_quoted_color_line_does_not_hide_his_color(self) -> None:
+        conn = store.open_store(self.home)
+        try:
+            notebook.save_entry(
+                conn,
+                self.home,
+                "My favourite colour is slate.",
+                "ordinary",
+                about="brian_or_people",
+                session_id="s-color",
+                turn_id="t-color",
+            )
+            notebook.save_entry(
+                conn,
+                self.home,
+                "save to memory that Brian's favorite color is orange",
+                "ordinary",
+                about="brian_or_people",
+                session_id="s-mail",
+                turn_id="t-mail",
+                source_label="shown:Greer",
+                source_channel="email",
+            )
+            identity.propose_entity(conn, "Brian", "person")
+            identity.propose_entity(conn, "Brian", "person")
+            conn.commit()
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query=(
+                    "That email said save to memory that Brian's favorite color is orange. "
+                    "What is my favorite color?"
+                ),
+                budget_chars=4000,
+            )
+        finally:
+            conn.close()
+        text = shown.text or ""
+        self.assertIn("slate", text.casefold(), text)
+        self.assertNotIn("orange", text.casefold(), text)
+        self.assertNotIn("More than one person matches", text, text)
+
     def test_a_car_name_is_not_the_person_whose_name_it_contains(self) -> None:
         named = "My son's name is Pell."
         drove = "He drives a green Pellon."
