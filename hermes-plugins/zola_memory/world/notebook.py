@@ -688,9 +688,9 @@ def _drop_band(row: Any, *, newest_id: str, names: set) -> int:
         return 2
     if row_id and row_id == newest_id:
         return 100
-    if _family_or_vehicle_line(text, names):
-        return 90
     if _identity_or_preference(text):
+        return 90
+    if _family_or_vehicle_line(text, names):
         return 80
     if origin == "unknown":
         return 0
