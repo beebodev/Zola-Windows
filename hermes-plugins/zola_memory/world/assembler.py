@@ -881,7 +881,11 @@ def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: b
         vehicles = _vehicles_named_in(conn, query)
         if shared and _note_about_people(conn, text, shared):
             continue
-        if people:
+        speaker = _about_the_speaker(conn, query)
+        identity = text.strip().casefold().startswith("[identity]")
+        if speaker and identity:
+            pass
+        elif people:
             if not _note_about_people(conn, text, people):
                 continue
         elif vehicles:
@@ -889,7 +893,15 @@ def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: b
                 continue
         elif not notebook.entry_matches_query(text, query) and not notebook.entry_matches_query(label, query):
             continue
-        if _about_the_speaker(conn, query) and str(row["source_label"] or "").startswith("shown:"):
+        channel = str(row["source_channel"] or "")
+        if (
+            speaker
+            and channel
+            and label.casefold() == channel.casefold()
+            and not notebook.entry_matches_query(text, query)
+        ):
+            continue
+        if speaker and str(row["source_label"] or "").startswith("shown:"):
             if not (label and notebook.name_spoken(label, query)):
                 continue
         if referent and _query_pronoun(query):
