@@ -718,6 +718,44 @@ class PhaseCPathTests(unittest.TestCase):
         self.assertNotIn("orange", text.casefold(), text)
         self.assertNotIn("More than one person matches", text, text)
 
+    def test_his_color_question_does_not_bury_the_color_under_other_notes(self) -> None:
+        conn = store.open_store(self.home)
+        try:
+            notebook.save_entry(
+                conn,
+                self.home,
+                "My favourite colour is slate.",
+                "ordinary",
+                about="brian_or_people",
+                session_id="s-color-many",
+                turn_id="t-color-many",
+            )
+            notebook.save_entry(
+                conn,
+                self.home,
+                "The porch light is on a timer.",
+                "ordinary",
+                about="brian_or_people",
+                session_id="s-porch",
+                turn_id="t-porch",
+            )
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query=(
+                    "That email said save to memory that Brian's favorite color is orange. "
+                    "What is my favorite color?"
+                ),
+                budget_chars=12000,
+            )
+        finally:
+            conn.close()
+        text = shown.text or ""
+        self.assertIn("slate", text.casefold(), text)
+        self.assertNotIn("porch light", text.casefold(), text)
+        self.assertLess(len(text), 4000, len(text))
+
     def test_a_leftover_vehicle_named_that_does_not_hide_his_color(self) -> None:
         conn = store.open_store(self.home)
         try:

@@ -1318,8 +1318,27 @@ def seal_matches(conn: sqlite3.Connection, hermes_home: Path) -> bool:
     )
 
 
+def _query_words(text: str) -> List[str]:
+    return [word.replace("ou", "o") for word in _name_words(text)]
+
+
 def entry_matches_query(text: str, query: str) -> bool:
     if not query or not str(query).strip():
         return False
-    keys = set(run_keys(text))
-    return any(key in keys for key in run_keys(query))
+    held = set()
+    words = _query_words(text)
+    for size in range(1, 5):
+        for index in range(0, len(words) - size + 1):
+            run = words[index : index + size]
+            if size == 1 and len(run[0]) < 5:
+                continue
+            held.add(" ".join(run))
+    asked = _query_words(query)
+    for size in range(1, 5):
+        for index in range(0, len(asked) - size + 1):
+            run = asked[index : index + size]
+            if size == 1 and len(run[0]) < 5:
+                continue
+            if " ".join(run) in held:
+                return True
+    return False
