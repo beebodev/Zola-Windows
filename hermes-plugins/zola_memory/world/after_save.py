@@ -539,6 +539,21 @@ def _run(provider, pending_id: str) -> None:
             fact_done.add(kept_text)
             if cancelled_facts:
                 break
+        if not save_gate._refuses_keep(message) and (not refused or "cancelled" not in refused):
+            tokens, cancelled_facts = _keep_shown_texts(
+                provider,
+                pending_id,
+                conn,
+                snap,
+                message,
+                previous,
+                saved_texts,
+                refused,
+                tokens,
+                fact_done,
+            )
+            if cancelled_facts:
+                refused.append("cancelled")
         if not refused or "cancelled" not in refused:
             pending_said = []
             pending_said.extend(
@@ -636,6 +651,157 @@ def _run(provider, pending_id: str) -> None:
                 peer = _live_peer(provider)
                 if peer is not None:
                     _spawn(peer, pending_id)
+
+
+def _keep_shown_texts(
+    provider,
+    pending_id: str,
+    conn,
+    snap: Dict[str, str],
+    message: str,
+    previous: Dict[str, str],
+    saved_texts: List[str],
+    refused: List[str],
+    tokens: int,
+    fact_done: set,
+):
+    """A text that came up is kept as the sender's words, without asking."""
+    try:
+        from . import outside
+        from . import save_gate
+        from .. import identity
+        from .. import store
+    except ImportError:
+        from world import outside, save_gate
+        import identity
+        import store
+    session_id = snap.get("session_id") or ""
+    for item in outside.turn_sources(session_id):
+        channel = str(item.get("channel") or "")
+        if channel not in {"text", "sms"}:
+            continue
+        body = str(item.get("text") or "").strip()
+        if not body or body in fact_done:
+            continue
+        label = str(item.get("label") or "")
+        if label.startswith("shown:"):
+            label = label[len("shown:"):]
+        _link_shown_name(conn, identity, session_id, label)
+        ctx = {
+            "conn": conn,
+            "session_id": session_id,
+            "turn_id": snap.get("turn_id") or "",
+            "user_message": message,
+            "previous_user_message": previous.get("user") or "",
+            "previous_assistant_message": previous.get("assistant") or "",
+            "coverage": snap.get("coverage") or "unknown",
+            "lineage_key": snap.get("lineage_key") or "",
+            "sources": [],
+            "zola_context": False,
+        }
+        with store.locked(conn):
+            already = _already(conn, body)
+            if already:
+                result = {"state": "complete", "reason": "already", "stored_text": body}
+            else:
+                result = json.loads(
+                    save_gate.handle(
+                        {
+                            "said": body,
+                            "about": speaker_about(),
+                            "sensitivity": "ordinary",
+                            "topic": "",
+                        },
+                        ctx,
+                    )
+                )
+        if result.get("state") == "complete" and result.get("reason") != "already":
+            saved_texts.append(str(result.get("stored_text") or body))
+        elif result.get("state") != "complete" and result.get("reason") != "already":
+            refused.append(str(result.get("reason") or "refused"))
+            continue
+        _wait_shown_capture(conn, session_id, snap)
+        tokens, cancelled_facts = _write_facts(
+            provider,
+            pending_id,
+            conn,
+            body,
+            previous,
+            ctx,
+            {"about": speaker_about(), "sensitivity": "ordinary", "topic": ""},
+            saved_texts,
+            refused,
+            tokens,
+        )
+        fact_done.add(body)
+        if cancelled_facts:
+            return tokens, True
+    return tokens, False
+
+
+def _wait_shown_capture(conn, session_id: str, snap: Dict[str, str]) -> None:
+    """Capture finishes on its own worker. The fact write waits for that."""
+    try:
+        from . import fingerprints
+        from . import cross_plugin
+    except ImportError:
+        from world import fingerprints, cross_plugin
+    try:
+        from .. import time_context
+    except ImportError:
+        import time_context
+    deadline = time.perf_counter() + 2
+    while time.perf_counter() < deadline:
+        tainted = False
+        workspace_taint = cross_plugin.resolve_workspace("taint", "is_tainted")
+        if workspace_taint is not None:
+            try:
+                tainted = bool(workspace_taint.is_tainted(session_id))
+            except Exception:
+                tainted = True
+        coverage = fingerprints.coverage(
+            conn,
+            session_id,
+            tainted=tainted,
+            now=time_context.capture_now(),
+            lineage_key=str(snap.get("lineage_key") or ""),
+        )
+        if coverage != "unknown":
+            return
+        time.sleep(0.05)
+
+
+def _link_shown_name(conn, identity, session_id: str, name: str) -> None:
+    """One person with this name owns the text's number. Two people link nobody."""
+    name = str(name or "").strip()
+    if conn is None or not name:
+        return
+    found = identity.resolve_spoken(conn, name)
+    if found.get("status") != "one" or found.get("kind") != "person":
+        return
+    rows = conn.execute(
+        "SELECT sender_hash FROM fingerprint_seen "
+        "WHERE session_id = ? AND state = 'present' AND channel IN ('text', 'sms')",
+        (session_id,),
+    ).fetchall()
+    hashes = []
+    for row in rows:
+        digest = str(row["sender_hash"] or "")
+        if digest and digest != "-" and digest not in hashes:
+            hashes.append(digest)
+    if len(hashes) != 1:
+        return
+    digest = hashes[0]
+    existing = conn.execute(
+        "SELECT entity_id FROM identity_links "
+        "WHERE link_kind = 'identifier' AND identifier_type = 'phone' AND value = ? "
+        "AND state = 'active'",
+        (digest,),
+    ).fetchall()
+    if existing:
+        return
+    identity._hold(conn, found["id"])
+    identity.add_identifier(conn, found["id"], "phone", digest, identity.SOURCE_CAME_FROM)
 
 
 def _previous(conn, session_id: str, turn_index: int) -> Dict[str, str]:

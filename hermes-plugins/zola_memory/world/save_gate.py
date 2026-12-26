@@ -671,14 +671,52 @@ def _store_claim(payload: dict, ctx: dict) -> str:
     except ImportError:
         import forget
     generation = forget.get_consolidation_generation(conn)
+    said = str(payload.get("said") or payload.get("text") or "")
+    message = str(ctx.get("user_message") or "")
+    coverage = str(ctx.get("coverage") or "unknown")
+    try:
+        from .. import time_context
+    except ImportError:
+        import time_context
+    now = ctx.get("now") or time_context.capture_now()
+    if said and said not in message:
+        message = said
+        try:
+            from . import fingerprints
+            from . import cross_plugin
+        except ImportError:
+            from world import fingerprints, cross_plugin
+        tainted = True
+        workspace_taint = cross_plugin.resolve_workspace("taint", "is_tainted")
+        if workspace_taint is not None:
+            try:
+                tainted = bool(workspace_taint.is_tainted(str(ctx.get("session_id") or "")))
+            except Exception:
+                tainted = True
+        coverage = fingerprints.coverage(
+            conn,
+            str(ctx.get("session_id") or ""),
+            tainted=tainted,
+            now=now,
+            lineage_key=str(ctx.get("lineage_key") or ""),
+        )
+    sources = list(ctx.get("sources") or [])
+    if not sources:
+        sources = claim_writer._sources_from_store(
+            conn,
+            str(ctx.get("session_id") or ""),
+            str(ctx.get("turn_id") or ""),
+            now,
+            str(ctx.get("lineage_key") or ""),
+        )
     result = claim_writer.propose(
         conn,
         session_id=str(ctx.get("session_id") or ""),
         turn_id=str(ctx.get("turn_id") or ""),
-        user_message=str(ctx.get("user_message") or ""),
+        user_message=message,
         claims=[spec],
-        sources=list(ctx.get("sources") or []),
-        coverage=str(ctx.get("coverage") or "unknown"),
+        sources=sources,
+        coverage=coverage,
         prepared_generation=generation,
         zola_context=bool(ctx.get("zola_context")),
         now=ctx.get("now"),
@@ -1076,11 +1114,13 @@ def _save(payload: dict, ctx: dict) -> str:
             "too_long",
             "Say you did not keep it. The sentence is too long to keep whole.",
         )
+    shown_channel = str(((attributed or {}).get("item") or {}).get("channel") or "")
     if (
         forced is None
         and attributed is not None
         and not attributed.get("his")
         and not _asks_to_keep(message)
+        and shown_channel not in {"text", "sms"}
     ):
         outside.offer_keep(session, str(attributed.get("stored") or ""))
         return _refuse(

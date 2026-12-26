@@ -401,15 +401,22 @@ def _party_for_hash(conn, sender_hash: str, channel: str = ""):
         if identity_mod._resolve_unshared(sender_hash, kind) is not None:
             matched = kind
             break
-    if matched is None:
-        return None
-    row = conn.execute(
-        "SELECT entity_id FROM identity_links "
-        "WHERE link_kind = 'identifier' AND identifier_type = ? AND value = ? "
-        "AND state = 'active' LIMIT 1",
-        (matched, sender_hash),
-    ).fetchone()
-    return row["entity_id"] if row else None
+    kinds = (matched,) if matched else _identifier_types(channel)
+    found = []
+    for kind in kinds:
+        rows = conn.execute(
+            "SELECT entity_id FROM identity_links "
+            "WHERE link_kind = 'identifier' AND identifier_type = ? AND value = ? "
+            "AND state = 'active'",
+            (kind, sender_hash),
+        ).fetchall()
+        for row in rows:
+            entity_id = str(row["entity_id"] or "")
+            if entity_id and entity_id not in found:
+                found.append(entity_id)
+    if len(found) == 1:
+        return found[0]
+    return None
 
 
 def _sources_from_store(conn, session_id: str, turn_id: str, now: datetime, lineage_key: str = "") -> list:

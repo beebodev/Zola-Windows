@@ -894,10 +894,10 @@ def decide(
             end_named = True
             seen = seen_end
             fact = seen_end
-    if answer != "yes" or untrusted:
+    if answer != "yes":
         return {
             "label": "note",
-            "reason": "not_confirmed" if answer != "yes" else "sender_report",
+            "reason": "not_confirmed",
             "parts": [],
             "fact": fact,
         }

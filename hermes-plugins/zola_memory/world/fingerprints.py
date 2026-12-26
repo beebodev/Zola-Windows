@@ -770,6 +770,8 @@ def _sender_and_date(body, sender_hash: str) -> tuple:
             sender = str(side)
         elif body.get("sender_hash"):
             sender = str(body["sender_hash"])
+        elif body.get("sender_address_hash"):
+            sender = str(body["sender_address_hash"])
         elif body.get("from_address"):
             sender = _email_hash(str(body["from_address"]))
         elif body.get("phone"):

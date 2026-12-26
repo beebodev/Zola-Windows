@@ -468,7 +468,13 @@ def _render_claim(conn: sqlite3.Connection, row: dict, predicate: str) -> str:
         if side_bits:
             core = f"{core} — {'; '.join(side_bits)}" if core else "; ".join(side_bits)
         return f"{core} (disputed)"
-    if channel and observed:
+    party = str(row.get("source_party_id") or "")
+    who = ""
+    if party and party != vocabulary.ANCHOR_PRINCIPAL_ID:
+        who = _entity_name(conn, party)
+    if who and channel and observed:
+        core = f"{core} — {who}, {channel}, {observed}"
+    elif channel and observed:
         core = f"{core} — {channel}, {observed}"
     if predicate == "parent_of" and state == "uncertain":
         return core
