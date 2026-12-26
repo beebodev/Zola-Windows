@@ -168,10 +168,10 @@ def handle(
         return _with_new_question(_forget_person(conn, hermes_home, target, session_hash), ask_about_new)
     if kind == "topic":
         return _with_new_question(
-            _forget_named_scope(conn, hermes_home, target, "topic"), ask_about_new
+            _forget_named_scope(conn, hermes_home, target, "topic", session_hash), ask_about_new
         )
     if kind == "health":
-        return _forget_named_scope(conn, hermes_home, target, "health")
+        return _forget_named_scope(conn, hermes_home, target, "health", session_hash)
     if kind == "bring_back":
         return _lift_name(conn, hermes_home, target, session_id)
     return _ask_erase(conn, session_hash, target)
@@ -483,7 +483,26 @@ def _forget_fact(conn, home, about, session_hash) -> str:
     )
 
 
-def _forget_named_scope(conn, home, about, kind) -> str:
+def _person_choice(conn, entity_id: str) -> str:
+    name_row = conn.execute("SELECT name FROM entities WHERE id = ?", (entity_id,)).fetchone()
+    name = str(name_row[0] or "") if name_row is not None else ""
+    parent = conn.execute(
+        "SELECT 1 FROM claims WHERE predicate = 'parent_of' AND object_entity_id = ? "
+        "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '')",
+        (entity_id,),
+    ).fetchone()
+    if parent is not None:
+        return ("%s, your son" % name).strip(", ")
+    for row in conn.execute(
+        "SELECT text FROM notebook_entries WHERE record_state = 'active'"
+    ):
+        text = str(row[0] or "")
+        if name and notebook.name_spoken(name, text) and "brother" in text.casefold():
+            return ("%s, your brother" % name).strip(", ")
+    return name or "one of them"
+
+
+def _forget_named_scope(conn, home, about, kind, session_hash="") -> str:
     entity = ""
     keys = set(notebook.run_keys(about))
     folded_about = about.casefold()
@@ -493,10 +512,26 @@ def _forget_named_scope(conn, home, about, kind) -> str:
         if notebook.name_key(name) in keys or (name and notebook.name_spoken(name, folded_about)):
             matched.append(str(row["id"]))
     if len(matched) > 1:
+        described = []
+        for entity_id in matched:
+            described.append(_person_choice(conn, entity_id))
+        _save_pending(
+            conn,
+            {
+                "scope_kind": "topic",
+                "session_hash": session_hash,
+                "target_ids": matched,
+                "import_keys": [],
+                "question_kind": "shared_topic",
+                "name_hint": about,
+                "note_count": len(matched),
+            },
+        )
         return _result(
             "ask",
             "which",
-            "Ask which one, in your own words. Do not remove any until he chooses.",
+            "Ask which one, in your own words. %s Do not remove any until he chooses."
+            % " ".join("%d. %s" % (index, text) for index, text in enumerate(described, 1)),
             count=len(matched),
         )
     if matched:
@@ -783,7 +818,7 @@ def _hint_disagrees(kind: str, decision, choice, confirm) -> bool:
 def _resolve_answer(kind: str, choice, confirm, session_id: str, candidates: Optional[List[str]] = None):
     """The turn decides. None means the turn is not an answer. 'disagree' asks again."""
     tokens = _normalize_turn(_latest_user_text(session_id)).split()
-    if kind == "ask_which":
+    if kind in {"ask_which", "shared_topic"}:
         picked = _choice_from_turn(tokens, candidates or [])
         if picked is None:
             return None
@@ -887,7 +922,12 @@ def _answer_pending(conn, home, pending, choice, confirm, session_id) -> str:
     targets = json.loads(pending["target_ids_json"] or "[]")
     keys = json.loads(pending["import_keys_json"] or "[]")
     entity = str(targets[0]) if targets else ""
-    resolved = _resolve_answer(kind, choice, confirm, session_id, _candidate_texts(conn, targets))
+    candidates = (
+        [_person_choice(conn, ident) for ident in targets]
+        if kind == "shared_topic"
+        else _candidate_texts(conn, targets)
+    )
+    resolved = _resolve_answer(kind, choice, confirm, session_id, candidates)
     if resolved == "disagree":
         return _ask_again(pending)
     if resolved is None:
@@ -916,6 +956,23 @@ def _answer_pending(conn, home, pending, choice, confirm, session_id) -> str:
             )
             return json.dumps(result)
         return _result("complete", "kept", "Say the notes stay.")
+    if kind == "shared_topic":
+        picked = int(resolved)
+        if picked < 1 or picked > len(targets):
+            return _result("refused", "not_bound", "Say that nothing was removed. That was not one of the choices.")
+        entity = str(targets[picked - 1])
+        forget.delete_pending_confirm(conn, pending["id"])
+        about = str(pending["name_hint"] or "")
+        group = "vehicle_condition" if "car trouble" in about.casefold() else ""
+        if not group:
+            return _result("refused", "not_in_store", "Say you do not have that. Do not say anything was removed.")
+        return json.dumps(
+            forget.journaled_apply(
+                conn,
+                {"scope_kind": "topic", "subject_id": entity, "predicate_group": group},
+                home,
+            )
+        )
     if kind == "ask_which":
         picked = int(resolved)
         if picked < 1 or picked > len(targets):

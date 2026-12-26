@@ -466,6 +466,8 @@ def resolve_vehicle(
     token = " ".join(str(phrase or "").split())
     if not token:
         return ""
+    if token.casefold() in {name.casefold() for name in _SKIP_NAME}:
+        return ""
     folded = token.casefold()
     if folded in {"it", "they", "them"}:
         found = _vehicles(said) or _vehicles(previous)

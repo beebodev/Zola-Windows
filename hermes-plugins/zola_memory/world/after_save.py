@@ -957,6 +957,11 @@ def _note_same_name(conn, message: str) -> None:
     with store.locked(conn):
         identity.propose_entity(conn, chosen, "person")
         conn.commit()
+    try:
+        from . import notebook
+    except ImportError:
+        from world import notebook
+    notebook.render(conn, notebook.profile_home())
 
 
 def _move_other_car(conn, message: str, previous: Dict[str, str], snap: Dict[str, str]) -> None:

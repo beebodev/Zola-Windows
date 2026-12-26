@@ -503,6 +503,8 @@ def _entity(conn, name: str, kind: str) -> dict:
         return {"status": "none"}
     if cleaned.casefold() in {"i", "me", "mine", "my", "principal"} or bound._is_self(cleaned):
         return {"status": "one", "id": "principal"}
+    if kind == "vehicle" and cleaned.casefold() in {name.casefold() for name in bound._SKIP_NAME}:
+        return {"status": "none"}
     found = identity.resolve_spoken(conn, cleaned)
     if found["status"] == "one":
         return {"status": "one", "id": str(found["id"])}

@@ -625,3 +625,99 @@ class PhaseCPathTests(unittest.TestCase):
             conn.close()
         self.assertEqual(forgotten.get("state"), "ask", forgotten)
         self.assertTrue(self._running(), self._running())
+
+    def test_the_other_car_correction_does_not_make_a_vehicle_named_that(self) -> None:
+        self._setup_two_cars()
+        ridge = self._vehicle("Ridge")
+        before = set()
+        conn = store.open_store(self.home)
+        try:
+            before = {
+                str(row["id"])
+                for row in conn.execute(
+                    "SELECT id FROM entities WHERE kind = 'vehicle' AND status = 'active'"
+                )
+            }
+        finally:
+            conn.close()
+
+        def facts(said, previous):
+            if "other car" in said:
+                return {"proposals": [{"who": "Pell", "predicate": "owns", "what": "That"}]}
+            return {"proposals": []}
+
+        self._models(("That was his other car.",), facts)
+        self._turn("What's going on with Pell's car?", reply="Pell has an Outback and a Ridge.")
+        self._turn("That was his other car.", reply="I'll put that with the other car.")
+        conn = store.open_store(self.home)
+        try:
+            after = {
+                str(row["id"])
+                for row in conn.execute(
+                    "SELECT id FROM entities WHERE kind = 'vehicle' AND status = 'active'"
+                )
+            }
+        finally:
+            conn.close()
+        self.assertEqual(after, before, after)
+        moved = [row for row in self._running() if str(row["subject_id"]) == ridge]
+        self.assertTrue(moved, self._running())
+
+    def test_the_file_drops_the_car_once_the_name_is_shared(self) -> None:
+        self._setup_two_cars()
+        conn = store.open_store(self.home)
+        try:
+            notebook.render(conn, self.home)
+        finally:
+            conn.close()
+        self._turn("My brother is also named Pell.")
+        user = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
+        self.assertNotIn("Outback", user, user)
+
+    def test_forget_car_trouble_after_he_says_which_person(self) -> None:
+        self._setup_two_cars()
+        self._turn("My brother is also named Pell.")
+        conn = store.open_store(self.home)
+        try:
+            asked = json.loads(
+                phrase_scope.handle(
+                    conn,
+                    self.home,
+                    scope="topic",
+                    about="Pell's car trouble",
+                    session_id="s-c",
+                )
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertEqual(asked.get("state"), "ask", asked)
+        self._turn("My son.", reply="Which one?")
+        from tools.approval_context import _approval_turn_id
+
+        turn_id = "t-c-%s" % self._turn_n
+        records = {
+            turn_id: types.SimpleNamespace(
+                user_message="My son.", session_id="s-c", zola_context=False
+            )
+        }
+        turn = types.ModuleType("hermes_plugins.zola_workspace.turn_context")
+        turn.get_record = lambda tid: records.get(tid)
+        previous = sys.modules.get("hermes_plugins.zola_workspace.turn_context")
+        sys.modules[turn.__name__] = turn
+        token = _approval_turn_id.set(turn_id)
+        conn = store.open_store(self.home)
+        try:
+            done = json.loads(
+                phrase_scope.handle(conn, self.home, session_id="s-c")
+            )
+            conn.commit()
+        finally:
+            conn.close()
+            _approval_turn_id.reset(token)
+            if previous is None:
+                sys.modules.pop(turn.__name__, None)
+            else:
+                sys.modules[turn.__name__] = previous
+        self.assertEqual(done.get("state"), "complete", done)
+        self.assertFalse(self._running(), self._running())
