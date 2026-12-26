@@ -331,6 +331,64 @@ def _vehicle_owner(phrase: str, said: str, person: str = "") -> str:
     return ""
 
 
+def _article_phrase(phrase: str) -> str:
+    """The vehicle name without a leading article or possessive."""
+    parts = words(phrase)
+    skip = {"a", "an", "the", "my", "his", "her", "our", "their"}
+    while parts and parts[0] in skip:
+        parts = parts[1:]
+    return " ".join(parts)
+
+
+def _owners_agree(left: str, right: str) -> bool:
+    a = str(left or "").casefold()
+    b = str(right or "").casefold()
+    return not a or not b or a == b
+
+
+def _mods_agree(left, right) -> bool:
+    a = set(left or ())
+    b = set(right or ())
+    return not a or not b or a == b
+
+
+def _collapse_article_variants(records: list) -> list:
+    """The same vehicle named with a different article is one record.
+
+    Two stored rows with the exact same name stay two.
+    """
+    kept = []
+    for record in records:
+        phrase = str(record.get("phrase") or "")
+        key = _article_phrase(phrase)
+        merged = False
+        if key:
+            for index, existing in enumerate(kept):
+                other = str(existing.get("phrase") or "")
+                if phrase.casefold() == other.casefold():
+                    continue
+                if (
+                    key == _article_phrase(other)
+                    and (record.get("head") or "") == (existing.get("head") or "")
+                    and _owners_agree(record.get("owner") or "", existing.get("owner") or "")
+                    and _mods_agree(record.get("mods"), existing.get("mods"))
+                ):
+                    kept[index] = {
+                        "phrase": existing.get("phrase") if existing.get("stored") else (
+                            phrase if record.get("stored") else existing.get("phrase")
+                        ),
+                        "head": existing.get("head") or record.get("head") or "",
+                        "mods": existing.get("mods") or record.get("mods") or (),
+                        "owner": existing.get("owner") or record.get("owner") or "",
+                        "stored": bool(existing.get("stored") or record.get("stored")),
+                    }
+                    merged = True
+                    break
+        if not merged:
+            kept.append(record)
+    return kept
+
+
 def known_vehicles(previous: str, stored: list | None = None) -> list:
     """Vehicles from the previous message and the store. A stored phrase is not counted twice."""
     blob = str(previous or "")
@@ -355,6 +413,7 @@ def known_vehicles(previous: str, stored: list | None = None) -> list:
                 "head": _vehicle_head(phrase),
                 "mods": tuple(part for part in words(phrase) if part in _VEHICLE_MOD),
                 "owner": _vehicle_owner(phrase, blob, owner_guess),
+                "stored": False,
             }
         )
     for item in stored or []:
@@ -367,9 +426,10 @@ def known_vehicles(previous: str, stored: list | None = None) -> list:
                 "head": _vehicle_head(phrase),
                 "mods": tuple(part for part in words(phrase) if part in _VEHICLE_MOD),
                 "owner": str(item.get("owner") or ""),
+                "stored": True,
             }
         )
-    return records
+    return _collapse_article_variants(records)
 
 
 def _vehicle_matches(phrase: str, record: dict, person: str) -> bool:

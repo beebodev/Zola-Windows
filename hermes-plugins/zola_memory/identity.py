@@ -751,6 +751,19 @@ def resolve_spoken(conn: sqlite3.Connection, name: str) -> dict:
         return {"status": "one", "id": matched[0]["id"], "kind": matched[0]["kind"]}
     if len(matched) > 1:
         return {"status": "ask", "name": str(name or "").strip()}
+    folded = _vehicle_key(name)
+    if folded:
+        vehicles = [
+            row
+            for row in conn.execute(
+                "SELECT id, name, kind FROM entities WHERE status = 'active' AND kind = 'vehicle'"
+            )
+            if _vehicle_key(row["name"]) == folded
+        ]
+        if len(vehicles) == 1:
+            return {"status": "one", "id": vehicles[0]["id"], "kind": "vehicle"}
+        if len(vehicles) > 1:
+            return {"status": "ask", "name": str(name or "").strip()}
     return {"status": "none"}
 
 
@@ -768,6 +781,14 @@ def _required_name(name: str) -> str:
 
 def _name_key(name: str) -> str:
     return " ".join(str(name or "").split()).casefold()
+
+
+def _vehicle_key(name: str) -> str:
+    """A vehicle name without a leading article. People stay on the exact name."""
+    words = _name_key(name).split()
+    while words and words[0] in {"a", "an", "the", "my", "his", "her", "our", "their"}:
+        words = words[1:]
+    return " ".join(words)
 
 
 def _stamp() -> str:
