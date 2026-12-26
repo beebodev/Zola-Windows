@@ -232,12 +232,24 @@ class PhaseCPathTests(unittest.TestCase):
         claims = "\n".join(item.text for item in shown.items if item.kind == "claim")
         ridge_lines = [line for line in claims.splitlines() if "ridge" in line.casefold() and "won't start" in line.casefold()]
         self.assertTrue(ridge_lines, claims)
+        for line in ridge_lines:
+            folded_line = line.casefold()
+            self.assertLess(folded_line.find("ridge"), folded_line.find("outback"), line)
+            self.assertIn("words were", folded_line, line)
+        old_car_lines = [
+            line for line in claims.splitlines()
+            if "of a green outback" in line.casefold() and "won't start" in line.casefold()
+        ]
+        self.assertFalse(old_car_lines, claims)
         notes = "\n".join(item.text for item in shown.items if item.kind == "notebook")
         moved_notes = [
             line for line in notes.splitlines()
             if "won't start" in line.casefold() and "ridge" in line.casefold()
         ]
         self.assertTrue(moved_notes, notes)
+        for line in moved_notes:
+            folded_line = line.casefold()
+            self.assertLess(folded_line.find("ridge"), folded_line.find("won't start"), line)
 
     def test_a_same_day_car_report_is_not_shown_as_uncertain(self) -> None:
         self._setup_two_cars()

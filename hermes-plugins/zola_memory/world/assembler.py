@@ -482,6 +482,12 @@ def _claim_items(
                 value = row.get("value")
                 if episode_text and value is not None and str(value) in episode_text:
                     continue
+                if (
+                    predicate == "running_state"
+                    and (str(row.get("state") or "") == "ended" or str(row.get("reason") or "") == "ended")
+                    and _report_open_elsewhere(conn, subject_id, str(row.get("value") or ""))
+                ):
+                    continue
                 text = _render_claim(conn, row, predicate, subject_id)
                 if not text:
                     continue
@@ -514,6 +520,72 @@ def _claim_object_id(conn: sqlite3.Connection, row: dict) -> str:
     return str(found[0]) if found else ""
 
 
+def _vehicle_head(name: str) -> str:
+    bare = " ".join(
+        part for part in str(name or "").casefold().split()
+        if part not in {"a", "an", "the", "my", "his", "her"}
+    )
+    parts = bare.split()
+    return parts[-1] if parts else ""
+
+
+def _shown_running_value(conn: sqlite3.Connection, subject_id: str, value) -> str:
+    """A moved report is about the car it is on. The words that were said stay."""
+    shown = _shown_claim_value(conn, value)
+    vehicle = _entity_name(conn, subject_id)
+    head = _vehicle_head(vehicle)
+    if not shown or not head:
+        return shown
+    words = set(shown.casefold().replace("'", " ").split())
+    if head in words:
+        return shown
+    if _other_vehicle_named(conn, shown, subject_id):
+        return "The words were: " + shown
+    return shown
+
+
+def _other_vehicle_named(conn: sqlite3.Connection, text: str, subject_id: str) -> bool:
+    words = set(str(text or "").casefold().replace("'", " ").split())
+    for row in conn.execute(
+        "SELECT id, name FROM entities WHERE status = 'active' AND kind = 'vehicle'"
+    ):
+        if str(row[0]) == str(subject_id):
+            continue
+        head = _vehicle_head(str(row[1] or ""))
+        if head and head in words:
+            return True
+    return False
+
+
+def _report_open_elsewhere(conn: sqlite3.Connection, subject_id: str, value: str) -> bool:
+    folded = " ".join(str(value or "").casefold().split())
+    if not folded:
+        return False
+    moment = time_context.capture_now()
+    for row in conn.execute(
+        "SELECT id FROM entities WHERE status = 'active' AND kind = 'vehicle'"
+    ):
+        if str(row[0]) == str(subject_id):
+            continue
+        held = believed.believed(conn, str(row[0]), "running_state", at=moment)
+        rows = held if isinstance(held, list) else [held]
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("reason") or "") in {"ended", "no_evidence"}:
+                continue
+            if str(item.get("state") or "") == "ended":
+                continue
+            values = []
+            if item.get("value"):
+                values.append(str(item.get("value") or ""))
+            for side in item.get("disputed_sides") or []:
+                values.append(str(side.get("value") or ""))
+            if any(" ".join(part.casefold().split()) == folded for part in values if part):
+                return True
+    return False
+
+
 def _shown_claim_value(conn: sqlite3.Connection, value) -> str:
     text = "" if value is None else str(value)
     if not text:
@@ -532,7 +604,10 @@ def _render_claim(conn: sqlite3.Connection, row: dict, predicate: str, subject_i
     value = row.get("value")
     if value is None and not row.get("named"):
         return ""
-    shown = _shown_claim_value(conn, value) if value is not None else ""
+    if predicate in {"running_state", "in_shop"}:
+        shown = _shown_running_value(conn, subject_id, value) if value is not None else ""
+    else:
+        shown = _shown_claim_value(conn, value) if value is not None else ""
     if value is not None and not shown:
         return ""
     vehicle = ""
@@ -550,7 +625,10 @@ def _render_claim(conn: sqlite3.Connection, row: dict, predicate: str, subject_i
         sides = row.get("disputed_sides") or []
         side_bits = []
         for side in sides:
-            shown_side = _shown_claim_value(conn, side.get("value"))
+            if predicate in {"running_state", "in_shop"}:
+                shown_side = _shown_running_value(conn, subject_id, side.get("value"))
+            else:
+                shown_side = _shown_claim_value(conn, side.get("value"))
             channel_side = str(side.get("channel") or "").strip()
             observed_side = str(side.get("observed_at") or "").strip()
             party = str(side.get("source_party_id") or "")
@@ -753,7 +831,7 @@ def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: b
         text = notebook.recalled_line(row)
         moved = _note_current_vehicle(conn, str(row["text"] or ""))
         if moved:
-            text = text + " (" + moved + ")"
+            text = "About " + moved + ". " + text
         if _note_restates_disagreement(conn, str(row["text"] or "")):
             text = text + " (these reports do not agree)"
         sens = str(row["sensitivity"] or "ordinary")
