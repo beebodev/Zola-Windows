@@ -861,7 +861,7 @@ class PhaseCPathTests(unittest.TestCase):
         conn = store.open_store(self.home)
         try:
             done = json.loads(
-                phrase_scope.handle(conn, self.home, session_id="s-c")
+                phrase_scope.handle(conn, self.home, session_id="s-c", choice=1)
             )
             conn.commit()
         finally:

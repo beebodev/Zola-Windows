@@ -824,7 +824,7 @@ def _yes_no_from_turn(kind: str, tokens: List[str]):
 
 def _hint_disagrees(kind: str, decision, choice, confirm) -> bool:
     """A tool hint that fights his turn. An omitted hint does not."""
-    if kind == "ask_which":
+    if kind in {"ask_which", "shared_topic"}:
         return choice is not None and int(choice) != int(decision)
     if confirm is True and decision is not True:
         return True
@@ -863,7 +863,7 @@ def _ask_again(pending) -> str:
     count = int(pending["note_count"] or 0)
     if kind in {"mention_notes", "mention_notes_new"}:
         question = _mention_question(count, name)
-    elif kind == "ask_which":
+    elif kind in {"ask_which", "shared_topic"}:
         question = "Ask which one. Do not remove any of them until he chooses."
     elif kind == "erase":
         question = "Ask him to confirm that exact erase. Do not say it is erased."
