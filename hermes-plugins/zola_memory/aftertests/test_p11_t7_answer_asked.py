@@ -155,3 +155,55 @@ class AnswerAskedTests(unittest.TestCase):
         self.assertNotIn(porch, text, text)
         self.assertNotIn("single_source", text, text)
         self.assertNotIn("wasn't specific", text.casefold(), text)
+
+    def test_a_condition_that_names_the_vehicle_head_is_recalled(self) -> None:
+        named = "My son's name is Pell."
+        drove = "He drives a green Outback."
+        condition = "The Outback won't start."
+
+        def keep(message, previous):
+            said = message
+            for line in (named, drove, condition):
+                if line in message:
+                    said = line
+                    break
+            return {
+                "proposals": [{
+                    "said": said,
+                    "about": "brian_or_people",
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                }]
+            }
+
+        def facts(said, previous):
+            if "name is Pell" in said:
+                return {"proposals": [{"who": "I", "predicate": "parent_of", "what": "Pell"}]}
+            if "Outback" in said and "won't start" not in said:
+                return {"proposals": [{"who": "He", "predicate": "uses", "what": "a green Outback"}]}
+            if "won't start" in said:
+                return {"proposals": [{"who": "", "predicate": "running_state", "what": "Outback"}]}
+            return {"proposals": []}
+
+        after_save.set_model_for_tests(keep)
+        after_save.set_fact_model_for_tests(facts)
+        self._turn(named)
+        self._turn(drove, reply="Pell drives a green Outback.")
+        self._turn(condition)
+
+        conn = store.open_store(self.home)
+        try:
+            shown = assembler.assemble(
+                conn,
+                caller="hermes_turn",
+                purpose="conversation",
+                query="What's going on with Pell's car?",
+                budget_chars=4000,
+            )
+        finally:
+            conn.close()
+        kept = [
+            item.text for item in shown.items
+            if item.kind == "notebook" and condition in (item.text or "")
+        ]
+        self.assertTrue(kept, shown.text)

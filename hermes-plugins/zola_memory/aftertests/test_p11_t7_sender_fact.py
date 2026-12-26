@@ -180,3 +180,111 @@ class SenderFactTests(unittest.TestCase):
             self.assertNotEqual(str(row["source_party_id"]), "principal")
             self.assertEqual(str(row["source_party_id"]), son_id)
             self.assertEqual(str(row["channel"]), "text")
+
+    def test_a_text_with_no_contact_name_is_still_the_senders_fact(self) -> None:
+        import phone_ids
+        import proactive_store
+
+        named = "My son's name is Pell."
+        drove = "He drives a green Outback."
+        body = "The Outback won't start."
+        kind, canonical = phone_ids.normalize("5550100299")
+        digest = phone_ids.hash(canonical) if kind else ""
+
+        def keep(message, previous):
+            said = ""
+            for line in (named, drove):
+                if line in message:
+                    said = line
+                    break
+            if not said:
+                return {"proposals": []}
+            return {
+                "proposals": [{
+                    "said": said,
+                    "about": "brian_or_people",
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                }]
+            }
+
+        def facts(said, previous):
+            if "name is Pell" in said:
+                return {"proposals": [{"who": "I", "predicate": "parent_of", "what": "Pell"}]}
+            if "Outback" in said and "won't start" not in said:
+                return {"proposals": [{"who": "He", "predicate": "uses", "what": "a green Outback"}]}
+            if "won't start" in said:
+                return {"proposals": [{"who": "", "predicate": "running_state", "what": "Outback"}]}
+            return {"proposals": []}
+
+        after_save.set_model_for_tests(keep)
+        after_save.set_fact_model_for_tests(facts)
+        self._turn(named)
+        self._turn(drove, reply="Pell drives a green Outback.")
+
+        pconn = proactive_store.connect(self.home / "proactive" / "proactive.db")
+        try:
+            proactive_store.set_ticket_override_for_tests(True)
+            inserted = proactive_store.ingest_phone_item(
+                pconn,
+                kind="sms",
+                device_id="dev-test",
+                provider_id="sms-pell-bare",
+                revision=1,
+                completeness="complete",
+                received_at=datetime.now(timezone.utc),
+                sender_raw="5550100299",
+                sender_display_name="Pell",
+                body=body,
+                now=datetime.now(timezone.utc),
+            )
+            self.assertTrue(inserted.get("ok"), inserted)
+        finally:
+            proactive_store.set_ticket_override_for_tests(None)
+            pconn.close()
+
+        conn = store.open_store(self.home)
+        try:
+            son = conn.execute(
+                "SELECT id FROM entities WHERE name = ? AND kind = 'person'",
+                ("Pell",),
+            ).fetchone()
+            self.assertIsNotNone(son)
+            son_id = str(son["id"])
+            cars = conn.execute(
+                "SELECT id, name FROM entities WHERE kind = 'vehicle' AND status = 'active'"
+            ).fetchall()
+        finally:
+            conn.close()
+
+        self._turn(
+            "What did that number text?",
+            reply="I'll look.",
+            shown={
+                "source": "sms",
+                "id": "sms-pell-bare",
+                "body": body,
+                "sender_hash": digest,
+                "sender_address_hash": digest,
+                "when_ms": int(datetime.now(timezone.utc).timestamp() * 1000),
+            },
+        )
+
+        conn = store.open_store(self.home)
+        try:
+            claims = conn.execute(
+                "SELECT subject_id, source_party_id, channel FROM claims "
+                "WHERE record_state = 'active' AND predicate = 'running_state'"
+            ).fetchall()
+            vehicles = conn.execute(
+                "SELECT id, name FROM entities WHERE kind = 'vehicle' AND status = 'active'"
+            ).fetchall()
+        finally:
+            conn.close()
+
+        self.assertTrue(claims, "the text did not become a fact")
+        self.assertEqual(len(vehicles), len(cars), vehicles)
+        for row in claims:
+            self.assertEqual(str(row["source_party_id"]), son_id)
+            self.assertEqual(str(row["channel"]), "text")
+            self.assertEqual(str(row["subject_id"]), str(cars[0]["id"]))

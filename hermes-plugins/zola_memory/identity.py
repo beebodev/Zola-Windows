@@ -764,6 +764,19 @@ def resolve_spoken(conn: sqlite3.Connection, name: str) -> dict:
             return {"status": "one", "id": vehicles[0]["id"], "kind": "vehicle"}
         if len(vehicles) > 1:
             return {"status": "ask", "name": str(name or "").strip()}
+        head = folded.split()[-1] if folded and " " not in folded else ""
+        if head:
+            headed = [
+                row
+                for row in conn.execute(
+                    "SELECT id, name, kind FROM entities WHERE status = 'active' AND kind = 'vehicle'"
+                )
+                if _vehicle_key(row["name"]).split()[-1:] == [head]
+            ]
+            if len(headed) == 1:
+                return {"status": "one", "id": headed[0]["id"], "kind": "vehicle"}
+            if len(headed) > 1:
+                return {"status": "ask", "name": str(name or "").strip()}
     return {"status": "none"}
 
 

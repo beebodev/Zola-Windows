@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 TIMEOUT_S = 20.0
@@ -686,6 +687,9 @@ def _keep_shown_texts(
         label = str(item.get("label") or "")
         if label.startswith("shown:"):
             label = label[len("shown:"):]
+        _wait_shown_capture(conn, session_id, snap)
+        if not label or label in {"text", "sms"}:
+            label = _intake_display_name(conn, session_id) or label
         _link_shown_name(conn, identity, session_id, label)
         ctx = {
             "conn": conn,
@@ -720,7 +724,6 @@ def _keep_shown_texts(
         elif result.get("state") != "complete" and result.get("reason") != "already":
             refused.append(str(result.get("reason") or "refused"))
             continue
-        _wait_shown_capture(conn, session_id, snap)
         tokens, cancelled_facts = _write_facts(
             provider,
             pending_id,
@@ -771,6 +774,57 @@ def _wait_shown_capture(conn, session_id: str, snap: Dict[str, str]) -> None:
         time.sleep(0.05)
 
 
+def _intake_display_name(conn, session_id: str) -> str:
+    """The one display name intake stored for this text's number. Else nothing."""
+    if conn is None or not session_id:
+        return ""
+    rows = conn.execute(
+        "SELECT sender_hash FROM fingerprint_seen "
+        "WHERE session_id = ? AND state = 'present' AND channel IN ('text', 'sms')",
+        (session_id,),
+    ).fetchall()
+    hashes = []
+    for row in rows:
+        digest = str(row["sender_hash"] or "")
+        if digest and digest != "-" and digest not in hashes:
+            hashes.append(digest)
+    if len(hashes) != 1:
+        return ""
+    try:
+        from . import cross_plugin
+        from . import notebook
+    except ImportError:
+        from world import cross_plugin, notebook
+    store_mod = cross_plugin.resolve_workspace("proactive_store", "connect")
+    if store_mod is None:
+        return ""
+    path = Path(notebook.profile_home()) / "proactive" / "proactive.db"
+    if not path.is_file():
+        return ""
+    pconn = None
+    try:
+        pconn = store_mod.connect(path, retry=False)
+        found = pconn.execute(
+            "SELECT DISTINCT sender_display_name FROM items "
+            "WHERE sender_address_hash = ? AND sender_display_name IS NOT NULL "
+            "AND sender_display_name != ''",
+            (hashes[0],),
+        ).fetchall()
+    except Exception:
+        return ""
+    finally:
+        if pconn is not None:
+            pconn.close()
+    names = []
+    for row in found:
+        name = str(row[0] or "").strip()
+        if name and name not in names:
+            names.append(name)
+    if len(names) != 1:
+        return ""
+    return names[0]
+
+
 def _link_shown_name(conn, identity, session_id: str, name: str) -> None:
     """One person with this name owns the text's number. Two people link nobody."""
     name = str(name or "").strip()
@@ -802,6 +856,7 @@ def _link_shown_name(conn, identity, session_id: str, name: str) -> None:
         return
     identity._hold(conn, found["id"])
     identity.add_identifier(conn, found["id"], "phone", digest, identity.SOURCE_CAME_FROM)
+    conn.commit()
 
 
 def _previous(conn, session_id: str, turn_index: int) -> Dict[str, str]:

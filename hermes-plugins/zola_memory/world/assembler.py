@@ -696,6 +696,7 @@ def _note_about_people(conn: sqlite3.Connection, text: str, people: List[str]) -
         ).fetchone()
         if row is None:
             continue
+        heads = []
         for vehicle_id in _vehicles_of(conn, str(row[0])):
             vehicle = _entity_name(conn, vehicle_id)
             bare = " ".join(
@@ -703,6 +704,13 @@ def _note_about_people(conn: sqlite3.Connection, text: str, people: List[str]) -
                 if part not in {"a", "an", "the", "my", "his", "her"}
             )
             if bare and bare in folded:
+                return True
+            parts = bare.split()
+            if parts:
+                heads.append(parts[-1])
+        note_words = set(folded.replace("'", " ").split())
+        for head in heads:
+            if head and heads.count(head) == 1 and head in note_words:
                 return True
     return False
 
