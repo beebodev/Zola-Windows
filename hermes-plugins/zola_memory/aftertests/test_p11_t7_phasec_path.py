@@ -342,6 +342,36 @@ class PhaseCPathTests(unittest.TestCase):
         self.assertIn("Greer", str(row["source_label"] or ""))
         self.assertNotEqual(str(row["source_party_id"] or ""), "principal")
 
+    def test_remember_that_keeps_the_one_email_he_was_shown(self) -> None:
+        body = "The hall meeting is at 6."
+        self._models((), lambda said, previous: {"proposals": []})
+        self._turn("What did Greer email?", reply="I'll look.")
+        outside.note_turn("s-c", "t-mail-2")
+        outside.after_tool(
+            tool_name="gmail_read",
+            session_id="s-c",
+            turn_id="t-mail-2",
+            result={
+                "text": body,
+                "from_name": "Greer",
+                "from_address": "greer@example.test",
+                "id": "mail-greer-remember",
+            },
+        )
+        self._turn("Remember that.", reply="What would you like me to keep?")
+        conn = store.open_store(self.home)
+        try:
+            row = conn.execute(
+                "SELECT text, source_channel, source_label FROM notebook_entries "
+                "WHERE record_state = 'active' AND text = ?",
+                (body,),
+            ).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNotNone(row, "remember that did not keep the email")
+        self.assertEqual(str(row["source_channel"] or ""), "email")
+        self.assertIn("Greer", str(row["source_label"] or ""))
+
     def test_forget_car_trouble_and_a_resend_does_not_bring_it_back(self) -> None:
         son, body = self._setup_two_cars()
         conn = store.open_store(self.home)

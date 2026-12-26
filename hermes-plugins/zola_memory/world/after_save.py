@@ -555,6 +555,12 @@ def _run(provider, pending_id: str) -> None:
             )
             if cancelled_facts:
                 refused.append("cancelled")
+        if (
+            save_gate._bare_request(message)
+            and not save_gate._refuses_keep(message)
+            and (not refused or "cancelled" not in refused)
+        ):
+            _keep_asked_email(conn, snap, message, previous, saved_texts, refused)
         if not refused or "cancelled" not in refused:
             pending_said = []
             pending_said.extend(
@@ -654,6 +660,52 @@ def _run(provider, pending_id: str) -> None:
                 peer = _live_peer(provider)
                 if peer is not None:
                     _spawn(peer, pending_id)
+
+
+def _keep_asked_email(conn, snap, message, previous, saved_texts, refused) -> None:
+    """He asked to keep what he was shown. One email line is kept as the sender's."""
+    try:
+        from . import outside
+        from . import save_gate
+    except ImportError:
+        from world import outside, save_gate
+    session_id = str(snap.get("session_id") or "")
+    bodies = []
+    for item in outside.turn_sources(session_id):
+        if str(item.get("channel") or "") not in {"email", "gmail", "mail"}:
+            continue
+        text = str(item.get("text") or "").strip()
+        if text and text not in bodies:
+            bodies.append(text)
+    if len(bodies) != 1:
+        return
+    result = json.loads(
+        save_gate.handle(
+            {
+                "said": bodies[0],
+                "about": speaker_about(),
+                "sensitivity": "ordinary",
+                "topic": "",
+                "pointing": True,
+            },
+            {
+                "conn": conn,
+                "session_id": session_id,
+                "turn_id": snap.get("turn_id") or "",
+                "user_message": message,
+                "previous_user_message": previous.get("user") or "",
+                "previous_assistant_message": previous.get("assistant") or "",
+                "coverage": snap.get("coverage") or "unknown",
+                "lineage_key": snap.get("lineage_key") or "",
+                "sources": [],
+                "zola_context": False,
+            },
+        )
+    )
+    if result.get("state") == "complete":
+        saved_texts.append(bodies[0])
+    elif result.get("reason") not in {"already", None}:
+        refused.append(str(result.get("reason") or "refused"))
 
 
 def _keep_shown_texts(
