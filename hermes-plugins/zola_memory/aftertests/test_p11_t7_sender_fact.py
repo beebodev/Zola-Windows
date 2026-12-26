@@ -399,3 +399,88 @@ class SenderFactTests(unittest.TestCase):
             self.assertEqual(str(row["source_party_id"]), son_id)
             self.assertEqual(str(row["channel"]), "text")
             self.assertEqual(str(row["source_ref"]), item_id)
+
+    def test_a_text_that_names_the_vehicle_is_checked_in_those_words(self) -> None:
+        named = "My son's name is Pell."
+        drove = "He drives a green Outback."
+        body = "The Outback won't start."
+        digest = "phonehash-pell-words"
+
+        def keep(message, previous):
+            said = ""
+            for line in (named, drove):
+                if line in message:
+                    said = line
+                    break
+            if not said:
+                return {"proposals": []}
+            return {
+                "proposals": [{
+                    "said": said,
+                    "about": "brian_or_people",
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                }]
+            }
+
+        def facts(said, previous):
+            if "name is Pell" in said:
+                return {"proposals": [{"who": "I", "predicate": "parent_of", "what": "Pell"}]}
+            if "Outback" in said and "won't start" not in said:
+                return {"proposals": [{"who": "He", "predicate": "uses", "what": "a green Outback"}]}
+            if "won't start" in said:
+                return {"proposals": [{"who": "", "predicate": "running_state", "what": "The Outback"}]}
+            return {"proposals": []}
+
+        def checker(clause, fact, previous):
+            if "won't start" in clause and "green" in fact.casefold() and "green" not in clause.casefold():
+                return "no"
+            return "yes"
+
+        after_save.set_model_for_tests(keep)
+        after_save.set_fact_model_for_tests(facts)
+        meaning.set_checker_for_tests(checker)
+        self._turn(named)
+        self._turn(drove, reply="Pell drives a green Outback.")
+
+        conn = store.open_store(self.home)
+        try:
+            son = conn.execute(
+                "SELECT id FROM entities WHERE name = ? AND kind = 'person'",
+                ("Pell",),
+            ).fetchone()
+            self.assertIsNotNone(son)
+            identity._hold(conn, son["id"])
+            identity.add_identifier(conn, son["id"], "phone", digest, identity.SOURCE_CAME_FROM)
+            conn.commit()
+            son_id = str(son["id"])
+        finally:
+            conn.close()
+
+        self._turn(
+            "What did that number text?",
+            reply="I'll look.",
+            shown={
+                "source": "sms",
+                "id": "sms-pell-words",
+                "body": body,
+                "sender_hash": digest,
+                "sender_address_hash": digest,
+                "when_ms": int(datetime.now(timezone.utc).timestamp() * 1000),
+                "person_name": "Pell",
+            },
+        )
+
+        conn = store.open_store(self.home)
+        try:
+            claims = conn.execute(
+                "SELECT source_party_id, channel FROM claims "
+                "WHERE record_state = 'active' AND predicate = 'running_state'"
+            ).fetchall()
+        finally:
+            conn.close()
+
+        self.assertTrue(claims, "the text did not become a fact")
+        for row in claims:
+            self.assertEqual(str(row["source_party_id"]), son_id)
+            self.assertEqual(str(row["channel"]), "text")

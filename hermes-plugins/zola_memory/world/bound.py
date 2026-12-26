@@ -581,6 +581,13 @@ def render_fact(predicate: str, subject: str, obj: str, said: str = "", ended: b
     return ""
 
 
+def _phrase_in(phrase: str, said: str) -> bool:
+    cleaned = " ".join(str(phrase or "").split())
+    if not cleaned:
+        return False
+    return re.search(r"\b" + re.escape(cleaned) + r"\b", str(said or ""), re.I) is not None
+
+
 def _check_token(proposed: str, resolved: str) -> str:
     folded = " ".join(str(proposed or "").split()).casefold()
     if folded in _PRONOUNS:
@@ -601,6 +608,12 @@ def check_fact(
     said_words = words(said)
     subject = _check_token(who, subject)
     obj = _check_token(what, obj)
+    # The second check sees the vehicle phrase from the sentence. A stored name
+    # can add a color or an article those words did not use.
+    if what and _phrase_in(what, said):
+        obj = " ".join(str(what).split())
+    if who and who.casefold() not in _PRONOUNS and _phrase_in(who, said):
+        subject = " ".join(str(who).split())
     if said_words and said_words[0] in {"he", "she", "they"}:
         subject = said_words[0]
     elif set(said_words) & {"he", "she"} and subject not in {"he", "she", "they"}:
