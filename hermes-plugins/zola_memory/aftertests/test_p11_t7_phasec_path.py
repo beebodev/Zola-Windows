@@ -336,6 +336,8 @@ class PhaseCPathTests(unittest.TestCase):
             conn.close()
         self.assertGreaterEqual(len(people), 2, people)
         self.assertIn("which", (shown.text or "").casefold(), shown.text)
+        self.assertIn("your son", (shown.text or "").casefold(), shown.text)
+        self.assertIn("your brother", (shown.text or "").casefold(), shown.text)
         self.assertNotIn("Outback", shown.text or "", shown.text)
         self.assertNotIn("Outback", rendered, rendered)
 
@@ -683,6 +685,8 @@ class PhaseCPathTests(unittest.TestCase):
         self.assertIn("earlier one", folded, soul)
         self.assertIn("asked me to forget", folded, soul)
         self.assertIn("old conversation", folded, soul)
+        self.assertIn("more than one person has the name", folded, soul)
+        self.assertIn("earlier line in this conversation", folded, soul)
 
     def test_a_rewritten_file_is_what_the_next_turn_reads(self) -> None:
         self._setup_two_cars()

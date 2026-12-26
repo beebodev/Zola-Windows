@@ -170,7 +170,7 @@ def assemble(
             items.append(
                 AssembledItem(
                     kind="which_x",
-                    text="More than one person matches. Name each one, or ask which.",
+                    text=_shared_name_ask(conn, name),
                     state="unknown",
                     reason="ambiguous_name",
                     sensitivity_class="ordinary",
@@ -387,6 +387,40 @@ def _vehicles_of(conn: sqlite3.Connection, person_id: str) -> List[str]:
             if vehicle_id:
                 found.append(vehicle_id)
     return found
+
+
+def _shared_name_ask(conn: sqlite3.Connection, name: str) -> str:
+    """Name each person who shares the name, so the question can ask which."""
+    labels = []
+    for row in conn.execute(
+        "SELECT id FROM entities WHERE status = 'active' AND kind = 'person' AND name = ?",
+        (name,),
+    ):
+        labels.append(_person_role(conn, str(row[0]), name))
+    if labels:
+        return "More than one person matches: " + "; ".join(labels) + ". Name each one, or ask which."
+    return "More than one person matches. Name each one, or ask which."
+
+
+def _person_role(conn: sqlite3.Connection, entity_id: str, name: str) -> str:
+    parent = conn.execute(
+        "SELECT 1 FROM claims WHERE predicate = 'parent_of' AND object_entity_id = ? "
+        "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '')",
+        (entity_id,),
+    ).fetchone()
+    if parent is not None:
+        return name + ", your son"
+    try:
+        from . import notebook
+    except ImportError:
+        from world import notebook
+    for row in conn.execute(
+        "SELECT text FROM notebook_entries WHERE record_state = 'active'"
+    ):
+        text = str(row[0] or "")
+        if name and notebook.name_spoken(name, text) and "brother" in text.casefold():
+            return name + ", your brother"
+    return name
 
 
 def _shared_names(conn: sqlite3.Connection, query: str) -> List[str]:
