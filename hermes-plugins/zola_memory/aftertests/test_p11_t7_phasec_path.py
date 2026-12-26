@@ -721,3 +721,23 @@ class PhaseCPathTests(unittest.TestCase):
                 sys.modules[turn.__name__] = previous
         self.assertEqual(done.get("state"), "complete", done)
         self.assertFalse(self._running(), self._running())
+
+    def test_forget_names_the_son_when_the_name_is_shared(self) -> None:
+        self._setup_two_cars()
+        self._turn("My brother is also named Pell.")
+        conn = store.open_store(self.home)
+        try:
+            forgotten = json.loads(
+                phrase_scope.handle(
+                    conn,
+                    self.home,
+                    scope="topic",
+                    about="my son Pell's car trouble",
+                    session_id="s-c",
+                )
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertEqual(forgotten.get("state"), "complete", forgotten)
+        self.assertFalse(self._running(), self._running())

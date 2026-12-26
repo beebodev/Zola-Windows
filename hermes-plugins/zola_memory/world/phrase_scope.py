@@ -483,6 +483,24 @@ def _forget_fact(conn, home, about, session_hash) -> str:
     )
 
 
+def _narrow_by_role(conn, matched, folded_about: str):
+    words = set(folded_about.replace("'", " ").split())
+    if "son" not in words and "brother" not in words:
+        return matched
+    kept = []
+    for entity_id in matched:
+        parent = conn.execute(
+            "SELECT 1 FROM claims WHERE predicate = 'parent_of' AND object_entity_id = ? "
+            "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '')",
+            (entity_id,),
+        ).fetchone()
+        if "son" in words and parent is not None:
+            kept.append(entity_id)
+        elif "brother" in words and parent is None:
+            kept.append(entity_id)
+    return kept or matched
+
+
 def _person_choice(conn, entity_id: str) -> str:
     name_row = conn.execute("SELECT name FROM entities WHERE id = ?", (entity_id,)).fetchone()
     name = str(name_row[0] or "") if name_row is not None else ""
@@ -511,6 +529,10 @@ def _forget_named_scope(conn, home, about, kind, session_hash="") -> str:
         name = str(row["name"] or "")
         if notebook.name_key(name) in keys or (name and notebook.name_spoken(name, folded_about)):
             matched.append(str(row["id"]))
+    if len(matched) > 1:
+        narrowed = _narrow_by_role(conn, matched, folded_about)
+        if len(narrowed) == 1:
+            matched = narrowed
     if len(matched) > 1:
         described = []
         for entity_id in matched:
