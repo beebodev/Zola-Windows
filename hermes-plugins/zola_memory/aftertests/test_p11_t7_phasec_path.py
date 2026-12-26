@@ -234,8 +234,9 @@ class PhaseCPathTests(unittest.TestCase):
         self.assertTrue(ridge_lines, claims)
         for line in ridge_lines:
             folded_line = line.casefold()
-            self.assertLess(folded_line.find("ridge"), folded_line.find("outback"), line)
-            self.assertIn("words were", folded_line, line)
+            self.assertLess(folded_line.find("ridge"), folded_line.find("won't start"), line)
+            self.assertNotIn("outback", folded_line, line)
+            self.assertNotIn("words were", folded_line, line)
         old_car_lines = [
             line for line in claims.splitlines()
             if "of a green outback" in line.casefold() and "won't start" in line.casefold()
@@ -1050,6 +1051,35 @@ class PhaseCPathTests(unittest.TestCase):
                     self.home,
                     scope="topic",
                     about="my son Pell's car trouble",
+                    session_id="s-c",
+                )
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertEqual(forgotten.get("state"), "complete", forgotten)
+        self.assertFalse(self._running(), self._running())
+
+    def test_a_fact_forget_of_the_sons_car_trouble_does_not_ask_among_every_son(self) -> None:
+        self._setup_two_cars()
+        self._turn("My brother is also named Pell.")
+        conn = store.open_store(self.home)
+        try:
+            notebook.save_entry(
+                conn,
+                self.home,
+                "Niall is my son.",
+                "ordinary",
+                about="brian_or_people",
+                session_id="s-old",
+                turn_id="t-old",
+            )
+            forgotten = json.loads(
+                phrase_scope.handle(
+                    conn,
+                    self.home,
+                    scope="fact",
+                    about="Pell, my son's car trouble",
                     session_id="s-c",
                 )
             )

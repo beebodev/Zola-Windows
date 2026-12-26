@@ -167,6 +167,12 @@ def handle(
     if honour_new:
         return _keep_nothing_new(conn, hermes_home, target, session_hash, kind)
     if kind == "fact":
+        folded_target = target.casefold()
+        if "car trouble" in folded_target or "vehicle condition" in folded_target:
+            return _with_new_question(
+                _forget_named_scope(conn, hermes_home, target, "topic", session_hash),
+                ask_about_new,
+            )
         return _with_new_question(_forget_fact(conn, hermes_home, target, session_hash), ask_about_new)
     if kind == "person_or_thing":
         return _with_new_question(_forget_person(conn, hermes_home, target, session_hash), ask_about_new)
