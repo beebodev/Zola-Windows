@@ -88,6 +88,7 @@ class CapTests(unittest.TestCase):
         forget.set_client_origin_override_for_tests(None)
         fingerprints._QUEUES.clear()
         fingerprints._DEFERRED.clear()
+        fingerprints._CAPPED.clear()
         fingerprints._WORKERS.clear()
         for name, module in self._saved.items():
             if module is None:
@@ -111,17 +112,23 @@ class CapTests(unittest.TestCase):
 
     def _drain(self) -> None:
         fingerprints.set_capture_hold_for_tests(False)
-        worker = fingerprints._WORKERS.get(_SESSION)
-        if worker is None or not worker.is_alive():
-            worker = threading.Thread(target=fingerprints._drain, args=(_SESSION,))
+        start = False
+        with fingerprints._QUEUE_LOCK:
+            worker = fingerprints._WORKERS.get(_SESSION)
+            if worker is None or not worker.is_alive():
+                worker = threading.Thread(target=fingerprints._drain, args=(_SESSION,))
+                fingerprints._WORKERS[_SESSION] = worker
+                start = True
+        if start:
             worker.start()
         worker.join(8)
         deadline = time.perf_counter() + 4
         while time.perf_counter() < deadline:
             queued = fingerprints._QUEUES.get(_SESSION) or []
             deferred = fingerprints._DEFERRED.get(_SESSION) or []
+            capped = fingerprints._CAPPED.get(_SESSION) or 0
             live = fingerprints._WORKERS.get(_SESSION)
-            if not queued and not deferred and (live is None or not live.is_alive()):
+            if not queued and not deferred and not capped and (live is None or not live.is_alive()):
                 return
             time.sleep(0.02)
 
@@ -360,44 +367,106 @@ class CapTests(unittest.TestCase):
         queued = fingerprints._QUEUES.get(_SESSION) or []
         self.assertLessEqual(len(queued), 8)
 
-    def test_after_save_keeps_waiting_while_coverage_is_still_unknown(self) -> None:
-        now = datetime.now(timezone.utc)
+    def test_a_restart_mid_drain_leaves_held_rows_seen(self) -> None:
+        after_save.set_model_for_tests(
+            lambda message, previous: {
+                "proposals": [{
+                    "said": _OWN,
+                    "about": "brian_or_people",
+                    "sensitivity": "ordinary",
+                    "topic": "",
+                }]
+            }
+            if _OWN in message
+            else {"proposals": []}
+        )
+        after_save.set_fact_model_for_tests(
+            lambda said, previous: {
+                "proposals": [{"who": "I", "predicate": "parent_of", "what": "Niall"}]
+            }
+        )
+        fingerprints.set_capture_hold_for_tests(True)
+        self._hold_twelve()
+        held = list(fingerprints._DEFERRED.get(_SESSION) or [])
+        self.assertTrue(held, "held texts were not kept for the drain")
+        fingerprints._DEFERRED.pop(_SESSION, None)
+        fingerprints.set_capture_hold_for_tests(False)
+        worker = threading.Thread(target=fingerprints._drain, args=(_SESSION,))
+        worker.start()
+        worker.join(4)
+        states = self._states()
+        present = [item_id for item_id, state in states.items() if state == "present"]
+        seen = [item_id for item_id, state in states.items() if state == "seen"]
+        self.assertEqual(len(present), 8, states)
+        self.assertEqual(len(seen), 4, states)
         conn = store.open_store(self.home)
         try:
-            conn.execute(
-                "INSERT INTO fingerprint_seen ("
-                "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at, lineage_key"
-                ") VALUES (?, ?, 'text', '-', '', 'seen', ?, ?, ?)",
-                (
-                    _SESSION,
-                    "sms-late",
-                    now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    (now.replace(year=now.year + 1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    _SESSION,
-                ),
-            )
-            conn.commit()
+            bare = conn.execute(
+                "SELECT item_id FROM fingerprint_seen WHERE session_id = ? AND state = 'present' "
+                "AND (signature_blob IS NULL OR signature_blob = '')",
+                (_SESSION,),
+            ).fetchall()
+            held_signed = conn.execute(
+                "SELECT item_id FROM fingerprint_seen WHERE session_id = ? AND state = 'seen' "
+                "AND signature_blob IS NOT NULL AND signature_blob != ''",
+                (_SESSION,),
+            ).fetchall()
         finally:
             conn.close()
+        self.assertEqual(bare, [])
+        self.assertEqual(held_signed, [])
+        self.assertEqual(self._coverage(), "unknown")
         self.assertTrue(fingerprints.capture_idle(_SESSION))
+        after_save.set_capture_wait_for_tests(2.0)
+        started = time.perf_counter()
+        self._turn(_OWN, drain=False)
+        elapsed = time.perf_counter() - started
+        note = self._note(_OWN)
+        self.assertIsNotNone(note, "his line was not kept")
+        self.assertEqual(int(note["check_ran"]), 0)
+        self.assertEqual(self._claims(), [])
+        self.assertEqual(self._coverage(), "unknown")
+        self.assertLess(elapsed, 0.8, elapsed)
+        again = self._states()
+        self.assertEqual(
+            [item_id for item_id, state in again.items() if state == "present"],
+            present,
+        )
+
+    def test_after_save_stops_when_the_store_closes(self) -> None:
+        fingerprints.set_capture_hold_for_tests(True)
+        self._turn_n += 1
+        turn_id = "t-cap-%s" % self._turn_n
+        message = "Did anyone text me?"
+        self.provider.on_turn_start(self._turn_n, message, turn_id=turn_id)
+        outside.record_surfaced(_SESSION, [self._shown(i) for i in range(12)], turn_id=turn_id)
+        after_save.note_turn_end(self.provider, _SESSION, turn_id, message)
+        self.provider.sync_turn(message, "Twelve texts came in.", session_id=_SESSION)
+        started = time.perf_counter()
+        self.provider.shutdown()
+        deadline = time.perf_counter() + 3
+        while time.perf_counter() < deadline:
+            alive = [
+                thread for thread in threading.enumerate()
+                if thread.name == "zola-after-save" and thread.is_alive()
+            ]
+            if not alive:
+                break
+            time.sleep(0.05)
+        self.assertLess(time.perf_counter() - started, 3)
+        self.assertFalse(
+            any(thread.name == "zola-after-save" and thread.is_alive() for thread in threading.enumerate())
+        )
+
+    def test_after_save_keeps_waiting_while_coverage_is_still_unknown(self) -> None:
+        fingerprints.set_capture_hold_for_tests(True)
+        self._hold_twelve()
+        self.assertFalse(fingerprints.capture_idle(_SESSION))
         self.assertEqual(self._coverage(), "unknown")
 
         def finish() -> None:
             time.sleep(0.2)
-            live = store.open_store(self.home)
-            try:
-                fingerprints.capture(
-                    live,
-                    _SESSION,
-                    "text",
-                    "sms-late",
-                    "-",
-                    _TEXTS[0],
-                    datetime.now(timezone.utc),
-                    lineage_key=_SESSION,
-                )
-            finally:
-                live.close()
+            self._drain()
 
         worker = threading.Thread(target=finish)
         worker.start()
@@ -408,6 +477,6 @@ class CapTests(unittest.TestCase):
             after_save._wait_shown_capture(live, _SESSION, snap)
         finally:
             live.close()
-        worker.join(2)
+        worker.join(4)
         self.assertEqual(snap["coverage"], "present")
         self.assertEqual(self._coverage(), "present")

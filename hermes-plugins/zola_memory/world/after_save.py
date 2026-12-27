@@ -430,11 +430,17 @@ def _run(provider, pending_id: str) -> None:
             _undo_attempt(provider, pending_id, attempts)
             return
         conn = provider._conn
-        _wait_shown_capture(conn, session_id, snap)
+        _wait_shown_capture(conn, session_id, snap, provider)
+        if not _alive(provider):
+            _undo_attempt(provider, pending_id, attempts)
+            return
+        conn = provider._conn
         saved_texts = []
         refused = []
         fact_done = set()
         with store.locked(conn):
+            if not _alive(provider) or provider._conn is not conn:
+                return
             job = conn.execute(
                 "SELECT state FROM after_saves WHERE pending_id = ?", (pending_id,)
             ).fetchone()
@@ -840,53 +846,58 @@ def _shown_coverage(conn, session_id: str, snap: Dict[str, str]) -> str:
     )
 
 
-def _capture_incomplete(conn, session_id: str) -> bool:
-    """True when a shown item is still waiting to be shingled."""
+def _read_shown_coverage(conn, session_id: str, snap: Dict[str, str], provider=None) -> str:
+    """Coverage under the store lock. A closing store is unknown, and is not read."""
+    _forget, _memlog, store, _cw, _fp, _nb, _save_gate = _imports()
     if conn is None or not session_id:
-        return False
+        return "unknown"
     try:
-        row = conn.execute(
-            "SELECT 1 FROM fingerprint_seen "
-            "WHERE state IN ('pending', 'seen') "
-            "AND (session_id = ? OR lineage_key = ?) LIMIT 1",
-            (session_id, session_id),
-        ).fetchone()
-        return row is not None
+        with store.locked(conn):
+            if provider is not None and (
+                not _alive(provider) or getattr(provider, "_conn", None) is not conn
+            ):
+                return "unknown"
+            return _shown_coverage(conn, session_id, snap)
     except Exception:
-        return True
+        return "unknown"
 
 
-def _wait_shown_capture(conn, session_id: str, snap: Dict[str, str]) -> None:
+def _wait_shown_capture(conn, session_id: str, snap: Dict[str, str], provider=None) -> None:
     """Capture finishes on its own worker. The fact write waits for that."""
     try:
         from . import fingerprints
     except ImportError:
         from world import fingerprints
     deadline = time.perf_counter() + _CAPTURE_WAIT
-    while time.perf_counter() < deadline:
-        idle = fingerprints.capture_idle(session_id)
-        if conn is not None and session_id:
-            try:
-                coverage = _shown_coverage(conn, session_id, snap)
-            except Exception:
-                coverage = "unknown"
-            # Idle alone is not enough. A capped row can sit seen until the
-            # worker queues it. A stable unknown, with nothing left to shingle,
-            # does not keep the save waiting.
-            if idle and coverage != "unknown":
-                snap["coverage"] = coverage
-                return
-            if idle and coverage == "unknown" and not _capture_incomplete(conn, session_id):
-                break
-        elif idle:
+    while True:
+        if provider is not None and not _alive(provider):
             return
+        live = conn
+        if provider is not None:
+            live = getattr(provider, "_conn", None)
+        idle = fingerprints.capture_idle(session_id) if session_id else True
+        # Wait only while this process can still shingle. A seen row left by a
+        # restart has no worker, so the save does not sit on the bound.
+        if idle:
+            coverage = "unknown"
+            if live is not None and session_id:
+                coverage = _read_shown_coverage(live, session_id, snap, provider)
+                if provider is not None and not _alive(provider):
+                    return
+            if coverage != "unknown":
+                snap["coverage"] = coverage
+            return
+        if time.perf_counter() >= deadline:
+            break
         time.sleep(0.05)
-    if conn is None or not session_id:
+    if provider is not None and not _alive(provider):
         return
-    try:
-        snap["coverage"] = _shown_coverage(conn, session_id, snap)
-    except Exception:
+    live = conn
+    if provider is not None:
+        live = getattr(provider, "_conn", None)
+    if live is None or not session_id:
         return
+    snap["coverage"] = _read_shown_coverage(live, session_id, snap, provider)
 
 
 def _intake_display_name(conn, session_id: str) -> str:

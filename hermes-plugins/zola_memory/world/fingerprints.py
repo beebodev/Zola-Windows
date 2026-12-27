@@ -650,6 +650,7 @@ _CAPTURE_CAP = 8
 _HOLD_DRAIN = False
 _QUEUES: dict = {}
 _DEFERRED: dict = {}
+_CAPPED: dict = {}
 _WORKERS: dict = {}
 _QUEUE_LOCK = threading.Lock()
 
@@ -1371,9 +1372,9 @@ def _mark_seen_only(session_id: str, channel: str, item_id: str, sender_hash: st
 
 
 def capture_idle(session_id: str) -> bool:
-    """True when this session has no queued or deferred capture left."""
+    """True when this session has no queued, deferred, or still-marking capture left."""
     with _QUEUE_LOCK:
-        if _QUEUES.get(session_id) or _DEFERRED.get(session_id):
+        if _QUEUES.get(session_id) or _DEFERRED.get(session_id) or _CAPPED.get(session_id):
             return False
         worker = _WORKERS.get(session_id)
         if worker is not None and worker.is_alive() and worker is not threading.current_thread():
@@ -1481,6 +1482,7 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
         queue = _QUEUES.setdefault(session_id, [])
         if len(queue) >= _CAPTURE_CAP:
             over = True
+            _CAPPED[session_id] = int(_CAPPED.get(session_id) or 0) + 1
         else:
             queue.append((args, on_done, _CAPTURE_HOME))
             over = False
@@ -1505,6 +1507,11 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
         worker = None
         with _QUEUE_LOCK:
             _DEFERRED.setdefault(session_id, []).append((args, on_done, _CAPTURE_HOME))
+            left = int(_CAPPED.get(session_id) or 0) - 1
+            if left <= 0:
+                _CAPPED.pop(session_id, None)
+            else:
+                _CAPPED[session_id] = left
             worker = _WORKERS.get(session_id)
             if not _HOLD_DRAIN and (worker is None or not worker.is_alive()):
                 worker = threading.Thread(target=_drain, args=(session_id,), daemon=True)

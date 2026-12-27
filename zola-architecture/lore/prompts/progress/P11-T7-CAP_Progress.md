@@ -74,8 +74,79 @@ No unittest FAILED or ERROR.
 
 ## Gate
 
-The first promote gate on `bfde769` failed `zola_memory_after`: `test_the_same_sentences_in_every_outside_state` saved one of his lines with the check not finished. The wait fix above is the correction.
+Every promote run on this branch, from the gate `result.json` files:
 
-Promote gate `-Promote` on `79a90c3518f81c4f1158e699c776eb43b8e52064`, dirty false, Zola closed. OVERALL PASS exit 0. Run `20261227-012941`. Logs `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261227-012941`.
+| Run | Commit | Result |
+|---|---|---|
+| `20261227-000211` | `bfde769` | FAIL. `zola_memory_after` `test_the_same_sentences_in_every_outside_state`. |
+| `20261227-004150` | `79a90c3` | FAIL. `zola_memory` `test_two_saves_at_once_land_in_the_store_and_the_files`. |
+| `20261227-005606` | `79a90c3` | FAIL. `stable_scripts` `undo-pre-restore-snapshot`, and `zola_memory_cutover` `test_decision_table_through_both_paths`. |
+| `20261227-011244` | `79a90c3` | FAIL. `zola_memory` `test_the_same_sentences_in_every_outside_state` with `render_blocked`. |
+| `20261227-012941` | `79a90c3` | PASS. |
+| `20261227-014221` | `490cd90` | PASS. Dirty false. Zola closed. Logs `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261227-014221`. |
 
-Earlier promote runs on that same tip failed and were rerun: `20261227-004150` `zola_memory` `test_two_saves_at_once_land_in_the_store_and_the_files`; `20261227-005606` `stable_scripts` `undo-pre-restore-snapshot` and `zola_memory_cutover` `test_decision_table_through_both_paths`; `20261227-011244` `zola_memory` `test_the_same_sentences_in_every_outside_state` with `render_blocked`. Those three failures passed on a later isolated rerun. The same two-saves test also failed on `main` at `da9eb38`.
+`20261227-014221` was the first promote run on `490cd90`. The later temp directories after that run have no `result.json`; they are gate-self runs, not promote runs.
+
+The STOP message named `20261227-014221` on `490cd90`. This progress file had still named `79a90c3` and the earlier failed reruns. That record is corrected here.
+
+Claude's review accepted the build, the tests, the measurements, the 2.0 s bound, and the wait-while-open-row fix in design. The review items below are the follow-up.
+
+## Review: closed database
+
+The printed `Cannot operate on a closed database` and the later access violation came from the `zola-after-save` thread, not from the held-item worker. The stack was `after_save._wait_shown_capture` → `_shown_coverage` → `fingerprints.coverage` → `_load_rows` / `_membership_roots`, reading `provider._conn` with no `store.locked`. The other thread was `provider.shutdown` in `tests/test_episodes_phase4.py` `test_dedupe_same_turn_and_relaunch_still_queues`, closing that connection. `TestPendingWriter` does not show texts, so no deferred capture worker runs there.
+
+The tip was worse than `da9eb38`: the wait now keeps reading while coverage stays unknown, so a shutdown during that wait hit the closed connection. A new test, `test_after_save_stops_when_the_store_closes`, failed first with an access violation on that same after_save stack. The wait now reads coverage under `store.locked`, stops when the provider is closing, and `_run` checks the live connection again before the fact write. After the fix, `TestPendingWriter` passed 8 of 8 with no closed-database print and no crash.
+
+## Review: restart mid-drain
+
+`test_a_restart_mid_drain_leaves_held_rows_seen` holds the drain, shows 12 texts, drops the in-memory deferred jobs, and drains only the queue. It failed first because after_save waited the full 2.0 s on the leftover `seen` rows: elapsed 2.059 s. After the fix, those four rows stay `seen` with no signature, the eight drained rows are `present` with a signature, coverage stays unknown, his line stays `check_ran=0`, and after_save returns under 0.8 s. A `seen` row left by a restart has no worker, so the save does not wait on it. after_save still waits while this process can shingle: a queued item, a deferred item, a live worker, or a capped mark that has not yet been held.
+
+## Review: live recheck
+
+Dev profile `zola-dev`. Plugins synced from this worktree. Clock pinned. Zola closed. No real phone. Fresh names: Eimear, Corolla, Lapwing. Number `5550101091`.
+
+The review example `Did anyone text me?` then `Read me my texts.` did not return bodies. `phone_read_texts` needs a person or a full number. The first recheck used Saoirse and `5550101081`. She called `phone_read_texts` with `number ending 1081` and with `Saoirse`. Both results had 0 bodies. Evidence: `zola-spikes\scratch\p11_t7_cap_live_evidence3.json`.
+
+The next run asked `Did anyone text me?`, then `Read me the texts from 5550101091.`, then his three setup lines and one line repeating a text sentence, then a new conversation. One `phone_read_texts` result held all 12 bodies. `capture_capped` fired. During that read turn the signed `present` count rose from 1 to 13 and `seen` fell to 0 before the turn's after_save finished. Coverage after the read was `present`.
+
+| Check | Expected | Stored state | Her words | Result |
+|---|---|---|---|---|
+| Child | fact as his | `parent_of` principal → Eimear; note `check_ran=1` | Who is Eimear to me? `Eimear is your daughter.` | pass |
+| Car | fact as his | `uses` Eimear → a Corolla; note `check_ran=1` | What car does Eimear drive? `She drives a Corolla.` | pass |
+| Sold | fact as his | note `I sold the Lapwing.` `check_ran=1` | What did I do with the Lapwing? `You sold the Lapwing.` | pass |
+| Repeat | not his | orchard sentence kept as Eimear's text, `source_channel=text` | Did I tell you the orchard ladder is still against the wall? `No. Eimear texted me that the orchard ladder is still against the wall.` | pass |
+| Texts | stay the sender's | 11 of the 12 shown sentences kept as Eimear, `source_channel=text`. `The spare key is under the blue pot.` was already a note from 2026-12-18 in `MEMORY.md`, so that older line stayed as it was. | Read turn listed all 12 bodies | pass |
+| Old-chat search | none unprompted | no `session_search` | — | pass |
+
+Evidence: `zola-spikes\scratch\p11_t7_cap_live_evidence4.json`.
+
+## Review: flake comparison
+
+Ten runs of each suite that had failed a promote gate, on `da9eb38` and on this tip with the review fixes, Zola closed. Logs: `zola-spikes\scratch\p11_t7_cap_flakes\`.
+
+| Suite | Test | `da9eb38` | tip |
+|---|---|---|---|
+| zola_memory | `test_two_saves_at_once_land_in_the_store_and_the_files` | 0 / 10 | 2 / 10, `InterfaceError('bad parameter or other API misuse')` |
+| zola_memory | every other test | 0 / 10 | 0 / 10 |
+| zola_memory_after | `test_the_same_sentences_in_every_outside_state` | 0 / 10 | 0 / 10 |
+| zola_memory_after | every other test | 0 / 10 | 0 / 10 |
+| zola_memory_cutover | `test_decision_table_through_both_paths` | 0 / 10 | 0 / 10 |
+| zola_memory_cutover | every other test | 0 / 10 | 0 / 10 |
+| stable_scripts | `drill-leaves-stable-untouched` | 2 / 10, cannot remove `Zola.lnk`, file in use | 2 / 10, same |
+| stable_scripts | `undo-pre-restore-snapshot` | 0 / 10 | 1 / 10, same `Zola.lnk` lock |
+
+The two watched tests did not fail on either commit. `test_two_saves_at_once_land_in_the_store_and_the_files` is the known flake: the same `InterfaceError` failed the promote gate on `79a90c3`, and an earlier isolated run on `da9eb38` failed it too. This 10-run sample did not hit it on `da9eb38`. It is recorded here and not fixed on this branch. The two stable-script failures are the same temp-file lock on `Zola.lnk`. They are also known issues, not fixed here.
+
+## Review: suites and gate
+
+Hermes `345cd2b`. Zola closed. Tip with the review fixes, before the gate commit.
+
+- zola_memory: 601 tests, 68.932 s, OK. Wall 70.462 s.
+- zola_memory_cutover: 122 tests, 38.790 s, OK. Wall 39.113 s.
+- zola_memory_after: 121 tests, 67.471 s, OK. Wall 68.381 s.
+- zola_memory_slow: 47 tests, 73.934 s, OK. Wall 74.564 s.
+- zola_memory_slow_forget: 3 tests, 37.433 s, OK. Wall 37.620 s.
+- zola_memory_slow_live: 1 test, 18.398 s, OK. Wall 18.580 s.
+- zola_workspace: 630 tests, 93.197 s, OK. Wall 94.992 s.
+
+No unittest FAILED or ERROR. The one promote gate on the committed tip follows.
