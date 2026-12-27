@@ -613,6 +613,29 @@ def claim_read_problems(reads):
             "_resolve_claim",
             "_stored_vehicles",
             "_matching_active_claims",
+            "_unnamed_car",
+            "_parent_claim_exists",
+            "reattach_condition",
+        ):
+            continue
+        # A later report moves with the car, and a shown line is matched to one vehicle.
+        if module == "world.after_save" and function in (
+            "_move_other_car",
+            "_fact_from_shown_vehicle",
+        ):
+            continue
+        # The reply names a person's role, and a shared name keeps that car line out.
+        if module == "world.assembler" and function in (
+            "_note_about_vehicles",
+            "_person_role",
+        ):
+            continue
+        if module == "world.notebook" and function == "_shared_name_vehicle_line":
+            continue
+        if module == "world.phrase_scope" and function in (
+            "_person_choice",
+            "_narrow_by_role",
+            "_son_first",
         ):
             continue
         # Consolidate reuses the one claimed entity with that name.

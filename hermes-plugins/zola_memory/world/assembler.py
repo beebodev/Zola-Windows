@@ -163,6 +163,8 @@ def assemble(
     for name in dict.fromkeys(_named_people(conn, query or "")):
         if _about_the_speaker(conn, query or ""):
             break
+        if _person_set_aside(conn, name):
+            continue
         same = conn.execute(
             "SELECT COUNT(*) FROM entities WHERE status = 'active' AND kind = 'person' AND name = ?",
             (name,),
@@ -461,9 +463,27 @@ _SHE_SAID = frozenset({
 _SAID_WORD = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)?")
 
 
-def _said_pronoun(conn: sqlite3.Connection, name: str) -> str:
-    """The pronoun that follows from what Brian said about this person."""
+def _person_set_aside(conn: sqlite3.Connection, name: str) -> bool:
+    """True when every stored person with this name is archived."""
     if not name:
+        return False
+    try:
+        from . import notebook
+    except ImportError:
+        from world import notebook
+    archived = notebook._archived_ids(conn)
+    rows = conn.execute(
+        "SELECT id FROM entities WHERE status = 'active' AND kind = 'person' AND name = ?",
+        (name,),
+    ).fetchall()
+    if not rows:
+        return False
+    return all(str(row[0]) in archived for row in rows)
+
+
+def _said_pronoun(conn: sqlite3.Connection, name: str) -> str:
+    """The pronoun that follows from what he said about this person."""
+    if not name or _person_set_aside(conn, name):
         return ""
     same = conn.execute(
         "SELECT COUNT(*) FROM entities WHERE status = 'active' AND kind = 'person' AND name = ?",
@@ -860,6 +880,13 @@ def _known_people(conn, names: list) -> list:
     return found
 
 
+_QUESTION_WORDS = frozenset({"what", "who", "where", "when", "why", "how", "which"})
+
+
+def _line_people(bound, text: str) -> list:
+    return [name for name in bound._people(text) if name.casefold() not in _QUESTION_WORDS]
+
+
 def _pronoun_referent(conn, query: str, session_id: str) -> dict:
     """One person named in the line just before. Two people ask once."""
     if not _query_pronoun(query):
@@ -872,17 +899,19 @@ def _pronoun_referent(conn, query: str, session_id: str) -> dict:
     if row is None:
         return {}
     said = str(row["user_text"] or "")
-    people = _known_people(conn, bound._people(said))
+    said_people = _line_people(bound, said)
+    if len(said_people) > 1:
+        return {"ask": True}
+    people = _known_people(conn, said_people)
     if len(people) == 1:
         return {"name": people[0]}
-    if len(people) > 1:
-        return {"ask": True}
     reply = str(row["assistant_text"] or "")
-    named = _known_people(conn, bound._people(reply))
+    reply_people = _line_people(bound, reply)
+    if len(reply_people) > 1:
+        return {"ask": True}
+    named = _known_people(conn, reply_people)
     if len(named) == 1:
         return {"name": named[0]}
-    if len(named) > 1:
-        return {"ask": True}
     return {}
 
 

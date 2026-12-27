@@ -496,6 +496,47 @@ def take_ask(conn) -> str:
     return ask
 
 
+def _parent_claim_exists(conn, subject: str, obj: str) -> bool:
+    """A parent claim already joins these two people, in either direction."""
+    if conn is None:
+        return False
+    left = _entity(conn, subject, "person")
+    right = _entity(conn, obj, "person")
+    if left.get("status") != "one" or right.get("status") != "one":
+        return False
+    row = conn.execute(
+        "SELECT 1 FROM claims WHERE predicate = 'parent_of' AND record_state = 'active' "
+        "AND ((subject_id = ? AND object_entity_id = ?) OR (subject_id = ? AND object_entity_id = ?)) "
+        "LIMIT 1",
+        (str(left["id"]), str(right["id"]), str(right["id"]), str(left["id"])),
+    ).fetchone()
+    return row is not None
+
+
+def _parent_the_way_he_said(payload: dict, text: str, ctx: dict):
+    """A reversed parent proposal is kept in the direction his sentence confirms."""
+    try:
+        from . import meaning
+    except ImportError:
+        from world import meaning
+    who = str(payload.get("who") or payload.get("subject") or "")
+    what = str(payload.get("what") or "")
+    previous = _previous_for_party(ctx)
+    subject = bound.resolve_party(who, text, previous, what) if who else ""
+    obj = bound.resolve_party(what, text, previous, who) if what else ""
+    if not subject or not obj or subject == obj:
+        return None
+    if bound.is_role_phrase(subject) or bound.is_role_phrase(obj):
+        return None
+    if _parent_claim_exists(ctx.get("conn"), subject, obj):
+        return None
+    seen = bound.check_fact("parent_of", obj, subject, text, who=what, what=who)
+    answer = meaning.agrees(text, seen, previous if bound._needs_previous(text) else "")
+    if answer != "yes":
+        return None
+    return obj, subject
+
+
 def _unnamed_car(conn, name: str) -> bool:
     """A person's car, when he already has one, is not a new vehicle."""
     folded = " ".join(str(name or "").casefold().split())
@@ -1017,6 +1058,12 @@ def _refuses_keep(message: str) -> bool:
     return _norm(message) in _DONT_KEEP
 
 
+def _names_a_part(message: str) -> bool:
+    """A keep request that names a line or a part, rather than the sentence itself."""
+    tokens = set(_norm(message).split())
+    return bool(tokens.intersection({"line", "lines", "part", "parts", "bit", "thing"})) and "about" in tokens
+
+
 def _bare_request(message: str) -> bool:
     """A request that names a line or a part, and no sentence of his own."""
     if _refuses_keep(message):
@@ -1184,14 +1231,24 @@ def _save(payload: dict, ctx: dict) -> str:
     else:
         outside.drop_ready_keep(session)
     pointing = payload.get("pointing") is True or str(payload.get("pointing") or "").strip().casefold() == "true"
-    if forced is None and not pointing and _bare_request(message) and len(_held_sentences(session)) == 1:
+    if (
+        forced is None
+        and not pointing
+        and _bare_request(message)
+        and not _names_a_part(message)
+        and len(_held_sentences(session)) == 1
+    ):
         pointing = True
     if forced is None and pointing:
         offered = str(payload.get("said") or payload.get("text") or "").strip()
         exact = _exact_shown_sentence(offered, session) if offered else None
         if exact is None:
             held = _held_sentences(session)
-            if len(held) == 1 and (not offered or _found(offered, message) or _bare_request(message)):
+            if len(held) == 1 and (
+                not offered
+                or _found(offered, message)
+                or (_bare_request(message) and not _names_a_part(message))
+            ):
                 exact = held[0]
         if exact is None:
             return _refuse("read_again", _OPEN_EMAIL)
@@ -1299,6 +1356,18 @@ def _save(payload: dict, ctx: dict) -> str:
         proposal["what"] = part["what"]
         payload = proposal
     label = decision["label"]
+    if (
+        label != "claim"
+        and decision.get("reason") == "not_confirmed"
+        and attributed.get("his")
+        and bound.map_predicate(str(payload.get("predicate") or ""), text) == "parent_of"
+    ):
+        corrected = _parent_the_way_he_said(payload, text, ctx)
+        if corrected:
+            payload["who"] = corrected[0]
+            payload["what"] = corrected[1]
+            payload["predicate"] = "parent_of"
+            label = "claim"
     if op in _CHANGES and (payload.get("claims") or str(payload.get("predicate") or "")):
         if not bound.parties_in_words(
             str(payload.get("who") or ""),

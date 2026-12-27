@@ -17,7 +17,7 @@ DAY0 = datetime(2026, 6, 3, tzinfo=timezone.utc)
 _CORE_KEYS = frozenset(
     {"state", "reason", "value", "named", "about_time", "independent_lineages", "valid_to"}
 )
-_ALLOWED_EXTRA = frozenset({"channel", "observed_at", "sensitivity", "disputed_sides"})
+_ALLOWED_EXTRA = frozenset({"channel", "observed_at", "sensitivity", "disputed_sides", "source_party_id"})
 
 ENT_PERSON = "pin-person-0001"
 ENT_OTHER = "pin-other-0002"

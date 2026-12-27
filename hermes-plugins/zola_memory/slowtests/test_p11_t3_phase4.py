@@ -446,7 +446,7 @@ class RenderAndDedupeTests(_Case):
             self.assertIn("conversation", day8["text"])
             self.assertIn(observed, day8["text"])
             self.assertIn("not_running", day8["text"])
-            self.assertIn("uncertain", day8["text"])
+            self.assertIn("unknown whether this is still so", day8["text"])
             time_context.set_clock_for_tests(lambda: _day(11))
             day11 = interface.read_context(
                 self.conn,
@@ -503,7 +503,7 @@ class RenderAndDedupeTests(_Case):
                 "Event Dispute",
                 platform="tui",
             )
-            self.assertIn("disputed", dispute["text"])
+            self.assertIn("these reports do not agree", dispute["text"])
             self.assertIn("conversation", dispute["text"])
             self.assertIn("email", dispute["text"])
             self.assertTrue(first.get("ok"), first)

@@ -82,6 +82,7 @@ DYNAMIC_SQL = (
     {"module": "proactive_store", "function": "_provisional_select", "detail": "items row change; one optional clause"},
     {"module": "proactive_store", "function": "list_unevaluated_phone_items", "detail": "SELECT; the filter is a fixed helper"},
     {"module": "proactive_store", "function": "list_surface_rows", "detail": "SELECT; the filter is a fixed helper"},
+    {"module": "world.notebook", "function": "_shared_name_vehicle_line", "detail": "SELECT; placeholders for the shared names already found"},
 )
 
 # Renamed away before the migration commits. Not a finished-schema table.

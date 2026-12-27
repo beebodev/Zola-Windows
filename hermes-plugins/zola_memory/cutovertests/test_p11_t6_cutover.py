@@ -265,17 +265,12 @@ class CutoverTests(unittest.TestCase):
             self.conn, self.home, "The mill door sticks.", "ordinary", about="world",
             session_id="s-clean", task_id="s-clean",
         )
-        self.assertEqual(again["reason"], "saved")
+        self.assertEqual(again["reason"], "suppressed")
         active = self.conn.execute(
             "SELECT COUNT(*) FROM notebook_entries WHERE text = ? AND record_state = 'active'",
             ("The mill door sticks.",),
         ).fetchone()[0]
-        self.assertEqual(active, 1)
-        duplicate = notebook.save_entry(
-            self.conn, self.home, "The mill door sticks.", "ordinary", about="world",
-            session_id="s-clean", task_id="s-clean",
-        )
-        self.assertEqual(duplicate["reason"], "already")
+        self.assertEqual(active, 0)
 
     def test_imported_health_line_is_still_rendered(self) -> None:
         _insert(self.conn, store.TARGET_USER, "Sam's health has been poor this month.")
@@ -1633,6 +1628,11 @@ class CutoverTests(unittest.TestCase):
     def test_g2_paraphrases_forget_only_the_latch(self) -> None:
         door = _insert(self.conn, store.TARGET_USER, "The south door sticks.")
         for about in ("north window latch sticks", "the latch sticks in winter"):
+            self.conn.execute(
+                "UPDATE notebook_entries SET record_state = 'active' WHERE text = ?",
+                ("The north window latch sticks in winter.",),
+            )
+            self.conn.commit()
             notebook.save_entry(
                 self.conn, self.home, "The north window latch sticks in winter.", "ordinary",
                 about="brian_or_people", session_id="s-clean", task_id="s-clean",
@@ -1736,6 +1736,11 @@ class CutoverTests(unittest.TestCase):
             "g10": ("Micah", "that Micah"),
         }
         for about in paraphrases["g2"]:
+            self.conn.execute(
+                "UPDATE notebook_entries SET record_state = 'active' WHERE text = ?",
+                ("The north window latch sticks in winter.",),
+            )
+            self.conn.commit()
             notebook.save_entry(
                 self.conn, self.home, "The north window latch sticks in winter.", "ordinary",
                 about="brian_or_people", session_id="s-clean", task_id="s-clean",

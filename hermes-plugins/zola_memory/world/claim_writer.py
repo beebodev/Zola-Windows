@@ -387,10 +387,32 @@ def _identifier_types(channel: str):
     return ("phone", "email")
 
 
+def _hash_is_shared(sender_hash: str, channel: str = "") -> bool:
+    """A number or address the contact index gives to more than one person."""
+    try:
+        from . import cross_plugin
+    except ImportError:
+        from world import cross_plugin
+    contact_index = cross_plugin.resolve_workspace("contact_index")
+    if contact_index is None:
+        return False
+    index = contact_index.get_index()
+    if index is None:
+        return False
+    for kind in _identifier_types(channel):
+        if kind == "phone" and sender_hash in index.shared_number_hashes():
+            return True
+        if kind == "email" and len(index.by_email_hash(sender_hash)) > 1:
+            return True
+    return False
+
+
 def _party_for_hash(conn, sender_hash: str, channel: str = ""):
     """An unshared sender with one active link. A shared or candidate-only hash is nobody."""
     # P11-T4: identity's resolver refuses a number or address that belongs to two people.
     if not sender_hash or sender_hash == "-":
+        return None
+    if _hash_is_shared(sender_hash, channel):
         return None
     try:
         from .. import identity as identity_mod
