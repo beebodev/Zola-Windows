@@ -964,12 +964,15 @@ class PhaseCPathTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         folded = soul.casefold()
         self.assertNotIn("instead of keeping both versions", folded, soul)
-        self.assertIn("do not agree", folded, soul)
+        self.assertIn("doesn't agree", folded, soul)
+        self.assertIn("don't agree", folded, soul)
         self.assertIn("earlier one", folded, soul)
         self.assertIn("asked me to forget", folded, soul)
-        self.assertIn("old conversation", folded, soul)
+        self.assertIn("old conversations", folded, soul)
         self.assertIn("more than one person has the name", folded, soul)
-        self.assertIn("earlier line in this conversation", folded, soul)
+        self.assertIn("the conversation doesn't make clear which", folded, soul)
+        self.assertIn("i answer what he asked", folded, soul)
+        self.assertIn("i don't talk about my notes or how i matched them", folded, soul)
 
     def test_a_rewritten_file_is_what_the_next_turn_reads(self) -> None:
         self._setup_two_cars()

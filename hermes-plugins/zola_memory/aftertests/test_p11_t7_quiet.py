@@ -26,8 +26,8 @@ from world import claim_writer, heard, meaning, memory_tools, notebook, outside
 
 _GUARD = "hermes_plugins.zola_workspace.guards"
 _SOUL = (
-    "I write something down with my memory tool only when he asks me to keep, correct, or undo it. "
-    "When he asks, I confirm in a few words of my own."
+    "I use my memory tool myself only when he asks me to keep, correct, or undo something, "
+    "and then I confirm in a few words of my own."
 )
 
 
