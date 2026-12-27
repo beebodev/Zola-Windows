@@ -592,7 +592,7 @@ def _shown_running_value(conn: sqlite3.Connection, subject_id: str, value) -> st
         return shown
     other = _other_vehicle_phrase(conn, shown, subject_id)
     if other:
-        return _replace_phrase(shown, other, vehicle)
+        return _replace_phrase(shown, other, head)
     return shown
 
 
