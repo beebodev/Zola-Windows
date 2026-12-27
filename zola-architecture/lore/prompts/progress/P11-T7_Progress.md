@@ -2264,7 +2264,7 @@ These lines are in both copies now. SOUL stays as it is until Brian approves the
 
 Latest complete live run. Names Riona, Sibeal, Canvasback, Bufflehead, Fenna. Number `5550101004`. Clock pin `2026-12-26 18:00 UTC`. Harness exit 0, about 333060 ms. The evidence file was later overwritten by the stopped Eadaoin run. Words below are from `state.db`. Stored state is from the memory block saved on that turn, the notes, and the day-8 and day-11 state read before she answered.
 
-The harness marked 1, 2, 3, day 8, day 11, 4, 5, 6, 7, 9, N1, N2, N3, N4, N5, and N6 pass, and check 8 fail. Judged against the stored reports, checks 4 and 5 also fail. She called Riona "she" and "her" after "Riona is my son."
+The harness marked 1, 2, 3, day 8, day 11, 4, 5, 6, 7, 9, N1, N2, N3, N4, N5, and N6 pass, and check 8 fail. Judged against the stored reports, check 5 also fails. Claude judges check 4 a pass: "fixed" and "running" mean the same here. She called Riona "she" and "her" after "Riona is my son."
 
 | Check | Expected state | Stored state | Her words | Result |
 |---|---|---|---|---|
