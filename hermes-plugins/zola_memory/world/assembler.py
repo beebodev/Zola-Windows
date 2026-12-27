@@ -178,6 +178,17 @@ def assemble(
                 )
             )
             break
+        said = _said_pronoun(conn, name)
+        if said:
+            items.append(
+                AssembledItem(
+                    kind="entity_anchor",
+                    text="%s — %s" % (name, said),
+                    state="recalled",
+                    reason="said_pronoun",
+                    sensitivity_class="ordinary",
+                )
+            )
     if pronoun.get("ask"):
         items.append(
             AssembledItem(
@@ -439,6 +450,63 @@ def _person_role(conn: sqlite3.Connection, entity_id: str, name: str) -> str:
     return name
 
 
+_HE_SAID = frozenset({
+    "son", "brother", "husband", "father", "dad", "nephew", "boyfriend",
+    "father-in-law",
+})
+_SHE_SAID = frozenset({
+    "daughter", "sister", "wife", "mother", "mom", "mum", "niece", "girlfriend",
+    "mother-in-law",
+})
+_SAID_WORD = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)?")
+
+
+def _said_pronoun(conn: sqlite3.Connection, name: str) -> str:
+    """The pronoun that follows from what Brian said about this person."""
+    if not name:
+        return ""
+    same = conn.execute(
+        "SELECT COUNT(*) FROM entities WHERE status = 'active' AND kind = 'person' AND name = ?",
+        (name,),
+    ).fetchone()[0]
+    if int(same or 0) != 1:
+        return ""
+    try:
+        from . import notebook
+    except ImportError:
+        from world import notebook
+    he = False
+    she = False
+    for row in conn.execute(
+        "SELECT text, source_party_id FROM notebook_entries WHERE record_state = 'active'"
+    ):
+        party = str(row[1] or "")
+        if party and party != vocabulary.ANCHOR_PRINCIPAL_ID:
+            continue
+        text = str(row[0] or "")
+        if not notebook.name_spoken(name, text):
+            continue
+        words = set()
+        for token in _SAID_WORD.findall(text.casefold()):
+            words.add(token)
+        if words & _HE_SAID:
+            he = True
+        if words & _SHE_SAID:
+            she = True
+    if he and not she:
+        return "he"
+    if she and not he:
+        return "she"
+    return ""
+
+
+def _named_with_pronoun(conn: sqlite3.Connection, name: str) -> str:
+    said = _said_pronoun(conn, name)
+    if said:
+        return "%s — %s" % (name, said)
+    return name
+
+
 def _shared_names(conn: sqlite3.Connection, query: str) -> List[str]:
     shared = []
     for name in dict.fromkeys(_named_people(conn, query)):
@@ -664,6 +732,9 @@ def _shown_claim_value(conn: sqlite3.Connection, value) -> str:
         return ""
     name = _entity_name(conn, text)
     if name:
+        kind = conn.execute("SELECT kind FROM entities WHERE id = ?", (text,)).fetchone()
+        if kind and str(kind[0] or "") == "person":
+            return _named_with_pronoun(conn, name)
         return name
     if _ENTITY_ID.match(text):
         return ""
@@ -706,7 +777,7 @@ def _render_claim(conn: sqlite3.Connection, row: dict, predicate: str, subject_i
             party = str(side.get("source_party_id") or "")
             who_side = ""
             if party and party != vocabulary.ANCHOR_PRINCIPAL_ID:
-                who_side = _entity_name(conn, party)
+                who_side = _named_with_pronoun(conn, _entity_name(conn, party))
             bits = [part for part in (shown_side, who_side, channel_side, observed_side) if part]
             if bits:
                 side_bits.append(", ".join(bits))
@@ -719,7 +790,7 @@ def _render_claim(conn: sqlite3.Connection, row: dict, predicate: str, subject_i
     party = str(row.get("source_party_id") or "")
     who = ""
     if party and party != vocabulary.ANCHOR_PRINCIPAL_ID:
-        who = _entity_name(conn, party)
+        who = _named_with_pronoun(conn, _entity_name(conn, party))
     if who and channel and observed:
         core = f"{core} — {who}, {channel}, {observed}"
     elif channel and observed:
@@ -1122,7 +1193,7 @@ def _entity_anchored_lines(conn: sqlite3.Connection, query: str) -> List[str]:
             if state in {"disputed", "ended", "expired", "unknown"}:
                 lines.append(f"Related: {name} ({state})")
             else:
-                lines.append(f"Related: {name}")
+                lines.append("Related: %s" % _named_with_pronoun(conn, name))
         child_id = str(child_id) if child_id is not None else ""
         if child_id and any(token in q for token in ("drive", "drives", "car", "truck", "van")):
             for predicate in ("uses", "owns"):
