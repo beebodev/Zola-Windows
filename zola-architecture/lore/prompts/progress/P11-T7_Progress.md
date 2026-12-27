@@ -2500,3 +2500,17 @@ Floors held. TimeoutSec stayed 120. Product gate logs had no unittest FAILED or 
 Diff since the last stop, `5619b1b`: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Part2_StopC_Review.diff` (UTF-8).
 
 STOP. Do not merge. Do not start Phase D. Do not push. Notebook limits stay 4000 / 4400.
+
+## Stop C review v1.1
+
+Claude's Stop C review v1.1 is binding. The review file `claude/P11-T7_Part2_StopC_Review_v1.1.md` was not on disk. The close message is the binding list. Brian said "Proceed to commit and merge." Phase D is for Part 2 only. No promotion.
+
+The re-read fix is accepted. A message she has already captured is not applied again when it is shown again. The correction stays in force. Nothing from a sender's text is credited to the speaker.
+
+The `Zola.lnk` gate failures are accepted as a test-fixture flake. The shortcut that could not be removed was a temp fixture, not the live stable shortcut. The gate and its floors stay as they are.
+
+The capture cap is left as it is. Brian's choice on option 1 is pending. That choice, if he makes it, is a separate small task before `P11-T7-PROMOTE`. Coverage unknown still leaves his own lines unchecked. The whose-words check is not loosened.
+
+Notebook limits stay 4000 / 4400. The worktree and the dev profile stay. Stable, its SOUL, profile, database, and shortcut are not touched. Hermes stays at `345cd2b`.
+
+Phase D: gate on the committed tip, merge `--no-ff` into `main`, gate on the merge, push `main`, tag `p11-t7` on the merge commit, push the tag. `P11-T7-PROMOTE` is a separate prompt.
