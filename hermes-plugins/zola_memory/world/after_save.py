@@ -814,8 +814,7 @@ def set_capture_wait_for_tests(seconds: Optional[float]) -> None:
     _CAPTURE_WAIT = 2.0 if seconds is None else float(seconds)
 
 
-def _wait_shown_capture(conn, session_id: str, snap: Dict[str, str]) -> None:
-    """Capture finishes on its own worker. The fact write waits for that."""
+def _shown_coverage(conn, session_id: str, snap: Dict[str, str]) -> str:
     try:
         from . import fingerprints
         from . import cross_plugin
@@ -825,11 +824,6 @@ def _wait_shown_capture(conn, session_id: str, snap: Dict[str, str]) -> None:
         from .. import time_context
     except ImportError:
         import time_context
-    deadline = time.perf_counter() + _CAPTURE_WAIT
-    while time.perf_counter() < deadline:
-        if fingerprints.capture_idle(session_id):
-            break
-        time.sleep(0.05)
     tainted = True
     workspace_taint = cross_plugin.resolve_workspace("taint", "is_tainted")
     if workspace_taint is not None:
@@ -837,15 +831,62 @@ def _wait_shown_capture(conn, session_id: str, snap: Dict[str, str]) -> None:
             tainted = bool(workspace_taint.is_tainted(session_id))
         except Exception:
             tainted = True
-    if conn is None or not session_id:
-        return
-    snap["coverage"] = fingerprints.coverage(
+    return fingerprints.coverage(
         conn,
         session_id,
         tainted=tainted,
         now=time_context.capture_now(),
         lineage_key=str(snap.get("lineage_key") or ""),
     )
+
+
+def _capture_incomplete(conn, session_id: str) -> bool:
+    """True when a shown item is still waiting to be shingled."""
+    if conn is None or not session_id:
+        return False
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM fingerprint_seen "
+            "WHERE state IN ('pending', 'seen') "
+            "AND (session_id = ? OR lineage_key = ?) LIMIT 1",
+            (session_id, session_id),
+        ).fetchone()
+        return row is not None
+    except Exception:
+        return True
+
+
+def _wait_shown_capture(conn, session_id: str, snap: Dict[str, str]) -> None:
+    """Capture finishes on its own worker. The fact write waits for that."""
+    try:
+        from . import fingerprints
+    except ImportError:
+        from world import fingerprints
+    deadline = time.perf_counter() + _CAPTURE_WAIT
+    while time.perf_counter() < deadline:
+        idle = fingerprints.capture_idle(session_id)
+        if conn is not None and session_id:
+            try:
+                coverage = _shown_coverage(conn, session_id, snap)
+            except Exception:
+                coverage = "unknown"
+            # Idle alone is not enough. A capped row can sit seen until the
+            # worker queues it. A stable unknown, with nothing left to shingle,
+            # does not keep the save waiting.
+            if idle and coverage != "unknown":
+                snap["coverage"] = coverage
+                return
+            if idle and coverage == "unknown" and not _capture_incomplete(conn, session_id):
+                break
+        elif idle:
+            return
+        time.sleep(0.05)
+    if conn is None or not session_id:
+        return
+    try:
+        snap["coverage"] = _shown_coverage(conn, session_id, snap)
+    except Exception:
+        return
 
 
 def _intake_display_name(conn, session_id: str) -> str:

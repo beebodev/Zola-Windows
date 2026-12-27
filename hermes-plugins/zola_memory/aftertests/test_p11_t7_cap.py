@@ -87,6 +87,7 @@ class CapTests(unittest.TestCase):
         memlog.reset_log_handler_for_tests()
         forget.set_client_origin_override_for_tests(None)
         fingerprints._QUEUES.clear()
+        fingerprints._DEFERRED.clear()
         fingerprints._WORKERS.clear()
         for name, module in self._saved.items():
             if module is None:
@@ -118,8 +119,9 @@ class CapTests(unittest.TestCase):
         deadline = time.perf_counter() + 4
         while time.perf_counter() < deadline:
             queued = fingerprints._QUEUES.get(_SESSION) or []
+            deferred = fingerprints._DEFERRED.get(_SESSION) or []
             live = fingerprints._WORKERS.get(_SESSION)
-            if not queued and (live is None or not live.is_alive()):
+            if not queued and not deferred and (live is None or not live.is_alive()):
                 return
             time.sleep(0.02)
 
@@ -357,3 +359,55 @@ class CapTests(unittest.TestCase):
         self.assertLess(elapsed, 0.5, elapsed)
         queued = fingerprints._QUEUES.get(_SESSION) or []
         self.assertLessEqual(len(queued), 8)
+
+    def test_after_save_keeps_waiting_while_coverage_is_still_unknown(self) -> None:
+        now = datetime.now(timezone.utc)
+        conn = store.open_store(self.home)
+        try:
+            conn.execute(
+                "INSERT INTO fingerprint_seen ("
+                "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at, lineage_key"
+                ") VALUES (?, ?, 'text', '-', '', 'seen', ?, ?, ?)",
+                (
+                    _SESSION,
+                    "sms-late",
+                    now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    (now.replace(year=now.year + 1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    _SESSION,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertTrue(fingerprints.capture_idle(_SESSION))
+        self.assertEqual(self._coverage(), "unknown")
+
+        def finish() -> None:
+            time.sleep(0.2)
+            live = store.open_store(self.home)
+            try:
+                fingerprints.capture(
+                    live,
+                    _SESSION,
+                    "text",
+                    "sms-late",
+                    "-",
+                    _TEXTS[0],
+                    datetime.now(timezone.utc),
+                    lineage_key=_SESSION,
+                )
+            finally:
+                live.close()
+
+        worker = threading.Thread(target=finish)
+        worker.start()
+        snap = {"coverage": "unknown", "lineage_key": _SESSION}
+        after_save.set_capture_wait_for_tests(1.5)
+        live = store.open_store(self.home)
+        try:
+            after_save._wait_shown_capture(live, _SESSION, snap)
+        finally:
+            live.close()
+        worker.join(2)
+        self.assertEqual(snap["coverage"], "present")
+        self.assertEqual(self._coverage(), "present")

@@ -19,9 +19,11 @@ Failing tests first, commit `5622774`. On `da9eb38` the 12-text test left 8 `pre
 
 Fix, commit `ee2cfd5`. The same per-session worker keeps the queue at 8. Over the cap the item is still marked `seen` at once, and the job, with its text, is held in memory. After the queue drains, the worker shingles those held items in order. `capture()` refuses an item already named on a forget recovery row or already `forgotten`. A deferred item whose `seen` row is gone is not shingled back. after_save waits up to 2.0 seconds for that session's capture to finish, then reads coverage again before `save_gate._attribute`. If the wait runs out, coverage stays as it was: unknown, and his line stays an unchecked note. The wait is once per after_save job. Reply path timing is unchanged. `save_gate._attribute` is still the one whose-words authority.
 
+A later wait fix keeps after_save waiting while a `pending` or `seen` row is still open, even if the worker looks idle. Idle alone was not enough: capture can finish the first queue and not yet have queued the capped rows, and a save that read coverage in that gap left his line unchecked. A stable unknown, with nothing left to shingle, does not keep the save waiting.
+
 `tests/test_p11_t7_outside.py` `test_over_cap_keeps_lineage_and_does_not_count_as_stored` now expects the held item to stay `seen` with its lineage, then `present` after the drain, with coverage `present`.
 
-Cap tests in `aftertests/test_p11_t7_cap.py`: 12 shown texts are `present` after the drain; his unmatched line becomes a fact and text 11's sentence is not his; a held capture leaves his line unchecked; a text forgotten while queued is not revived; showing 12 texts returns under 0.5 seconds and the queue stays at most 8.
+Cap tests in `aftertests/test_p11_t7_cap.py`: 12 shown texts are `present` after the drain; his unmatched line becomes a fact and text 11's sentence is not his; a held capture leaves his line unchecked; a text forgotten while queued is not revived; showing 12 texts returns under 0.5 seconds and the queue stays at most 8; after_save keeps waiting while coverage is still unknown and a seen row is later shingled.
 
 ## Measurement
 
@@ -60,16 +62,16 @@ Evidence: `zola-spikes\scratch\p11_t7_cap_live_evidence.json` and `p11_t7_cap_li
 
 Hermes `345cd2b`. Zola closed.
 
-- zola_memory: 601 tests, 71.795 s, OK. Wall 73.589 s.
-- zola_memory_cutover: 122 tests, 35.263 s, OK. Wall 35.570 s.
-- zola_memory_after: 118 tests, 57.273 s, OK.
-- zola_memory_slow: 47 tests, 66.028 s, OK. Wall 66.728 s.
-- zola_memory_slow_forget: 3 tests, 36.377 s, OK. Wall 36.563 s.
-- zola_memory_slow_live: 1 test, 18.239 s, OK. Wall 18.429 s.
-- zola_workspace: 630 tests, 93.314 s, OK. Wall 95.003 s.
+- zola_memory: 601 tests, 75.172 s, OK. Wall 76.725 s.
+- zola_memory_cutover: 122 tests, 38.746 s, OK. Wall 39.147 s.
+- zola_memory_after: 119 tests, 56.933 s, OK. Wall 57.844 s.
+- zola_memory_slow: 47 tests, 69.112 s, OK. Wall 69.833 s.
+- zola_memory_slow_forget: 3 tests, 38.679 s, OK. Wall 38.882 s.
+- zola_memory_slow_live: 1 test, 18.014 s, OK. Wall 18.187 s.
+- zola_workspace: 630 tests, 92.180 s, OK. Wall 93.144 s.
 
-No unittest FAILED or ERROR. One background `Cannot operate on a closed database` printed during zola_memory; the suite still finished OK.
+No unittest FAILED or ERROR.
 
 ## Gate
 
-Promote gate on the committed tip follows this progress update.
+The first promote gate on `bfde769` failed `zola_memory_after`: `test_the_same_sentences_in_every_outside_state` saved one of his lines with the check not finished. The wait fix above is the correction. Promote gate on the committed tip follows this progress update.
