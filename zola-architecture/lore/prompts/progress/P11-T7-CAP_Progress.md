@@ -84,6 +84,7 @@ Every promote run on this branch, from the gate `result.json` files:
 | `20261227-011244` | `79a90c3` | FAIL. `zola_memory` `test_the_same_sentences_in_every_outside_state` with `render_blocked`. |
 | `20261227-012941` | `79a90c3` | PASS. |
 | `20261227-014221` | `490cd90` | PASS. Dirty false. Zola closed. Logs `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261227-014221`. |
+| `20261227-125013` | `f6a6b65` | PASS on the first run. Dirty false. Zola closed. Logs `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261227-125013`. |
 
 `20261227-014221` was the first promote run on `490cd90`. The later temp directories after that run have no `result.json`; they are gate-self runs, not promote runs.
 
@@ -149,4 +150,8 @@ Hermes `345cd2b`. Zola closed. Tip with the review fixes, before the gate commit
 - zola_memory_slow_live: 1 test, 18.398 s, OK. Wall 18.580 s.
 - zola_workspace: 630 tests, 93.197 s, OK. Wall 94.992 s.
 
-No unittest FAILED or ERROR. The one promote gate on the committed tip follows.
+No unittest FAILED or ERROR.
+
+Promote gate `-Promote` on `f6a6b658e6b43ea277f261ddfacd721437d85520`, dirty false, Zola closed. OVERALL PASS exit 0. First run on that commit. Run `20261227-125013`. Logs `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261227-125013`.
+
+STOP. Do not merge.
