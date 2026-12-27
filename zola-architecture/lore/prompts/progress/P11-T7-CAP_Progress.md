@@ -74,4 +74,8 @@ No unittest FAILED or ERROR.
 
 ## Gate
 
-The first promote gate on `bfde769` failed `zola_memory_after`: `test_the_same_sentences_in_every_outside_state` saved one of his lines with the check not finished. The wait fix above is the correction. Promote gate on the committed tip follows this progress update.
+The first promote gate on `bfde769` failed `zola_memory_after`: `test_the_same_sentences_in_every_outside_state` saved one of his lines with the check not finished. The wait fix above is the correction.
+
+Promote gate `-Promote` on `79a90c3518f81c4f1158e699c776eb43b8e52064`, dirty false, Zola closed. OVERALL PASS exit 0. Run `20261227-012941`. Logs `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261227-012941`.
+
+Earlier promote runs on that same tip failed and were rerun: `20261227-004150` `zola_memory` `test_two_saves_at_once_land_in_the_store_and_the_files`; `20261227-005606` `stable_scripts` `undo-pre-restore-snapshot` and `zola_memory_cutover` `test_decision_table_through_both_paths`; `20261227-011244` `zola_memory` `test_the_same_sentences_in_every_outside_state` with `render_blocked`. Those three failures passed on a later isolated rerun. The same two-saves test also failed on `main` at `da9eb38`.
