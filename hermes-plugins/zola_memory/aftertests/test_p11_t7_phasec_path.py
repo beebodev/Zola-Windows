@@ -237,6 +237,7 @@ class PhaseCPathTests(unittest.TestCase):
             self.assertLess(folded_line.find("ridge"), folded_line.find("won't start"), line)
             self.assertNotIn("outback", folded_line, line)
             self.assertNotIn("words were", folded_line, line)
+            self.assertNotIn("the a ", folded_line, line)
         old_car_lines = [
             line for line in claims.splitlines()
             if "of a green outback" in line.casefold() and "won't start" in line.casefold()
