@@ -2409,6 +2409,6 @@ No other job was running. Zola was closed. Two earlier runs on the clean tree fa
 
 Floors held. TimeoutSec stayed 120. Product gate logs had no unittest FAILED or ERROR. `gate_self` logs include the self-test's own FAIL cases. Notebook limits stay 4000 / 4400.
 
-Diff since the pre-SOUL commit `522f742`: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Part2_StopC.diff` (UTF-8).
+Diff since the last stop, `237c4e5`: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Part2_StopC.diff` (UTF-8).
 
 STOP C. Do not start Phase D. Do not push. Notebook limits stay 4000 / 4400.
