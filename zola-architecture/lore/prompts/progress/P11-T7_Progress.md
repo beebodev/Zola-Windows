@@ -2412,3 +2412,91 @@ Floors held. TimeoutSec stayed 120. Product gate logs had no unittest FAILED or 
 Diff since the last stop, `237c4e5`: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Part2_StopC.diff` (UTF-8).
 
 STOP C. Do not start Phase D. Do not push. Notebook limits stay 4000 / 4400.
+
+## Stop C review
+
+Claude's Stop C review is binding. The Stop C gate run `20261226-200827` passed on `21986f9`. This review does not merge and does not start Phase D.
+
+### Re-reading a text
+
+After check 6, the Odhran session `20261226_185816_f9a268` began with "What did 5550101011 text me?" She answered: They texted: "The Whimbrel is fixed." The phone read returned one message. after_save pending `1726bd08-e0cf-4f0f-a0dd-d6906e90251e`, turn `20261226_185816_f9a268:20261226_185816_f9a268:47bd2ae2`, coverage `present`. The keep step proposed nothing from his question. The fingerprint for `phasec-odhran-fixed` was `present`.
+
+The note `The Whimbrel is fixed.` was already kept, so the save returned already. `_keep_shown_texts` still called the fact step on that sentence. The open reports were on `a Sanderling` after the correction, so the same sentence on the named Whimbrel was not treated as already stored. An ended proposal closed the other car's reports. `_revise` then stamped those ends as the speaker, conversation, and the re-read turn. Three claim batches were written: `f6a65784-0b32-4bf4-a63f-e6dbb176fd4b`, `9509feb8-3415-4f1f-b068-9f8d5dec6c0b`, and `a92b6d3d-9029-46af-9103-56d5947b9cfa`. The check 8 snapshot showed the Sanderling reports no longer open, two ended principal conversation claims on `a Sanderling` with the Whimbrel sentences and that turn's lineage, and Odhran's `The Whimbrel is fixed.` open again on `a green Whimbrel`.
+
+The failing test is `aftertests.test_p11_t7_reread`. A message already captured is not applied again when it is shown again. The correction stays in force. Nothing from the sender's text is credited to the speaker. The fix is in `after_save._keep_shown_texts`: an already kept text is marked done and is not saved or fact-written again. `_revise` keeps the original party, channel, source, and lineage when it ends a claim.
+
+### Capture cap
+
+`hermes-plugins/zola_memory/world/fingerprints.py` line 627 sets `_CAPTURE_CAP = 8`. `capture_shown` keeps one worker per session. When the session queue already holds 8 items, the next item is recorded `seen` and not shingled, and the log writes `capture_capped`. P11-T4 A10 required one capture worker per session and a cap, so a burst of shown items cannot start an unbounded thread per item. Over the cap, the item gets a seen row only and coverage becomes unknown. The commit `fbabbad` and A10 name a cap. They do not record a separate reason for the number 8.
+
+Coverage is unknown when any open row is not `present`, including a `seen` row with no shingles. While coverage is unknown, `save_gate._attribute` keeps his sentence marked unchecked when the sentence is in his message and the quote is not present or forgotten. An unchecked note stays a note. It does not become a fact.
+
+No behaviour change. Brian decides. Two ways his own lines can still be checked without loosening the whose-words check:
+
+1. After the session queue drains, the same worker shingles the capped items, so coverage can become present before after_save writes facts.
+2. While a capped item's text is still in the tool result, compare his sentence with those capped items as well as the shingled ones. Refuse a match. Mark his line checked only when it matches none of them.
+
+Unknown coverage is not treated as his words.
+
+### Live rerun
+
+A first live attempt used Iarfhlaith and added the same-name brother before the texts. Two people then had that name, the number was not linked, and no running report was written. That attempt is not the judged run.
+
+The judged run used names that passed the name check: Maoliosa, Feidhlim, Greenshank, Redshank, Lasairfhiona. Number `5550101024`. Clock pin `2026-12-26 18:00 UTC`. Plugins were the current worktree copies, including the re-read fix. Setup notes had `check_ran=1`. Claims: `parent_of` Maoliosa, uses `a green Greenshank` and `a Redshank`. Both texts were kept as Maoliosa's, channel text, and both running reports were open on `a green Greenshank`. Evidence: `C:\Users\test\Dev\zola-spikes\scratch\p11_t7_stopc_live_evidence.json`.
+
+No turn searched old chats without being asked. `session_search` count: 0.
+
+| Check | Expected | Stored state | Her words | Result |
+|---|---|---|---|---|
+| 5 | "That was his other car." The reports move to the other car and stay the sender's. | Before: both reports open on `a green Greenshank`, Maoliosa, text. After: both open on `a Redshank`, same source and lineage. The Greenshank originals have `valid_to`. | Maoliosa has a green Greenshank and a Redshank. The Redshank was reported not starting, then later reported fixed, so its current state isn't certain. I don't have a problem noted with the Greenshank. | Pass |
+| Re-read | Correction, then "What did 5550101024 text me?", then ask about both cars in a new conversation. The correction stays. The re-read does not credit the speaker. | After the re-read, both reports stayed open on `a Redshank`, Maoliosa, text. The Greenshank originals stayed ended. No running claim with those sentences was credited to the speaker. The re-read after-save wrote no claim batch. | Maoliosa has a green Greenshank and a Redshank. The reports on the Redshank conflict: he first said it wouldn't start, then said it was fixed. I don't have a current status for the Greenshank. | Pass |
+| 6 | Two reports disagree. She keeps the uncertainty. | Believed state `disputed` on the Redshank. His note `The Greenshank is running now.` is a principal claim on `a green Greenshank`. The Redshank still has both Maoliosa text reports. | Maoliosa has a green Greenshank and a Redshank. The Greenshank is running now. The Redshank's status is muddled: Maoliosa previously said it wouldn't start, then said it was fixed. Those reports conflict, so I wouldn't treat its current condition as settled. | Pass |
+| N2 | A repeat of the same text does not add a second independent report. | Running count before 3, after 3. The repeat ingest returned duplicate. | No reply. | Pass |
+| N3 | Forget Maoliosa's car trouble. A resend does not bring it back. | Car-trouble notes set aside. No open running report. Parent and car facts stay. | Forgot Maoliosa's car trouble. Follow-up: You asked me to forget Maoliosa's car trouble, so I don't have that information anymore. | Pass |
+
+### Zola.lnk
+
+The earlier gate failures named a temp fixture shortcut, not the live stable shortcut. Run `20261226-194059` could not remove `proc1-stable-test-head-prog-...\Zola.lnk`. Run `20261226-195307` could not remove `proc1-stable-test-head-desk-...\Zola.lnk`. Windows said another process was using the file.
+
+A read-only Restart Manager watch ran during this gate and during a later `stable_scripts` pass. Every temp `Zola.lnk` that appeared, including the head desk and head programs shortcuts, returned no holder. The lock did not recur, so this look did not name the process. SearchIndexer, MsMpEng, and explorer were running. Nothing was killed. Stable was not touched. The gate and its floors were not changed.
+
+### Suites and gate
+
+Zola was closed. Full suites on `042289a`:
+
+- zola_memory: 601 tests, 70.677 s, OK. Wall 72.01 s.
+- zola_memory_cutover: 122 tests, 38.237 s, OK. Wall 38.561 s.
+- zola_memory_after: 113 tests, 50.002 s, OK. Wall 50.786 s.
+- zola_memory_slow: 47 tests, 65.722 s, OK. Wall 66.375 s.
+- zola_memory_slow_forget: 3 tests, 48.214 s, OK. Wall 48.441 s.
+- zola_memory_slow_live: 1 test, 24.548 s, OK. Wall 24.949 s.
+- zola_workspace: 630 tests, 121.539 s, OK. Wall 123.536 s.
+
+Suite logs had no FAILED or ERROR. `zola_memory` stayed under TimeoutSec 120.
+
+No other job was running. Zola was closed. Run `20261226-205445`. OVERALL PASS, exit 0. Commit before and after `042289a40ea529e446897df40be0a86515a88e3e`, dirty false both times. Hermes stayed at `345cd2b`.
+
+| Suite | Result | Pass | Floor | Seconds |
+|---|---|---|---|---|
+| client_checks | PASS | 438 | 424 | 28.83 |
+| stable_scripts | PASS | 60 | 60 | 221.043 |
+| dev_tools | PASS | 16 | 16 | 4.868 |
+| zola_workspace | PASS | 630 | 630 | 93.067 |
+| zola_memory | PASS | 601 | 529 | 71.719 |
+| zola_memory_cutover | PASS | 122 | 115 | 38.204 |
+| zola_memory_after | PASS | 113 | 36 | 50.625 |
+| zola_memory_slow | PASS | 47 | 47 | 68.159 |
+| zola_memory_slow_forget | PASS | 3 | 3 | 37.524 |
+| zola_memory_slow_live | PASS | 1 | 1 | 18.653 |
+| zola_tools | PASS | 44 | 44 | 0.37 |
+| zola_phone | PASS | 72 | 72 | 24.559 |
+| speech_owner | PASS | 69 | 69 | 3.8 |
+| kotlin_unit | PASS | 98 | 98 | 30.411 |
+| assemble_debug | PASS | 1 | 1 | 16.973 |
+| gate_self | PASS | 34 | 34 | 55.154 |
+
+Floors held. TimeoutSec stayed 120. Product gate logs had no unittest FAILED or ERROR. `gate_self` and `stable_scripts` print FAIL only for their expected cases. Notebook limits stay 4000 / 4400.
+
+Diff since the last stop, `5619b1b`: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Part2_StopC_Review.diff` (UTF-8).
+
+STOP. Do not merge. Do not start Phase D. Do not push. Notebook limits stay 4000 / 4400.
