@@ -430,6 +430,7 @@ def _run(provider, pending_id: str) -> None:
             _undo_attempt(provider, pending_id, attempts)
             return
         conn = provider._conn
+        _wait_shown_capture(conn, session_id, snap)
         saved_texts = []
         refused = []
         fact_done = set()
@@ -741,7 +742,6 @@ def _keep_shown_texts(
         label = str(item.get("label") or "")
         if label.startswith("shown:"):
             label = label[len("shown:"):]
-        _wait_shown_capture(conn, session_id, snap)
         if not label or label in {"text", "sms"}:
             label = _intake_display_name(conn, session_id) or label
         if label and label not in {"text", "sms"}:
@@ -806,6 +806,14 @@ def _keep_shown_texts(
     return tokens, False
 
 
+_CAPTURE_WAIT = 2.0
+
+
+def set_capture_wait_for_tests(seconds: Optional[float]) -> None:
+    global _CAPTURE_WAIT
+    _CAPTURE_WAIT = 2.0 if seconds is None else float(seconds)
+
+
 def _wait_shown_capture(conn, session_id: str, snap: Dict[str, str]) -> None:
     """Capture finishes on its own worker. The fact write waits for that."""
     try:
@@ -817,25 +825,27 @@ def _wait_shown_capture(conn, session_id: str, snap: Dict[str, str]) -> None:
         from .. import time_context
     except ImportError:
         import time_context
-    deadline = time.perf_counter() + 2
+    deadline = time.perf_counter() + _CAPTURE_WAIT
     while time.perf_counter() < deadline:
-        tainted = False
-        workspace_taint = cross_plugin.resolve_workspace("taint", "is_tainted")
-        if workspace_taint is not None:
-            try:
-                tainted = bool(workspace_taint.is_tainted(session_id))
-            except Exception:
-                tainted = True
-        coverage = fingerprints.coverage(
-            conn,
-            session_id,
-            tainted=tainted,
-            now=time_context.capture_now(),
-            lineage_key=str(snap.get("lineage_key") or ""),
-        )
-        if coverage != "unknown":
-            return
+        if fingerprints.capture_idle(session_id):
+            break
         time.sleep(0.05)
+    tainted = True
+    workspace_taint = cross_plugin.resolve_workspace("taint", "is_tainted")
+    if workspace_taint is not None:
+        try:
+            tainted = bool(workspace_taint.is_tainted(session_id))
+        except Exception:
+            tainted = True
+    if conn is None or not session_id:
+        return
+    snap["coverage"] = fingerprints.coverage(
+        conn,
+        session_id,
+        tainted=tainted,
+        now=time_context.capture_now(),
+        lineage_key=str(snap.get("lineage_key") or ""),
+    )
 
 
 def _intake_display_name(conn, session_id: str) -> str:

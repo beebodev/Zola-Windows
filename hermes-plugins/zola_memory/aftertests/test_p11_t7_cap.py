@@ -59,7 +59,7 @@ class CapTests(unittest.TestCase):
             if name == "taint" or name.endswith(".taint") or name == "ranker" or name.endswith(".ranker"):
                 self._saved[name] = sys.modules.pop(name)
         taint = types.ModuleType("hermes_plugins.zola_workspace.taint")
-        taint.is_tainted = lambda session_id="": True
+        taint.is_tainted = lambda session_id="": False
         taint.lineage_root = lambda session_id: session_id
         taint.mark_tainted = lambda session_id, task_id=None: None
         ranker = types.ModuleType("hermes_plugins.zola_workspace.ranker")
@@ -68,6 +68,8 @@ class CapTests(unittest.TestCase):
         sys.modules[ranker.__name__] = ranker
         self.provider = ZolaMemoryProvider()
         self.provider.initialize(_SESSION, hermes_home=str(self.home), platform="tui")
+        after_save.set_model_for_tests(lambda message, previous: {"proposals": []})
+        after_save.set_fact_model_for_tests(lambda said, previous: {"proposals": []})
         self._turn_n = 0
 
     def tearDown(self) -> None:
@@ -75,6 +77,7 @@ class CapTests(unittest.TestCase):
         self._drain()
         self._wait_after()
         fingerprints.set_capture_cap_for_tests(8)
+        after_save.set_capture_wait_for_tests(None)
         after_save.set_model_for_tests(None)
         after_save.set_fact_model_for_tests(None)
         meaning.set_checker_for_tests(None)
@@ -121,7 +124,7 @@ class CapTests(unittest.TestCase):
             time.sleep(0.02)
 
     def _wait_after(self) -> None:
-        deadline = time.perf_counter() + 40
+        deadline = time.perf_counter() + 8
         while time.perf_counter() < deadline:
             conn = store.open_store(self.home)
             try:
@@ -293,6 +296,7 @@ class CapTests(unittest.TestCase):
                 "proposals": [{"who": "I", "predicate": "parent_of", "what": "Niall"}]
             }
         )
+        after_save.set_capture_wait_for_tests(0.4)
         fingerprints.set_capture_hold_for_tests(True)
         self._turn(
             "Did anyone text me?",
