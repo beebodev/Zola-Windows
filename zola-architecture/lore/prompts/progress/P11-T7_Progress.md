@@ -2382,6 +2382,33 @@ Zola was closed. Full suites, after the repairs:
 - zola_memory_slow_live: 1 test, 18.075 s, OK. Wall 18.267 s.
 - zola_workspace: 630 tests, 90.981 s, OK. Wall 91.842 s.
 
-Suite logs had no `FAIL:` or `FAILED` line. The promote gate is recorded below after this note is committed, so the tree is clean.
+Suite logs had no `FAIL:` or `FAILED` line. `zola_memory` stayed under TimeoutSec 120.
+
+### Promote gate
+
+No other job was running. Zola was closed. Two earlier runs on the clean tree failed `stable_scripts` 58 / 60: cleanup could not remove a temp `Zola.lnk` because another process held it. The drill itself had passed. Runs `20261226-194059` and `20261226-195307`. A later `stable_scripts` run alone passed 60. Run `20261226-200827`. OVERALL PASS, exit 0. Commit before and after `21986f9a9c0512488e7830993874437949fdd171`, dirty false both times. Hermes stayed at `345cd2b`.
+
+| Suite | Result | Pass | Floor | Seconds |
+|---|---|---|---|---|
+| client_checks | PASS | 438 | 424 | 24.709 |
+| stable_scripts | PASS | 60 | 60 | 177.863 |
+| dev_tools | PASS | 16 | 16 | 4.48 |
+| zola_workspace | PASS | 630 | 630 | 92.725 |
+| zola_memory | PASS | 601 | 529 | 69.983 |
+| zola_memory_cutover | PASS | 122 | 115 | 38.674 |
+| zola_memory_after | PASS | 112 | 36 | 52.788 |
+| zola_memory_slow | PASS | 47 | 47 | 67.489 |
+| zola_memory_slow_forget | PASS | 3 | 3 | 36.798 |
+| zola_memory_slow_live | PASS | 1 | 1 | 18.07 |
+| zola_tools | PASS | 44 | 44 | 0.372 |
+| zola_phone | PASS | 72 | 72 | 24.221 |
+| speech_owner | PASS | 69 | 69 | 3.541 |
+| kotlin_unit | PASS | 98 | 98 | 28.835 |
+| assemble_debug | PASS | 1 | 1 | 16.831 |
+| gate_self | PASS | 34 | 34 | 52.614 |
+
+Floors held. TimeoutSec stayed 120. Product gate logs had no unittest FAILED or ERROR. `gate_self` logs include the self-test's own FAIL cases. Notebook limits stay 4000 / 4400.
+
+Diff since the pre-SOUL commit `522f742`: `C:\Users\test\Dev\zola-spikes\prompts\P11-T7_Part2_StopC.diff` (UTF-8).
 
 STOP C. Do not start Phase D. Do not push. Notebook limits stay 4000 / 4400.
