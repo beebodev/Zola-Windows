@@ -775,6 +775,10 @@ def _keep_shown_texts(
                         ctx,
                     )
                 )
+        if already:
+            # Already kept from an earlier capture. Showing it again does not apply it again.
+            fact_done.add(body)
+            continue
         if result.get("state") == "complete" and result.get("reason") != "already":
             saved_texts.append(str(result.get("stored_text") or body))
         elif result.get("state") != "complete" and result.get("reason") != "already":

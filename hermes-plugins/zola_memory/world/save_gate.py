@@ -967,10 +967,18 @@ def _revise(ctx: dict, target: str, payload: dict, kind: str) -> str:
             else row["value_text"]
         ),
         "sensitivity": row["sensitivity"] or "ordinary",
-        "source_party_id": "principal",
-        "channel": "conversation",
-        "source_ref": "sess/%s/turn/%s/rev" % (ctx.get("session_id") or "", ctx.get("turn_id") or ""),
-        "lineage_root": "turn/%s" % (ctx.get("turn_id") or ""),
+        "source_party_id": row["source_party_id"] if kind == "end" else "principal",
+        "channel": row["channel"] if kind == "end" else "conversation",
+        "source_ref": (
+            row["source_ref"]
+            if kind == "end"
+            else "sess/%s/turn/%s/rev" % (ctx.get("session_id") or "", ctx.get("turn_id") or "")
+        ),
+        "lineage_root": (
+            row["lineage_root"]
+            if kind == "end"
+            else "turn/%s" % (ctx.get("turn_id") or "")
+        ),
         "observed_at": row["observed_at"],
     }
     if kind == "end":
