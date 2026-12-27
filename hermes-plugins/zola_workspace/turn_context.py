@@ -227,6 +227,11 @@ def _recall_once(kwargs):
     return None
 
 
+def is_user_turn(turn_id: Optional[str] = None) -> bool:
+    """True only for this exact turn_id, platform tui, empty parent, unexpired."""
+    return is_brian_turn(turn_id)
+
+
 def is_brian_turn(turn_id: Optional[str] = None) -> bool:
     """True only for this exact turn_id, platform tui, empty parent, unexpired.
 

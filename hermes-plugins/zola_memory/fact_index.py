@@ -302,9 +302,9 @@ def _active_ids(conn: sqlite3.Connection) -> Set[str]:
     }
 
 
-# MEMFILE-GUARD: a standalone tell-Brian note. No notebook text. She chooses the words.
+# MEMFILE-GUARD: a standalone tell-the speaker note. No notebook text. She chooses the words.
 NOTEBOOK_NOTICE = (
-    "[Tell Brian this turn. This is not memory and not a quote.]\n"
+    "[Tell the speaker this turn. This is not memory and not a quote.]\n"
     "Tell him, in your own words, that the notebook was changed outside "
     "your memory and put back. Do not quote or describe what was removed."
 )
@@ -422,7 +422,7 @@ def finish_notebook_notice(
     interrupted: bool,
     conn: Optional[sqlite3.Connection],
 ) -> bool:
-    """Clear the note only after a Brian turn that carried it has finished.
+    """Clear the note only after a the speaker turn that carried it has finished.
 
     A failed or interrupted turn leaves the flag set. A turn that never
     carried the note does not clear it.

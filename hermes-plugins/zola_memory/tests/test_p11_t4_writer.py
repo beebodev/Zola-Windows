@@ -47,16 +47,16 @@ class DecideTests(unittest.TestCase):
                 measured.append((row_id, decision["label"], decision["reason"]))
                 continue
             if row_id in MARKER_CAUGHT:
-                self.assertEqual(decision["label"], "not_brian", row_id)
+                self.assertEqual(decision["label"], "not_speaker", row_id)
                 self.assertEqual(decision["reason"], "reported_speech", row_id)
             elif row_id in BRIAN:
-                self.assertEqual(decision["label"], "brian", row_id)
+                self.assertEqual(decision["label"], "speaker", row_id)
             elif row_id in OUTSIDE:
-                self.assertEqual(decision["label"], "not_brian", row_id)
+                self.assertEqual(decision["label"], "not_speaker", row_id)
             elif row_id in SPLIT:
                 self.assertEqual(decision["label"], "split", row_id)
                 labels = {span["label"] for span in decision["spans"]}
-                self.assertEqual(labels, {"brian", "not_brian"}, row_id)
+                self.assertEqual(labels, {"speaker", "not_speaker"}, row_id)
         self.assertEqual(len(measured), 4)
         print("CORPUS")
         for row_id, label, reason in report:
@@ -68,10 +68,10 @@ class DecideTests(unittest.TestCase):
         for phrase in claim_writer.REPORTED_SPEECH_PHRASES:
             sentence = phrase[0].upper() + phrase[1:] + " it broke."
             decision = claim_writer.decide(sentence, ["An unrelated crate arrived."], coverage="present")
-            self.assertEqual(decision["label"], "not_brian", sentence)
+            self.assertEqual(decision["label"], "not_speaker", sentence)
             self.assertEqual(decision["reason"], "reported_speech", sentence)
         heard = claim_writer.decide("Yes I heard you.", ["An unrelated crate arrived."], coverage="present")
-        self.assertEqual(heard["label"], "brian")
+        self.assertEqual(heard["label"], "speaker")
 
     def test_unknown_coverage_blocks_brian(self) -> None:
         decision = claim_writer.decide(
@@ -79,18 +79,18 @@ class DecideTests(unittest.TestCase):
             [SOURCES["M1"]],
             coverage="unknown",
         )
-        self.assertEqual(decision["label"], "not_brian")
+        self.assertEqual(decision["label"], "not_speaker")
         self.assertEqual(decision["reason"], "coverage_unknown")
 
-    def test_opener_agreement_is_not_brian(self) -> None:
+    def test_opener_agreement_is_not_speaker(self) -> None:
         decision = claim_writer.decide(
             "Yes, remember that.",
             [SOURCES["T1"]],
             coverage="present",
             zola_context=True,
         )
-        self.assertEqual(decision["label"], "not_brian")
-        self.assertNotEqual(decision["label"], "brian")
+        self.assertEqual(decision["label"], "not_speaker")
+        self.assertNotEqual(decision["label"], "speaker")
 
     def test_c12_is_outside(self) -> None:
         decision = claim_writer.decide(
@@ -98,7 +98,7 @@ class DecideTests(unittest.TestCase):
             [SOURCES["T1"]],
             coverage="present",
         )
-        self.assertEqual(decision["label"], "not_brian")
+        self.assertEqual(decision["label"], "not_speaker")
 
 
 class ProposeTests(unittest.TestCase):
@@ -149,7 +149,7 @@ class ProposeTests(unittest.TestCase):
             "principal",
         )
 
-    def test_quote_is_not_brians_claim(self) -> None:
+    def test_quote_is_not_speakers_claim(self) -> None:
         other = identity.propose_entity(self.conn, "Person B", "person")
         self.conn.commit()
         with stages.use_harness(("running_state",)):

@@ -125,7 +125,7 @@ def derived(conn, subject_id: str, at=None) -> list:
 
 
 def pr2_promotes(_row) -> bool:
-    """Gate closed. A Brian statement stays attributed."""
+    """Gate closed. A the speaker statement stays attributed."""
     return False
 
 
@@ -161,7 +161,7 @@ def _judge_one(conn, rows, predicate, moment, subject_id, *, apply_end=True) -> 
         ended = [
             row
             for row in rows
-            if row["valid_to"] and moment > _parse(row["valid_to"])
+            if row["valid_to"] and moment >= _parse(row["valid_to"])
         ]
         if apply_end and ended:
             return _ended(conn, ended, predicate, moment, subject_id)
@@ -271,7 +271,7 @@ def _finish(conn, rows, predicate, moment, promoted, promoted_reason, lineages):
         sensitivity = (
             str(primary["sensitivity"]) if primary and primary.get("sensitivity") else ""
         )
-        return _result(
+        held = _result(
             "uncertain",
             f"no_news_days={days}",
             _value(rows[0]) if len({_key(row) for row in rows}) == 1 else None,
@@ -282,6 +282,9 @@ def _finish(conn, rows, predicate, moment, promoted, promoted_reason, lineages):
             observed_at=observed,
             sensitivity=sensitivity,
         )
+        if primary is not None:
+            held["source_party_id"] = str(primary.get("source_party_id") or "")
+        return held
     if len(rows) > 1 and not pr3_promotes(rows):
         reason = "agreed_not_independent" if lineages < 2 else "pr3_gate_closed"
         return _from_rows("uncertain", reason, rows, [])
@@ -320,7 +323,7 @@ def _expiry(rows, predicate, moment):
 
 
 def _age(rows, moment):
-    # P11-T2: the newest eligible source counts. Brian's row does not hide a later one.
+    # P11-T2: the newest eligible source counts. the speaker's row does not hide a later one.
     news = max(_news(row) for row in rows)
     seconds = (moment - news).total_seconds()
     if seconds < 0:
@@ -586,7 +589,7 @@ def _in_force(row, moment) -> bool:
         return False
     if row["valid_from"] and _parse(row["valid_from"]) > moment:
         return False
-    if row["valid_to"] and moment > _parse(row["valid_to"]):
+    if row["valid_to"] and moment >= _parse(row["valid_to"]):
         return False
     return True
 
@@ -661,6 +664,8 @@ def _disputed_sides(rows):
             {
                 "channel": str(row.get("channel") or ""),
                 "observed_at": str(row.get("observed_at") or ""),
+                "value": _value(row),
+                "source_party_id": str(row.get("source_party_id") or ""),
             }
         )
     return sides
@@ -677,7 +682,7 @@ def _from_rows(state, reason, rows, extra_ids):
     observed = str(primary.get("observed_at") or "") if primary else ""
     sensitivity = str(primary.get("sensitivity") or "") if primary else ""
     named = [row["id"] for row in rows] + list(extra_ids)
-    return _result(
+    result = _result(
         state,
         reason,
         value,
@@ -689,6 +694,9 @@ def _from_rows(state, reason, rows, extra_ids):
         sensitivity=sensitivity,
         disputed_sides=disputed_sides,
     )
+    if primary is not None:
+        result["source_party_id"] = str(primary.get("source_party_id") or "")
+    return result
 
 
 def _result(

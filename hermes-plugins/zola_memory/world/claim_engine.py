@@ -315,7 +315,7 @@ def undo_batch(
     source_party_id: str,
     channel: str,
     source_ref: str,
-    reason: str = "undone_by_brian",
+    reason: str = "undone_by_speaker",
     prepared_generation: Optional[int] = None,
     before_commit: Optional[Callable] = None,
 ) -> dict:

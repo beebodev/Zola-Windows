@@ -386,7 +386,7 @@ class SameNameForgetTests(_StoreCase):
         self.assertIn((second, "entity"), offered)
         self.assertIn((first_episode, "episode"), offered)
         self.assertIn((second_episode, "episode"), offered)
-        self.assertTrue(any(group["ask_brian"] for group in listed["groups"]))
+        self.assertTrue(any(group["ask_speaker"] for group in listed["groups"]))
         confirmed = json.loads(
             forget.handle_forget_memory(
                 provider,

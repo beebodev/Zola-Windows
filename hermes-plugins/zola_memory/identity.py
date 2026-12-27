@@ -60,7 +60,7 @@ _held_ids: dict = {}
 
 _ANCHORS = (
     (vocabulary.ANCHOR_SELF_ID, "Zola", "self"),
-    (vocabulary.ANCHOR_PRINCIPAL_ID, "Brian", "principal"),
+    (vocabulary.ANCHOR_PRINCIPAL_ID, "principal", "principal"),
 )
 
 
@@ -264,6 +264,23 @@ def _insert_anchors(conn: sqlite3.Connection) -> None:
             (entity_id,),
         ).fetchone()
         if found is not None:
+            current = conn.execute(
+                "SELECT name FROM entities WHERE id = ?",
+                (entity_id,),
+            ).fetchone()
+            if current is not None and str(current["name"] or "") != name:
+                conn.execute(
+                    "UPDATE entities SET name = ? WHERE id = ?",
+                    (name, entity_id),
+                )
+                conn.execute(
+                    "DELETE FROM entities_fts WHERE entity_id = ?",
+                    (entity_id,),
+                )
+                conn.execute(
+                    "INSERT INTO entities_fts (entity_id, name) VALUES (?, ?)",
+                    (entity_id, name),
+                )
             continue
         conn.execute(
             "INSERT INTO entities ("
@@ -734,6 +751,32 @@ def resolve_spoken(conn: sqlite3.Connection, name: str) -> dict:
         return {"status": "one", "id": matched[0]["id"], "kind": matched[0]["kind"]}
     if len(matched) > 1:
         return {"status": "ask", "name": str(name or "").strip()}
+    folded = _vehicle_key(name)
+    if folded:
+        vehicles = [
+            row
+            for row in conn.execute(
+                "SELECT id, name, kind FROM entities WHERE status = 'active' AND kind = 'vehicle'"
+            )
+            if _vehicle_key(row["name"]) == folded
+        ]
+        if len(vehicles) == 1:
+            return {"status": "one", "id": vehicles[0]["id"], "kind": "vehicle"}
+        if len(vehicles) > 1:
+            return {"status": "ask", "name": str(name or "").strip()}
+        head = folded.split()[-1] if folded and " " not in folded else ""
+        if head:
+            headed = [
+                row
+                for row in conn.execute(
+                    "SELECT id, name, kind FROM entities WHERE status = 'active' AND kind = 'vehicle'"
+                )
+                if _vehicle_key(row["name"]).split()[-1:] == [head]
+            ]
+            if len(headed) == 1:
+                return {"status": "one", "id": headed[0]["id"], "kind": "vehicle"}
+            if len(headed) > 1:
+                return {"status": "ask", "name": str(name or "").strip()}
     return {"status": "none"}
 
 
@@ -751,6 +794,14 @@ def _required_name(name: str) -> str:
 
 def _name_key(name: str) -> str:
     return " ".join(str(name or "").split()).casefold()
+
+
+def _vehicle_key(name: str) -> str:
+    """A vehicle name without a leading article. People stay on the exact name."""
+    words = _name_key(name).split()
+    while words and words[0] in {"a", "an", "the", "my", "his", "her", "our", "their"}:
+        words = words[1:]
+    return " ".join(words)
 
 
 def _stamp() -> str:

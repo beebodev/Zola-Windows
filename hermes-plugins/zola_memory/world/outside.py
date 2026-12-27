@@ -153,6 +153,22 @@ def turn_text(session_id: str) -> list:
     return found
 
 
+def relabel(session_id: str, text: str, label: str) -> None:
+    """The sender name intake resolved for a text that arrived without one."""
+    session_id = str(session_id or "")
+    body = str(text or "")
+    name = str(label or "").strip()
+    if not session_id or not body or not name:
+        return
+    for turn_id in _kept_turns(session_id):
+        key = (session_id, turn_id)
+        texts = _TURN_TEXT.get(key) or []
+        labels = _TURN_LABEL.get(key) or []
+        for index, held in enumerate(texts):
+            if held == body and index < len(labels):
+                labels[index] = name
+
+
 def turn_sources(session_id: str) -> list:
     """Bodies with the channel and a resolved sender name. The name is not hers."""
     session_id = str(session_id or "")
@@ -206,7 +222,7 @@ def shown_name(payload, channel: str) -> str:
     if channel in {"email", "gmail", "mail"}:
         keys = ("from_name",)
     elif channel in {"text", "sms"}:
-        keys = ("sender_display_name", "from_name")
+        keys = ("sender_display_name", "from_name", "from", "person_name")
     else:
         return ""
     found = []
@@ -269,7 +285,12 @@ def _quote_payload(name: str, result):
                 continue
             body = row.get("body")
             if isinstance(body, str) and body.strip():
-                messages.append({"body": body})
+                held = {"body": body}
+                for key in ("from", "sender_display_name", "person_name"):
+                    value = row.get(key)
+                    if isinstance(value, str) and value.strip():
+                        held[key] = value
+                messages.append(held)
         if not messages:
             return None
         return {"messages": messages}
@@ -417,7 +438,7 @@ def before_tool(**kwargs):
 
 
 def _his_name(role) -> bool:
-    return str(role or "").strip().lower() in ("user", "brian")
+    return str(role or "").strip().lower() in ("user", "speaker")
 
 
 def _add_text(bucket: dict, text, role) -> None:
@@ -701,10 +722,21 @@ def record_surfaced(session_id: str, rows, turn_id: str = "") -> None:
             _keep_unknown(session_id, lineage)
             continue
         text = str(row.get("gist") or row.get("subject") or row.get("body") or "")
+        captured = {
+            "id": item_id,
+            "text": text,
+            "subject": str(row.get("subject") or ""),
+            "body": str(row.get("body") or ""),
+        }
+        for key in ("sender_hash", "sender_address_hash", "when_ms", "received_at_ms"):
+            if row.get(key) not in (None, ""):
+                captured[key] = row.get(key)
+        if captured.get("when_ms") in (None, "") and row.get("received_at_ms") not in (None, ""):
+            captured["when_ms"] = row.get("received_at_ms")
         stored = fingerprints.capture_payload(
             session_id,
             channel,
-            {"id": item_id, "text": text, "subject": str(row.get("subject") or "")},
+            captured,
             lineage_key=lineage,
             pending_id=item_id,
         )
@@ -719,9 +751,11 @@ def record_surfaced(session_id: str, rows, turn_id: str = "") -> None:
             # A phone row's body is the sender's exact words. A gist is not.
             body = str(row.get("body") or "").strip()
             if body:
+                label = str(row.get("person_name") or row.get("sender_display_name") or "").strip()
                 _remember(
                     session_id,
                     {"body": body},
                     str(turn_id or ""),
                     channel,
+                    label=label,
                 )

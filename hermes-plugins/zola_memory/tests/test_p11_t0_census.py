@@ -608,7 +608,38 @@ def claim_read_problems(reads):
         ):
             continue
         # The save path reads one claim to revise it or to find which one he meant.
-        if module == "world.save_gate" and function in ("_revise", "_resolve_claim"):
+        if module == "world.save_gate" and function in (
+            "_revise",
+            "_resolve_claim",
+            "_stored_vehicles",
+            "_matching_active_claims",
+            "_unnamed_car",
+            "_parent_claim_exists",
+            "reattach_condition",
+        ):
+            continue
+        # A later report moves with the car, and a shown line is matched to one vehicle.
+        if module == "world.after_save" and function in (
+            "_move_other_car",
+            "_fact_from_shown_vehicle",
+        ):
+            continue
+        # The reply names a person's role, and a shared name keeps that car line out.
+        if module == "world.assembler" and function in (
+            "_note_about_vehicles",
+            "_person_role",
+        ):
+            continue
+        if module == "world.notebook" and function == "_shared_name_vehicle_line":
+            continue
+        if module == "world.phrase_scope" and function in (
+            "_person_choice",
+            "_narrow_by_role",
+            "_son_first",
+        ):
+            continue
+        # Consolidate reuses the one claimed entity with that name.
+        if module == "consolidate" and function == "_claimed_entity":
             continue
         if (
             module == "world.claim_engine"
@@ -971,5 +1002,6 @@ class CensusTests(unittest.TestCase):
         self.assertEqual(harness_calls(), [])
         from world import stages
 
-        self.assertTrue(all(value is None for value in stages.PREDICATE_STAGE.values()))
+        self.assertTrue(stages.allows("parent_of"))
+        self.assertFalse(stages.allows("friend_of"))
         self.assertEqual(store_registry.STAGE_SWITCHES, ())

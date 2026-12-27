@@ -75,9 +75,9 @@ def _bound_spec(spec: dict, ctx=None) -> dict | str:
         return "unsupported"
     source = claim_writer._source_for_span(span, ctx["sources"])
     if source in ("coverage_unknown", "ambiguous_source") or source is None:
-        return source if isinstance(source, str) else "not_brian"
+        return source if isinstance(source, str) else "not_speaker"
     bound = dict(spec or {})
-    if span.get("label") == "brian":
+    if span.get("label") == "speaker":
         bound["source_party_id"] = "principal"
         bound["channel"] = "conversation"
         bound["source_ref"] = f"sess/{ctx['session_id']}/turn/{ctx['turn_id']}/0"
@@ -88,7 +88,7 @@ def _bound_spec(spec: dict, ctx=None) -> dict | str:
         bound["source_ref"] = source.get("item_id") or ""
         bound["lineage_root"] = source.get("item_id") or ""
     if not bound.get("source_party_id") or not bound.get("channel"):
-        return "not_brian"
+        return "not_speaker"
     bound["sensitivity"] = claim_writer._stored_sensitivity(
         bound.get("predicate") or "", bound.get("sensitivity")
     )
@@ -107,7 +107,7 @@ def write_confirm(link_id: str = "", by_whom: str = "", ctx=None, **_forged: Any
     ctx = ctx or claim_writer.live_context()
     if ctx["conn"] is None or not link_id:
         return _unavailable("not_saved")
-    return _dump(claim_writer.confirm_link(ctx["conn"], link_id, by_whom or "brian"))
+    return _dump(claim_writer.confirm_link(ctx["conn"], link_id, by_whom or "speaker"))
 
 
 def write_correct(target_id: str = "", spec: dict | None = None, ctx=None, **_forged: Any) -> str:
@@ -153,7 +153,7 @@ def write_resolve(
     if ctx["conn"] is None or not mention_id or not entity_id:
         return _unavailable("not_saved")
     return _dump(
-        claim_writer.resolve_mention(ctx["conn"], mention_id, entity_id, reason or "said", by_whom or "brian")
+        claim_writer.resolve_mention(ctx["conn"], mention_id, entity_id, reason or "said", by_whom or "speaker")
     )
 
 

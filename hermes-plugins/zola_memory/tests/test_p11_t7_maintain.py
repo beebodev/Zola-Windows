@@ -168,9 +168,9 @@ class MaintainTests(unittest.TestCase):
         own = claim_writer.decide_stored(
             self.conn, "child", OWN, coverage=cover, now=NOW, lineage_key="child",
         )
-        self.assertEqual(quoted["label"], "not_brian")
+        self.assertEqual(quoted["label"], "not_speaker")
         self.assertIn(quoted["reason"], ("forgotten", "outside"))
-        self.assertEqual(own["label"], "brian")
+        self.assertEqual(own["label"], "speaker")
         self.assertTrue(
             all(span.get("item_id") is None for span in quoted["spans"])
         )

@@ -19,6 +19,25 @@ except ImportError:
 _WHICH = "Which %s do you mean?"
 
 
+def _previous_for_party(ctx: dict) -> str:
+    """The previous user line, plus her reply when that line names no one person."""
+    user = str(ctx.get("previous_user_message") or "")
+    assistant = str(ctx.get("previous_assistant_message") or "")
+    if len(bound._people(user)) == 1:
+        return user
+    if assistant:
+        return (user + "\n" + assistant).strip()
+    return user
+
+
+def after_save_about() -> str:
+    try:
+        from . import after_save
+    except ImportError:
+        from world import after_save
+    return after_save.speaker_about()
+
+
 def _turn_for_save(ctx: dict, session_id: str) -> str:
     turn_id = str(ctx.get("turn_id") or "")
     if turn_id:
@@ -136,7 +155,10 @@ _CONTENT_WORDS = {
 
 def _refers_back(message: str) -> bool:
     norm = _norm(message)
-    if norm in {"yes", "yeah", "right", "that's right", "thats right", "correct"}:
+    if norm in {
+        "yes", "yeah", "right", "that's right", "thats right", "correct",
+        "yes that's right", "yes thats right", "yes that is right",
+    }:
         return True
     return any(phrase in norm for phrase in ("what i said", "like i said", "i told you", "as i said"))
 
@@ -374,7 +396,7 @@ def _attribute(payload: dict, ctx: dict):
             lineage_key=str(ctx.get("lineage_key") or ""),
         )
         # A store with no outside rows has coverage none. A missing key is not outside content.
-        if stored.get("label") == "brian" or (
+        if stored.get("label") == "speaker" or (
             coverage == "none" and stored.get("reason") == "coverage_unknown"
         ):
             return {"stored": said, "his": True, "item": None}
@@ -410,13 +432,146 @@ def _attribute(payload: dict, ctx: dict):
     return None
 
 
+def _stored_vehicles(conn) -> list:
+    if conn is None:
+        return []
+    found = []
+    try:
+        rows = conn.execute(
+            "SELECT id, name FROM entities WHERE status = 'active' AND kind = 'vehicle'"
+        ).fetchall()
+    except Exception:
+        return []
+    for row in rows:
+        owner = ""
+        try:
+            claim = conn.execute(
+                "SELECT subject_id FROM claims WHERE object_entity_id = ? "
+                "AND predicate IN ('owns', 'uses') AND record_state = 'active' LIMIT 1",
+                (row["id"],),
+            ).fetchone()
+            if claim is not None:
+                owner = str(claim["subject_id"] or "")
+                named = conn.execute(
+                    "SELECT name FROM entities WHERE id = ?", (owner,)
+                ).fetchone()
+                if named is not None and owner != "principal":
+                    owner = str(named["name"] or owner)
+                elif owner == "principal":
+                    owner = bound.SELF
+        except Exception:
+            owner = ""
+        found.append({"phrase": str(row["name"] or ""), "owner": owner})
+    return found
+
+
+def _remember_ask(conn, session_id: str, ask: str) -> None:
+    if conn is None or not ask:
+        return
+    try:
+        from .. import store
+    except ImportError:
+        import store
+    current = store.meta_get(conn, "pending_ask") or ""
+    if current:
+        return
+    store.meta_set(conn, "pending_ask", ask)
+    if session_id:
+        store.meta_set(conn, "pending_ask_session", session_id)
+    conn.commit()
+
+
+def take_ask(conn) -> str:
+    """The one question waiting for her next reply. Asking clears it."""
+    if conn is None:
+        return ""
+    try:
+        from .. import store
+    except ImportError:
+        import store
+    ask = store.meta_get(conn, "pending_ask") or ""
+    if ask:
+        store.meta_set(conn, "pending_ask", "")
+        conn.commit()
+    return ask
+
+
+def _parent_claim_exists(conn, subject: str, obj: str) -> bool:
+    """A parent claim already joins these two people, in either direction."""
+    if conn is None:
+        return False
+    left = _entity(conn, subject, "person")
+    right = _entity(conn, obj, "person")
+    if left.get("status") != "one" or right.get("status") != "one":
+        return False
+    row = conn.execute(
+        "SELECT 1 FROM claims WHERE predicate = 'parent_of' AND record_state = 'active' "
+        "AND ((subject_id = ? AND object_entity_id = ?) OR (subject_id = ? AND object_entity_id = ?)) "
+        "LIMIT 1",
+        (str(left["id"]), str(right["id"]), str(right["id"]), str(left["id"])),
+    ).fetchone()
+    return row is not None
+
+
+def _parent_the_way_he_said(payload: dict, text: str, ctx: dict):
+    """A reversed parent proposal is kept in the direction his sentence confirms."""
+    try:
+        from . import meaning
+    except ImportError:
+        from world import meaning
+    who = str(payload.get("who") or payload.get("subject") or "")
+    what = str(payload.get("what") or "")
+    previous = _previous_for_party(ctx)
+    subject = bound.resolve_party(who, text, previous, what) if who else ""
+    obj = bound.resolve_party(what, text, previous, who) if what else ""
+    if not subject or not obj or subject == obj:
+        return None
+    if bound.is_role_phrase(subject) or bound.is_role_phrase(obj):
+        return None
+    if _parent_claim_exists(ctx.get("conn"), subject, obj):
+        return None
+    seen = bound.check_fact("parent_of", obj, subject, text, who=what, what=who)
+    answer = meaning.agrees(text, seen, previous if bound._needs_previous(text) else "")
+    if answer != "yes":
+        return None
+    return obj, subject
+
+
+def _unnamed_car(conn, name: str) -> bool:
+    """A person's car, when he already has one, is not a new vehicle."""
+    folded = " ".join(str(name or "").casefold().split())
+    owner = ""
+    for suffix in ("'s car", "'s truck", " car", " truck"):
+        if folded.endswith(suffix):
+            owner = folded[: -len(suffix)].strip()
+            break
+    if not owner or owner in {"his", "her", "my", "the", "a", "an"}:
+        return False
+    person = conn.execute(
+        "SELECT id FROM entities WHERE status = 'active' AND kind = 'person' AND lower(name) = ?",
+        (owner,),
+    ).fetchone()
+    if person is None:
+        return False
+    held = conn.execute(
+        "SELECT 1 FROM claims WHERE subject_id = ? AND predicate IN ('owns', 'uses') "
+        "AND record_state = 'active' LIMIT 1",
+        (str(person[0]),),
+    ).fetchone()
+    return held is not None
+
+
 def _entity(conn, name: str, kind: str) -> dict:
     """One person or thing. A miss creates it. Two of the name asks."""
     cleaned = " ".join(str(name or "").split())
     if not cleaned:
         return {"status": "none"}
-    if cleaned.casefold() in {"i", "me", "mine", "my"}:
+    if cleaned.casefold() in {"i", "me", "mine", "my", "principal"} or bound._is_self(cleaned):
         return {"status": "one", "id": "principal"}
+    if kind == "vehicle" and cleaned.casefold() in {name.casefold() for name in bound._SKIP_NAME}:
+        return {"status": "none"}
+    if kind == "vehicle" and _unnamed_car(conn, cleaned):
+        return {"status": "none"}
     found = identity.resolve_spoken(conn, cleaned)
     if found["status"] == "one":
         return {"status": "one", "id": str(found["id"])}
@@ -436,7 +591,7 @@ def _claim_spec(conn, payload: dict, ctx: dict) -> dict | str:
         obj = _entity(conn, what, "person")
         object_kind = "entity"
         object_id = obj.get("id")
-    elif predicate in {"owns", "uses", "leases"}:
+    elif predicate in {"owns", "uses"}:
         subject = _entity(conn, who or "I", "person")
         obj = _entity(conn, what, "vehicle")
         object_kind = "entity"
@@ -452,6 +607,7 @@ def _claim_spec(conn, payload: dict, ctx: dict) -> dict | str:
     for side in sides:
         if side.get("status") == "ask":
             return "which_one"
+    for side in sides:
         if side.get("status") != "one" or (object_kind != "text" and not side.get("id")):
             return "note"
         if object_kind != "text" and not subject.get("id"):
@@ -471,6 +627,83 @@ def _claim_spec(conn, payload: dict, ctx: dict) -> dict | str:
     }
 
 
+def _end_earlier_fact(payload: dict, ctx: dict, decision: dict) -> str | None:
+    """End every matching earlier fact for this person. Nothing is deleted."""
+    conn = ctx.get("conn")
+    if conn is None:
+        return None
+    who = str(payload.get("who") or payload.get("subject") or "")
+    predicate = str(payload.get("predicate") or "")
+    what = str(payload.get("what") or "")
+    sale = bool(bound.is_sale(str(payload.get("said") or ""))) and predicate == "owns"
+    end_named = bool(decision.get("end_named")) or sale
+    found = _matching_active_claims(conn, who, predicate, what, same_object=end_named)
+    for claim_id in found:
+        ended = json.loads(_revise(ctx, claim_id, payload, "end"))
+        if not ended.get("ok") and ended.get("state") not in {"complete", None}:
+            if ended.get("state") == "ask":
+                return json.dumps(ended)
+        else:
+            _hide_replaced_line(ctx, claim_id, payload)
+    if end_named:
+        return json.dumps(
+            {
+                "ok": True,
+                "state": "complete",
+                "stored_as": "claim",
+                "label": "claim",
+                "predicate": predicate,
+            }
+        )
+    return None
+
+
+def _matching_active_claims(conn, who: str, predicate: str, what: str, same_object: bool, value: str = "") -> list:
+    who_key = " ".join(str(who or "").split()).casefold()
+    what_key = " ".join(str(what or "").split()).casefold()
+    value_key = " ".join(str(value or "").split()).casefold()
+    pred = str(predicate or "")
+    found = []
+    try:
+        rows = conn.execute(
+            "SELECT c.id, sub.name, COALESCE(obj.name, ''), COALESCE(c.value_text, '') "
+            "FROM claims c JOIN entities sub ON sub.id = c.subject_id "
+            "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
+            "WHERE c.record_state = 'active' AND c.predicate = ? "
+            "AND (c.valid_to IS NULL OR c.valid_to = '')",
+            (pred,),
+        ).fetchall()
+    except Exception:
+        return []
+    for row in rows:
+        subject = str(row[1] or "").casefold()
+        obj = str(row[2] or "").casefold()
+        held = " ".join(str(row[3] or "").split()).casefold()
+        if who_key and who_key not in {subject, obj}:
+            continue
+        if same_object:
+            if what_key and not _same_vehicle(what_key, obj) and not _same_vehicle(what_key, subject):
+                continue
+        elif what_key and (_same_vehicle(what_key, obj) or _same_vehicle(what_key, subject)):
+            continue
+        if pred in {"running_state", "in_shop"} and value_key and held and held != value_key:
+            continue
+        found.append(str(row[0]))
+    return found
+
+
+def _same_vehicle(left: str, right: str) -> bool:
+    a = " ".join(str(left or "").split()).casefold()
+    b = " ".join(str(right or "").split()).casefold()
+    if not a or not b:
+        return False
+    if a in b or b in a:
+        return True
+    head_a = bound._vehicle_head(a)
+    head_b = bound._vehicle_head(b)
+    return bool(head_a) and head_a == head_b
+
+
 def _store_claim(payload: dict, ctx: dict) -> str:
     """A real claim, only when the test harness has this predicate on."""
     try:
@@ -485,6 +718,25 @@ def _store_claim(payload: dict, ctx: dict) -> str:
         )
     if not isinstance(spec, dict):
         return json.dumps({"ok": False, "state": "refused", "reason": "not_written", "stored_as": ""})
+    already = _matching_active_claims(
+        conn,
+        str(payload.get("who") or payload.get("subject") or ""),
+        str(payload.get("predicate") or ""),
+        str(payload.get("what") or ""),
+        True,
+        str(payload.get("said") or payload.get("text") or payload.get("value_text") or ""),
+    )
+    if already:
+        return json.dumps(
+            {
+                "ok": True,
+                "state": "complete",
+                "stored_as": "claim",
+                "label": "claim",
+                "predicate": spec["predicate"],
+                "claim_ids": already,
+            }
+        )
     if conn.in_transaction:
         with store.locked(conn):
             conn.commit()
@@ -493,14 +745,52 @@ def _store_claim(payload: dict, ctx: dict) -> str:
     except ImportError:
         import forget
     generation = forget.get_consolidation_generation(conn)
+    said = str(payload.get("said") or payload.get("text") or "")
+    message = str(ctx.get("user_message") or "")
+    coverage = str(ctx.get("coverage") or "unknown")
+    try:
+        from .. import time_context
+    except ImportError:
+        import time_context
+    now = ctx.get("now") or time_context.capture_now()
+    if said and said not in message:
+        message = said
+        try:
+            from . import fingerprints
+            from . import cross_plugin
+        except ImportError:
+            from world import fingerprints, cross_plugin
+        tainted = True
+        workspace_taint = cross_plugin.resolve_workspace("taint", "is_tainted")
+        if workspace_taint is not None:
+            try:
+                tainted = bool(workspace_taint.is_tainted(str(ctx.get("session_id") or "")))
+            except Exception:
+                tainted = True
+        coverage = fingerprints.coverage(
+            conn,
+            str(ctx.get("session_id") or ""),
+            tainted=tainted,
+            now=now,
+            lineage_key=str(ctx.get("lineage_key") or ""),
+        )
+    sources = list(ctx.get("sources") or [])
+    if not sources:
+        sources = claim_writer._sources_from_store(
+            conn,
+            str(ctx.get("session_id") or ""),
+            str(ctx.get("turn_id") or ""),
+            now,
+            str(ctx.get("lineage_key") or ""),
+        )
     result = claim_writer.propose(
         conn,
         session_id=str(ctx.get("session_id") or ""),
         turn_id=str(ctx.get("turn_id") or ""),
-        user_message=str(ctx.get("user_message") or ""),
+        user_message=message,
         claims=[spec],
-        sources=list(ctx.get("sources") or []),
-        coverage=str(ctx.get("coverage") or "unknown"),
+        sources=sources,
+        coverage=coverage,
         prepared_generation=generation,
         zola_context=bool(ctx.get("zola_context")),
         now=ctx.get("now"),
@@ -527,6 +817,134 @@ def _store_claim(payload: dict, ctx: dict) -> str:
     )
 
 
+def reattach_condition(ctx: dict, claim_id: str, vehicle_id: str) -> str:
+    """Copy one condition onto the other vehicle. The original source stays."""
+    try:
+        from . import claim_engine
+        from . import claim_writer
+    except ImportError:
+        from world import claim_engine, claim_writer
+    try:
+        from .. import forget
+        from .. import time_context
+    except ImportError:
+        import forget
+        import time_context
+    conn = ctx.get("conn")
+    if conn is None or not claim_id or not vehicle_id:
+        return _refuse("no_match", "Say you did not find that.", state="none")
+    row = conn.execute("SELECT * FROM claims WHERE id = ?", (claim_id,)).fetchone()
+    if row is None or str(row["predicate"] or "") not in {"running_state", "in_shop"}:
+        return _refuse("no_match", "Say you did not find that.", state="none")
+    if str(row["subject_id"] or "") == vehicle_id:
+        return json.dumps({"ok": True, "state": "complete", "reason": "already", "stored_as": "claim"})
+    spec = {
+        "subject_id": vehicle_id,
+        "predicate": row["predicate"],
+        "claim_kind": row["claim_kind"] or "statement",
+        "object_kind": row["object_kind"] or "text",
+        "object_entity_id": row["object_entity_id"],
+        "value_text": row["value_text"],
+        "sensitivity": row["sensitivity"] or "ordinary",
+        "source_party_id": row["source_party_id"],
+        "channel": row["channel"],
+        "source_ref": row["source_ref"],
+        "lineage_root": row["lineage_root"],
+        "observed_at": row["observed_at"],
+    }
+    result = claim_engine.write_batch(
+        conn,
+        "save_gate",
+        [spec],
+        prepared_generation=forget.get_consolidation_generation(conn),
+    )
+    if not result.get("ok"):
+        return _refuse(str(result.get("reason") or "not_saved"), "Say you did not change it.")
+    ended = dict(spec)
+    ended["subject_id"] = row["subject_id"]
+    ended["valid_to"] = time_context.marker_iso(time_context.capture_now())
+    ended["valid_to_basis"] = "stated"
+    closed = claim_writer.end_relationship(
+        conn,
+        "claim_writer",
+        claim_id,
+        (),
+        ended,
+        prepared_generation=forget.get_consolidation_generation(conn),
+    )
+    if not closed.get("ok"):
+        return _refuse(str(closed.get("reason") or "not_saved"), "Say you did not change it.")
+    return json.dumps(
+        {
+            "ok": True,
+            "state": "complete",
+            "stored_as": "claim",
+            "claim_ids": result.get("claim_ids") or [],
+        }
+    )
+
+
+def _claim_party_names(conn, claim_id: str) -> tuple:
+    try:
+        from . import claim_engine
+    except ImportError:
+        from world import claim_engine
+    rows = claim_engine.load_claims_by_ids(conn, [claim_id])
+    if not rows:
+        return "", ""
+    row = rows[0]
+    person = ""
+    subject_id = str(row.get("subject_id") or "")
+    if subject_id and subject_id != "principal":
+        found = conn.execute(
+            "SELECT name FROM entities WHERE id = ?", (subject_id,)
+        ).fetchone()
+        if found is not None:
+            person = str(found["name"] or "")
+    old = str(row.get("value_text") or "")
+    object_id = str(row.get("object_entity_id") or "")
+    if object_id:
+        found = conn.execute(
+            "SELECT name FROM entities WHERE id = ?", (object_id,)
+        ).fetchone()
+        if found is not None:
+            old = str(found["name"] or "") or old
+    return person, old
+
+
+def _hide_replaced_line(ctx: dict, claim_id: str, payload: dict) -> None:
+    """A correction hides the line it replaced. The old row stays as history."""
+    conn = ctx.get("conn")
+    if conn is None or not claim_id:
+        return
+    person, old = _claim_party_names(conn, claim_id)
+    new = str(payload.get("what") or "")
+    if not old:
+        return
+    old_key = old.casefold()
+    new_key = new.casefold()
+    person_key = person.casefold()
+    hide_ids = []
+    for note in conn.execute(
+        "SELECT id, text FROM notebook_entries WHERE record_state = 'active' AND in_file = 1"
+    ):
+        text = str(note["text"] or "")
+        folded = text.casefold()
+        if old_key not in folded and not _same_vehicle(old_key, folded):
+            head = bound._vehicle_head(old)
+            if not head or head not in folded:
+                continue
+        if new_key and new_key in folded:
+            continue
+        if person_key and person_key not in folded:
+            words = bound.words(text)
+            if not words or words[0] not in {"he", "she", "him", "her", "his"}:
+                continue
+        hide_ids.append(note["id"])
+    if hide_ids:
+        notebook.hide_from_file(conn, notebook.profile_home(), hide_ids)
+
+
 def _revise(ctx: dict, target: str, payload: dict, kind: str) -> str:
     """Correct or end the one claim, using its row plus the words he just said."""
     try:
@@ -549,12 +967,27 @@ def _revise(ctx: dict, target: str, payload: dict, kind: str) -> str:
             else row["value_text"]
         ),
         "sensitivity": row["sensitivity"] or "ordinary",
-        "source_party_id": "principal",
-        "channel": "conversation",
-        "source_ref": "sess/%s/turn/%s/rev" % (ctx.get("session_id") or "", ctx.get("turn_id") or ""),
-        "lineage_root": "turn/%s" % (ctx.get("turn_id") or ""),
+        "source_party_id": row["source_party_id"] if kind == "end" else "principal",
+        "channel": row["channel"] if kind == "end" else "conversation",
+        "source_ref": (
+            row["source_ref"]
+            if kind == "end"
+            else "sess/%s/turn/%s/rev" % (ctx.get("session_id") or "", ctx.get("turn_id") or "")
+        ),
+        "lineage_root": (
+            row["lineage_root"]
+            if kind == "end"
+            else "turn/%s" % (ctx.get("turn_id") or "")
+        ),
         "observed_at": row["observed_at"],
     }
+    if kind == "end":
+        try:
+            from .. import time_context
+        except ImportError:
+            import time_context
+        spec["valid_to"] = time_context.marker_iso(time_context.capture_now())
+        spec["valid_to_basis"] = "stated"
     what = str(payload.get("what") or "")
     if kind == "correct" and what and row["object_kind"] == "entity":
         obj_kind = "vehicle" if row["predicate"] in {"owns", "uses", "leases"} else "person"
@@ -631,6 +1064,12 @@ _BARE_FILLER = {
 def _refuses_keep(message: str) -> bool:
     """Don't keep that, don't save that, and don't write that down never save."""
     return _norm(message) in _DONT_KEEP
+
+
+def _names_a_part(message: str) -> bool:
+    """A keep request that names a line or a part, rather than the sentence itself."""
+    tokens = set(_norm(message).split())
+    return bool(tokens.intersection({"line", "lines", "part", "parts", "bit", "thing"})) and "about" in tokens
 
 
 def _bare_request(message: str) -> bool:
@@ -800,12 +1239,24 @@ def _save(payload: dict, ctx: dict) -> str:
     else:
         outside.drop_ready_keep(session)
     pointing = payload.get("pointing") is True or str(payload.get("pointing") or "").strip().casefold() == "true"
+    if (
+        forced is None
+        and not pointing
+        and _bare_request(message)
+        and not _names_a_part(message)
+        and len(_held_sentences(session)) == 1
+    ):
+        pointing = True
     if forced is None and pointing:
         offered = str(payload.get("said") or payload.get("text") or "").strip()
         exact = _exact_shown_sentence(offered, session) if offered else None
         if exact is None:
             held = _held_sentences(session)
-            if len(held) == 1 and (not offered or _found(offered, message) or _bare_request(message)):
+            if len(held) == 1 and (
+                not offered
+                or _found(offered, message)
+                or (_bare_request(message) and not _names_a_part(message))
+            ):
                 exact = held[0]
         if exact is None:
             return _refuse("read_again", _OPEN_EMAIL)
@@ -830,11 +1281,13 @@ def _save(payload: dict, ctx: dict) -> str:
             "too_long",
             "Say you did not keep it. The sentence is too long to keep whole.",
         )
+    shown_channel = str(((attributed or {}).get("item") or {}).get("channel") or "")
     if (
         forced is None
         and attributed is not None
         and not attributed.get("his")
         and not _asks_to_keep(message)
+        and shown_channel not in {"text", "sms"}
     ):
         outside.offer_keep(session, str(attributed.get("stored") or ""))
         return _refuse(
@@ -891,27 +1344,44 @@ def _save(payload: dict, ctx: dict) -> str:
     text = attributed["stored"]
     proposal = dict(payload)
     proposal["said"] = text
-    # The stage is off, so a save does not ask the second check. Part 2 owns that call.
-    if str(proposal.get("predicate") or "") and not stages.allows(str(proposal.get("predicate") or "")):
+    if str(proposal.get("predicate") or "") and not stages.allows(
+        bound.map_predicate(str(proposal.get("predicate") or ""), text)
+    ):
         proposal["predicate"] = ""
+    stored_vehicles = _stored_vehicles(ctx.get("conn"))
     decision = bound.decide(
         proposal,
         text,
-        previous=str(ctx.get("previous_user_message") or ""),
+        previous=_previous_for_party(ctx),
         untrusted=not attributed.get("his"),
+        stored=stored_vehicles,
     )
+    if decision.get("reason") == "which_vehicle" and decision.get("ask"):
+        _remember_ask(ctx.get("conn"), str(ctx.get("session_id") or ""), str(decision.get("ask") or ""))
     if decision.get("parts"):
         part = decision["parts"][0]
         proposal["who"] = part["who"]
         proposal["what"] = part["what"]
         payload = proposal
     label = decision["label"]
+    if (
+        label != "claim"
+        and decision.get("reason") == "not_confirmed"
+        and attributed.get("his")
+        and bound.map_predicate(str(payload.get("predicate") or ""), text) == "parent_of"
+    ):
+        corrected = _parent_the_way_he_said(payload, text, ctx)
+        if corrected:
+            payload["who"] = corrected[0]
+            payload["what"] = corrected[1]
+            payload["predicate"] = "parent_of"
+            label = "claim"
     if op in _CHANGES and (payload.get("claims") or str(payload.get("predicate") or "")):
         if not bound.parties_in_words(
             str(payload.get("who") or ""),
             str(payload.get("what") or ""),
             text,
-            str(ctx.get("previous_user_message") or ""),
+            _previous_for_party(ctx),
         ):
             return _refuse("not_his_words", "Say you did not change it. That was not in his words.")
         found = _resolve_claim(
@@ -937,7 +1407,7 @@ def _save(payload: dict, ctx: dict) -> str:
             if meaning.agrees(
                 text,
                 str(payload.get("value_text") or text),
-                str(ctx.get("previous_user_message") or ""),
+                _previous_for_party(ctx),
                 not attributed.get("his"),
             ) == "yes":
                 return _dispatch_op(payload, ctx)
@@ -978,6 +1448,10 @@ def _save(payload: dict, ctx: dict) -> str:
             }
         )
     predicate = str(payload.get("predicate") or "")
+    if label == "claim" and predicate and stages.allows(predicate) and decision.get("ended"):
+        ended_result = _end_earlier_fact(payload, ctx, decision)
+        if ended_result is not None:
+            return ended_result
     if label == "claim" and predicate and stages.allows(predicate):
         stored = _store_claim(payload, ctx)
         try:
@@ -1011,7 +1485,7 @@ def _save(payload: dict, ctx: dict) -> str:
     if str((item or {}).get("label") or "").startswith("shown:"):
         # The name on the message is not a confirmed person, and it is not linked.
         subject = ""
-    if subject and subject.casefold() not in text.casefold() and subject.casefold() != "brian":
+    if subject and subject.casefold() not in text.casefold() and not bound._is_self(subject):
         subject = ""
     entity_id = ""
     if subject:
@@ -1052,15 +1526,12 @@ def _save(payload: dict, ctx: dict) -> str:
         source_label = resolved or source_channel or heard or "outside"
     else:
         in_file = 0 if source_label else 1
-    # The stage table is off. This does not write a claim.
-    if any(value is not None for value in stages.PREDICATE_STAGE.values()):
-        raise RuntimeError("stage switched on during phase 3A")
     result = notebook.save_entry(
         conn,
         notebook.profile_home(),
         text,
         sensitivity,
-        about=str(payload.get("about") or "brian_or_people"),
+        about=str(payload.get("about") or after_save_about()),
         session_id=session_id,
         task_id=str(ctx.get("task_id") or session_id),
         turn_id=_turn_for_save(ctx, session_id),

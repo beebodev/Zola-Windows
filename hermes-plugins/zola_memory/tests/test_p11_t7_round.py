@@ -318,13 +318,13 @@ class ForgetTests(unittest.TestCase):
         quoted = claim_writer.decide_stored(
             self.conn, "s-child", PAGE, coverage=cover, now=NOW, lineage_key="root-1",
         )
-        self.assertEqual(quoted["label"], "not_brian")
+        self.assertEqual(quoted["label"], "not_speaker")
         self.assertEqual(quoted["reason"], "forgotten")
         own = claim_writer.decide_stored(
             self.conn, "s-child", "My oil change is due in March", coverage=cover,
             now=NOW, lineage_key="root-1",
         )
-        self.assertEqual(own["label"], "brian")
+        self.assertEqual(own["label"], "speaker")
 
 
 if __name__ == "__main__":

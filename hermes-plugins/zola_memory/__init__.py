@@ -330,6 +330,8 @@ def _register_live_hooks(ctx) -> None:
     ctx.register_hook("pre_tool_call", command_forward.forward_pre_tool)
     ctx.register_hook("transform_tool_result", command_forward.forward_transform)
     ctx.register_hook("post_llm_call", command_forward.forward_post_llm)
+    if hasattr(ctx, "register_middleware"):
+        ctx.register_middleware("tool_execution", command_forward.forward_tool_execution)
 
 
 def _register_command_tools(ctx) -> None:

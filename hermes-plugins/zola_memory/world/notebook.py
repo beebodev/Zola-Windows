@@ -6,6 +6,8 @@ import hashlib
 import os
 import re
 import sqlite3
+import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -173,6 +175,22 @@ def _v1_name_key(words: List[str]) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def name_spoken(name: str, text: str) -> bool:
+    """True when the name is said as its own words, not as part of another word."""
+    wanted = [part for part in _WORD.findall((name or "").casefold()) if part]
+    if not wanted:
+        return False
+    words = _WORD.findall((text or "").casefold())
+    width = len(wanted)
+    for index in range(0, len(words) - width + 1):
+        piece = words[index : index + width]
+        if piece[:-1] == wanted[:-1] and (
+            piece[-1] == wanted[-1] or piece[-1] == wanted[-1] + "'s"
+        ):
+            return True
+    return False
+
+
 def name_key(phrase: str) -> str:
     """One key for a suppression, a set-aside, a save match, and a lift."""
     words = _without_leading_articles(_name_words(phrase))
@@ -248,9 +266,23 @@ def write_status(hermes_home: Path, *, ready: bool, startup_id: str, reason: str
         '{"ready":%s,"startup_id":"%s","reason":"%s"}\n'
         % ("true" if ready else "false", startup_id, reason)
     )
-    tmp = path.with_suffix(".json.tmp")
+    tmp = path.with_name(
+        "%s.%s.%s.tmp" % (path.name, os.getpid(), threading.get_ident())
+    )
     tmp.write_text(body, encoding="utf-8")
-    os.replace(tmp, path)
+    last = None
+    for attempt in range(8):
+        try:
+            os.replace(tmp, path)
+            return
+        except OSError as exc:
+            last = exc
+            time.sleep(0.01 * (attempt + 1))
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
+    raise last
 
 
 def read_status(hermes_home: Path) -> Dict[str, Any]:
@@ -322,8 +354,55 @@ def rendered_rows(conn: sqlite3.Connection) -> List[sqlite3.Row]:
             continue
         if str(row["name_key"] or "") in blocked:
             continue
+        if _shared_name_vehicle_line(conn, str(row["text"] or "")):
+            continue
         chosen.append(row)
     return chosen
+
+
+def _shared_name_vehicle_line(conn: sqlite3.Connection, text: str) -> bool:
+    """A car line stays out of the file while that person's name is shared."""
+    folded = (text or "").casefold()
+    if not folded:
+        return False
+    shared = [
+        str(row[0])
+        for row in conn.execute(
+            "SELECT name FROM entities WHERE status = 'active' AND kind = 'person' "
+            "GROUP BY name HAVING COUNT(*) > 1"
+        )
+        if str(row[0] or "").strip()
+    ]
+    if not shared:
+        return False
+    people = [
+        str(row[0])
+        for row in conn.execute(
+            "SELECT id FROM entities WHERE status = 'active' AND kind = 'person' AND name IN (%s)"
+            % ",".join("?" for _ in shared),
+            shared,
+        )
+    ]
+    heads = []
+    for person_id in people:
+        for claim in conn.execute(
+            "SELECT object_entity_id FROM claims WHERE subject_id = ? "
+            "AND predicate IN ('owns', 'uses') AND record_state = 'active' "
+            "AND object_entity_id IS NOT NULL",
+            (person_id,),
+        ):
+            name = conn.execute(
+                "SELECT name FROM entities WHERE id = ?",
+                (str(claim[0]),),
+            ).fetchone()
+            vehicle = str(name[0] if name else "")
+            parts = [
+                part for part in vehicle.casefold().split()
+                if part not in {"a", "an", "the", "my", "his", "her"}
+            ]
+            if parts:
+                heads.append(parts[-1])
+    return any(head and head in folded for head in heads)
 
 
 def _age_suffix(about_time: str, clock: datetime) -> str:
@@ -380,7 +459,11 @@ def kept_on(conn: sqlite3.Connection, day: str, include_private: bool = False) -
         label = str(row["source_label"] or "")
         if label.startswith("shown:"):
             label = label[len("shown:"):]
-        whose = label or channel or "Brian"
+        try:
+            from . import bound
+        except ImportError:
+            from world import bound
+        whose = label or channel or bound.speaker_name() or "him"
         came_from = _came_from(channel, label)
         line = recalled_line(row)
         if came_from and came_from not in line.casefold():
@@ -462,13 +545,17 @@ def recalled_line(row: Any) -> str:
     return "Kept. " + said_on(row) + text
 
 
+_AGE_SUFFIX = re.compile(r" · \d+ days?$")
+
+
 def stored_line(entry: str) -> str:
-    """The notebook text inside a rendered line. The date is not part of it."""
-    if entry.startswith("Said ") and len(entry) >= 17 and entry[15:17] == ". ":
-        day = entry[5:15]
+    """The notebook text inside a rendered line. The date and age are not part of it."""
+    text = entry
+    if text.startswith("Said ") and len(text) >= 17 and text[15:17] == ". ":
+        day = text[5:15]
         if day[4] == "-" and day[7] == "-" and day[:4].isdigit() and day[5:7].isdigit() and day[8:10].isdigit():
-            return entry[17:]
-    return entry
+            text = text[17:]
+    return _AGE_SUFFIX.sub("", text)
 
 
 def line_for(row: sqlite3.Row, clock: datetime) -> str:
@@ -485,6 +572,161 @@ def body_for(rows: Sequence[sqlite3.Row], target: str, clock: datetime) -> str:
         parts.extend(line_for(row, clock) for row in imported)
     parts.extend(line_for(row, clock) for row in saved)
     return store.ENTRY_DELIMITER.join(parts)
+
+
+def _row_stamp(row: Any) -> Tuple[str, str, str]:
+    return (
+        _field(row, "indexed_at"),
+        _field(row, "import_key"),
+        _field(row, "id"),
+    )
+
+
+def _entity_name(conn: sqlite3.Connection, entity_id: str) -> str:
+    if not entity_id or entity_id == "principal":
+        return ""
+    try:
+        row = conn.execute(
+            "SELECT name FROM entities WHERE id = ?", (entity_id,)
+        ).fetchone()
+    except sqlite3.Error:
+        return ""
+    if row is None:
+        return ""
+    return str(row["name"] or "").strip()
+
+
+def _judged_values(judged) -> list:
+    if isinstance(judged, list):
+        return judged
+    if isinstance(judged, dict):
+        return [judged]
+    return []
+
+
+def _family_vehicle_names(conn: sqlite3.Connection) -> set:
+    names = set()
+    try:
+        from . import believed
+    except ImportError:
+        from world import believed
+    try:
+        rows = conn.execute("SELECT id, name FROM entities").fetchall()
+    except sqlite3.Error:
+        return names
+    predicates = (
+        "parent_of",
+        "partner_of",
+        "owns",
+        "uses",
+        "running_state",
+        "in_shop",
+    )
+    for row in rows:
+        entity_id = str(row["id"] or "")
+        subject = str(row["name"] or "").strip()
+        if subject and subject != "principal":
+            subject_name = subject
+        else:
+            subject_name = ""
+        for predicate in predicates:
+            try:
+                judged = believed.believed(conn, entity_id, predicate)
+            except Exception:
+                continue
+            for item in _judged_values(judged):
+                if item.get("state") in (None, "unknown") or item.get("reason") == "ended":
+                    continue
+                if subject_name:
+                    names.add(subject_name)
+                value = item.get("value")
+                object_name = _entity_name(conn, str(value or ""))
+                if object_name:
+                    names.add(object_name)
+    return names
+
+
+def _identity_or_preference(text: str) -> bool:
+    folded = str(text or "").strip().casefold()
+    return folded.startswith("[identity]") or folded.startswith("[preference]")
+
+
+def _family_or_vehicle_line(text: str, names: set) -> bool:
+    blob = str(text or "")
+    folded = blob.casefold()
+    if any(name and name.casefold() in folded for name in names):
+        return True
+    try:
+        from . import bound
+    except ImportError:
+        from world import bound
+    if bound._vehicles(blob):
+        return True
+    return bool(set(bound.words(blob)) & bound._ROLE)
+
+
+def _newest_save_id(rows: Sequence[Any], target: str) -> str:
+    newest = None
+    for row in rows:
+        if _field(row, "target") != target or _field(row, "origin_class") != "save":
+            continue
+        if newest is None or _row_stamp(row) > _row_stamp(newest):
+            newest = row
+    return _field(newest, "id") if newest is not None else ""
+
+
+def _drop_band(row: Any, *, newest_id: str, names: set) -> int:
+    """Lower drops first. Show-first lines stay until the lower bands are gone."""
+    origin = _field(row, "origin_class")
+    text = _field(row, "text")
+    row_id = _field(row, "id")
+    try:
+        in_file = row["in_file"]
+    except (KeyError, IndexError, TypeError):
+        in_file = 1
+    if in_file is not None and int(in_file) == 0:
+        return 2
+    if row_id and row_id == newest_id:
+        return 100
+    if _identity_or_preference(text):
+        return 90
+    if _family_or_vehicle_line(text, names):
+        return 80
+    if origin == "unknown":
+        return 0
+    if origin == "notify":
+        return 1
+    return 3
+
+
+def fitted_rows(
+    conn: sqlite3.Connection,
+    rows: Sequence[Any],
+    target: str,
+    limit: int,
+    clock: datetime,
+) -> List[Any]:
+    """Rows for one file that fit the limit. The store is not changed."""
+    chosen = [row for row in rows if _field(row, "target") == target]
+    if len(body_for(chosen, target, clock)) <= limit:
+        return chosen
+    names = _family_vehicle_names(conn)
+    newest_id = _newest_save_id(chosen, target)
+    kept = list(chosen)
+    order = sorted(
+        kept,
+        key=lambda row: (
+            _drop_band(row, newest_id=newest_id, names=names),
+            _row_stamp(row),
+        ),
+    )
+    for row in order:
+        if len(body_for(kept, target, clock)) <= limit:
+            break
+        kept = [item for item in kept if _field(item, "id") != _field(row, "id")]
+    if len(body_for(kept, target, clock)) > limit:
+        return []
+    return kept
 
 
 _TEST_HOME: Optional[Path] = None
@@ -504,7 +746,17 @@ def profile_home() -> Path:
     return Path(get_hermes_home())
 
 
-_ABOUT = {"brian_or_people": store.TARGET_USER, "world": store.TARGET_MEMORY}
+def _about_target(about: str):
+    token = str(about or "")
+    if token == "world":
+        return store.TARGET_MEMORY
+    try:
+        from . import after_save
+    except ImportError:
+        from world import after_save
+    if token in {after_save.speaker_about(), "speaker_or_people"}:
+        return store.TARGET_USER
+    return None
 
 
 def save_entry(
@@ -526,7 +778,7 @@ def save_entry(
     ensure_entity=None,
     check_ran: int = 1,
 ) -> Dict[str, Any]:
-    """One notebook save. Sensitivity is required. A full notebook is refused."""
+    """One notebook save. Sensitivity is required. A full notebook still keeps the line."""
     # P11-T6: the old save rule runs on this text, then the store, then the renderer.
     cleaned = normalize_text(text)
     if not cleaned:
@@ -558,21 +810,29 @@ def save_entry(
             "If he asks to bring it back, call zola_forget_scope with scope bring_back "
             "and the same name, then save again only if he asks.",
         )
-    target = _ABOUT.get(str(about or ""))
+    held = conn.execute(
+        "SELECT record_state FROM notebook_entries WHERE text = ? AND record_state != 'active'",
+        (cleaned,),
+    ).fetchone()
+    if held is not None:
+        try:
+            from . import phrase_scope
+        except ImportError:
+            from world import phrase_scope
+        if phrase_scope._turn_asks_lift(session_id):
+            return _refused(
+                "use_bring_back",
+                "He asked to bring it back. Call zola_forget_scope with scope bring_back first.",
+            )
+        return _refused(
+            "suppressed",
+            "Say you did not keep it. That line is set aside. "
+            "If he asks to bring it back, call zola_forget_scope with scope bring_back first.",
+        )
+    target = _about_target(about)
     if target is None:
         return _refused("missing_about", "Say you did not keep it.")
     key = import_key(target, cleaned)
-    extra = {
-        "target": target,
-        "origin_class": "save",
-        "text": cleaned,
-        "about_time": "",
-        "sensitivity": sensitivity,
-        "subject_entity_id": "",
-        "name_key": "",
-    }
-    if sensitivity != "sensitive" and not fits(conn, hermes_home, extra=extra):
-        return _refused("notebook_full", "Say the notebook is full and you did not keep it.")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with store.locked(conn):
         conn.execute("BEGIN IMMEDIATE")
@@ -702,6 +962,27 @@ def latest_note_stamp(conn: sqlite3.Connection, session_id: str) -> str:
     return str(row["indexed_at"])
 
 
+def hide_from_file(conn: sqlite3.Connection, hermes_home: Path, entry_ids: Sequence[str]) -> int:
+    """Hide notes from the notebook file. The rows stay in the store."""
+    ids = [str(entry_id) for entry_id in entry_ids if entry_id]
+    if not ids:
+        return 0
+    hidden = 0
+    with store.locked(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        for entry_id in ids:
+            cur = conn.execute(
+                "UPDATE notebook_entries SET in_file = 0 "
+                "WHERE id = ? AND record_state = 'active' AND in_file = 1",
+                (entry_id,),
+            )
+            hidden += int(cur.rowcount or 0)
+        conn.commit()
+    if hidden:
+        render(conn, hermes_home)
+    return hidden
+
+
 def drop_session_text(conn: sqlite3.Connection, hermes_home: Path, session_id: str, text: str) -> bool:
     """Take back a note this session just saved. Used when a later word cancels the job."""
     cleaned = normalize_text(text)
@@ -818,10 +1099,12 @@ def _import_file_lines_before_write(conn: sqlite3.Connection, hermes_home: Path)
             except OSError:
                 continue
             try:
+                # Any line the store has held, including forgotten, set-aside,
+                # and lines the renderer left out, is not an outside edit.
                 known = {
                     str(row["text"])
                     for row in conn.execute(
-                        "SELECT text FROM notebook_entries WHERE target = ? AND record_state = 'active'",
+                        "SELECT text FROM notebook_entries WHERE target = ?",
                         (target,),
                     )
                 }
@@ -856,7 +1139,7 @@ def render(
     startup_id: str = "",
     block_target: str = "",
 ) -> Dict[str, Any]:
-    """Write both notebook files from the store. Never drops a stored entry."""
+    """Write both notebook files from the store. Omit lines to fit. Do not change the store."""
     # The lock covers the file check, the rows, both files, the seal row and the seal file.
     # It is re-entrant, so a caller that already holds it is fine.
     with store.locked(conn):
@@ -889,12 +1172,14 @@ def _render_locked(
     moment = clock or datetime.now(timezone.utc)
     user_limit, memory_limit = limits or char_limits(home)
     rows = rendered_rows(conn)
-    user_body = body_for(rows, store.TARGET_USER, moment)
-    memory_body = body_for(rows, store.TARGET_MEMORY, moment)
-    if len(user_body) > user_limit or len(memory_body) > memory_limit:
-        write_status(home, ready=False, startup_id=startup_id or str(os.getpid()), reason="import_overflow")
-        memlog.write_event("zola_memory.render_failed", reason="import_overflow")
-        return {"ok": False, "status": "import_overflow", "ready": False}
+    user_rows = fitted_rows(conn, rows, store.TARGET_USER, user_limit, moment)
+    memory_rows = fitted_rows(conn, rows, store.TARGET_MEMORY, memory_limit, moment)
+    user_body = body_for(user_rows, store.TARGET_USER, moment)
+    memory_body = body_for(memory_rows, store.TARGET_MEMORY, moment)
+    if len(user_body) > user_limit:
+        user_body = ""
+    if len(memory_body) > memory_limit:
+        memory_body = ""
     mem_dir = store.memories_dir(home)
     user_path = mem_dir / "USER.md"
     memory_path = mem_dir / "MEMORY.md"
@@ -973,6 +1258,7 @@ def _render_locked(
         return {"ok": False, "status": "seal", "ready": False}
     write_status(home, ready=True, startup_id=startup_id or str(os.getpid()), reason="ok")
     memlog.write_event("zola_memory.render", ok=True, reason="matched")
+    _refresh_live_prompt()
     return {
         "ok": True,
         "status": "matched",
@@ -981,6 +1267,37 @@ def _render_locked(
         "memory_chars": len(memory_body),
         "pair_id": pair,
     }
+
+
+_LIVE_AGENT = None
+
+
+def note_live_agent(agent) -> None:
+    """The open conversation, so a rewritten file is what the next turn reads."""
+    global _LIVE_AGENT
+    _LIVE_AGENT = agent
+
+
+def _refresh_live_prompt() -> None:
+    agent = _LIVE_AGENT
+    if agent is None:
+        return
+    try:
+        from agent.system_prompt import invalidate_system_prompt
+    except ImportError:
+        return
+    try:
+        invalidate_system_prompt(agent)
+    except Exception:
+        return
+    session_db = getattr(agent, "_session_db", None)
+    session_id = getattr(agent, "session_id", None)
+    if session_db is None or not session_id:
+        return
+    try:
+        session_db.update_system_prompt(str(session_id), None)
+    except Exception:
+        return
 
 
 def seal_matches(conn: sqlite3.Connection, hermes_home: Path) -> bool:
@@ -1001,8 +1318,27 @@ def seal_matches(conn: sqlite3.Connection, hermes_home: Path) -> bool:
     )
 
 
+def _query_words(text: str) -> List[str]:
+    return [word.replace("ou", "o") for word in _name_words(text)]
+
+
 def entry_matches_query(text: str, query: str) -> bool:
     if not query or not str(query).strip():
         return False
-    keys = set(run_keys(text))
-    return any(key in keys for key in run_keys(query))
+    held = set()
+    words = _query_words(text)
+    for size in range(1, 5):
+        for index in range(0, len(words) - size + 1):
+            run = words[index : index + size]
+            if not any(len(word) >= 5 for word in run):
+                continue
+            held.add(" ".join(run))
+    asked = _query_words(query)
+    for size in range(1, 5):
+        for index in range(0, len(asked) - size + 1):
+            run = asked[index : index + size]
+            if not any(len(word) >= 5 for word in run):
+                continue
+            if " ".join(run) in held:
+                return True
+    return False

@@ -82,6 +82,7 @@ DYNAMIC_SQL = (
     {"module": "proactive_store", "function": "_provisional_select", "detail": "items row change; one optional clause"},
     {"module": "proactive_store", "function": "list_unevaluated_phone_items", "detail": "SELECT; the filter is a fixed helper"},
     {"module": "proactive_store", "function": "list_surface_rows", "detail": "SELECT; the filter is a fixed helper"},
+    {"module": "world.notebook", "function": "_shared_name_vehicle_line", "detail": "SELECT; placeholders for the shared names already found"},
 )
 
 # Renamed away before the migration commits. Not a finished-schema table.
@@ -157,6 +158,9 @@ META_KEYS = (
     {"store": "memory", "key": "files_sha256", "writers": ("store", "fact_index", "world.notebook")},
     {"store": "memory", "key": "notebook_import_done", "writers": ("world.notebook_import",)},
     {"store": "memory", "key": "forget_hold", "writers": ("forget",)},
+    {"store": "memory", "key": "search_hides", "writers": ("forget",)},
+    {"store": "memory", "key": "pending_ask", "writers": ("world.save_gate",)},
+    {"store": "memory", "key": "pending_ask_session", "writers": ("world.save_gate",)},
     {
         "store": "memory",
         "key": "session_context_generations",

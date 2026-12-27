@@ -1503,7 +1503,7 @@ class ForgetProactiveTests(unittest.TestCase):
         ]
         self.assertEqual(ids, ["person:c_synyes"], listed)
         self.assertEqual(len(listed["groups"]), 1)
-        self.assertFalse(listed["groups"][0]["ask_brian"])
+        self.assertFalse(listed["groups"][0]["ask_speaker"])
         erased = self._forget("Yes", confirm=True, target_ids=ids)
         self.assertTrue(erased["ok"], erased)
         self.assertEqual(_must(erased), ["notifications_display_name", "texts_on_phone"])
@@ -1605,7 +1605,7 @@ class ForgetProactiveTests(unittest.TestCase):
             ]
             self.assertEqual(ids, ["person:c_bebo"], listed)
             self.assertEqual(len(listed["groups"]), 1)
-            self.assertFalse(listed["groups"][0]["ask_brian"])
+            self.assertFalse(listed["groups"][0]["ask_speaker"])
             erased = self._forget("Yes", confirm=True, target_ids=ids)
             self.assertTrue(erased["ok"], erased)
             self.assertIsNone(

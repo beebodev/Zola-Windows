@@ -49,7 +49,7 @@ DB_DIRNAME = "zola_memory"
 DB_FILENAME = "zola_memory.db"
 META_SCHEMA_VERSION = "schema_version"
 META_FILES_SHA256 = "files_sha256"
-# MEMFILE-GUARD: one-shot, content-free "tell Brian" flag. Not a copy of the notebook.
+# MEMFILE-GUARD: one-shot, content-free "tell the speaker" flag. Not a copy of the notebook.
 META_NOTEBOOK_NOTICE = "notebook_notice_pending"
 # Set once when a new database finds an old seal and we refuse to index the files.
 META_NOTEBOOK_REBUILD_HELD = "notebook_rebuild_held"
@@ -543,6 +543,7 @@ def migrate(conn: sqlite3.Connection) -> None:
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (META_SCHEMA_VERSION, "15"),
             )
+        identity._insert_anchors(conn)
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
@@ -902,9 +903,23 @@ def write_notebook_seal(hermes_home: Path, digest: str) -> None:
     """Store the content-free fingerprint next to the database. No notebook text."""
     path = notebook_seal_path(hermes_home)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(
+        "%s.%s.%s.tmp" % (path.name, os.getpid(), threading.get_ident())
+    )
     tmp.write_text(digest + "\n", encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+    last = None
+    for attempt in range(8):
+        try:
+            os.replace(tmp, path)
+            return
+        except OSError as exc:
+            last = exc
+            time.sleep(0.01 * (attempt + 1))
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
+    raise last
 
 
 def read_memory_file(path: Path) -> Tuple[str, bool]:

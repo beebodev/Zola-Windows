@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from typing import Any, Dict, Optional
@@ -41,7 +42,7 @@ def _work(provider: Any, kwargs: Dict[str, Any]) -> str:
     session_id = str(kwargs.get("session_id") or "")
     turn_id = str(kwargs.get("turn_id") or "")
     user_message = kwargs.get("user_message") if isinstance(kwargs.get("user_message"), str) else ""
-    if not forget_mod.is_brian_conversation(platform, parent):
+    if not forget_mod.is_speaker_conversation(platform, parent):
         return ""
     if not forget_mod.origin_allows_recall(
         query=user_message,
@@ -84,12 +85,39 @@ def _work(provider: Any, kwargs: Dict[str, Any]) -> str:
     return text
 
 
+def _note_open_conversation(notebook: Any, sid: str) -> None:
+    """Remember the open conversation. The hook itself runs on a plugin thread."""
+    starts = [sys._getframe()]
+    try:
+        starts.extend(sys._current_frames().values())
+    except Exception:
+        pass
+    seen = set()
+    for start in starts:
+        frame = start
+        while frame is not None:
+            marker = id(frame)
+            if marker in seen:
+                break
+            seen.add(marker)
+            agent = frame.f_locals.get("agent")
+            if agent is not None and getattr(agent, "session_id", None) == sid:
+                notebook.note_live_agent(agent)
+                return
+            frame = frame.f_back
+
+
 def pre_llm_call_hook(**kwargs: Any) -> Optional[Dict[str, str]]:
     t0 = time.perf_counter()
     sid = kwargs.get("session_id") or ""
     provider = registry.get(str(sid))
     if provider is None:
         return None
+    try:
+        from . import notebook
+    except ImportError:
+        from world import notebook
+    _note_open_conversation(notebook, str(sid))
     box: Dict[str, Any] = {}
     error: Dict[str, Exception] = {}
 

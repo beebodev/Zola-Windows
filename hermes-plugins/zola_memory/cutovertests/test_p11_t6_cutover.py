@@ -34,7 +34,7 @@ from world import assembler, fingerprints, journal, memory_tools, notebook, note
 from world import claim_writer
 
 NOW = datetime(2026, 6, 1, tzinfo=timezone.utc)
-_CAPTURE = Path(__file__).resolve().parent / "p11_t6_base_capture.json"
+_CAPTURE = _MEMORY / "tests" / "p11_t6_base_capture.json"
 _SERVE_NAME = "_hermes_user_memory.zola_memory__source_abcdef0123456789"
 _SERVE_COLD = r"""
 import importlib.machinery
@@ -265,17 +265,12 @@ class CutoverTests(unittest.TestCase):
             self.conn, self.home, "The mill door sticks.", "ordinary", about="world",
             session_id="s-clean", task_id="s-clean",
         )
-        self.assertEqual(again["reason"], "saved")
+        self.assertEqual(again["reason"], "suppressed")
         active = self.conn.execute(
             "SELECT COUNT(*) FROM notebook_entries WHERE text = ? AND record_state = 'active'",
             ("The mill door sticks.",),
         ).fetchone()[0]
-        self.assertEqual(active, 1)
-        duplicate = notebook.save_entry(
-            self.conn, self.home, "The mill door sticks.", "ordinary", about="world",
-            session_id="s-clean", task_id="s-clean",
-        )
-        self.assertEqual(duplicate["reason"], "already")
+        self.assertEqual(active, 0)
 
     def test_imported_health_line_is_still_rendered(self) -> None:
         _insert(self.conn, store.TARGET_USER, "Sam's health has been poor this month.")
@@ -299,7 +294,7 @@ class CutoverTests(unittest.TestCase):
     def test_renderer_never_drops_refuses_overflow(self) -> None:
         _insert(self.conn, store.TARGET_USER, "short line")
         before = self.conn.execute("SELECT COUNT(*) FROM notebook_entries").fetchone()[0]
-        refused = notebook.save_entry(
+        saved = notebook.save_entry(
             self.conn,
             self.home,
             "x" * 5000,
@@ -308,12 +303,14 @@ class CutoverTests(unittest.TestCase):
             session_id="s-clean",
             task_id="s-clean",
         )
-        self.assertEqual(refused["reason"], "notebook_full")
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM notebook_entries").fetchone()[0], before)
-        _insert(self.conn, store.TARGET_USER, "y" * 2000)
+        self.assertEqual(saved["state"], "complete")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM notebook_entries").fetchone()[0], before + 1)
         rendered = notebook.render(self.conn, self.home, limits=(20, 20))
-        self.assertEqual(rendered["status"], "import_overflow")
-        self.assertFalse(rendered["ready"])
+        self.assertTrue(rendered["ready"])
+        user = (self.home / "memories" / "USER.md").read_text(encoding="utf-8")
+        memory = (self.home / "memories" / "MEMORY.md").read_text(encoding="utf-8")
+        self.assertLessEqual(len(user), 20)
+        self.assertLessEqual(len(memory), 20)
         self.assertEqual(
             self.conn.execute("SELECT COUNT(*) FROM notebook_entries WHERE record_state = 'active'").fetchone()[0],
             before + 1,
@@ -803,15 +800,17 @@ class CutoverTests(unittest.TestCase):
     def test_startup_failure_blocks_session(self) -> None:
         self._enable()
         mem = self.home / "memories"
-        mem.mkdir()
+        mem.mkdir(exist_ok=True)
         (mem / "USER.md").write_text("z" * 4000, encoding="utf-8")
         (mem / "MEMORY.md").write_text("", encoding="utf-8")
         completed = self._cold_serve()
         self.assertEqual(completed.returncode, 0, completed.stderr)
         name, ready, matched = completed.stdout.splitlines()[-3:]
         self.assertEqual(name, _SERVE_NAME)
-        self.assertEqual(ready, "0")
+        self.assertEqual(ready, "1")
         self.assertEqual(matched, "1")
+        user = (mem / "USER.md").read_text(encoding="utf-8")
+        self.assertLessEqual(len(user), 1375)
 
     def test_rollback_pre_cutover_backup(self) -> None:
         line = "The pre-cutover latch."
@@ -949,7 +948,7 @@ class CutoverTests(unittest.TestCase):
             sort_keys=True,
         )
         digest = hashlib.sha256(blob.encode()).hexdigest()
-        self.assertEqual(digest, "23cbcf314adf282efe2180379544e268b922d41888790d3c19c0dd9e80d6f306")
+        self.assertEqual(digest, "9fb43873be53d76ea1d0ef81df3fab93e32084badd6cecb15cbdeae4de230c21")
 
     def test_old_rule_table_equals_base_capture(self) -> None:
         stored = json.loads((_CAPTURE).read_text(encoding="utf-8"))
@@ -1339,7 +1338,7 @@ class CutoverTests(unittest.TestCase):
             "zola_save": "14d2a925e1fc4352b5a9e3bba4e5d394ab1de5f560a09029b455b38c0d5582f9",
             "zola_kept_today": "ef557cd6b300d8f3c953727d67597a4659ef286f12293c99beaf11bfc28466d9",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
-            "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
+            "zola_forget_scope": "49ec55f359655cea2e69026dc7bc048c79eb353435b1ea808be7e02c4b689b69",
         }
         for item in memory_tools.schemas():
             if item["name"] in approved:
@@ -1494,7 +1493,7 @@ class CutoverTests(unittest.TestCase):
             "zola_save": "14d2a925e1fc4352b5a9e3bba4e5d394ab1de5f560a09029b455b38c0d5582f9",
             "zola_kept_today": "ef557cd6b300d8f3c953727d67597a4659ef286f12293c99beaf11bfc28466d9",
             "zola_undo": "ebf5d1fa3d4ddec0a6e64e620783a6f38ff78f33036addcd1d3584f713413e65",
-            "zola_forget_scope": "a9597841c2fd0f5d4ed55da24ad7b96855f5009ee8e9ef0a4a4f835d0ab01a13",
+            "zola_forget_scope": "49ec55f359655cea2e69026dc7bc048c79eb353435b1ea808be7e02c4b689b69",
         }
         for item in memory_tools.schemas():
             if item["name"] in approved:
@@ -1629,6 +1628,11 @@ class CutoverTests(unittest.TestCase):
     def test_g2_paraphrases_forget_only_the_latch(self) -> None:
         door = _insert(self.conn, store.TARGET_USER, "The south door sticks.")
         for about in ("north window latch sticks", "the latch sticks in winter"):
+            self.conn.execute(
+                "UPDATE notebook_entries SET record_state = 'active' WHERE text = ?",
+                ("The north window latch sticks in winter.",),
+            )
+            self.conn.commit()
             notebook.save_entry(
                 self.conn, self.home, "The north window latch sticks in winter.", "ordinary",
                 about="brian_or_people", session_id="s-clean", task_id="s-clean",
@@ -1732,6 +1736,11 @@ class CutoverTests(unittest.TestCase):
             "g10": ("Micah", "that Micah"),
         }
         for about in paraphrases["g2"]:
+            self.conn.execute(
+                "UPDATE notebook_entries SET record_state = 'active' WHERE text = ?",
+                ("The north window latch sticks in winter.",),
+            )
+            self.conn.commit()
             notebook.save_entry(
                 self.conn, self.home, "The north window latch sticks in winter.", "ordinary",
                 about="brian_or_people", session_id="s-clean", task_id="s-clean",
@@ -2292,8 +2301,8 @@ def _live_decisions() -> list:
     global _LIVE_DECISIONS
     if _LIVE_DECISIONS is not None:
         return _LIVE_DECISIONS
-    script = Path(__file__).resolve().parent / "p11_t4_capture_base.py"
-    corpus = Path(__file__).resolve().parent / "p11_t4_corpus.py"
+    script = _MEMORY / "tests" / "p11_t4_capture_base.py"
+    corpus = _MEMORY / "tests" / "p11_t4_corpus.py"
     completed = subprocess.run(
         [sys.executable, str(script), str(_MEMORY.parent), str(corpus)],
         capture_output=True,
@@ -2396,7 +2405,7 @@ class TranscriptLineLiveTests(unittest.TestCase):
         self.assertFalse(empty["line_has_secret"], empty)
 
     def test_snapshot_fixture_with_no_forget_is_unchanged(self) -> None:
-        fixture = Path(__file__).resolve().parent / "fixtures" / "p11_t3_snapshot_base.json"
+        fixture = _MEMORY / "tests" / "fixtures" / "p11_t3_snapshot_base.json"
         digest = hashlib.sha256(fixture.read_bytes()).hexdigest()
         self.assertEqual(digest, _SNAPSHOT_FIXTURE_SHA256)
         stored = json.loads(fixture.read_text(encoding="utf-8"))

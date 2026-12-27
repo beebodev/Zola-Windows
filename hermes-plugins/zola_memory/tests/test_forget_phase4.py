@@ -891,7 +891,7 @@ class TestForgetPhase4(_TempHome):
             p._conn, "ep-nimbus", "Status update on the Nimbus rollout window."
         )
 
-        # "Mara" — both Mara notebook facts, two groups, ask_brian
+        # "Mara" — both Mara notebook facts, two groups, ask_speaker
         p.on_turn_start(1, "Forget Mara")
         out = json.loads(
             p.handle_tool_call(
@@ -907,7 +907,7 @@ class TestForgetPhase4(_TempHome):
         ]
         self.assertEqual(len(mara_cands), 2)
         self.assertGreaterEqual(len(out["groups"]), 2)
-        self.assertTrue(all(g.get("ask_brian") for g in out["groups"]))
+        self.assertTrue(all(g.get("ask_speaker") for g in out["groups"]))
 
         # "Tobias car" → Tobias notebook_fact
         out2 = json.loads(
@@ -1019,7 +1019,7 @@ class TestForgetPhase4(_TempHome):
 
 
 class TestForgetGuardAskBrian(_TempHome):
-    """7-D-FIX: ask_brian_pending blocks memory remove/replace and confirm=true."""
+    """7-D-FIX: ask_speaker_pending blocks memory remove/replace and confirm=true."""
 
     def _multi_group_setup(self):
         p = self._provider(sid="guard-s1")
@@ -1045,9 +1045,9 @@ class TestForgetGuardAskBrian(_TempHome):
         p, out = self._multi_group_setup()
         self.assertTrue(out["ok"])
         self.assertGreaterEqual(len(out["groups"]), 2)
-        self.assertTrue(all(g.get("ask_brian") for g in out["groups"]))
+        self.assertTrue(all(g.get("ask_speaker") for g in out["groups"]))
         self.assertEqual(out["message"], forget.MSG_ASK_BRIAN_MULTI)
-        self.assertTrue(p._forget_state.ask_brian_pending)
+        self.assertTrue(p._forget_state.ask_speaker_pending)
 
         ep_ids = [
             c["id"]
@@ -1092,10 +1092,10 @@ class TestForgetGuardAskBrian(_TempHome):
 
     def test_next_brian_turn_allows_then_single_group_and_unknown_session(self) -> None:
         p, out = self._multi_group_setup()
-        self.assertTrue(p._forget_state.ask_brian_pending)
+        self.assertTrue(p._forget_state.ask_speaker_pending)
         # Next Brian turn ends ask (boundary only)
         p.on_turn_start(2, "The trip.")
-        self.assertFalse(p._forget_state.ask_brian_pending)
+        self.assertFalse(p._forget_state.ask_speaker_pending)
         # Hold/candidates remain for G-AUTHORITY confirm=true
         self.assertTrue(forget.hold_active(p._forget_state))
         self.assertIn("ep-bronco", p._forget_state.candidate_ids)
@@ -1146,7 +1146,7 @@ class TestForgetGuardAskBrian(_TempHome):
             )
         )
 
-        # single-group (ask_brian=false) → confirm=true not blocked by guard
+        # single-group (ask_speaker=false) → confirm=true not blocked by guard
         p2 = self._provider(sid="guard-s2")
         self._insert_episode(p2._conn, "ep-only", SYN_EP_VOLVO)
         p2.on_turn_start(1, "Forget the Volvo episode")
@@ -1158,8 +1158,8 @@ class TestForgetGuardAskBrian(_TempHome):
         )
         self.assertTrue(out2["ok"])
         self.assertEqual(len(out2["groups"]), 1)
-        self.assertFalse(out2["groups"][0].get("ask_brian"))
-        self.assertFalse(p2._forget_state.ask_brian_pending)
+        self.assertFalse(out2["groups"][0].get("ask_speaker"))
+        self.assertFalse(p2._forget_state.ask_speaker_pending)
         self.assertIsNone(
             forget.pre_tool_call_hook(
                 tool_name="forget_memory",

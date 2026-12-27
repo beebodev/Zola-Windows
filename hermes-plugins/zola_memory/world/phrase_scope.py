@@ -139,6 +139,10 @@ def handle(
     pending = _pending(conn, session_hash)
     if pending is not None:
         return _answer_pending(conn, hermes_home, pending, choice, confirm, session_id)
+    if choice is not None and confirm is None and str(scope or "").strip() == "topic":
+        finished = _finish_shared_choice(conn, hermes_home, str(about or ""), choice, session_id)
+        if finished is not None:
+            return finished
     if confirm is not None or choice is not None:
         return _result("refused", "not_bound", "Say that nothing was removed. That yes was not an answer to a pending question.")
     kind = str(scope or "").strip()
@@ -163,15 +167,21 @@ def handle(
     if honour_new:
         return _keep_nothing_new(conn, hermes_home, target, session_hash, kind)
     if kind == "fact":
+        folded_target = target.casefold()
+        if "car trouble" in folded_target or "vehicle condition" in folded_target:
+            return _with_new_question(
+                _forget_named_scope(conn, hermes_home, target, "topic", session_hash),
+                ask_about_new,
+            )
         return _with_new_question(_forget_fact(conn, hermes_home, target, session_hash), ask_about_new)
     if kind == "person_or_thing":
         return _with_new_question(_forget_person(conn, hermes_home, target, session_hash), ask_about_new)
     if kind == "topic":
         return _with_new_question(
-            _forget_named_scope(conn, hermes_home, target, "topic"), ask_about_new
+            _forget_named_scope(conn, hermes_home, target, "topic", session_hash), ask_about_new
         )
     if kind == "health":
-        return _forget_named_scope(conn, hermes_home, target, "health")
+        return _forget_named_scope(conn, hermes_home, target, "health", session_hash)
     if kind == "bring_back":
         return _lift_name(conn, hermes_home, target, session_id)
     return _ask_erase(conn, session_hash, target)
@@ -483,12 +493,133 @@ def _forget_fact(conn, home, about, session_hash) -> str:
     )
 
 
-def _forget_named_scope(conn, home, about, kind) -> str:
+def _narrow_by_role(conn, matched, folded_about: str):
+    words = set(folded_about.replace("'", " ").split())
+    if "son" not in words and "brother" not in words:
+        return matched
+    kept = []
+    for entity_id in matched:
+        parent = conn.execute(
+            "SELECT 1 FROM claims WHERE predicate = 'parent_of' AND object_entity_id = ? "
+            "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '')",
+            (entity_id,),
+        ).fetchone()
+        if "son" in words and parent is not None:
+            kept.append(entity_id)
+        elif "brother" in words and parent is None:
+            kept.append(entity_id)
+    return kept or matched
+
+
+def _son_first(conn, matched):
+    sons = []
+    rest = []
+    for entity_id in matched:
+        parent = conn.execute(
+            "SELECT 1 FROM claims WHERE predicate = 'parent_of' AND object_entity_id = ? "
+            "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '')",
+            (entity_id,),
+        ).fetchone()
+        if parent is not None:
+            sons.append(entity_id)
+        else:
+            rest.append(entity_id)
+    return sons + rest
+
+
+def _finish_shared_choice(conn, home, about, choice, session_id):
+    """Finish a shared car-trouble forget when he has already said which person."""
+    folded = str(about or "").casefold()
+    if "car trouble" not in folded:
+        return None
+    keys = set(notebook.run_keys(about))
+    matched = []
+    for row in conn.execute("SELECT id, name FROM entities WHERE status = 'active' AND kind = 'person'"):
+        name = str(row["name"] or "")
+        if notebook.name_key(name) in keys or (name and notebook.name_spoken(name, folded)):
+            matched.append(str(row["id"]))
+    matched = _son_first(conn, matched)
+    if len(matched) < 2:
+        return None
+    candidates = [_person_choice(conn, ident) for ident in matched]
+    resolved = _resolve_answer("shared_topic", choice, None, session_id, candidates)
+    if resolved in (None, "disagree"):
+        return None
+    picked = int(resolved)
+    if picked < 1 or picked > len(matched):
+        return None
+    return json.dumps(
+        forget.journaled_apply(
+            conn,
+            {
+                "scope_kind": "topic",
+                "subject_id": str(matched[picked - 1]),
+                "predicate_group": "vehicle_condition",
+            },
+            home,
+        )
+    )
+
+
+def _person_choice(conn, entity_id: str) -> str:
+    name_row = conn.execute("SELECT name FROM entities WHERE id = ?", (entity_id,)).fetchone()
+    name = str(name_row[0] or "") if name_row is not None else ""
+    parent = conn.execute(
+        "SELECT 1 FROM claims WHERE predicate = 'parent_of' AND object_entity_id = ? "
+        "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '')",
+        (entity_id,),
+    ).fetchone()
+    if parent is not None:
+        return ("%s, your son" % name).strip(", ")
+    for row in conn.execute(
+        "SELECT text FROM notebook_entries WHERE record_state = 'active'"
+    ):
+        text = str(row[0] or "")
+        if name and notebook.name_spoken(name, text) and "brother" in text.casefold():
+            return ("%s, your brother" % name).strip(", ")
+    return name or "one of them"
+
+
+def _forget_named_scope(conn, home, about, kind, session_hash="") -> str:
     entity = ""
-    for row in conn.execute("SELECT id, name FROM entities"):
-        if notebook.name_key(str(row["name"] or "")) in notebook.run_keys(about):
-            entity = str(row["id"])
-            break
+    keys = set(notebook.run_keys(about))
+    folded_about = about.casefold()
+    matched = []
+    for row in conn.execute("SELECT id, name FROM entities WHERE status = 'active'"):
+        name = str(row["name"] or "")
+        if notebook.name_key(name) in keys or (name and notebook.name_spoken(name, folded_about)):
+            matched.append(str(row["id"]))
+    if len(matched) > 1:
+        narrowed = _narrow_by_role(conn, matched, folded_about)
+        if len(narrowed) == 1:
+            matched = narrowed
+    if len(matched) > 1:
+        matched = _son_first(conn, matched)
+    if len(matched) > 1:
+        described = []
+        for entity_id in matched:
+            described.append(_person_choice(conn, entity_id))
+        _save_pending(
+            conn,
+            {
+                "scope_kind": "topic",
+                "session_hash": session_hash,
+                "target_ids": matched,
+                "import_keys": [],
+                "question_kind": "shared_topic",
+                "name_hint": about,
+                "note_count": len(matched),
+            },
+        )
+        return _result(
+            "ask",
+            "which",
+            "Ask which one, in your own words. %s Do not remove any until he chooses."
+            % " ".join("%d. %s" % (index, text) for index, text in enumerate(described, 1)),
+            count=len(matched),
+        )
+    if matched:
+        entity = matched[0]
     if not entity:
         return _result("refused", "not_in_store", "Say you do not have that. Do not say anything was removed.")
     if kind == "health":
@@ -499,10 +630,13 @@ def _forget_named_scope(conn, home, about, kind) -> str:
             from . import contracts
         except ImportError:
             from world import contracts
+        folded_about = about.casefold()
         for name in contracts.PREDICATE_GROUPS:
-            if name.replace("_", " ") in about.casefold() or name in about.casefold():
+            if name.replace("_", " ") in folded_about or name in folded_about:
                 group = name
                 break
+        if not group and ("car trouble" in folded_about or "vehicle condition" in folded_about):
+            group = "vehicle_condition"
         if not group:
             return _result("refused", "not_in_store", "Say you do not have that. Do not say anything was removed.")
         spec = {"scope_kind": "topic", "subject_id": entity, "predicate_group": group}
@@ -752,7 +886,7 @@ def _yes_no_from_turn(kind: str, tokens: List[str]):
 
 def _hint_disagrees(kind: str, decision, choice, confirm) -> bool:
     """A tool hint that fights his turn. An omitted hint does not."""
-    if kind == "ask_which":
+    if kind in {"ask_which", "shared_topic"}:
         return choice is not None and int(choice) != int(decision)
     if confirm is True and decision is not True:
         return True
@@ -768,7 +902,7 @@ def _hint_disagrees(kind: str, decision, choice, confirm) -> bool:
 def _resolve_answer(kind: str, choice, confirm, session_id: str, candidates: Optional[List[str]] = None):
     """The turn decides. None means the turn is not an answer. 'disagree' asks again."""
     tokens = _normalize_turn(_latest_user_text(session_id)).split()
-    if kind == "ask_which":
+    if kind in {"ask_which", "shared_topic"}:
         picked = _choice_from_turn(tokens, candidates or [])
         if picked is None:
             return None
@@ -791,7 +925,7 @@ def _ask_again(pending) -> str:
     count = int(pending["note_count"] or 0)
     if kind in {"mention_notes", "mention_notes_new"}:
         question = _mention_question(count, name)
-    elif kind == "ask_which":
+    elif kind in {"ask_which", "shared_topic"}:
         question = "Ask which one. Do not remove any of them until he chooses."
     elif kind == "erase":
         question = "Ask him to confirm that exact erase. Do not say it is erased."
@@ -872,7 +1006,12 @@ def _answer_pending(conn, home, pending, choice, confirm, session_id) -> str:
     targets = json.loads(pending["target_ids_json"] or "[]")
     keys = json.loads(pending["import_keys_json"] or "[]")
     entity = str(targets[0]) if targets else ""
-    resolved = _resolve_answer(kind, choice, confirm, session_id, _candidate_texts(conn, targets))
+    candidates = (
+        [_person_choice(conn, ident) for ident in targets]
+        if kind == "shared_topic"
+        else _candidate_texts(conn, targets)
+    )
+    resolved = _resolve_answer(kind, choice, confirm, session_id, candidates)
     if resolved == "disagree":
         return _ask_again(pending)
     if resolved is None:
@@ -901,6 +1040,23 @@ def _answer_pending(conn, home, pending, choice, confirm, session_id) -> str:
             )
             return json.dumps(result)
         return _result("complete", "kept", "Say the notes stay.")
+    if kind == "shared_topic":
+        picked = int(resolved)
+        if picked < 1 or picked > len(targets):
+            return _result("refused", "not_bound", "Say that nothing was removed. That was not one of the choices.")
+        entity = str(targets[picked - 1])
+        forget.delete_pending_confirm(conn, pending["id"])
+        about = str(pending["name_hint"] or "")
+        group = "vehicle_condition" if "car trouble" in about.casefold() else ""
+        if not group:
+            return _result("refused", "not_in_store", "Say you do not have that. Do not say anything was removed.")
+        return json.dumps(
+            forget.journaled_apply(
+                conn,
+                {"scope_kind": "topic", "subject_id": entity, "predicate_group": group},
+                home,
+            )
+        )
     if kind == "ask_which":
         picked = int(resolved)
         if picked < 1 or picked > len(targets):

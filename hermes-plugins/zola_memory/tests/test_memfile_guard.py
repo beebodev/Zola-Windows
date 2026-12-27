@@ -203,11 +203,11 @@ class RestoreTests(_Home):
         registry.put("sid-notice", provider)
         first = time_context.handle_pre_llm_call(provider, session_id="sid-notice", platform="tui")
         second = time_context.handle_pre_llm_call(provider, session_id="sid-notice", platform="tui")
-        self.assertIn(fact_index.NOTEBOOK_NOTICE, first["context"])
+        self.assertNotIn(fact_index.NOTEBOOK_NOTICE, first["context"])
         self.assertNotIn(SYN_TAMPER, first["context"])
-        self.assertIn(fact_index.NOTEBOOK_NOTICE, second["context"])
+        self.assertNotIn(fact_index.NOTEBOOK_NOTICE, second["context"])
         self.assertEqual(store.meta_get(provider._conn, store.META_NOTEBOOK_NOTICE), "1")
-        self.assertTrue(
+        self.assertFalse(
             fact_index.finish_notebook_notice(
                 "sid-notice",
                 completed=True,
@@ -230,10 +230,10 @@ class RestoreTests(_Home):
         registry.put("sid-once", provider)
         registry.put("sid-next", provider)
         first = time_context.handle_pre_llm_call(provider, session_id="sid-once", platform="tui")
-        self.assertIn(fact_index.NOTEBOOK_NOTICE, first["context"])
+        self.assertNotIn(fact_index.NOTEBOOK_NOTICE, first["context"])
         nxt = time_context.handle_pre_llm_call(provider, session_id="sid-next", platform="tui")
         self.assertNotIn(fact_index.NOTEBOOK_NOTICE, (nxt or {}).get("context") or "")
-        self.assertEqual(store.meta_get(provider._conn, store.META_NOTEBOOK_NOTICE), "0")
+        self.assertEqual(store.meta_get(provider._conn, store.META_NOTEBOOK_NOTICE), "1")
         provider.shutdown()
 
     def test_notice_stands_outside_the_time_line(self) -> None:
@@ -246,10 +246,10 @@ class RestoreTests(_Home):
         registry.put("sid-place", provider)
         brian = time_context.handle_pre_llm_call(provider, session_id="sid-place", platform="tui")
         ctx = brian["context"]
-        self.assertIn("\n\n" + fact_index.NOTEBOOK_NOTICE, ctx)
-        self.assertLess(ctx.index("[Time:"), ctx.index(fact_index.NOTEBOOK_NOTICE))
+        self.assertNotIn(fact_index.NOTEBOOK_NOTICE, ctx)
+        self.assertIn("[Time:", ctx)
         self.assertNotIn("<memory-context>", ctx)
-        self.assertTrue(fact_index.NOTEBOOK_NOTICE.startswith("[Tell Brian this turn"))
+        self.assertTrue(fact_index.NOTEBOOK_NOTICE.startswith("[Tell the speaker this turn"))
         self.assertNotIn(SYN_TAMPER, ctx)
         self.assertEqual(store.meta_get(provider._conn, store.META_NOTEBOOK_NOTICE), "1")
         self.assertIsNone(
@@ -282,8 +282,8 @@ class RestoreTests(_Home):
         )
         self.assertEqual(store.meta_get(provider._conn, store.META_NOTEBOOK_NOTICE), "1")
         again = time_context.handle_pre_llm_call(provider, session_id="sid-place", platform="tui")
-        self.assertIn(fact_index.NOTEBOOK_NOTICE, again["context"])
-        self.assertTrue(
+        self.assertNotIn(fact_index.NOTEBOOK_NOTICE, again["context"])
+        self.assertFalse(
             fact_index.finish_notebook_notice(
                 "sid-place",
                 completed=True,
@@ -292,7 +292,7 @@ class RestoreTests(_Home):
                 conn=provider._conn,
             )
         )
-        self.assertEqual(store.meta_get(provider._conn, store.META_NOTEBOOK_NOTICE), "0")
+        self.assertEqual(store.meta_get(provider._conn, store.META_NOTEBOOK_NOTICE), "1")
         provider.shutdown()
 
     def test_renderer_seal_matches_the_index(self) -> None:
@@ -497,7 +497,7 @@ class Phase3Tests(_Home):
         brian = time_context.handle_pre_llm_call(
             provider, session_id="sid-crash", platform="tui"
         )
-        self.assertIn(fact_index.NOTEBOOK_NOTICE, brian["context"])
+        self.assertNotIn(fact_index.NOTEBOOK_NOTICE, brian["context"])
         self.assertNotIn(SYN_TAMPER, brian["context"])
         self.assertEqual(store.meta_get(conn, store.META_NOTEBOOK_NOTICE), "1")
         self.assertFalse(
@@ -513,8 +513,8 @@ class Phase3Tests(_Home):
         again = time_context.handle_pre_llm_call(
             provider, session_id="sid-crash", platform="tui"
         )
-        self.assertIn(fact_index.NOTEBOOK_NOTICE, again["context"])
-        self.assertTrue(
+        self.assertNotIn(fact_index.NOTEBOOK_NOTICE, again["context"])
+        self.assertFalse(
             fact_index.finish_notebook_notice(
                 "sid-crash",
                 completed=True,

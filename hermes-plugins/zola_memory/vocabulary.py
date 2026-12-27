@@ -89,7 +89,7 @@ STORED_PREDICATES: Tuple[str, ...] = (
     "why_it_matters",
 )
 
-# Derived tokens use the _of form, plus the two vehicle phrases Brian kept.
+# Derived tokens use the _of form, plus the two vehicle phrases the speaker kept.
 DERIVED_TOKENS: Tuple[str, ...] = (
     "child_of",
     "sibling_of",

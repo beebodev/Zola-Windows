@@ -26,8 +26,8 @@ from world import claim_writer, heard, meaning, memory_tools, notebook, outside
 
 _GUARD = "hermes_plugins.zola_workspace.guards"
 _SOUL = (
-    "I write something down with my memory tool only when he asks me to keep, correct, or undo it. "
-    "When he asks, I confirm in a few words of my own."
+    "I use my memory tool myself only when he asks me to keep, correct, or undo something, "
+    "and then I confirm in a few words of my own."
 )
 
 
@@ -223,7 +223,7 @@ class QuietSaveTests(unittest.TestCase):
         listed = json.loads(memory_tools.handle("zola_kept_today", {"day": "2026-12-18"}))
         texts = [item["text"] for item in listed["notes"]]
         self.assertEqual(texts, [first])
-        self.assertEqual(listed["notes"][0]["whose"], "Brian")
+        self.assertEqual(listed["notes"][0]["whose"], "him")
         self.assertEqual(listed["private_count"], 1)
         blob = json.dumps(listed)
         self.assertNotIn("A private line.", blob)

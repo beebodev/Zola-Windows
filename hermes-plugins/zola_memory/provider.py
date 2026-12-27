@@ -204,8 +204,8 @@ class ZolaMemoryProvider(MemoryProvider):
         # P6-FORGET: Hermes add_provider reads schemas before initialize (platform unset) — P6-D06
         if not self._initialized:
             return [forget.FORGET_MEMORY_SCHEMA]
-        # After initialize: omit for non-Brian conversations (cron/parent); refuse still in handler
-        if not forget.is_brian_conversation(self._platform, self._parent_session_id):
+        # After initialize: omit for non-the speaker conversations (cron/parent); refuse still in handler
+        if not forget.is_speaker_conversation(self._platform, self._parent_session_id):
             return []
         return [forget.FORGET_MEMORY_SCHEMA]
 
@@ -395,7 +395,7 @@ class ZolaMemoryProvider(MemoryProvider):
             queued = False
             if (
                 self._conn is not None
-                and forget.is_brian_conversation(
+                and forget.is_speaker_conversation(
                     self._platform, self._parent_session_id
                 )
                 # P9-FIX-ARM: the permit matches this text; a remembered turn id is not used — P8-D02
