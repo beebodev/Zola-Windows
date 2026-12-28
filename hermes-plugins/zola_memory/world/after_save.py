@@ -1148,14 +1148,22 @@ def _already_in_message(conn, message: str) -> List[str]:
     if conn is None or not message:
         return []
     found = []
-    _forget, _memlog, store, _cw, _fp, _nb, _save_gate = _imports()
+    _forget, _memlog, store, _cw, _fp, _nb, save_gate = _imports()
     with store.locked(conn):
         rows = conn.execute(
             "SELECT text FROM notebook_entries WHERE record_state = 'active'"
         ).fetchall()
+    kept_message = save_gate.kept_words(message)
     for row in rows:
         text = str(row["text"] or "").strip()
-        if text and text in message and text not in found:
+        if not text or text in found:
+            continue
+        if (
+            text in message
+            or text.casefold() in message.casefold()
+            or save_gate._same_kept_line(text, message)
+            or save_gate._same_kept_line(text, kept_message)
+        ):
             found.append(text)
     return found
 

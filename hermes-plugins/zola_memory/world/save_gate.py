@@ -181,6 +181,73 @@ def _split_sentences(message: str) -> list[str]:
     return parts
 
 
+# Longest first. Optional "that" is in the longer form. A following comma is skipped after the match.
+_LEADING_KEEP = (
+    "make a note that",
+    "make a note",
+    "keep in mind that",
+    "keep in mind",
+    "do not forget that",
+    "don't forget that",
+    "dont forget that",
+    "do not forget",
+    "don't forget",
+    "dont forget",
+    "remember that",
+    "note that",
+    "save this",
+    "remember",
+    "note",
+)
+_REMEMBER_NOT_KEEP = frozenset({"when", "to", "if", "me"})
+
+
+def kept_words(text: str) -> str:
+    """His stored sentence, without a leading request to keep it. The rest stays word for word."""
+    stripped = str(text or "").strip()
+    if not stripped:
+        return stripped
+    folded = stripped.casefold()
+    for phrase in _LEADING_KEEP:
+        if not folded.startswith(phrase):
+            continue
+        rest = stripped[len(phrase) :]
+        if rest and rest[0] not in " \t,.:;":
+            continue
+        rest = rest.lstrip()
+        if rest[:1] in {",", ":"}:
+            rest = rest[1:].lstrip()
+        words = rest.split()
+        if len(words) >= 2 and words[0].casefold().rstrip("?.,!") == "to":
+            # A reminder to do something is not a fact to keep without the request.
+            return stripped
+        if phrase == "remember":
+            first = rest.split(None, 1)[0].casefold().rstrip("?.,!") if rest else ""
+            if not rest or first in _REMEMBER_NOT_KEEP:
+                return stripped
+        if phrase == "note":
+            after = stripped[len(phrase) :].lstrip()
+            if not after.startswith(","):
+                continue
+        if not rest:
+            return stripped
+        if rest[0].isalpha():
+            return rest[0].upper() + rest[1:]
+        return rest
+    return stripped
+
+
+def _same_kept_line(left: str, right: str) -> bool:
+    """True when two lines are the same kept sentence, with or without a leading request."""
+    a = " ".join(str(left or "").split())
+    b = " ".join(str(right or "").split())
+    if not a or not b:
+        return False
+    if a.casefold() == b.casefold():
+        return True
+    return kept_words(a).casefold() == kept_words(b).casefold()
+
+
 def _covering_sentences(message: str, said: str) -> str | None:
     """The sentences of his message that contain said. Empty when they exceed the cap."""
     needle = _norm(said)
@@ -400,7 +467,7 @@ def _attribute(payload: dict, ctx: dict):
         if stored.get("label") == "speaker" or (
             coverage == "none" and stored.get("reason") == "coverage_unknown"
         ):
-            return {"stored": said, "his": True, "item": None}
+            return {"stored": kept_words(said), "his": True, "item": None}
         # The only block is that the outside check could not run. Keep his sentence,
         # marked unchecked. A match with outside or forgotten text is never his.
         if stored.get("reason") == "coverage_unknown" and _found(said, str(ctx.get("user_message") or "")):
@@ -420,7 +487,7 @@ def _attribute(payload: dict, ctx: dict):
             except Exception:
                 kind = ""
             if kind not in ("present", "forgotten"):
-                return {"stored": said, "his": True, "item": None, "unchecked": True}
+                return {"stored": kept_words(said), "his": True, "item": None, "unchecked": True}
             matched_outside = True
     if item is not None:
         body = str(item.get("text") or "")
