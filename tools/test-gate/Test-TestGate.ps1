@@ -821,9 +821,20 @@ class T(unittest.TestCase):
         $floors = Join-Path $h.Root 'one-failure-floors.json'
         '{ "version":1, "suites": { "alpha": { "min_passed": 1, "allowed_skips": [] } } }' | Set-Content $floors -Encoding ASCII
         Commit-HarnessTree -Root $h.Root -Message 'one failure'
-        $r = Invoke-FakeGate -Harness $h -SuiteFile $suite -FloorsFile $floors
+        $prevBytecode = $env:PYTHONDONTWRITEBYTECODE
+        $env:PYTHONDONTWRITEBYTECODE = '1'
+        try {
+            $r = Invoke-FakeGate -Harness $h -SuiteFile $suite -FloorsFile $floors
+        } finally {
+            if ($null -eq $prevBytecode) { Remove-Item Env:PYTHONDONTWRITEBYTECODE -EA SilentlyContinue }
+            else { $env:PYTHONDONTWRITEBYTECODE = $prevBytecode }
+        }
         $row = @($r.Result.suites | Where-Object { $_.name -eq 'alpha' })[0]
         if ($row.failed -ne 1) { throw "failed=$($row.failed) passed=$($row.passed) reason=$($row.reason)" }
+        $left = @(git -C $h.Root status --porcelain)
+        if ($left.Count -gt 0 -or $r.ExitCode -ne 1 -or $r.Result.overall -ne 'FAIL') {
+            throw "fake repo drift: exit=$($r.ExitCode) overall=$($r.Result.overall) left=$($left -join ', ')"
+        }
         ($row.result -eq 'FAIL') -and ($row.passed -eq 1) -and ($row.exit_code -eq 1) -and ($row.reason -eq 'failures=1')
     } finally {
         Remove-Item -LiteralPath $h.Root -Recurse -Force -EA SilentlyContinue
