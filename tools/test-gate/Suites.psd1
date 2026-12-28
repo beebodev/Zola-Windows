@@ -79,6 +79,72 @@
             DiscoverT        = '.'
             ScriptRelative   = ''
             Command          = @()
+            UnittestModules  = @(
+                'tests.test_episodes_phase4'
+                'tests.test_forget_phase4'
+                'tests.test_p11_t0_census'
+                'tests.test_p11_t0_registry'
+                'tests.test_p11_t0_timing'
+                'tests.test_p11_t0_vocabulary'
+                'tests.test_p11_t1_identity'
+                'tests.test_p11_t2_claims'
+                'tests.test_p11_t3_b2_hooks'
+                'tests.test_p11_t3_origin'
+                'tests.test_p11_t4_fingerprints'
+                'tests.test_p11_t4_phase4'
+                'tests.test_p11_t4_pins'
+                'tests.test_p11_t5_forget'
+                'tests.test_p11_t5_phase5b'
+                'tests.test_p11_t5_pins'
+                'tests.test_p11_t7_keyed'
+                'tests.test_p11_t7_part2'
+                'tests.test_p11_t7_render_lock'
+                'tests.test_p11_t7_stop10'
+                'tests.test_p9_store_forget'
+                'tests.test_p9_store_origin'
+                'tests.test_zola_memory'
+            )
+        }
+        @{
+            Name             = 'zola_memory_b'
+            WorkingDirectory = 'hermes-plugins\zola_memory'
+            Kind             = 'unittest'
+            TimeoutSec       = 120
+            NeedsZolaClosed  = $false
+            PromoteOnly      = $false
+            NeedsPythonPath  = $true
+            NeedsAndroid     = $false
+            DiscoverS        = 'tests'
+            DiscoverT        = '.'
+            ScriptRelative   = ''
+            Command          = @()
+            UnittestModules  = @(
+                'tests.test_l6_hold_guard'
+                'tests.test_memfile_guard'
+                'tests.test_p11_t0_clock'
+                'tests.test_p11_t0_races'
+                'tests.test_p11_t2_schema'
+                'tests.test_p11_t3_extended'
+                'tests.test_p11_t3_pins'
+                'tests.test_p11_t4_locks'
+                'tests.test_p11_t4_remaining'
+                'tests.test_p11_t4_writer'
+                'tests.test_p11_t5_phase4'
+                'tests.test_p11_t5_scopes'
+                'tests.test_p11_t7_first_turn'
+                'tests.test_p11_t7_gate'
+                'tests.test_p11_t7_harness'
+                'tests.test_p11_t7_known'
+                'tests.test_p11_t7_maintain'
+                'tests.test_p11_t7_notebook_keep'
+                'tests.test_p11_t7_outside'
+                'tests.test_p11_t7_prefix'
+                'tests.test_p11_t7_retention'
+                'tests.test_p11_t7_round'
+                'tests.test_p11_t7_savelock'
+                'tests.test_p11_t7_stop11'
+                'tests.test_p11_t7_stop12'
+            )
         }
         @{
             Name             = 'zola_memory_cutover'

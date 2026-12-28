@@ -170,7 +170,10 @@ Write-GateDebug ("selected={0}" -f (($selected | ForEach-Object { $_.Name }) -jo
 foreach ($suite in $selected) {
     $name = $suite.Name
     Write-GateDebug "start suite $name"
-    $floor = $floorsDoc.suites.$name
+    $floor = $null
+    if ($floorNames -contains $name) {
+        $floor = $floorsDoc.suites.$name
+    }
     $logOut = Join-Path $runDir "$name.stdout.log"
     $logErr = Join-Path $runDir "$name.stderr.log"
     $suiteStart = Get-Date
@@ -267,7 +270,21 @@ foreach ($suite in $selected) {
                 $infra = "venv python missing: $hermesPython"
             } else {
                 $filePath = $hermesPython
-                $arguments = "-m unittest discover -s $($suite.DiscoverS) -t $($suite.DiscoverT) -v"
+                if ($suite.ContainsKey('UnittestModules')) {
+                    $moduleList = @($suite.UnittestModules | Where-Object { $_ })
+                    if ($moduleList.Count -eq 0) {
+                        $infra = 'UnittestModules is empty'
+                    } else {
+                        $bad = @($moduleList | Where-Object { $_ -notmatch '^[A-Za-z_][A-Za-z0-9_\.]*$' })
+                        if ($bad.Count -gt 0) {
+                            $infra = 'invalid unittest module name'
+                        } else {
+                            $arguments = "-m unittest -v " + ($moduleList -join ' ')
+                        }
+                    }
+                } else {
+                    $arguments = "-m unittest discover -s $($suite.DiscoverS) -t $($suite.DiscoverT) -v"
+                }
                 if ($suite.NeedsPythonPath) {
                     $extraEnv['PYTHONPATH'] = $hermesRoot
                 }

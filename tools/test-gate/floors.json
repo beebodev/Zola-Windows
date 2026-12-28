@@ -22,7 +22,12 @@
       ]
     },
     "zola_memory": {
-      "min_passed": 529,
+      "min_passed": 346,
+      "allowed_skips": [
+      ]
+    },
+    "zola_memory_b": {
+      "min_passed": 275,
       "allowed_skips": [
       ]
     },
@@ -77,7 +82,7 @@
       ]
     },
     "gate_self": {
-      "min_passed": 34,
+      "min_passed": 38,
       "allowed_skips": [
       ]
     }
