@@ -962,8 +962,9 @@ _PROD_SCRIPT = textwrap.dedent(
         live._conn.execute("DELETE FROM pending_confirms")
         live._conn.commit()
 
-        from hermes_plugins.zola_memory import identity
-        identity.propose_entity(live._conn, "Micah", "person")
+        import importlib
+        live_identity = importlib.import_module(type(live).__module__.rsplit(".", 1)[0] + ".identity")
+        live_identity.propose_entity(live._conn, "Micah", "person")
         live._conn.commit()
         erase_asked = call(
             "erase-ask",

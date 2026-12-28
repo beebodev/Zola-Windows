@@ -12,9 +12,11 @@ from typing import Any, Dict, List, Optional
 try:
     from .. import forget
     from .. import log as memlog
+    from .. import store as _store
 except ImportError:
     import forget
     import log as memlog
+    import store as _store
 
 try:
     from . import notebook
@@ -29,10 +31,11 @@ def _result(state: str, reason: str, guidance: str, **extra: Any) -> str:
 
 
 def _pending(conn: sqlite3.Connection, session_hash: str) -> Optional[sqlite3.Row]:
-    return conn.execute(
-        "SELECT * FROM pending_confirms WHERE session_hash = ? ORDER BY created_at DESC LIMIT 1",
-        (session_hash,),
-    ).fetchone()
+    with _store.locked(conn):
+        return conn.execute(
+            "SELECT * FROM pending_confirms WHERE session_hash = ? ORDER BY created_at DESC LIMIT 1",
+            (session_hash,),
+        ).fetchone()
 
 
 def _save_pending(conn: sqlite3.Connection, row: Dict[str, Any]) -> None:
@@ -56,24 +59,25 @@ def _save_pending(conn: sqlite3.Connection, row: Dict[str, Any]) -> None:
 
 
 def _seen(conn: sqlite3.Connection, session_id: str, channel: str) -> List[sqlite3.Row]:
-    columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
-    if "tool_name" in columns:
+    with _store.locked(conn):
+        columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+        if "tool_name" in columns:
+            return list(
+                conn.execute(
+                    "SELECT item_id, channel, turn_id, seen_at, tool_name FROM fingerprint_seen "
+                    "WHERE session_id = ? AND channel = ? AND state IN ('present', 'closed') "
+                    "ORDER BY seen_at DESC",
+                    (session_id, channel),
+                ).fetchall()
+            )
         return list(
             conn.execute(
-                "SELECT item_id, channel, turn_id, seen_at, tool_name FROM fingerprint_seen "
+                "SELECT item_id, channel, turn_id, seen_at FROM fingerprint_seen "
                 "WHERE session_id = ? AND channel = ? AND state IN ('present', 'closed') "
                 "ORDER BY seen_at DESC",
                 (session_id, channel),
             ).fetchall()
         )
-    return list(
-        conn.execute(
-            "SELECT item_id, channel, turn_id, seen_at FROM fingerprint_seen "
-            "WHERE session_id = ? AND channel = ? AND state IN ('present', 'closed') "
-            "ORDER BY seen_at DESC",
-            (session_id, channel),
-        ).fetchall()
-    )
 
 
 def _seen_tools(conn: sqlite3.Connection, session_id: str, tools: tuple) -> List[sqlite3.Row]:
@@ -99,9 +103,13 @@ _CHANNEL_TOOLS = {
 def _entries_mentioning(conn: sqlite3.Connection, name: str) -> List[str]:
     key = notebook.name_key(name)
     found = []
-    for row in conn.execute(
-        "SELECT import_key, text, subject_entity_id FROM notebook_entries WHERE record_state = 'active'"
-    ):
+    with _store.locked(conn):
+        rows = list(
+            conn.execute(
+                "SELECT import_key, text, subject_entity_id FROM notebook_entries WHERE record_state = 'active'"
+            )
+        )
+    for row in rows:
         if row["subject_entity_id"]:
             continue
         if key in notebook.run_keys(str(row["text"] or "")):
@@ -135,6 +143,33 @@ def handle(
     phrase: str = "",
 ) -> str:
     del phrase
+    # The forget tool reads the shared connection before journaled_apply takes the lock.
+    with _store.locked(conn):
+        return _handle_locked(
+            conn,
+            hermes_home,
+            scope=scope,
+            about=about,
+            count=count,
+            keep_nothing_new=keep_nothing_new,
+            session_id=session_id,
+            choice=choice,
+            confirm=confirm,
+        )
+
+
+def _handle_locked(
+    conn: sqlite3.Connection,
+    hermes_home: Path,
+    *,
+    scope: str = "",
+    about: str = "",
+    count: Optional[int] = None,
+    keep_nothing_new: bool = False,
+    session_id: str = "",
+    choice: Optional[int] = None,
+    confirm: Optional[bool] = None,
+) -> str:
     session_hash = forget._plain_hash(session_id or "none")
     pending = _pending(conn, session_hash)
     if pending is not None:
@@ -427,19 +462,20 @@ def _keep_nothing_new(conn, home, name, session_hash, kind: str) -> str:
 
 
 def _entity_id(conn, name: str) -> str:
-    row = conn.execute(
-        "SELECT id FROM entities WHERE lower(name) = ?",
-        (name.casefold(),),
-    ).fetchone()
-    if row:
-        return str(row["id"])
-    found = []
-    for candidate in conn.execute("SELECT id, name FROM entities"):
-        if notebook.name_key(str(candidate["name"] or "")) in notebook.run_keys(name):
-            found.append(str(candidate["id"]))
-    if len(found) == 1:
-        return found[0]
-    return ""
+    with _store.locked(conn):
+        row = conn.execute(
+            "SELECT id FROM entities WHERE lower(name) = ?",
+            (name.casefold(),),
+        ).fetchone()
+        if row:
+            return str(row["id"])
+        found = []
+        for candidate in conn.execute("SELECT id, name FROM entities"):
+            if notebook.name_key(str(candidate["name"] or "")) in notebook.run_keys(name):
+                found.append(str(candidate["id"]))
+        if len(found) == 1:
+            return found[0]
+        return ""
 
 
 def _forget_fact(conn, home, about, session_hash) -> str:
@@ -447,9 +483,13 @@ def _forget_fact(conn, home, about, session_hash) -> str:
     wanted = set(_content_words(about))
     candidates: List[tuple] = []
     if wanted:
-        for row in conn.execute(
-            "SELECT import_key, text FROM notebook_entries WHERE record_state = 'active'"
-        ):
+        with _store.locked(conn):
+            note_rows = list(
+                conn.execute(
+                    "SELECT import_key, text FROM notebook_entries WHERE record_state = 'active'"
+                )
+            )
+        for row in note_rows:
             text = str(row["text"] or "")
             words = set(_words(text))
             if not (wanted & words):
@@ -499,11 +539,12 @@ def _narrow_by_role(conn, matched, folded_about: str):
         return matched
     kept = []
     for entity_id in matched:
-        parent = conn.execute(
-            "SELECT 1 FROM claims WHERE predicate = 'parent_of' AND object_entity_id = ? "
-            "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '')",
-            (entity_id,),
-        ).fetchone()
+        with _store.locked(conn):
+            parent = conn.execute(
+                "SELECT 1 FROM claims WHERE predicate = 'parent_of' AND object_entity_id = ? "
+                "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '')",
+                (entity_id,),
+            ).fetchone()
         if "son" in words and parent is not None:
             kept.append(entity_id)
         elif "brother" in words and parent is None:
@@ -515,11 +556,12 @@ def _son_first(conn, matched):
     sons = []
     rest = []
     for entity_id in matched:
-        parent = conn.execute(
-            "SELECT 1 FROM claims WHERE predicate = 'parent_of' AND object_entity_id = ? "
-            "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '')",
-            (entity_id,),
-        ).fetchone()
+        with _store.locked(conn):
+            parent = conn.execute(
+                "SELECT 1 FROM claims WHERE predicate = 'parent_of' AND object_entity_id = ? "
+                "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '')",
+                (entity_id,),
+            ).fetchone()
         if parent is not None:
             sons.append(entity_id)
         else:
@@ -534,7 +576,9 @@ def _finish_shared_choice(conn, home, about, choice, session_id):
         return None
     keys = set(notebook.run_keys(about))
     matched = []
-    for row in conn.execute("SELECT id, name FROM entities WHERE status = 'active' AND kind = 'person'"):
+    with _store.locked(conn):
+        people = list(conn.execute("SELECT id, name FROM entities WHERE status = 'active' AND kind = 'person'"))
+    for row in people:
         name = str(row["name"] or "")
         if notebook.name_key(name) in keys or (name and notebook.name_spoken(name, folded)):
             matched.append(str(row["id"]))
@@ -562,18 +606,18 @@ def _finish_shared_choice(conn, home, about, choice, session_id):
 
 
 def _person_choice(conn, entity_id: str) -> str:
-    name_row = conn.execute("SELECT name FROM entities WHERE id = ?", (entity_id,)).fetchone()
-    name = str(name_row[0] or "") if name_row is not None else ""
-    parent = conn.execute(
-        "SELECT 1 FROM claims WHERE predicate = 'parent_of' AND object_entity_id = ? "
-        "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '')",
-        (entity_id,),
-    ).fetchone()
+    with _store.locked(conn):
+        name_row = conn.execute("SELECT name FROM entities WHERE id = ?", (entity_id,)).fetchone()
+        name = str(name_row[0] or "") if name_row is not None else ""
+        parent = conn.execute(
+            "SELECT 1 FROM claims WHERE predicate = 'parent_of' AND object_entity_id = ? "
+            "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '')",
+            (entity_id,),
+        ).fetchone()
+        notes = list(conn.execute("SELECT text FROM notebook_entries WHERE record_state = 'active'"))
     if parent is not None:
         return ("%s, your son" % name).strip(", ")
-    for row in conn.execute(
-        "SELECT text FROM notebook_entries WHERE record_state = 'active'"
-    ):
+    for row in notes:
         text = str(row[0] or "")
         if name and notebook.name_spoken(name, text) and "brother" in text.casefold():
             return ("%s, your brother" % name).strip(", ")
@@ -585,7 +629,9 @@ def _forget_named_scope(conn, home, about, kind, session_hash="") -> str:
     keys = set(notebook.run_keys(about))
     folded_about = about.casefold()
     matched = []
-    for row in conn.execute("SELECT id, name FROM entities WHERE status = 'active'"):
+    with _store.locked(conn):
+        named = list(conn.execute("SELECT id, name FROM entities WHERE status = 'active'"))
+    for row in named:
         name = str(row["name"] or "")
         if notebook.name_key(name) in keys or (name and notebook.name_spoken(name, folded_about)):
             matched.append(str(row["id"]))
@@ -671,7 +717,11 @@ def _forget_person(conn, home, name, session_hash) -> str:
         return json.dumps(forget.journaled_apply(conn, {"scope_kind": "archive", "entity_id": entity}, home))
     keys = []
     want = notebook.name_key(name)
-    for row in conn.execute("SELECT import_key, text FROM notebook_entries WHERE record_state = 'active'"):
+    with _store.locked(conn):
+        note_rows = list(
+            conn.execute("SELECT import_key, text FROM notebook_entries WHERE record_state = 'active'")
+        )
+    for row in note_rows:
         if want in notebook.run_keys(str(row["text"] or "")):
             keys.append(str(row["import_key"]))
     if not keys:
@@ -741,17 +791,24 @@ def _lift_name(conn, home, name, session_id: str) -> str:
         return _result("refused", "not_in_store", "Say you cannot bring that back. Do not say it returned.")
     wanted = set(notebook.match_keys(name))
     keys: List[str] = []
-    for row in conn.execute(
-        "SELECT DISTINCT name_key FROM suppression "
-        "WHERE lifted_at IS NULL AND name_key IS NOT NULL AND name_key != ''"
-    ):
+    with _store.locked(conn):
+        suppressed = list(
+            conn.execute(
+                "SELECT DISTINCT name_key FROM suppression "
+                "WHERE lifted_at IS NULL AND name_key IS NOT NULL AND name_key != ''"
+            )
+        )
+        aside = list(
+            conn.execute(
+                "SELECT DISTINCT name_key FROM notebook_entries "
+                "WHERE record_state = 'set_aside' AND name_key IS NOT NULL AND name_key != ''"
+            )
+        )
+    for row in suppressed:
         stored = str(row["name_key"])
         if stored in wanted:
             keys.append(stored)
-    for row in conn.execute(
-        "SELECT DISTINCT name_key FROM notebook_entries "
-        "WHERE record_state = 'set_aside' AND name_key IS NOT NULL AND name_key != ''"
-    ):
+    for row in aside:
         stored = str(row["name_key"])
         if stored in wanted and stored not in keys:
             keys.append(stored)
@@ -833,10 +890,11 @@ def _candidate_texts(conn, targets: List[str]) -> List[str]:
     claims = {str(row["id"]): str(row["value_text"] or "") for row in forget.active_claim_texts(conn)}
     texts = []
     for ident in targets:
-        row = conn.execute(
-            "SELECT text FROM notebook_entries WHERE import_key = ?",
-            (str(ident),),
-        ).fetchone()
+        with _store.locked(conn):
+            row = conn.execute(
+                "SELECT text FROM notebook_entries WHERE import_key = ?",
+                (str(ident),),
+            ).fetchone()
         if row is not None:
             texts.append(str(row["text"] or ""))
         else:
