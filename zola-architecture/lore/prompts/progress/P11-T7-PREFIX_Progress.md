@@ -135,4 +135,6 @@ Her answers did not quote `Remember that`. The reminder stayed whole.
 
 Committed tip `c1da9ef1235311231f2659d994eda0bca28df645`. One promote gate, Zola closed, first run `20261227-233206`: PASS. Diff: `zola-spikes\prompts\P11-T7-PREFIX.diff`.
 
-STOP. Do not merge. Closeout only on "proceed to commit and merge".
+## Review accepted
+
+Claude's review is accepted: the reminder guard keeps a leading request followed by `to` and a verb whole; the live table shows his input next to the stored text, including `Remember to mend the thatch awl.` stored whole; gate `20261227-233206` passed on its first run on `c1da9ef`. Commits after `c1da9ef` change only this progress doc, so that gate stands.
