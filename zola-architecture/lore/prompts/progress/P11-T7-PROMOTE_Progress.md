@@ -87,3 +87,19 @@ Claude's review of the `Zola.lnk` lock is accepted. Merge gate `20261228-091252`
 Commit `4d869ab` gives every shortcut file operation in the stable scripts a bounded retry when the file is in use: up to 10 attempts over about 5 seconds, then a clear `shortcut file in use` failure. Put-back rules are unchanged. Two script tests cover it: `shortcut-hold-released-after-1s-succeeds` and `shortcut-hold-past-bound-fails-and-putback`.
 
 `stable_scripts` passed 10/10 on `4d869ab` at floor 63. Full suites `20261228-103807` PASS. Promote gate `20261228-105956` PASS on its first run. Commits after `4d869ab` change only this progress doc, so that gate stands.
+
+## Later reviews accepted
+
+Claude's reviews of the following are accepted.
+
+- Shortcut retry `4d869ab`, recorded above.
+- Phone pipe race fix `f70f422` and `05ab0b3`, including the forced-gap test and `zola_phone` 20/20. Merge gate `20261228-112027` on `3ef9acd` had failed `test_pipe_secret`; that unpushed merge was discarded. `serve_pipe` now creates the next pipe instance before the worker can close the current one.
+- Surface timing and gate parser fixes `963ffbf`, including floors `zola_workspace` 631 and `gate_self` 40. The no-gap test uses the median of 7 turns. The gate summary reads the status after the last `Ran` line, so a failing suite's failure count matches its log and exit code.
+- `gate_self` drift fix `a52cc57`. The fake unittest repo stays clean during the gate self-test.
+- Shutdown joins background workers `1ec92c2`. Promote gate `20261228-125016` on `a52cc57` failed in `test_remember_that_keeps_the_email_as_the_senders` tearDown because the capture worker still held its own store connection. The last provider on a store now stops and joins its background workers, within a 2 second bound, before closing the store.
+
+Later task: the `zola_phone` client should verify the server process (`GetNamedPipeServerProcessId`) before sending the launch secret, since a same-user process can still add an instance.
+
+Gate `20261228-121914` does not count; another heavy test was running on the PC at the same time.
+
+Full suites `20261228-133037` PASS. Promote gate `20261228-134349` PASS on `1ec92c2`. Commits after `1ec92c2` change only this progress doc, so that gate stands. Dry run has not been run.
