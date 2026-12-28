@@ -137,4 +137,10 @@ No `InterfaceError`, `IndexError`, `database is locked`, or closed-database line
 
 Committed tip `5ee5692043c8cbc7b948f79e2ba7fa3e0c3b336d`. One promote gate, Zola closed, first run `20261227-200600`: PASS. Diff: `zola-spikes\prompts\P11-T7-SAVELOCK.diff`.
 
-STOP. Wait for review. Closeout only on "proceed to commit and merge".
+## Known issue: Remember-that prefix
+
+The live check stored the third fact with the spoken prefix, for example `Remember that The cider loft door sticks.` The same unit save on `b622db1` stores that prefix too. His line was `Remember that The cider loft door sticks.` Saving with `said` set to that whole line, or to `The cider loft door sticks.`, stored `Remember that The cider loft door sticks.` on both `b622db1` and this branch. This branch did not cause it.
+
+`save_gate._covering_sentences` (`world/save_gate.py` line 184) returns the sentence of his message that contains `said`. `_attribute` then keeps that sentence (`said = covered`, line 381 on this branch, line 380 on `b622db1`). The note is written from `attributed["stored"]` (line 1378 on this branch, line 1344 on `b622db1`). Fix before P11-T7-PROMOTE.
+
+Claude's review v1.0 is accepted.
