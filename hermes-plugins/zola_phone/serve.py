@@ -124,8 +124,14 @@ def serve_pipe(engine: Engine, stop: threading.Event, handle=None) -> None:
             else:
                 time.sleep(0.05)
                 continue
+        # P11-T7-PROMOTE: the next instance exists before the worker can close this one — P10-D12
+        try:
+            upcoming = create_pipe(name, first=False)
+        except pywintypes.error:
+            win32file.CloseHandle(handle)
+            raise
         threading.Thread(target=_serve_client, args=(engine, handle), daemon=True).start()
-        handle = create_pipe(name, first=False)
+        handle = upcoming
     win32file.CloseHandle(handle)
 
 
