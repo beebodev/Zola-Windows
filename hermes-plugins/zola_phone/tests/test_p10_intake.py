@@ -464,15 +464,17 @@ class IntakeTests(unittest.TestCase):
             try:
                 real_serve(engine, handle)
             finally:
-                worker_closed.set()
+                if engine is self.engine:
+                    worker_closed.set()
 
         def tracked_thread(*args, **kwargs):
             thread = threading.Thread(*args, **kwargs)
-            workers.append(thread)
+            if kwargs.get("args", (None,))[0] is self.engine:
+                workers.append(thread)
             return thread
 
         def gated_create(pipe_name, *, first=False):
-            if not first and "handoff" not in claims:
+            if pipe_name == name and not first and "handoff" not in claims:
                 if workers:
                     serving.wait(10)
                     claims["serving"] = _other_process_claim(pipe_name)
@@ -511,11 +513,14 @@ class IntakeTests(unittest.TestCase):
                 except Exception:
                     pass
                 server.join(5)
+                for worker in workers:
+                    worker.join(5)
         self.assertEqual(replies[0]["link_state"], "not_paired")
         for stage in ("handoff", "serving", "after"):
             self.assertTrue(claims[stage].startswith("refused"), "%s: %s" % (stage, claims[stage]))
 
         self.assertFalse(server.is_alive())
+        self.assertFalse(any(worker.is_alive() for worker in workers))
         squatter = create_pipe(name, first=True)
         startup = []
 
