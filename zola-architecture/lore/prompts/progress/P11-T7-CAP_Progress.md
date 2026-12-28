@@ -154,4 +154,12 @@ No unittest FAILED or ERROR.
 
 Promote gate `-Promote` on `f6a6b658e6b43ea277f261ddfacd721437d85520`, dirty false, Zola closed. OVERALL PASS exit 0. First run on that commit. Run `20261227-125013`. Logs `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261227-125013`.
 
-STOP. Do not merge.
+## Review v1.1
+
+Claude's review v1.1 is closed. `b0e2d0d` differs from `f6a6b65` only in this progress file.
+
+The two-saves failure is pre-existing. `test_two_saves_at_once_land_in_the_store_and_the_files` failed 7 / 50 alone on `da9eb38` and 6 / 50 alone on the tip. The failing stacks show only the test's two saver threads, never after_save, capture, or drain. The test opens its own `self.conn`. It does not use `provider._conn`. One saver raises `InterfaceError('bad parameter or other API misuse')` at the unlocked held-row read, `notebook.py` line 813. The other saver is often already in `render`. Some isolated failures are `IndexError('tuple index out of range')` in `forget.save_name_blocked`, also before `store.locked`. Logs: `zola-spikes\scratch\p11_t7_two_saves_fifty\`, dumps `zola-spikes\scratch\p11_t7_two_saves_alone_dumps\`.
+
+Known issue, fix before `P11-T7-PROMOTE`: `notebook.save_entry` (line 813) and `forget.save_name_blocked` read before `store.locked`, so two saves at once can fail.
+
+Brian said proceed to commit and merge. P11-T7-CAP only. No promotion. Notebook limits stay 4000 / 4400. Hermes stays at `345cd2b`. Stable is not touched.
