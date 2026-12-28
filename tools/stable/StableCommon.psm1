@@ -501,6 +501,55 @@ function Get-ObservedPreStableLaunch {
     }
 }
 
+function Test-ShortcutFileInUse {
+    param($ErrorRecord)
+    $ex = $ErrorRecord.Exception
+    while ($null -ne $ex) {
+        $msg = [string]$ex.Message
+        if ($msg -match 'being used by another process' -or
+            $msg -match 'cannot access the file' -or
+            $msg -match 'Unable to save shortcut') {
+            return $true
+        }
+        if ($ex.HResult -eq -2147024864) { return $true }
+        $ex = $ex.InnerException
+    }
+    return $false
+}
+
+function Invoke-ShortcutFileOperation {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][scriptblock]$Operation
+    )
+    $attempts = 10
+    $delayMs = 500
+    for ($i = 1; $i -le $attempts; $i++) {
+        try {
+            return & $Operation
+        } catch {
+            if (-not (Test-ShortcutFileInUse $_)) { throw }
+            if ($i -ge $attempts) {
+                throw "shortcut file in use after $attempts attempts: $Path"
+            }
+            Start-Sleep -Milliseconds $delayMs
+        }
+    }
+}
+
+function Get-ShortcutSha256Hex {
+    param([Parameter(Mandatory)][string]$Path)
+    return Invoke-ShortcutFileOperation -Path $Path -Operation {
+        $prevEa = $ErrorActionPreference
+        $ErrorActionPreference = 'Stop'
+        try {
+            Get-FileSha256Hex -Path $Path
+        } finally {
+            $ErrorActionPreference = $prevEa
+        }
+    }
+}
+
 function New-ShortcutZola {
     param(
         [Parameter(Mandatory)][string]$LinkPath,
@@ -511,26 +560,32 @@ function New-ShortcutZola {
     if (-not (Test-Path -LiteralPath $dir)) {
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
     }
-    $w = New-Object -ComObject WScript.Shell
-    $sc = $w.CreateShortcut($LinkPath)
-    $sc.TargetPath = "$TargetPath"
-    $sc.WorkingDirectory = "$WorkDir"
-    $sc.Save()
+    Invoke-ShortcutFileOperation -Path $LinkPath -Operation {
+        $w = New-Object -ComObject WScript.Shell
+        $sc = $w.CreateShortcut($LinkPath)
+        $sc.TargetPath = "$TargetPath"
+        $sc.WorkingDirectory = "$WorkDir"
+        $sc.Save()
+    } | Out-Null
 }
 
 function Remove-ShortcutIfExists {
     param([string]$LinkPath)
     if (Test-Path -LiteralPath $LinkPath) {
-        Remove-Item -LiteralPath $LinkPath -Force
+        Invoke-ShortcutFileOperation -Path $LinkPath -Operation {
+            Remove-Item -LiteralPath $LinkPath -Force
+        } | Out-Null
     }
 }
 
 function Get-ShortcutTargetOrNull {
     param([string]$LinkPath)
     if (-not (Test-Path -LiteralPath $LinkPath)) { return $null }
-    $w = New-Object -ComObject WScript.Shell
-    $sc = $w.CreateShortcut($LinkPath)
-    return $sc.TargetPath
+    return Invoke-ShortcutFileOperation -Path $LinkPath -Operation {
+        $w = New-Object -ComObject WScript.Shell
+        $sc = $w.CreateShortcut($LinkPath)
+        return $sc.TargetPath
+    }
 }
 
 function Test-IsCredentialRelPath {
@@ -602,15 +657,19 @@ function Save-ShortcutBytesBefore {
     $prog = Get-ProgramsShortcutPath -ProgramsDir $ProgramsDir
     if (Test-Path -LiteralPath $desk) {
         $dst = Join-Path $dir 'Desktop-Zola.lnk'
-        Copy-Item -LiteralPath $desk -Destination $dst -Force
+        Invoke-ShortcutFileOperation -Path $desk -Operation {
+            Copy-Item -LiteralPath $desk -Destination $dst -Force
+        } | Out-Null
         $result.desktop.present = $true
-        $result.desktop.sha256 = (Get-FileSha256Hex $dst)
+        $result.desktop.sha256 = (Get-ShortcutSha256Hex $dst)
     }
     if (Test-Path -LiteralPath $prog) {
         $dst = Join-Path $dir 'Programs-Zola.lnk'
-        Copy-Item -LiteralPath $prog -Destination $dst -Force
+        Invoke-ShortcutFileOperation -Path $prog -Operation {
+            Copy-Item -LiteralPath $prog -Destination $dst -Force
+        } | Out-Null
         $result.programs.present = $true
-        $result.programs.sha256 = (Get-FileSha256Hex $dst)
+        $result.programs.sha256 = (Get-ShortcutSha256Hex $dst)
     }
     return $result
 }
@@ -644,7 +703,9 @@ function Restore-ShortcutBytes {
         $src = Join-Path $dir 'Desktop-Zola.lnk'
         $d = Split-Path -Parent $desk
         if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
-        Copy-Item -LiteralPath $src -Destination $desk -Force
+        Invoke-ShortcutFileOperation -Path $desk -Operation {
+            Copy-Item -LiteralPath $src -Destination $desk -Force
+        } | Out-Null
     } else {
         Remove-ShortcutIfExists $desk
     }
@@ -652,7 +713,9 @@ function Restore-ShortcutBytes {
         $src = Join-Path $dir 'Programs-Zola.lnk'
         $d = Split-Path -Parent $prog
         if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
-        Copy-Item -LiteralPath $src -Destination $prog -Force
+        Invoke-ShortcutFileOperation -Path $prog -Operation {
+            Copy-Item -LiteralPath $src -Destination $prog -Force
+        } | Out-Null
     } else {
         Remove-ShortcutIfExists $prog
     }
@@ -676,13 +739,13 @@ function Test-ShortcutHashesMatch {
     $progPresent = [bool]$Meta.programs_present
     if ($deskPresent) {
         if (-not (Test-Path -LiteralPath $desk)) { return $false }
-        if ((Get-FileSha256Hex $desk) -ne $Meta.desktop_sha_expected) { return $false }
+        if ((Get-ShortcutSha256Hex $desk) -ne $Meta.desktop_sha_expected) { return $false }
     } else {
         if (Test-Path -LiteralPath $desk) { return $false }
     }
     if ($progPresent) {
         if (-not (Test-Path -LiteralPath $prog)) { return $false }
-        if ((Get-FileSha256Hex $prog) -ne $Meta.programs_sha_expected) { return $false }
+        if ((Get-ShortcutSha256Hex $prog) -ne $Meta.programs_sha_expected) { return $false }
     } else {
         if (Test-Path -LiteralPath $prog) { return $false }
     }
@@ -1298,7 +1361,7 @@ Export-ModuleMember -Function @(
     'Get-PromotionsPluginHashMap', 'Get-LivePluginHashMap', 'Compare-PluginSets',
     'Test-MutexHeld', 'Get-ZolaRunningStatus', 'Assert-ZolaNotRunning',
     'Get-ObservedPreStableLaunch', 'New-ShortcutZola', 'Remove-ShortcutIfExists',
-    'Get-ShortcutTargetOrNull', 'Test-IsCredentialRelPath', 'Get-CredentialListDescription',
+    'Get-ShortcutTargetOrNull', 'Get-ShortcutSha256Hex', 'Test-IsCredentialRelPath', 'Get-CredentialListDescription',
     'Get-PromotionScriptsState', 'Save-ShortcutBytesBefore', 'Restore-ShortcutBytes',
     'Test-ShortcutHashesMatch', 'ConvertTo-HashStringMap', 'Normalize-StringList',
     'Test-StringListsEqualSorted', 'Test-PluginDiffMatchesPrepare', 'Invoke-ProfileBackup',

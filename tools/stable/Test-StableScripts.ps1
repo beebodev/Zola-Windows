@@ -1306,6 +1306,151 @@ try {
     }
 } catch { Bad 'v2-local-edit-ignores-git-dir' $_ }
 
+function Start-ShortcutHold([string]$Path, [int]$HoldMs = 0, [string]$ReleasePath = '') {
+    $ready = Join-Path $env:TEMP ('lnk-hold-ready-' + [guid]::NewGuid().ToString('N'))
+    Register-ScratchItem $ready
+    $job = Start-Job -ScriptBlock {
+        param($Path, $HoldMs, $Ready, $ReleasePath)
+        $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        Set-Content -LiteralPath $Ready -Value 'held' -NoNewline
+        if ($ReleasePath) {
+            $deadline = (Get-Date).AddSeconds(40)
+            while (-not (Test-Path -LiteralPath $ReleasePath)) {
+                if ((Get-Date) -gt $deadline) { break }
+                Start-Sleep -Milliseconds 50
+            }
+        } else {
+            Start-Sleep -Milliseconds $HoldMs
+        }
+        $fs.Close()
+        $fs.Dispose()
+    } -ArgumentList $Path, $HoldMs, $ready, $ReleasePath
+    $deadline = (Get-Date).AddSeconds(8)
+    while (-not (Test-Path -LiteralPath $ready)) {
+        if ((Get-Date) -gt $deadline) { throw "shortcut hold did not start: $Path" }
+        Start-Sleep -Milliseconds 50
+    }
+    return $job
+}
+
+try {
+    $fx = New-Fixture 'lnk-retry'
+    $desk = Join-Path $fx.Desktop 'Zola.lnk'
+    New-ShortcutZola -LinkPath $desk -TargetPath 'C:\before\Zola.Client.exe' -WorkDir 'C:\before'
+    $job = Start-ShortcutHold -Path $desk -HoldMs 1000
+    try {
+        New-ShortcutZola -LinkPath $desk -TargetPath 'C:\after\Zola.Client.exe' -WorkDir 'C:\after'
+        $target = Get-ShortcutTargetOrNull $desk
+        if ($target -eq 'C:\after\Zola.Client.exe') {
+            Ok 'shortcut-hold-released-after-1s-succeeds'
+        } else {
+            Bad 'shortcut-hold-released-after-1s-succeeds' "target=$target"
+        }
+    } finally {
+        Wait-Job -Job $job -Timeout 10 | Out-Null
+        Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+    }
+} catch { Bad 'shortcut-hold-released-after-1s-succeeds' $_ }
+
+try {
+    $fx = New-Fixture 'lnk-bound'
+    New-ShortcutZola -LinkPath (Join-Path $fx.Desktop 'Zola.lnk') -TargetPath 'C:\old\Zola.Client.exe' -WorkDir 'C:\old'
+    New-ShortcutZola -LinkPath (Join-Path $fx.Programs 'Zola.lnk') -TargetPath 'C:\old\Zola.Client.exe' -WorkDir 'C:\old'
+    $beforeDesk = Get-FileSha256Hex (Join-Path $fx.Desktop 'Zola.lnk')
+    $beforeProg = Get-FileSha256Hex (Join-Path $fx.Programs 'Zola.lnk')
+    Invoke-SynPrepare -fx $fx
+    $release = Join-Path $env:TEMP ('lnk-hold-release-' + [guid]::NewGuid().ToString('N'))
+    $ready = Join-Path $env:TEMP ('lnk-hold-ready-' + [guid]::NewGuid().ToString('N'))
+    Register-ScratchItem $release
+    Register-ScratchItem $ready
+    $holder = New-TrackedTempFile 'lnk-hold-'
+    $holder = [IO.Path]::ChangeExtension($holder, '.ps1')
+    Register-ScratchItem $holder
+    @'
+param([string]$Path, [string]$Ready, [string]$ReleasePath)
+$fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+try {
+    Set-Content -LiteralPath $Ready -Value 'held' -NoNewline
+    $deadline = (Get-Date).AddSeconds(40)
+    while (-not (Test-Path -LiteralPath $ReleasePath)) {
+        if ((Get-Date) -gt $deadline) { break }
+        Start-Sleep -Milliseconds 50
+    }
+} finally {
+    $fs.Close()
+    $fs.Dispose()
+}
+'@ | Set-Content -LiteralPath $holder -Encoding ASCII
+    $log = New-TrackedTempFile 'lnk-bound-'
+    $runner = [IO.Path]::ChangeExtension((New-TrackedTempFile 'lnk-bound-run-'), '.ps1')
+    Register-ScratchItem $runner
+    $launch = Get-TestPreStableLaunch
+    @"
+`$ErrorActionPreference = 'Stop'
+`$ready = '$ready'
+`$holder = '$holder'
+`$desk = '$((Join-Path $fx.Desktop 'Zola.lnk'))'
+`$release = '$release'
+`$Inject = {
+    Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File', `$holder, '-Path', `$desk, '-Ready', `$ready, '-ReleasePath', `$release) -WindowStyle Hidden | Out-Null
+    `$deadline = (Get-Date).AddSeconds(8)
+    while (-not (Test-Path -LiteralPath `$ready)) {
+        if ((Get-Date) -gt `$deadline) { throw 'shortcut hold did not start' }
+        Start-Sleep -Milliseconds 50
+    }
+}
+try {
+    & '$Promote' -Switch -Tag 'fix-s51f' -ApprovedPluginCopy ``
+        -StableRoot '$($fx.Stable)' -ProfileRoot '$($fx.Profile)' -HermesRoot '$HermesRoot' ``
+        -RepoRoot '$RepoRoot' -DesktopDir '$($fx.Desktop)' -ProgramsDir '$($fx.Programs)' ``
+        -TestMode -Synthetic -SyntheticCommit 'abc111' ``
+        -TestPreStableLaunch @{
+            launch_command = '$($launch.launch_command)'
+            checkout = '$($launch.checkout)'
+            branch = '$($launch.branch)'
+            head = '$($launch.head)'
+            client_exe = '$($launch.client_exe)'
+        } ``
+        -RunningZolaProbe { [pscustomobject]@{ Running = `$false; Reasons = @() } } ``
+        -InjectAfterPluginCopy `$Inject *> '$log'
+    Add-Content -LiteralPath '$log' -Value 'SWITCH_EXIT=0'
+    exit 0
+} catch {
+    Add-Content -LiteralPath '$log' -Value 'SWITCH_EXIT=1'
+    Add-Content -LiteralPath '$log' -Value `$_.Exception.Message
+    exit 1
+}
+"@ | Set-Content -LiteralPath $runner -Encoding UTF8
+    $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File', $runner) -PassThru -WindowStyle Hidden
+    $deadline = (Get-Date).AddSeconds(60)
+    $sawBound = $false
+    $msg = ''
+    try {
+        while (-not $proc.HasExited) {
+            if (Test-Path -LiteralPath $log) { $msg = Get-Content -LiteralPath $log -Raw -ErrorAction SilentlyContinue }
+            if ($msg -match 'shortcut file in use') { $sawBound = $true; break }
+            if ((Get-Date) -gt $deadline) { break }
+            Start-Sleep -Milliseconds 50
+        }
+    } finally {
+        Set-Content -LiteralPath $release -Value 'release' -NoNewline
+    }
+    if (-not $proc.WaitForExit(40000)) {
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path -LiteralPath $log) { $msg = Get-Content -LiteralPath $log -Raw }
+    $putBack = $sawBound -and ($proc.ExitCode -eq 1) -and ($msg -match 'SWITCH_EXIT=1') -and ($msg -match 'shortcut file in use') -and
+        ($msg -match 'putback shortcut-desktop OK') -and
+        (-not (Test-Path (Join-Path $fx.Stable 'current.txt'))) -and
+        ((Get-FileSha256Hex (Join-Path $fx.Desktop 'Zola.lnk')) -eq $beforeDesk) -and
+        ((Get-FileSha256Hex (Join-Path $fx.Programs 'Zola.lnk')) -eq $beforeProg)
+    if ($putBack) {
+        Ok 'shortcut-hold-past-bound-fails-and-putback'
+    } else {
+        Bad 'shortcut-hold-past-bound-fails-and-putback' ("saw=$sawBound exit=$($proc.ExitCode) " + $msg)
+    }
+} catch { Bad 'shortcut-hold-past-bound-fails-and-putback' $_ }
+
 # G3: always clean this track's scratch, pass or fail; then assert none remain
 try {
     Remove-TrackedScratch

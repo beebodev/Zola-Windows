@@ -366,7 +366,7 @@ function Invoke-PutBackAll {
         $deskPresent = [bool]$deskMeta.present
         if ($deskPresent) {
             if (-not (Test-Path -LiteralPath $desk)) { throw 'desktop shortcut missing' }
-            if ((Get-FileSha256Hex $desk) -ne $deskMeta.sha256) { throw 'desktop shortcut hash mismatch' }
+            if ((Get-ShortcutSha256Hex $desk) -ne $deskMeta.sha256) { throw 'desktop shortcut hash mismatch' }
         } else {
             if (Test-Path -LiteralPath $desk) { throw 'desktop shortcut should be absent' }
         }
@@ -385,7 +385,7 @@ function Invoke-PutBackAll {
         $progPresent = [bool]$progMeta.present
         if ($progPresent) {
             if (-not (Test-Path -LiteralPath $prog)) { throw 'programs shortcut missing' }
-            if ((Get-FileSha256Hex $prog) -ne $progMeta.sha256) { throw 'programs shortcut hash mismatch' }
+            if ((Get-ShortcutSha256Hex $prog) -ne $progMeta.sha256) { throw 'programs shortcut hash mismatch' }
         } else {
             if (Test-Path -LiteralPath $prog) { throw 'programs shortcut should be absent' }
         }
