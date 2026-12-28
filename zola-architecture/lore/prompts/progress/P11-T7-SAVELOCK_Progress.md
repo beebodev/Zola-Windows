@@ -132,3 +132,9 @@ The third note kept the spoken prefix, for example `Remember that The cider loft
 - slow_live: 1 OK, 19.397s
 
 No `InterfaceError`, `IndexError`, `database is locked`, or closed-database line in those logs.
+
+## Promote gate
+
+Committed tip `5ee5692043c8cbc7b948f79e2ba7fa3e0c3b336d`. One promote gate, Zola closed, first run `20261227-200600`: PASS. Diff: `zola-spikes\prompts\P11-T7-SAVELOCK.diff`.
+
+STOP. Wait for review. Closeout only on "proceed to commit and merge".
