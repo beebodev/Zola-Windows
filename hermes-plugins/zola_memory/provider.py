@@ -31,6 +31,8 @@ except ImportError:  # P6-STORE: flat unittest discover top — P6-D03
 
 # P6-STORE: provider identity — P6-D03
 PROVIDER_NAME = "zola_memory"
+# P11-T7-PROMOTE: the most shutdown waits, in total, for background workers.
+SHUTDOWN_JOIN_S = 2.0
 
 
 def _asks_undo(message: str) -> bool:
@@ -549,6 +551,45 @@ class ZolaMemoryProvider(MemoryProvider):
         )
         return ""
 
+    def _stop_workers(self) -> None:
+        """Stop and join the background workers on this store before it closes.
+
+        While another provider still uses the same store, its workers carry on
+        and the last provider to close joins them.
+        """
+        import sys as _sys
+        import time as _time
+
+        home = self._hermes_home
+        if home is None or self._conn is None:
+            return
+        if consolidate.live_peer_on(home, self):
+            return
+        try:
+            from .world import after_save, fingerprints
+        except ImportError:
+            from world import after_save, fingerprints
+        package = fingerprints.__name__.rsplit(".", 1)[0]
+        deadline = _time.monotonic() + SHUTDOWN_JOIN_S
+        stops = [
+            (fingerprints, "stop_workers"),
+            (after_save, "join_workers"),
+            (_sys.modules.get(package + ".shadow"), "stop_worker"),
+            (_sys.modules.get(package + ".hermes_adapter"), "join_workers"),
+            (consolidate, "stop_workers"),
+        ]
+        failed = None
+        for module, name in stops:
+            stop = getattr(module, name, None)
+            if not callable(stop):
+                continue
+            try:
+                stop(home, deadline)
+            except Exception as exc:
+                failed = exc
+        if failed is not None:
+            raise failed
+
     def shutdown(self) -> None:
         try:
             from .world import outside
@@ -574,6 +615,10 @@ class ZolaMemoryProvider(MemoryProvider):
                 consolidate.unregister_live_provider(self)
             _after_save.stop(self)
             _after_save.clear_turn_ends(self._session_id or "")
+            try:
+                self._stop_workers()
+            except Exception:
+                ok = False
             with self._lock:
                 self._forget_state.clear_on_shutdown()
                 conn = self._conn

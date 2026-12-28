@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import time
+from pathlib import Path
 from typing import Callable, Optional
 
 _LOCK = threading.Lock()
@@ -13,6 +15,7 @@ _CANCELLED = False
 _STORE_PATH: Optional[str] = None
 _SOURCES = None
 _PAUSE = None
+_WORKER: Optional[threading.Thread] = None
 
 try:
     from . import claim_writer
@@ -210,23 +213,42 @@ def _worker(token: int, old_decision: str, session_id: str, turn_id: str) -> Non
         _finish(token)
 
 
+def stop_worker(home, deadline: float) -> None:
+    """Cancel the running shadow for this home and wait, until deadline, for it to leave."""
+    global _CANCELLED
+    with _LOCK:
+        worker = _WORKER
+        if worker is None or worker is threading.current_thread() or not worker.is_alive():
+            return
+        where = getattr(worker, "_zola_home", None)
+        if where is not None and where != Path(home):
+            return
+        _CANCELLED = True
+    worker.join(max(0.0, deadline - time.monotonic()))
+
+
 def observe(old_decision: str, *, session_id: str = "", turn_id: str = "") -> None:
     """Schedule one shadow. A running one is skipped. A late one writes nothing."""
-    global _RUNNING, _TOKEN, _CANCELLED
+    global _RUNNING, _TOKEN, _CANCELLED, _WORKER
     with _LOCK:
         if _RUNNING:
             _log("shadow_skipped", turn_id=turn_id or "-", old_decision=old_decision)
+            return
+        home = fingerprints.capture_home()
+        if home is not None and fingerprints.workers_closed(home):
             return
         _RUNNING = True
         _TOKEN += 1
         token = _TOKEN
         _CANCELLED = False
-    worker = threading.Thread(
-        target=_worker,
-        args=(token, old_decision, session_id, turn_id),
-        daemon=True,
-    )
-    worker.start()
+        worker = threading.Thread(
+            target=_worker,
+            args=(token, old_decision, session_id, turn_id),
+            daemon=True,
+        )
+        worker._zola_home = None if home is None else Path(home)
+        _WORKER = worker
+        worker.start()
     worker.join(0.05)
     with _LOCK:
         late = _RUNNING and token == _TOKEN
