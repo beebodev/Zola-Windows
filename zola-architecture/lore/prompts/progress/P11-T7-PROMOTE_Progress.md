@@ -79,3 +79,11 @@ Committed tip `b70fcc646c1c0b90d4845e6af3c7bda154e2ac1c`. One promote gate, Zola
 Claude's review is accepted: test-folder exclusion including `hold/`; plugin diff 35 added / 22 changed / 0 removed; logging keys `logging.max_size_mb` 1 and `logging.backup_count` 1; the privacy text, including the `agent.log` disclosure of 80-character previews and about 2 MB kept at most; `zola_memory` split 346 + 275 = 621; gate `20261228-085227` passed on its first run on `b70fcc6`. Commits after `b70fcc6` change only this progress doc, so that gate stands.
 
 The release tag `p11-t7-promote` goes on the `main` merge commit that includes this fix. Phase 4's docs merge will be tagged `p11-t7-promote-docs` later. Dry run has not been run.
+
+## Shortcut retry review accepted
+
+Claude's review of the `Zola.lnk` lock is accepted. Merge gate `20261228-091252` failed `undo-pre-restore-snapshot` because the restore path failed on a held Desktop shortcut: `Restore-Stable.ps1` line 308 via `Remove-ShortcutIfExists`. That unpushed merge was discarded.
+
+Commit `4d869ab` gives every shortcut file operation in the stable scripts a bounded retry when the file is in use: up to 10 attempts over about 5 seconds, then a clear `shortcut file in use` failure. Put-back rules are unchanged. Two script tests cover it: `shortcut-hold-released-after-1s-succeeds` and `shortcut-hold-past-bound-fails-and-putback`.
+
+`stable_scripts` passed 10/10 on `4d869ab` at floor 63. Full suites `20261228-103807` PASS. Promote gate `20261228-105956` PASS on its first run. Commits after `4d869ab` change only this progress doc, so that gate stands.
