@@ -19,6 +19,16 @@ $script:NamedPluginExcludes = @(
     'zola_memory/l6_hold_guard.py',
     'zola_phone/outage.py'
 )
+# P11-T7-PROMOTE-PREP: every test folder stays out of Prepare and Switch copies.
+$script:PluginTestFolders = @(
+    'tests',
+    'aftertests',
+    'cutovertests',
+    'slowforget',
+    'slowlive',
+    'slowtests',
+    'hold'
+)
 
 $script:PluginMaps = @(
     @{ Repo = 'zola_workspace'; LiveRel = 'plugins\zola_workspace' },
@@ -270,7 +280,9 @@ function Assert-StagingHasSpeechOwner {
 function Test-PluginPathExcluded {
     param([Parameter(Mandatory)][string]$RepoRelative) # e.g. zola_memory/foo.py
     $n = $RepoRelative.Replace('\', '/')
-    if ($n -match '(^|/)tests(/|$)') { return $true }
+    foreach ($folder in $script:PluginTestFolders) {
+        if ($n -match "(^|/)$([regex]::Escape($folder))(/|$)") { return $true }
+    }
     if ($n -match '(^|/)__pycache__(/|$)') { return $true }
     if ($n -like '*.pyc') { return $true }
     foreach ($e in $script:NamedPluginExcludes) {
@@ -324,7 +336,9 @@ function Get-PromotionsPluginHashMap {
     $pluginsRoot = Join-Path $PromotionsTagDir 'plugins'
     if (Test-Path -LiteralPath $pluginsRoot) {
         Get-ChildItem -LiteralPath $pluginsRoot -Recurse -File -Force | ForEach-Object {
-            $rel = ('plugins/' + $_.FullName.Substring((Resolve-FullPath $pluginsRoot).Length).TrimStart('\').Replace('\', '/'))
+            $relIn = $_.FullName.Substring((Resolve-FullPath $pluginsRoot).Length).TrimStart('\').Replace('\', '/')
+            if (Test-PluginPathExcluded $relIn) { return }
+            $rel = ('plugins/' + $relIn)
             $map[$rel] = (Get-FileSha256Hex $_.FullName)
         }
     }
@@ -932,7 +946,9 @@ function Get-PluginCompareRulesObject {
                 [ordered]@{ repo = [string]$m.Repo; live_rel = ([string]$m.LiveRel).Replace('\', '/') }
             }
         )
-        structural_excludes = @('tests/', '__pycache__/', '*.pyc')
+        structural_excludes = @(
+            foreach ($folder in $script:PluginTestFolders) { "$folder/" }
+        ) + @('__pycache__/', '*.pyc')
         named_excludes      = @($script:NamedPluginExcludes)
         tts_rel             = 'zola-tts/deepgram_tts.py'
     }

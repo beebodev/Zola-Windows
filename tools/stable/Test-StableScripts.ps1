@@ -654,6 +654,50 @@ try {
 } catch { Bad 'named-excludes-not-promoted' $_ }
 
 try {
+    # P11-T7-PROMOTE-PREP: every test folder stays out of the plugin diff and the copy.
+    $src = New-ScratchRoot 'testfold-src'
+    $live = New-ScratchRoot 'testfold-live'
+    $promo = New-ScratchRoot 'testfold-promo'
+    $folders = @('tests', 'aftertests', 'cutovertests', 'slowforget', 'slowlive', 'slowtests', 'hold')
+    foreach ($rel in @(
+            'zola_memory\store.py', 'zola_workspace\__init__.py',
+            'zola_tools\__init__.py', 'zola_phone\runtime.py'
+        )) {
+        $f = Join-Path $src $rel
+        New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null
+        Set-Content -LiteralPath $f -Value ("prod:$rel") -NoNewline
+        $lf = Join-Path $live (Join-Path 'plugins' $rel)
+        New-Item -ItemType Directory -Force -Path (Split-Path $lf) | Out-Null
+        Set-Content -LiteralPath $lf -Value ("prod:$rel") -NoNewline
+    }
+    foreach ($folder in $folders) {
+        $f = Join-Path $src ("zola_memory\$folder\probe.py")
+        New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null
+        Set-Content -LiteralPath $f -Value ("test:$folder") -NoNewline
+    }
+    $incomingFiles = Get-ComparisonFilesFromRepoTree -HermesPluginsRoot $src
+    $incoming = [ordered]@{}
+    foreach ($k in $incomingFiles.Keys) { $incoming[$k] = Get-FileSha256Hex $incomingFiles[$k] }
+    $liveMap = Get-LivePluginHashMap -ProfileRoot $live
+    $diff = Compare-PluginSets -TagMap $incoming -LiveMap $liveMap
+    $diffPaths = @(@($diff.Added) + @($diff.Changed) + @($diff.Removed))
+    $leaked = @($diffPaths | Where-Object {
+            $_ -match '/(tests|aftertests|cutovertests|slowforget|slowlive|slowtests|hold)/'
+        })
+    $copied = Copy-ComparisonSetToPromotions -HermesPluginsRoot $src -PromotionsTagDir $promo
+    $promoMap = Get-PromotionsPluginHashMap -PromotionsTagDir $promo
+    $promoLeaked = @($promoMap.Keys | Where-Object {
+            $_ -match '/(tests|aftertests|cutovertests|slowforget|slowlive|slowtests|hold)/'
+        })
+    $prodKept = $incoming.Contains('plugins/zola_memory/store.py') -and $promoMap.Contains('plugins/zola_memory/store.py')
+    if ($diff.Equal -and $leaked.Count -eq 0 -and $promoLeaked.Count -eq 0 -and $prodKept -and $copied -eq 4) {
+        Ok 'test-folders-excluded-from-plugin-diff'
+    } else {
+        Bad 'test-folders-excluded-from-plugin-diff' ("equal=$($diff.Equal) leaked=$($leaked -join ',') promo=$($promoLeaked -join ',') copied=$copied")
+    }
+} catch { Bad 'test-folders-excluded-from-plugin-diff' $_ }
+
+try {
     $src = Get-Content (Join-Path $here 'StableCommon.psm1') -Raw
     if ($src -match 'Zola\.Client\.csproj') { Ok 'detect-dotnet-csproj' } else { Bad 'detect-dotnet-csproj' 'missing' }
 } catch { Bad 'detect-dotnet-csproj' $_ }
