@@ -162,3 +162,12 @@ No Defender scan ran in that window. Last quick scan ended 2026-12-23 02:38. Rea
 The only agent transcript written in that window is this session. Resident processes that were already running, and were still running afterward, include comet, AdobeCollabSync, CrossDeviceService, ChatGPT Classic, OneDrive, Cursor, and SearchIndexer. There is no CPU sample from inside the gate window.
 
 The gate's own timing shows a machine-wide slowdown against passing gate `20261227-200600`: stable_scripts 179.900s to 271.174s, zola_workspace 94.547s to 127.360s, zola_memory_after 66.756s to 107.023s, zola_memory_slow 68.533s to 106.416s. `zola_memory` started 490 of 607 tests in 120.126s. Passing gate `20261227-200600` finished 607 tests in 76.443s of suite time and 77.944s of gate time. The cutoff landed on the held-writer test because that is where the 120s clock ran out.
+
+## Hang-check review accepted
+
+Claude's hang-check review is accepted. Twenty watchdog runs on `fdc9d37` were clean: 607 tests each, 70.409s to 115.535s, no dump, no test over 30s. The held-writer tests release in `finally` and join with a 20s bound. Promote gate `20261227-215106` passed on its first run on `904c1c3`.
+
+## Known issues
+
+- Remember-that prefix. Pre-existing on `b622db1`. `save_gate._covering_sentences` (`world/save_gate.py` line 184) and `_attribute` (`said = covered`, line 381 on this branch, line 380 on `b622db1`) keep the spoken prefix. Fix before P11-T7-PROMOTE.
+- `zola_memory` takes up to about 116s under load against TimeoutSec 120. Watchdog run 9 on `fdc9d37` finished in 115.535s. No TimeoutSec or floor change without Brian's words.
