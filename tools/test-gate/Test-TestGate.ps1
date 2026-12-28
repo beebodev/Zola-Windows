@@ -792,6 +792,75 @@ Assert-That 'E2E failing zola_memory_b half fails the gate' {
     }
 }
 
+Assert-That 'E2E unittest suite with one failure shows 1 failure' {
+    $h = New-FakeHarness
+    $r = $null
+    try {
+        $tests = Join-Path $h.Root 'pytests'
+        New-Item -ItemType Directory -Force -Path $tests | Out-Null
+        @'
+import unittest
+
+class T(unittest.TestCase):
+    def test_logs_start_failed(self):
+        pass
+
+    def test_real_failure(self):
+        self.fail("boom")
+'@ | Set-Content (Join-Path $tests 'test_one_failure.py') -Encoding ASCII
+        $suite = Join-Path $h.Root 'one-failure-suites.psd1'
+        @"
+@{
+  GateVersion='1.0.0-self'; JavaHome='C:\Program Files\Android\Android Studio\jbr'; AndroidHome='%LOCALAPPDATA%\Android\Sdk'
+  ClearEnvNames=@('PYTHONPATH','HERMES_HOME','PYTHONHOME','VIRTUAL_ENV','PIP_INDEX_URL','PIP_EXTRA_INDEX_URL','PIP_REQUIRE_VIRTUALENV','PIP_TARGET','PIP_FIND_LINKS')
+  Suites=@(
+    @{ Name='alpha'; WorkingDirectory=''; Kind='unittest'; TimeoutSec=60; NeedsZolaClosed=`$false; PromoteOnly=`$false; NeedsPythonPath=`$false; NeedsAndroid=`$false; DiscoverS='pytests'; DiscoverT='pytests'; ScriptRelative=''; Command=@() }
+  )
+}
+"@ | Set-Content $suite -Encoding ASCII
+        $floors = Join-Path $h.Root 'one-failure-floors.json'
+        '{ "version":1, "suites": { "alpha": { "min_passed": 1, "allowed_skips": [] } } }' | Set-Content $floors -Encoding ASCII
+        Commit-HarnessTree -Root $h.Root -Message 'one failure'
+        $r = Invoke-FakeGate -Harness $h -SuiteFile $suite -FloorsFile $floors
+        $row = @($r.Result.suites | Where-Object { $_.name -eq 'alpha' })[0]
+        if ($row.failed -ne 1) { throw "failed=$($row.failed) passed=$($row.passed) reason=$($row.reason)" }
+        ($row.result -eq 'FAIL') -and ($row.passed -eq 1) -and ($row.exit_code -eq 1) -and ($row.reason -eq 'failures=1')
+    } finally {
+        Remove-Item -LiteralPath $h.Root -Recurse -Force -EA SilentlyContinue
+        if ($r -and $r.Json) { Remove-Item -LiteralPath $r.Json -Force -EA SilentlyContinue }
+    }
+}
+Assert-That 'E2E nonzero exit without a logged failure counts 1 failure' {
+    $h = New-FakeHarness
+    $r = $null
+    try {
+        @'
+Write-Host "==== SUMMARY pass=1 fail=0 ===="
+exit 1
+'@ | Set-Content (Join-Path $h.Tools 'exit1.ps1') -Encoding ASCII
+        $suite = Join-Path $h.Root 'exit1-suites.psd1'
+        @"
+@{
+  GateVersion='1.0.0-self'; JavaHome='C:\Program Files\Android\Android Studio\jbr'; AndroidHome='%LOCALAPPDATA%\Android\Sdk'
+  ClearEnvNames=@('PYTHONPATH','HERMES_HOME','PYTHONHOME','VIRTUAL_ENV','PIP_INDEX_URL','PIP_EXTRA_INDEX_URL','PIP_REQUIRE_VIRTUALENV','PIP_TARGET','PIP_FIND_LINKS')
+  Suites=@(
+    @{ Name='alpha'; WorkingDirectory=''; Kind='summary_ps1'; TimeoutSec=30; NeedsZolaClosed=`$false; PromoteOnly=`$false; NeedsPythonPath=`$false; NeedsAndroid=`$false; DiscoverS=''; DiscoverT=''; ScriptRelative='tools\fake\exit1.ps1'; Command=@() }
+  )
+}
+"@ | Set-Content $suite -Encoding ASCII
+        $floors = Join-Path $h.Root 'exit1-floors.json'
+        '{ "version":1, "suites": { "alpha": { "min_passed": 1, "allowed_skips": [] } } }' | Set-Content $floors -Encoding ASCII
+        Commit-HarnessTree -Root $h.Root -Message 'exit1'
+        $r = Invoke-FakeGate -Harness $h -SuiteFile $suite -FloorsFile $floors
+        $row = @($r.Result.suites | Where-Object { $_.name -eq 'alpha' })[0]
+        if ($row.failed -ne 1) { throw "failed=$($row.failed) reason=$($row.reason)" }
+        ($row.result -eq 'FAIL') -and ($row.exit_code -eq 1)
+    } finally {
+        Remove-Item -LiteralPath $h.Root -Recurse -Force -EA SilentlyContinue
+        if ($r -and $r.Json) { Remove-Item -LiteralPath $r.Json -Force -EA SilentlyContinue }
+    }
+}
+
 $summary = '==== SUMMARY pass={0} fail={1} ====' -f $script:Pass, $script:Fail
 Write-Host $summary
 # Persist floor hint

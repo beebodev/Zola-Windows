@@ -424,7 +424,7 @@ foreach ($suite in $selected) {
             $parsedSkipped = $p.Skipped
             $skipItems = @($p.SkipItems)
             # XML failures => FAIL; Gradle fail with no fresh XML => INFRA (below)
-            $exitSuccess = ($p.Failed -eq 0)
+            $exitSuccess = ($p.Failed -eq 0) -and ($waited.ExitCode -eq 0)
             if (-not $hasMarker) {
                 if ($waited.ExitCode -ne 0) {
                     $parseReason = 'Gradle failed with no fresh XML'
@@ -456,6 +456,10 @@ foreach ($suite in $selected) {
             -SkipItems $skipItems -ZeroTestsFail $zeroFail -ExitSuccess $exitSuccess
         $row.result = $class.Result
         $row.reason = $class.Reason
+        # P11-T7-PROMOTE: a nonzero exit is never summarized as zero failures
+        if ($class.Result -eq 'FAIL' -and $row.failed -eq 0 -and -not $exitSuccess) {
+            $row.failed = 1
+        }
     }
     $suggestedFloors[$name] = $parsedPassed
     $suiteResults += [pscustomobject]$row

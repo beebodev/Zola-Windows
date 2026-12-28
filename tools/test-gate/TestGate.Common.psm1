@@ -400,19 +400,28 @@ function Wait-GateProcess {
 function Parse-UnittestOutput {
     param([string]$Text, [int]$ExitCode)
     $ran = $null
-    $ranMatches = [regex]::Matches($Text, 'Ran\s+(\d+)\s+tests?\s+in\s+')
+    $tail = ''
+    $ranMatches = [regex]::Matches($Text, '(?m)^Ran\s+(\d+)\s+tests?\s+in\s+')
     if ($ranMatches.Count -gt 0) {
-        $ran = [int]$ranMatches[$ranMatches.Count - 1].Groups[1].Value
+        $lastRan = $ranMatches[$ranMatches.Count - 1]
+        $ran = [int]$lastRan.Groups[1].Value
+        $tail = $Text.Substring($lastRan.Index)
     }
-    $failed = 0; $errors = 0; $skipped = 0
-    if ($Text -match 'FAILED\s*\(([^)]*)\)') {
-        $inner = $Matches[1]
-        if ($inner -match 'failures\s*=\s*(\d+)') { $failed = [int]$Matches[1] }
-        if ($inner -match 'errors\s*=\s*(\d+)') { $errors = [int]$Matches[1] }
-        if ($inner -match 'skipped\s*=\s*(\d+)') { $skipped = [int]$Matches[1] }
-    } elseif ($Text -match '(?m)^OK\s*\(([^)]*)\)') {
-        $inner = $Matches[1]
-        if ($inner -match 'skipped\s*=\s*(\d+)') { $skipped = [int]$Matches[1] }
+    # P11-T7-PROMOTE: read only the status line after the last Ran line, case-sensitive,
+    # so a test name such as test_logs_failed (...) cannot hide the failure count
+    $failed = 0; $errors = 0; $skipped = 0; $unexpected = 0
+    $status = [regex]::Match($tail, '(?m)^(OK|FAILED)(?:\s*\(([^)\r\n]*)\))?\s*$')
+    $okLine = $status.Success -and ($status.Groups[1].Value -ceq 'OK')
+    $failedLine = $status.Success -and ($status.Groups[1].Value -ceq 'FAILED')
+    if ($status.Success) {
+        $inner = $status.Groups[2].Value
+        if ($inner -cmatch 'failures\s*=\s*(\d+)') { $failed = [int]$Matches[1] }
+        if ($inner -cmatch 'errors\s*=\s*(\d+)') { $errors = [int]$Matches[1] }
+        if ($inner -cmatch 'unexpected successes\s*=\s*(\d+)') { $unexpected = [int]$Matches[1] }
+        if ($inner -cmatch 'skipped\s*=\s*(\d+)') { $skipped = [int]$Matches[1] }
+    }
+    if ($failedLine -and ($failed + $errors + $unexpected) -eq 0) {
+        $failed = [Math]::Max(1, [regex]::Matches($Text, '(?m)^(FAIL|ERROR|UNEXPECTED SUCCESS): ').Count)
     }
     # Python 3.12 -v: "test_x (pkg.mod.Class.test_x) ... skipped 'why'"
     # With docstring: "test_x (pkg.mod.Class.test_x)\nDoc line. ... skipped 'why'"
@@ -428,17 +437,16 @@ function Parse-UnittestOutput {
         $skipItems += [pscustomobject]@{ id = $m.Groups[1].Value; reason = $reason }
     }
     if ($skipped -eq 0 -and $skipItems.Count -gt 0) { $skipped = $skipItems.Count }
-    $okLine = ($Text -match '(?m)^OK\s*$') -or ($Text -match '(?m)^OK\s*\(')
-    $failedLine = ($Text -match '(?m)^FAILED\b')
     $noTests = ($Text -match 'NO TESTS RAN') -or ($ran -eq 0) -or ($ExitCode -eq 5 -and ($null -eq $ran -or $ran -eq 0))
     $marker = ($null -ne $ran) -and ($okLine -or $failedLine -or $noTests)
+    $totalFailed = $failed + $errors + $unexpected
     $passed = 0
-    if ($null -ne $ran) { $passed = [Math]::Max(0, $ran - $failed - $errors - $skipped) }
+    if ($null -ne $ran) { $passed = [Math]::Max(0, $ran - $totalFailed - $skipped) }
     return [pscustomobject]@{
         Marker    = $marker
         Ran       = $ran
         Passed    = $passed
-        Failed    = ($failed + $errors)
+        Failed    = $totalFailed
         Skipped   = $skipped
         SkipItems = $skipItems
         ZeroFail  = [bool]$noTests
@@ -448,8 +456,10 @@ function Parse-UnittestOutput {
 
 function Parse-SummaryPs1 {
     param([string]$Text)
-    if ($Text -match '====\s*SUMMARY\s+pass=(\d+)\s+fail=(\d+)\s*====') {
-        return [pscustomobject]@{ Marker = $true; Passed = [int]$Matches[1]; Failed = [int]$Matches[2]; Skipped = 0; SkipItems = @() }
+    $found = [regex]::Matches($Text, '====\s*SUMMARY\s+pass=(\d+)\s+fail=(\d+)\s*====')
+    if ($found.Count -gt 0) {
+        $last = $found[$found.Count - 1]
+        return [pscustomobject]@{ Marker = $true; Passed = [int]$last.Groups[1].Value; Failed = [int]$last.Groups[2].Value; Skipped = 0; SkipItems = @() }
     }
     return [pscustomobject]@{ Marker = $false; Passed = 0; Failed = 0; Skipped = 0; SkipItems = @() }
 }

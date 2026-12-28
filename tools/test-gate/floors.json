@@ -17,7 +17,7 @@
       ]
     },
     "zola_workspace": {
-      "min_passed": 630,
+      "min_passed": 631,
       "allowed_skips": [
       ]
     },
@@ -82,7 +82,7 @@
       ]
     },
     "gate_self": {
-      "min_passed": 38,
+      "min_passed": 40,
       "allowed_skips": [
       ]
     }
