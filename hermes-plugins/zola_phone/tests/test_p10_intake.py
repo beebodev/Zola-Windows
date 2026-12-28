@@ -129,6 +129,29 @@ def _listening_tcp_for_pid(pid: int) -> list[str]:
     return _listening_tcp_for_tree(pid)
 
 
+_CLAIM_PIPE = r"""
+import sys, win32file, win32pipe, pywintypes
+try:
+    h = win32pipe.CreateNamedPipe(sys.argv[1], 0x3 | 0x80000, 0x8, 255, 65536, 65536, 0, None)
+except pywintypes.error as exc:
+    print("refused %d" % exc.winerror)
+    sys.exit(0)
+win32file.CloseHandle(h)
+print("claimed")
+"""
+
+
+def _other_process_claim(name: str) -> str:
+    done = subprocess.run(
+        [sys.executable, "-c", _CLAIM_PIPE, name],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=True,
+    )
+    return done.stdout.strip()
+
+
 def _pipe(name: str, body: dict) -> dict:
     last: Exception | None = None
     for _ in range(20):
@@ -412,6 +435,108 @@ class IntakeTests(unittest.TestCase):
         with self.assertRaises(Exception):
             create_pipe(name, first=True)
         stop.set()
+
+    def test_pipe_name_stays_held_across_client_handoff(self) -> None:
+        # P11-T7-PROMOTE: force the handoff window; the pipe name must stay owned — P10-D12
+        import types
+        from unittest import mock
+
+        import win32file
+        from zola_phone import serve
+
+        name = r"\\.\pipe\ZolaPhoneHandoff" + str(os.getpid())
+        self.engine.protocol["pipe_name"] = name
+        serving = threading.Event()
+        release_worker = threading.Event()
+        worker_closed = threading.Event()
+        workers = []
+        claims = {}
+        real_request = self.engine.local_request
+        real_serve = serve._serve_client
+
+        def held_request(body):
+            if not serving.is_set():
+                serving.set()
+                release_worker.wait(20)
+            return real_request(body)
+
+        def tracked_serve(engine, handle):
+            try:
+                real_serve(engine, handle)
+            finally:
+                if engine is self.engine:
+                    worker_closed.set()
+
+        def tracked_thread(*args, **kwargs):
+            thread = threading.Thread(*args, **kwargs)
+            if kwargs.get("args", (None,))[0] is self.engine:
+                workers.append(thread)
+            return thread
+
+        def gated_create(pipe_name, *, first=False):
+            if pipe_name == name and not first and "handoff" not in claims:
+                if workers:
+                    serving.wait(10)
+                    claims["serving"] = _other_process_claim(pipe_name)
+                    release_worker.set()
+                    worker_closed.wait(10)
+                claims["handoff"] = _other_process_claim(pipe_name)
+            return create_pipe(pipe_name, first=first)
+
+        shim = types.SimpleNamespace(Thread=tracked_thread, Event=threading.Event)
+        first = create_pipe(name, first=True)
+        stop = threading.Event()
+        replies = []
+        with mock.patch.object(serve, "create_pipe", gated_create), \
+                mock.patch.object(serve, "_serve_client", tracked_serve), \
+                mock.patch.object(serve, "threading", shim), \
+                mock.patch.object(self.engine, "local_request", held_request):
+            server = threading.Thread(target=serve_pipe, args=(self.engine, stop, first), daemon=True)
+            server.start()
+            client = threading.Thread(
+                target=lambda: replies.append(pipe_request(name, {"type": "status"})), daemon=True
+            )
+            client.start()
+            try:
+                self.assertTrue(serving.wait(20))
+                if "serving" not in claims:
+                    claims["serving"] = _other_process_claim(name)
+                release_worker.set()
+                client.join(20)
+                self.assertTrue(worker_closed.wait(10))
+                claims["after"] = _other_process_claim(name)
+            finally:
+                release_worker.set()
+                stop.set()
+                try:
+                    pipe_request(name, {"type": "status"})
+                except Exception:
+                    pass
+                server.join(5)
+                for worker in workers:
+                    worker.join(5)
+        self.assertEqual(replies[0]["link_state"], "not_paired")
+        for stage in ("handoff", "serving", "after"):
+            self.assertTrue(claims[stage].startswith("refused"), "%s: %s" % (stage, claims[stage]))
+
+        self.assertFalse(server.is_alive())
+        self.assertFalse(any(worker.is_alive() for worker in workers))
+        squatter = create_pipe(name, first=True)
+        startup = []
+
+        def start_over_squatter():
+            try:
+                serve_pipe(self.engine, threading.Event())
+            except Exception as exc:
+                startup.append(exc)
+
+        try:
+            starter = threading.Thread(target=start_over_squatter, daemon=True)
+            starter.start()
+            starter.join(5)
+            self.assertEqual(len(startup), 1)
+        finally:
+            win32file.CloseHandle(squatter)
 
     def test_isolation_on_the_real_startup_path(self) -> None:
         env = os.environ.copy()

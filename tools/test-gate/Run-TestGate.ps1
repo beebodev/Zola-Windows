@@ -170,7 +170,10 @@ Write-GateDebug ("selected={0}" -f (($selected | ForEach-Object { $_.Name }) -jo
 foreach ($suite in $selected) {
     $name = $suite.Name
     Write-GateDebug "start suite $name"
-    $floor = $floorsDoc.suites.$name
+    $floor = $null
+    if ($floorNames -contains $name) {
+        $floor = $floorsDoc.suites.$name
+    }
     $logOut = Join-Path $runDir "$name.stdout.log"
     $logErr = Join-Path $runDir "$name.stderr.log"
     $suiteStart = Get-Date
@@ -267,7 +270,21 @@ foreach ($suite in $selected) {
                 $infra = "venv python missing: $hermesPython"
             } else {
                 $filePath = $hermesPython
-                $arguments = "-m unittest discover -s $($suite.DiscoverS) -t $($suite.DiscoverT) -v"
+                if ($suite.ContainsKey('UnittestModules')) {
+                    $moduleList = @($suite.UnittestModules | Where-Object { $_ })
+                    if ($moduleList.Count -eq 0) {
+                        $infra = 'UnittestModules is empty'
+                    } else {
+                        $bad = @($moduleList | Where-Object { $_ -notmatch '^[A-Za-z_][A-Za-z0-9_\.]*$' })
+                        if ($bad.Count -gt 0) {
+                            $infra = 'invalid unittest module name'
+                        } else {
+                            $arguments = "-m unittest -v " + ($moduleList -join ' ')
+                        }
+                    }
+                } else {
+                    $arguments = "-m unittest discover -s $($suite.DiscoverS) -t $($suite.DiscoverT) -v"
+                }
                 if ($suite.NeedsPythonPath) {
                     $extraEnv['PYTHONPATH'] = $hermesRoot
                 }
@@ -407,7 +424,7 @@ foreach ($suite in $selected) {
             $parsedSkipped = $p.Skipped
             $skipItems = @($p.SkipItems)
             # XML failures => FAIL; Gradle fail with no fresh XML => INFRA (below)
-            $exitSuccess = ($p.Failed -eq 0)
+            $exitSuccess = ($p.Failed -eq 0) -and ($waited.ExitCode -eq 0)
             if (-not $hasMarker) {
                 if ($waited.ExitCode -ne 0) {
                     $parseReason = 'Gradle failed with no fresh XML'
@@ -439,6 +456,10 @@ foreach ($suite in $selected) {
             -SkipItems $skipItems -ZeroTestsFail $zeroFail -ExitSuccess $exitSuccess
         $row.result = $class.Result
         $row.reason = $class.Reason
+        # P11-T7-PROMOTE: a nonzero exit is never summarized as zero failures
+        if ($class.Result -eq 'FAIL' -and $row.failed -eq 0 -and -not $exitSuccess) {
+            $row.failed = 1
+        }
     }
     $suggestedFloors[$name] = $parsedPassed
     $suiteResults += [pscustomobject]$row

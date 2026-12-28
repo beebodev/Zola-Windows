@@ -655,6 +655,11 @@ _DEFERRED: dict = {}
 _CAPPED: dict = {}
 _WORKERS: dict = {}
 _QUEUE_LOCK = threading.Lock()
+# P11-T7-PROMOTE: homes whose last provider shut down start no new capture worker.
+_CLOSED_HOMES: set = set()
+_STOPPING: set = set()
+_MAINTAIN: dict = {}
+_MAINTAIN_THREAD_NAME = "zola_fingerprint_maintain"
 
 
 def capture_home() -> Optional[Path]:
@@ -663,7 +668,94 @@ def capture_home() -> Optional[Path]:
 
 def set_capture_home(home: Optional[Path]) -> None:
     global _CAPTURE_HOME
-    _CAPTURE_HOME = None if home is None else Path(home)
+    with _QUEUE_LOCK:
+        _CAPTURE_HOME = None if home is None else Path(home)
+        if _CAPTURE_HOME is not None:
+            _CLOSED_HOMES.discard(_CAPTURE_HOME)
+
+
+def workers_closed(home: Optional[Path] = None) -> bool:
+    target = _CAPTURE_HOME if home is None else home
+    if target is None:
+        return False
+    with _QUEUE_LOCK:
+        return Path(target) in _CLOSED_HOMES
+
+
+def _new_worker(session_id: str, home: Optional[Path]) -> threading.Thread:
+    """Start this session's drain. Caller holds _QUEUE_LOCK."""
+    worker = threading.Thread(target=_drain, args=(session_id,), name="zola-capture", daemon=True)
+    worker._zola_home = None if home is None else Path(home)
+    _WORKERS[session_id] = worker
+    try:
+        worker.start()
+    except Exception:
+        pass
+    return worker
+
+
+def _worker_home(session_id: str, worker: threading.Thread) -> Optional[Path]:
+    home = getattr(worker, "_zola_home", None)
+    if home is not None:
+        return home
+    for job in (_QUEUES.get(session_id) or []) + (_DEFERRED.get(session_id) or []):
+        bound = _job_parts(job)[2]
+        if bound is not None:
+            return Path(bound)
+    return _CAPTURE_HOME
+
+
+def _drop_jobs(session_id: str, home: Path) -> list:
+    """Remove queued jobs for this home. Caller holds _QUEUE_LOCK."""
+    dropped = []
+    for table in (_QUEUES, _DEFERRED):
+        jobs = table.get(session_id)
+        if not jobs:
+            continue
+        kept = []
+        for job in jobs:
+            _args, on_done, bound = _job_parts(job)
+            if Path(bound if bound is not None else (_CAPTURE_HOME or home)) == home:
+                dropped.append(on_done)
+            else:
+                kept.append(job)
+        table[session_id] = kept
+    return dropped
+
+
+def stop_workers(home: Path, deadline: float) -> None:
+    """Close this home to new capture and wait, until deadline, for its workers.
+
+    Work already queued finishes inside the bound. Past it, the worker leaves
+    after its current item and the rest stay pending in the store.
+    """
+    home = Path(home)
+    me = threading.current_thread()
+    with _QUEUE_LOCK:
+        for old in [old for old in _CLOSED_HOMES if not old.is_dir()]:
+            _CLOSED_HOMES.discard(old)
+        _CLOSED_HOMES.add(home)
+        drains = [
+            (session_id, worker)
+            for session_id, worker in _WORKERS.items()
+            if worker is not None and worker is not me and worker.is_alive()
+            and _worker_home(session_id, worker) == home
+        ]
+        maintain = [thread for thread, where in _MAINTAIN.items() if where == home and thread is not me]
+    for thread in [worker for _sid, worker in drains] + maintain:
+        thread.join(max(0.0, deadline - time.monotonic()))
+    dropped = []
+    with _QUEUE_LOCK:
+        for session_id, worker in drains:
+            if worker.is_alive():
+                _STOPPING.add(worker)
+                dropped.extend(_drop_jobs(session_id, home))
+    for on_done in dropped:
+        if on_done is not None:
+            try:
+                on_done(False)
+            except Exception:
+                pass
 
 
 def set_capture_connection_for_tests(conn) -> None:
@@ -1174,11 +1266,17 @@ def maintain_off_turn(now: Optional[datetime] = None) -> None:
         import log as memlog
     conn = None
     opened = False
+    me = threading.current_thread()
     try:
         home = _profile_home()
         if home is None:
             memlog.write_event("fingerprint_maintain", reason="no_home")
             return
+        if me.name == _MAINTAIN_THREAD_NAME:
+            with _QUEUE_LOCK:
+                if Path(home) in _CLOSED_HOMES:
+                    return
+                _MAINTAIN[me] = Path(home)
         conn = store.open_store(home)
         opened = True
         stamp = now or datetime.now(timezone.utc)
@@ -1190,6 +1288,8 @@ def maintain_off_turn(now: Optional[datetime] = None) -> None:
     finally:
         if opened and conn is not None:
             conn.close()
+        with _QUEUE_LOCK:
+            _MAINTAIN.pop(me, None)
 
 
 def forget_fingerprint(conn, item_id: str) -> str:
@@ -1436,6 +1536,16 @@ def _drain(session_id: str) -> None:
     while True:
         deferred = False
         with _QUEUE_LOCK:
+            me = threading.current_thread()
+            if me in _STOPPING:
+                _STOPPING.discard(me)
+                if _WORKERS.get(session_id) is me:
+                    _WORKERS.pop(session_id, None)
+                    left = (_QUEUES.get(session_id) or []) + (_DEFERRED.get(session_id) or [])
+                    if left and not _HOLD_DRAIN:
+                        bound = _job_parts(left[0])[2]
+                        _new_worker(session_id, bound if bound is not None else _CAPTURE_HOME)
+                return
             queue = _QUEUES.get(session_id) or []
             waiting = _DEFERRED.get(session_id) or []
             if queue:
@@ -1493,26 +1603,22 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
         if on_done is not None:
             on_done(False)
         return
-    start = False
-    worker = None
+    refused = False
+    over = False
     with _QUEUE_LOCK:
-        queue = _QUEUES.setdefault(session_id, [])
-        if len(queue) >= _CAPTURE_CAP:
-            over = True
-            _CAPPED[session_id] = int(_CAPPED.get(session_id) or 0) + 1
+        home = _CAPTURE_HOME
+        if home is None or home in _CLOSED_HOMES:
+            refused = True
         else:
-            queue.append((args, on_done, _CAPTURE_HOME))
-            over = False
-            worker = _WORKERS.get(session_id)
-            if not _HOLD_DRAIN and (worker is None or not worker.is_alive()):
-                worker = threading.Thread(target=_drain, args=(session_id,), daemon=True)
-                _WORKERS[session_id] = worker
-                start = True
-    if start and worker is not None:
-        try:
-            worker.start()
-        except Exception:
-            pass
+            queue = _QUEUES.setdefault(session_id, [])
+            if len(queue) >= _CAPTURE_CAP:
+                over = True
+                _CAPPED[session_id] = int(_CAPPED.get(session_id) or 0) + 1
+            else:
+                queue.append((args, on_done, home))
+                worker = _WORKERS.get(session_id)
+                if not _HOLD_DRAIN and (worker is None or not worker.is_alive()):
+                    _new_worker(session_id, home)
     if over:
         try:
             _mark_seen_only(
@@ -1520,25 +1626,21 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
             )
         except Exception:
             pass
-        start_deferred = False
-        worker = None
         with _QUEUE_LOCK:
-            _DEFERRED.setdefault(session_id, []).append((args, on_done, _CAPTURE_HOME))
             left = int(_CAPPED.get(session_id) or 0) - 1
             if left <= 0:
                 _CAPPED.pop(session_id, None)
             else:
                 _CAPPED[session_id] = left
-            worker = _WORKERS.get(session_id)
-            if not _HOLD_DRAIN and (worker is None or not worker.is_alive()):
-                worker = threading.Thread(target=_drain, args=(session_id,), daemon=True)
-                _WORKERS[session_id] = worker
-                start_deferred = True
-        if start_deferred and worker is not None:
-            try:
-                worker.start()
-            except Exception:
-                pass
+            if home in _CLOSED_HOMES:
+                refused = True
+            else:
+                _DEFERRED.setdefault(session_id, []).append((args, on_done, home))
+                worker = _WORKERS.get(session_id)
+                if not _HOLD_DRAIN and (worker is None or not worker.is_alive()):
+                    _new_worker(session_id, home)
+    if refused and on_done is not None:
+        on_done(False)
 
 
 def _related_ids(session_id: str, lineage_key: str):

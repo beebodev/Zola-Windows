@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 try:
@@ -24,6 +25,22 @@ ADAPTER_DEADLINE_S = 8.0
 LOG_ADAPTER = "zola_memory.adapter"
 
 _stall_for_tests = 0.0
+_WORKERS_LOCK = threading.Lock()
+_WORKERS: Dict[threading.Thread, Any] = {}
+
+
+def join_workers(home, deadline: float) -> None:
+    """Wait, until deadline, for adapter workers still reading this home's store."""
+    me = threading.current_thread()
+    with _WORKERS_LOCK:
+        workers = [
+            thread for thread, owner in _WORKERS.items()
+            if thread is not me and thread.is_alive()
+            and getattr(owner, "_hermes_home", None) is not None
+            and Path(owner._hermes_home) == Path(home)
+        ]
+    for thread in workers:
+        thread.join(max(0.0, deadline - time.monotonic()))
 
 
 def set_adapter_stall_for_tests(seconds: float) -> None:
@@ -35,7 +52,7 @@ def _work(provider: Any, kwargs: Dict[str, Any]) -> str:
     if _stall_for_tests > 0:
         time.sleep(_stall_for_tests)
     conn = getattr(provider, "_conn", None)
-    if conn is None:
+    if conn is None or getattr(provider, "_shutting_down", False):
         return ""
     platform = kwargs.get("platform") or getattr(provider, "_platform", "")
     parent = kwargs.get("parent_session_id") or getattr(provider, "_parent_session_id", "")
@@ -126,9 +143,14 @@ def pre_llm_call_hook(**kwargs: Any) -> Optional[Dict[str, str]]:
             box["text"] = _work(provider, dict(kwargs))
         except Exception as exc:
             error["exc"] = exc
+        finally:
+            with _WORKERS_LOCK:
+                _WORKERS.pop(threading.current_thread(), None)
 
     thread = threading.Thread(target=_runner, name="zola-mem-adapter", daemon=True)
-    thread.start()
+    with _WORKERS_LOCK:
+        _WORKERS[thread] = provider
+        thread.start()
     thread.join(ADAPTER_DEADLINE_S)
     if thread.is_alive():
         memlog.write_event(

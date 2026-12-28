@@ -718,6 +718,160 @@ return (`$n -gt 1)
     }
 }
 
+Assert-That 'zola_memory halves stay registered at TimeoutSec 120' {
+    $defs = Import-PowerShellDataFile -Path (Join-Path $gateDir 'Suites.psd1')
+    $floors = Get-Content -LiteralPath (Join-Path $gateDir 'floors.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $a = @($defs.Suites | Where-Object { $_.Name -eq 'zola_memory' })
+    $b = @($defs.Suites | Where-Object { $_.Name -eq 'zola_memory_b' })
+    ($a.Count -eq 1) -and ($b.Count -eq 1) -and
+        ([int]$a[0].TimeoutSec -eq 120) -and ([int]$b[0].TimeoutSec -eq 120) -and
+        ($a[0].ContainsKey('UnittestModules')) -and ($b[0].ContainsKey('UnittestModules')) -and
+        ($null -ne $floors.suites.zola_memory) -and ($null -ne $floors.suites.zola_memory_b) -and
+        (([int]$floors.suites.zola_memory.min_passed + [int]$floors.suites.zola_memory_b.min_passed) -ge 529)
+}
+Assert-That 'zola_memory module lists cover each tests module once' {
+    $defs = Import-PowerShellDataFile -Path (Join-Path $gateDir 'Suites.psd1')
+    $repo = (Resolve-Path (Join-Path $gateDir '..\..')).Path
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $repo 'hermes-plugins\zola_memory\tests') -Filter 'test_*.py' |
+        ForEach-Object { 'tests.' + $_.BaseName })
+    $a = @(($defs.Suites | Where-Object { $_.Name -eq 'zola_memory' }).UnittestModules)
+    $b = @(($defs.Suites | Where-Object { $_.Name -eq 'zola_memory_b' }).UnittestModules)
+    $union = @($a + $b)
+    $dup = @($union | Group-Object | Where-Object { $_.Count -gt 1 })
+    $missing = @($files | Where-Object { $union -notcontains $_ })
+    $extra = @($union | Where-Object { $files -notcontains $_ })
+    ($files.Count -gt 0) -and ($dup.Count -eq 0) -and ($missing.Count -eq 0) -and ($extra.Count -eq 0) -and
+        ($union.Count -eq $files.Count) -and ($a.Count -gt 0) -and ($b.Count -gt 0)
+}
+Assert-That 'E2E missing zola_memory_b half is INFRA' {
+    $h = New-FakeHarness
+    try {
+        $suite = Join-Path $h.Root 'half-missing-suites.psd1'
+        @"
+@{
+  GateVersion='1.0.0-self'; JavaHome='C:\Program Files\Android\Android Studio\jbr'; AndroidHome='%LOCALAPPDATA%\Android\Sdk'
+  ClearEnvNames=@('PYTHONPATH','HERMES_HOME','PYTHONHOME','VIRTUAL_ENV','PIP_INDEX_URL','PIP_EXTRA_INDEX_URL','PIP_REQUIRE_VIRTUALENV','PIP_TARGET','PIP_FIND_LINKS')
+  Suites=@(
+    @{ Name='zola_memory'; WorkingDirectory=''; Kind='summary_ps1'; TimeoutSec=30; NeedsZolaClosed=`$false; PromoteOnly=`$false; NeedsPythonPath=`$false; NeedsAndroid=`$false; DiscoverS=''; DiscoverT=''; ScriptRelative='tools\fake\pass.ps1'; Command=@() }
+    @{ Name='zola_memory_b'; WorkingDirectory=''; Kind='summary_ps1'; TimeoutSec=30; NeedsZolaClosed=`$false; PromoteOnly=`$false; NeedsPythonPath=`$false; NeedsAndroid=`$false; DiscoverS=''; DiscoverT=''; ScriptRelative='tools\fake\pass.ps1'; Command=@() }
+  )
+}
+"@ | Set-Content $suite -Encoding ASCII
+        $floors = Join-Path $h.Root 'half-missing-floors.json'
+        '{ "version":1, "suites": { "zola_memory": { "min_passed": 1, "allowed_skips": [] } } }' | Set-Content $floors -Encoding ASCII
+        $r = Invoke-FakeGate -Harness $h -SuiteFile $suite -FloorsFile $floors
+        $half = @($r.Result.suites | Where-Object { $_.name -eq 'zola_memory_b' })[0]
+        ($r.ExitCode -eq 2) -and ($r.Result.overall -eq 'INFRA') -and ($half.result -eq 'INFRA')
+    } finally {
+        Remove-Item -LiteralPath $h.Root -Recurse -Force -EA SilentlyContinue
+        if ($r.Json) { Remove-Item -LiteralPath $r.Json -Force -EA SilentlyContinue }
+    }
+}
+Assert-That 'E2E failing zola_memory_b half fails the gate' {
+    $h = New-FakeHarness
+    try {
+        $suite = Join-Path $h.Root 'half-fail-suites.psd1'
+        @"
+@{
+  GateVersion='1.0.0-self'; JavaHome='C:\Program Files\Android\Android Studio\jbr'; AndroidHome='%LOCALAPPDATA%\Android\Sdk'
+  ClearEnvNames=@('PYTHONPATH','HERMES_HOME','PYTHONHOME','VIRTUAL_ENV','PIP_INDEX_URL','PIP_EXTRA_INDEX_URL','PIP_REQUIRE_VIRTUALENV','PIP_TARGET','PIP_FIND_LINKS')
+  Suites=@(
+    @{ Name='zola_memory'; WorkingDirectory=''; Kind='summary_ps1'; TimeoutSec=30; NeedsZolaClosed=`$false; PromoteOnly=`$false; NeedsPythonPath=`$false; NeedsAndroid=`$false; DiscoverS=''; DiscoverT=''; ScriptRelative='tools\fake\pass.ps1'; Command=@() }
+    @{ Name='zola_memory_b'; WorkingDirectory=''; Kind='summary_ps1'; TimeoutSec=30; NeedsZolaClosed=`$false; PromoteOnly=`$false; NeedsPythonPath=`$false; NeedsAndroid=`$false; DiscoverS=''; DiscoverT=''; ScriptRelative='tools\fake\fail.ps1'; Command=@() }
+  )
+}
+"@ | Set-Content $suite -Encoding ASCII
+        $floors = Join-Path $h.Root 'half-fail-floors.json'
+        '{ "version":1, "suites": { "zola_memory": { "min_passed": 1, "allowed_skips": [] }, "zola_memory_b": { "min_passed": 1, "allowed_skips": [] } } }' | Set-Content $floors -Encoding ASCII
+        $r = Invoke-FakeGate -Harness $h -SuiteFile $suite -FloorsFile $floors
+        $half = @($r.Result.suites | Where-Object { $_.name -eq 'zola_memory_b' })[0]
+        ($r.ExitCode -eq 1) -and ($r.Result.overall -eq 'FAIL') -and ($half.result -eq 'FAIL')
+    } finally {
+        Remove-Item -LiteralPath $h.Root -Recurse -Force -EA SilentlyContinue
+        if ($r.Json) { Remove-Item -LiteralPath $r.Json -Force -EA SilentlyContinue }
+    }
+}
+
+Assert-That 'E2E unittest suite with one failure shows 1 failure' {
+    $h = New-FakeHarness
+    $r = $null
+    try {
+        $tests = Join-Path $h.Root 'pytests'
+        New-Item -ItemType Directory -Force -Path $tests | Out-Null
+        @'
+import unittest
+
+class T(unittest.TestCase):
+    def test_logs_start_failed(self):
+        pass
+
+    def test_real_failure(self):
+        self.fail("boom")
+'@ | Set-Content (Join-Path $tests 'test_one_failure.py') -Encoding ASCII
+        $suite = Join-Path $h.Root 'one-failure-suites.psd1'
+        @"
+@{
+  GateVersion='1.0.0-self'; JavaHome='C:\Program Files\Android\Android Studio\jbr'; AndroidHome='%LOCALAPPDATA%\Android\Sdk'
+  ClearEnvNames=@('PYTHONPATH','HERMES_HOME','PYTHONHOME','VIRTUAL_ENV','PIP_INDEX_URL','PIP_EXTRA_INDEX_URL','PIP_REQUIRE_VIRTUALENV','PIP_TARGET','PIP_FIND_LINKS')
+  Suites=@(
+    @{ Name='alpha'; WorkingDirectory=''; Kind='unittest'; TimeoutSec=60; NeedsZolaClosed=`$false; PromoteOnly=`$false; NeedsPythonPath=`$false; NeedsAndroid=`$false; DiscoverS='pytests'; DiscoverT='pytests'; ScriptRelative=''; Command=@() }
+  )
+}
+"@ | Set-Content $suite -Encoding ASCII
+        $floors = Join-Path $h.Root 'one-failure-floors.json'
+        '{ "version":1, "suites": { "alpha": { "min_passed": 1, "allowed_skips": [] } } }' | Set-Content $floors -Encoding ASCII
+        Commit-HarnessTree -Root $h.Root -Message 'one failure'
+        $prevBytecode = $env:PYTHONDONTWRITEBYTECODE
+        $env:PYTHONDONTWRITEBYTECODE = '1'
+        try {
+            $r = Invoke-FakeGate -Harness $h -SuiteFile $suite -FloorsFile $floors
+        } finally {
+            if ($null -eq $prevBytecode) { Remove-Item Env:PYTHONDONTWRITEBYTECODE -EA SilentlyContinue }
+            else { $env:PYTHONDONTWRITEBYTECODE = $prevBytecode }
+        }
+        $row = @($r.Result.suites | Where-Object { $_.name -eq 'alpha' })[0]
+        if ($row.failed -ne 1) { throw "failed=$($row.failed) passed=$($row.passed) reason=$($row.reason)" }
+        $left = @(git -C $h.Root status --porcelain)
+        if ($left.Count -gt 0 -or $r.ExitCode -ne 1 -or $r.Result.overall -ne 'FAIL') {
+            throw "fake repo drift: exit=$($r.ExitCode) overall=$($r.Result.overall) left=$($left -join ', ')"
+        }
+        ($row.result -eq 'FAIL') -and ($row.passed -eq 1) -and ($row.exit_code -eq 1) -and ($row.reason -eq 'failures=1')
+    } finally {
+        Remove-Item -LiteralPath $h.Root -Recurse -Force -EA SilentlyContinue
+        if ($r -and $r.Json) { Remove-Item -LiteralPath $r.Json -Force -EA SilentlyContinue }
+    }
+}
+Assert-That 'E2E nonzero exit without a logged failure counts 1 failure' {
+    $h = New-FakeHarness
+    $r = $null
+    try {
+        @'
+Write-Host "==== SUMMARY pass=1 fail=0 ===="
+exit 1
+'@ | Set-Content (Join-Path $h.Tools 'exit1.ps1') -Encoding ASCII
+        $suite = Join-Path $h.Root 'exit1-suites.psd1'
+        @"
+@{
+  GateVersion='1.0.0-self'; JavaHome='C:\Program Files\Android\Android Studio\jbr'; AndroidHome='%LOCALAPPDATA%\Android\Sdk'
+  ClearEnvNames=@('PYTHONPATH','HERMES_HOME','PYTHONHOME','VIRTUAL_ENV','PIP_INDEX_URL','PIP_EXTRA_INDEX_URL','PIP_REQUIRE_VIRTUALENV','PIP_TARGET','PIP_FIND_LINKS')
+  Suites=@(
+    @{ Name='alpha'; WorkingDirectory=''; Kind='summary_ps1'; TimeoutSec=30; NeedsZolaClosed=`$false; PromoteOnly=`$false; NeedsPythonPath=`$false; NeedsAndroid=`$false; DiscoverS=''; DiscoverT=''; ScriptRelative='tools\fake\exit1.ps1'; Command=@() }
+  )
+}
+"@ | Set-Content $suite -Encoding ASCII
+        $floors = Join-Path $h.Root 'exit1-floors.json'
+        '{ "version":1, "suites": { "alpha": { "min_passed": 1, "allowed_skips": [] } } }' | Set-Content $floors -Encoding ASCII
+        Commit-HarnessTree -Root $h.Root -Message 'exit1'
+        $r = Invoke-FakeGate -Harness $h -SuiteFile $suite -FloorsFile $floors
+        $row = @($r.Result.suites | Where-Object { $_.name -eq 'alpha' })[0]
+        if ($row.failed -ne 1) { throw "failed=$($row.failed) reason=$($row.reason)" }
+        ($row.result -eq 'FAIL') -and ($row.exit_code -eq 1)
+    } finally {
+        Remove-Item -LiteralPath $h.Root -Recurse -Force -EA SilentlyContinue
+        if ($r -and $r.Json) { Remove-Item -LiteralPath $r.Json -Force -EA SilentlyContinue }
+    }
+}
+
 $summary = '==== SUMMARY pass={0} fail={1} ====' -f $script:Pass, $script:Fail
 Write-Host $summary
 # Persist floor hint

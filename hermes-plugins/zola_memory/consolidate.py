@@ -10,6 +10,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 try:
@@ -252,6 +253,9 @@ _attempt_counts: Dict[str, int] = {}  # keyed by sorted pending-id fingerprint
 _last_pending_write_at: Optional[float] = None
 _timer_started = False
 _timer_stop = threading.Event()
+_timer_thread: Optional[threading.Thread] = None
+_runner_thread: Optional[threading.Thread] = None
+_runner_provider: Any = None
 _llm_override: Any = None
 _quiet_minutes_override: Optional[float] = None
 _background_enabled = True
@@ -273,7 +277,11 @@ def reset_for_tests() -> None:
     global _last_pending_write_at, _timer_started, _llm_override, _quiet_minutes_override
     global _instance_id, _timer_stop, _background_enabled, _live_providers
     global _lease_holder_id, _store_closed_logged_ids
+    global _timer_thread, _runner_thread, _runner_provider
     with _lock:
+        _timer_thread = None
+        _runner_thread = None
+        _runner_provider = None
         _running = False
         _coalesce_trigger = None
         _coalesce_provider = None
@@ -368,6 +376,47 @@ def _pick_live_provider() -> Any:
     return None
 
 
+def _on_home(provider: Any, home: Path) -> bool:
+    where = getattr(provider, "_hermes_home", None)
+    return where is not None and Path(where) == home
+
+
+def live_peer_on(home: Any, closed: Any = None) -> bool:
+    """True while another live provider still uses this home's store."""
+    home = Path(home)
+    with _lock:
+        for p in _live_providers.values():
+            if p is closed or getattr(p, "_shutting_down", False):
+                continue
+            if getattr(p, "_conn", None) is None:
+                continue
+            if _on_home(p, home):
+                return True
+    return False
+
+
+def stop_workers(home: Any, deadline: float) -> None:
+    """Stop the quiet timer when no provider is left, and wait for the runner until deadline."""
+    global _timer_started, _timer_stop, _timer_thread
+    home = Path(home)
+    me = threading.current_thread()
+    workers = []
+    with _lock:
+        idle = _pick_live_provider() is None
+        if idle and _timer_started:
+            _timer_stop.set()
+            _timer_stop = threading.Event()
+            _timer_started = False
+            if _timer_thread is not None:
+                workers.append(_timer_thread)
+            _timer_thread = None
+        if _runner_thread is not None and (idle or _on_home(_runner_provider, home)):
+            workers.append(_runner_thread)
+    for thread in workers:
+        if thread is not me and thread.ident is not None:
+            thread.join(max(0.0, deadline - time.monotonic()))
+
+
 def _store_closed_for(
     provider: Any, conn_used: Optional[sqlite3.Connection] = None
 ) -> bool:
@@ -406,7 +455,7 @@ def _db(provider: Any, conn: Optional[sqlite3.Connection] = None) -> Iterator[sq
 
 def start_quiet_timer(provider: Any = None) -> None:
     """Start the quiet-gap watcher once per process; optionally register *provider*."""
-    global _timer_started
+    global _timer_started, _timer_thread
     if provider is not None:
         register_live_provider(provider)
     if not _background_enabled:
@@ -416,12 +465,13 @@ def start_quiet_timer(provider: Any = None) -> None:
             return
         _timer_started = True
         _timer_stop.clear()
+        stop = _timer_stop
 
     def _loop() -> None:
-        while not _timer_stop.is_set():
+        while not stop.is_set():
             try:
-                _timer_stop.wait(5.0)
-                if _timer_stop.is_set():
+                stop.wait(5.0)
+                if stop.is_set():
                     break
                 p = _pick_live_provider()
                 if p is None:
@@ -454,7 +504,9 @@ def start_quiet_timer(provider: Any = None) -> None:
     except Exception:
         t = threading.Thread(target=_loop, name="zola-consolidate-timer", daemon=True)
     t.daemon = True
-    t.start()
+    with _lock:
+        _timer_thread = t
+        t.start()
 
 
 def stop_quiet_timer_for_tests() -> None:
@@ -466,7 +518,7 @@ def stop_quiet_timer_for_tests() -> None:
 
 def request_consolidate(provider: Any, trigger: str) -> None:
     """Non-blocking: coalesce a consolidator wake (never runs LLM inline)."""
-    global _coalesce_trigger, _coalesce_provider, _running
+    global _coalesce_trigger, _coalesce_provider, _running, _runner_thread, _runner_provider
     if not _background_enabled:
         return
     if getattr(provider, "_conn", None) is None or getattr(provider, "_shutting_down", False):
@@ -479,7 +531,7 @@ def request_consolidate(provider: Any, trigger: str) -> None:
         _running = True
 
     def _runner() -> None:
-        global _running, _coalesce_trigger, _coalesce_provider
+        global _running, _coalesce_trigger, _coalesce_provider, _runner_provider
         try:
             while True:
                 with _lock:
@@ -495,6 +547,8 @@ def request_consolidate(provider: Any, trigger: str) -> None:
                     with _lock:
                         _running = False
                         return
+                with _lock:
+                    _runner_provider = prov
                 try:
                     run_consolidation(prov, trig)
                 except StoreClosed:
@@ -527,7 +581,10 @@ def request_consolidate(provider: Any, trigger: str) -> None:
     except Exception:
         t = threading.Thread(target=_runner, name="zola-consolidate", daemon=True)
     t.daemon = True
-    t.start()
+    with _lock:
+        _runner_thread = t
+        _runner_provider = provider
+        t.start()
 
 
 def run_consolidation(provider: Any, trigger: str) -> bool:

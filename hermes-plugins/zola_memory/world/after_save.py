@@ -62,6 +62,8 @@ _MODEL: Optional[Callable[..., Any]] = None
 _FACT_MODEL: Optional[Callable[..., Any]] = None
 _LOCK = threading.Lock()
 _RUNNING: Dict[str, threading.Thread] = {}
+# Every worker still alive, with the provider that started it. Shutdown joins these.
+_THREADS: Dict[threading.Thread, Any] = {}
 _ENDED: Dict[tuple, Dict[str, str]] = {}
 _ENDED_ORDER: Dict[str, List[tuple]] = {}
 _FINISHED: Dict[str, threading.Event] = {}
@@ -96,6 +98,23 @@ def reset_for_tests() -> None:
 def stop(provider=None) -> None:
     """This provider is closing. Hand its unfinished jobs to a live peer. Do not wait."""
     _handoff(provider)
+
+
+def join_workers(home, deadline: float) -> None:
+    """Wait, until deadline, for every worker started on this home's store."""
+    home = Path(home)
+    me = threading.current_thread()
+    with _LOCK:
+        workers = []
+        for thread, owner in list(_THREADS.items()):
+            if not thread.is_alive():
+                _THREADS.pop(thread, None)
+                continue
+            where = getattr(owner, "_hermes_home", None)
+            if thread is not me and where is not None and Path(where) == home:
+                workers.append(thread)
+    for thread in workers:
+        thread.join(max(0.0, deadline - time.monotonic()))
 
 
 def start() -> None:
@@ -298,8 +317,13 @@ def _spawn(provider, pending_id: str) -> None:
             _run, name="zola-after-save", args=(provider, pending_id)
         )
     with _LOCK:
+        if not _alive(provider):
+            return
+        for old in [old for old in _THREADS if not old.is_alive()]:
+            _THREADS.pop(old, None)
         _RUNNING[pending_id] = thread
-    thread.start()
+        _THREADS[thread] = provider
+        thread.start()
 
 
 def _alive(provider) -> bool:
@@ -667,6 +691,8 @@ def _run(provider, pending_id: str) -> None:
                 peer = _live_peer(provider)
                 if peer is not None:
                     _spawn(peer, pending_id)
+        with _LOCK:
+            _THREADS.pop(threading.current_thread(), None)
 
 
 def _keep_asked_email(conn, snap, message, previous, saved_texts, refused) -> None:

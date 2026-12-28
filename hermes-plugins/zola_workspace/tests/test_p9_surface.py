@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import statistics
 import sys
 import tempfile
 import time
@@ -437,9 +438,18 @@ class SurfaceTests(unittest.TestCase):
         self._gmail("fast", label="urgent")
         self._block()
         self._confirm()
-        started = time.perf_counter()
-        self._block("turn-fast")
-        elapsed_ms = (time.perf_counter() - started) * 1000
+        # P11-T7-PROMOTE: median of several no-gap turns, and the no-gap path skips the row listing
+        samples = []
+        with mock.patch.object(proactive_store, "list_surface_rows", wraps=proactive_store.list_surface_rows) as listed, \
+                mock.patch.object(proactive_store, "read_surface_marker", wraps=proactive_store.read_surface_marker) as marker:
+            for i in range(7):
+                started = time.perf_counter()
+                self.assertIsNone(self._block("turn-fast-%d" % i))
+                samples.append((time.perf_counter() - started) * 1000)
+        self.assertEqual(marker.call_count, 7)
+        self.assertEqual(listed.call_count, 0)
+        self.assertEqual(self._log_text().count("reason=no_gap"), 7)
+        elapsed_ms = statistics.median(samples)
         self.assertLess(elapsed_ms, 50)
         with mock.patch.object(proactive_store, "read_surface_marker", return_value={"ok": False, "refused_reason": "locked"}):
             surface.set_now_for_tests(_at(hours=3))
@@ -850,3 +860,28 @@ class SurfaceTests(unittest.TestCase):
             listed.index("NORMALORDER"),
         ]
         self.assertEqual(positions, sorted(positions))
+
+
+class NoGapTimingTests(unittest.TestCase):
+    def test_no_gap_timing_ignores_one_spike_but_not_a_slow_path(self) -> None:
+        # P11-T7-PROMOTE: one scheduling spike must not fail the no-gap timing budget
+        def run_with_delay(delays):
+            case = SurfaceTests("test_no_gap_is_fast_and_locked_store_does_not_raise")
+            real_block = case._block
+            pending = iter(delays)
+
+            def delayed(turn_id="turn-1", *args, **kwargs):
+                if turn_id.startswith("turn-fast"):
+                    time.sleep(next(pending, 0))
+                return real_block(turn_id, *args, **kwargs)
+
+            case._block = delayed
+            result = unittest.TestResult()
+            case.run(result)
+            return result
+
+        spike = run_with_delay([0.1])
+        self.assertTrue(spike.wasSuccessful(), spike.failures + spike.errors)
+        slow = run_with_delay([0.06] * 7)
+        self.assertEqual(len(slow.failures), 1, slow.failures + slow.errors)
+        self.assertIn("not less than 50", slow.failures[0][1])
