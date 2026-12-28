@@ -19,7 +19,7 @@ import forget
 import time_context
 from agent.memory_manager import MemoryManager
 from provider import ZolaMemoryProvider
-from tests.test_p11_t7_stop12 import Stop12Tests as _Stop12Tests
+from tests.test_p11_t7_stop12 import _STORED, Stop12Tests as _Stop12Tests
 from world import after_save
 
 
@@ -82,7 +82,7 @@ class Stop12BackgroundTests(_Stop12Tests):
         manager.shutdown_all()
         self._managers.remove(manager)
         self.conn.commit()
-        row = self._row(said)
+        row = self._row(_STORED.get(said, said))
         if row is None:
             return {"state": "refused", "reason": "not_kept"}
         return {"state": "complete", "reason": "saved"}

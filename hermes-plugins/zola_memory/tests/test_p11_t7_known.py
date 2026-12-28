@@ -244,7 +244,13 @@ class KnownIssueTests(unittest.TestCase):
         for sentence in _STILL:
             saved = self._save(sentence, sentence)
             self.assertEqual(saved.get("state"), "complete", saved)
-            self.assertIsNotNone(self._row(sentence), sentence)
+            stored = str(saved.get("stored_text") or "")
+            self.assertTrue(stored, saved)
+            self.assertIsNotNone(self._row(stored), sentence)
+            if sentence.startswith("Don't forget"):
+                self.assertEqual(stored, "The truck needs new tires.")
+            else:
+                self.assertEqual(stored, sentence)
 
     def test_a_recalled_note_shows_that_it_is_kept(self) -> None:
         line = "The porch light is on a timer."

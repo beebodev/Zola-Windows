@@ -824,6 +824,17 @@ def save_entry(
             "SELECT record_state FROM notebook_entries WHERE text = ? AND record_state != 'active'",
             (cleaned,),
         ).fetchone()
+        if held is None:
+            try:
+                from . import save_gate
+            except ImportError:
+                from world import save_gate
+            for row in conn.execute(
+                "SELECT text, record_state FROM notebook_entries WHERE record_state != 'active'"
+            ):
+                if save_gate._same_kept_line(cleaned, str(row["text"] or "")):
+                    held = row
+                    break
         if held is not None:
             try:
                 from . import phrase_scope
@@ -847,10 +858,15 @@ def save_entry(
         with store.locked(conn):
             conn.execute("BEGIN IMMEDIATE")
             folded = cleaned.casefold()
+            try:
+                from . import save_gate
+            except ImportError:
+                from world import save_gate
             for row in conn.execute(
                 "SELECT id, text FROM notebook_entries WHERE record_state = 'active'"
             ):
-                if normalize_text(str(row["text"] or "")).casefold() == folded:
+                existing = normalize_text(str(row["text"] or ""))
+                if existing.casefold() == folded or save_gate._same_kept_line(cleaned, existing):
                     conn.commit()
                     return {
                         "ok": True,

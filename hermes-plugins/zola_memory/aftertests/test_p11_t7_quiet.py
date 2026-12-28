@@ -320,7 +320,7 @@ class QuietSaveTests(unittest.TestCase):
         rows = list(
             self.conn.execute(
                 "SELECT id FROM notebook_entries WHERE text = ? AND record_state = 'active'",
-                (line,),
+                ("The porch bulb is warm white.",),
             )
         )
         self.assertEqual(first["state"], "complete", first)

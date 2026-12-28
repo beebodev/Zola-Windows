@@ -165,7 +165,8 @@ class NotebookFullTests(unittest.TestCase):
             conn.close()
         self.assertEqual(result.get("state"), "complete", result)
         self.assertNotEqual(result.get("reason"), "notebook_full")
-        self.assertIn(asked, self._notes())
+        self.assertIn("My son Corin drives a green Outback.", self._notes())
+        self.assertNotIn(asked, self._notes())
 
         keep = "My son Corin starts work on Monday."
         after_save.set_model_for_tests(

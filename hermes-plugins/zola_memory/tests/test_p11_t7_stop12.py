@@ -43,6 +43,13 @@ _HIS = (
     "Keep the dog away from chocolate.",
     "Put the notes in the hall drawer.",
 )
+_STORED = {
+    "Remember that my dentist is on Tuesday.": "My dentist is on Tuesday.",
+    "Don't forget the truck needs new tires.": "The truck needs new tires.",
+    "Remember the kettle leaks.": "The kettle leaks.",
+    "Save this: the spare key is under the mat.": "The spare key is under the mat.",
+    "Keep in mind I'm off Friday.": "I'm off Friday.",
+}
 _POINTER = "Write down the part about the clock."
 _BARE = (
     "Keep the line about the kiln.",
@@ -304,13 +311,14 @@ class Stop12Tests(unittest.TestCase):
         def check(state: str) -> None:
             session = "sess-" + state
             for sentence in _HIS:
-                self._wipe(sentence)
+                stored = _STORED.get(sentence, sentence)
+                self._wipe(sentence, stored)
                 saved = self._save(sentence, sentence, session)
-                row = self._row(sentence)
+                row = self._row(stored)
                 kept = (
                     saved.get("state") == "complete"
                     and row is not None
-                    and row["text"] == sentence
+                    and row["text"] == stored
                     and int(row["check_ran"]) == 1
                     and not str(row["source_channel"] or "")
                 )
