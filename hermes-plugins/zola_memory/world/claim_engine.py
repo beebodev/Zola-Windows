@@ -67,19 +67,20 @@ _COPY = tuple(
 def load_claims_by_ids(conn, claim_ids: Sequence[str]) -> list:
     """The engine's only claim-row read: one row per id."""
     found = []
-    for claim_id in claim_ids:
-        row = conn.execute(
-            "SELECT id, subject_kind, subject_id, predicate, object_kind, "
-            "object_entity_id, object_mention_id, value_text, value_number, "
-            "value_date, claim_kind, source_party_id, channel, source_ref, "
-            "lineage_root, observed_at, event_time, valid_from, valid_to, "
-            "event_time_basis, valid_from_basis, valid_to_basis, record_state, "
-            "sensitivity, writer, batch_id, direct_knowledge, independence_evidence "
-            "FROM claims WHERE id = ?",
-            (claim_id,),
-        ).fetchone()
-        if row is not None:
-            found.append({key: row[key] for key in row.keys()})
+    with store.locked(conn):
+        for claim_id in claim_ids:
+            row = conn.execute(
+                "SELECT id, subject_kind, subject_id, predicate, object_kind, "
+                "object_entity_id, object_mention_id, value_text, value_number, "
+                "value_date, claim_kind, source_party_id, channel, source_ref, "
+                "lineage_root, observed_at, event_time, valid_from, valid_to, "
+                "event_time_basis, valid_from_basis, valid_to_basis, record_state, "
+                "sensitivity, writer, batch_id, direct_knowledge, independence_evidence "
+                "FROM claims WHERE id = ?",
+                (claim_id,),
+            ).fetchone()
+            if row is not None:
+                found.append({key: row[key] for key in row.keys()})
     return found
 
 
@@ -87,25 +88,26 @@ def links_aimed_at(conn, claim_ids: Sequence[str]) -> list:
     """Links whose to-id or from-id is in the set. Undo uses the to-side to refuse."""
     found = []
     seen = set()
-    for claim_id in claim_ids:
-        queries = []
-        for row in conn.execute(
-            "SELECT id, from_claim_id, to_claim_id, link_kind, support_role, batch_id "
-            "FROM claim_links WHERE to_claim_id = ?",
-            (claim_id,),
-        ):
-            queries.append(row)
-        for row in conn.execute(
-            "SELECT id, from_claim_id, to_claim_id, link_kind, support_role, batch_id "
-            "FROM claim_links WHERE from_claim_id = ?",
-            (claim_id,),
-        ):
-            queries.append(row)
-        for row in queries:
-            if row["id"] in seen:
-                continue
-            seen.add(row["id"])
-            found.append({key: row[key] for key in row.keys()})
+    with store.locked(conn):
+        for claim_id in claim_ids:
+            queries = []
+            for row in conn.execute(
+                "SELECT id, from_claim_id, to_claim_id, link_kind, support_role, batch_id "
+                "FROM claim_links WHERE to_claim_id = ?",
+                (claim_id,),
+            ):
+                queries.append(row)
+            for row in conn.execute(
+                "SELECT id, from_claim_id, to_claim_id, link_kind, support_role, batch_id "
+                "FROM claim_links WHERE from_claim_id = ?",
+                (claim_id,),
+            ):
+                queries.append(row)
+            for row in queries:
+                if row["id"] in seen:
+                    continue
+                seen.add(row["id"])
+                found.append({key: row[key] for key in row.keys()})
     return found
 
 
@@ -333,27 +335,28 @@ def undo_batch(
         return _refused_undo(batch_id, "missing_source_ref", [])
     if not reason or any(ch not in "abcdefghijklmnopqrstuvwxyz0123456789_" for ch in reason):
         return _refused_undo(batch_id, "undo_refused_reason", [])
-    batch = conn.execute(
-        "SELECT id, writer, batch_kind, undone_at, claim_ids FROM claim_batches WHERE id = ?",
-        (batch_id,),
-    ).fetchone()
-    if batch is None:
-        return _refused_undo(batch_id, "undo_refused_missing", [])
-    if batch["batch_kind"] == "undo":
-        return _refused_undo(batch_id, "undo_refused_undo_batch", [])
-    if batch["undone_at"]:
-        return _refused_undo(batch_id, "undo_refused_already_undone", [])
-    claim_ids = json.loads(batch["claim_ids"])
-    # P11-T5: a forget that already took a claim in this batch writes nothing.
-    touched = [
-        claim_id
-        for claim_id in claim_ids
-        if conn.execute(
-            "SELECT 1 FROM forgotten_claim_ids WHERE id = ?",
-            (claim_id,),
+    with store.locked(conn):
+        batch = conn.execute(
+            "SELECT id, writer, batch_kind, undone_at, claim_ids FROM claim_batches WHERE id = ?",
+            (batch_id,),
         ).fetchone()
-        is not None
-    ]
+        if batch is None:
+            return _refused_undo(batch_id, "undo_refused_missing", [])
+        if batch["batch_kind"] == "undo":
+            return _refused_undo(batch_id, "undo_refused_undo_batch", [])
+        if batch["undone_at"]:
+            return _refused_undo(batch_id, "undo_refused_already_undone", [])
+        claim_ids = json.loads(batch["claim_ids"])
+        # P11-T5: a forget that already took a claim in this batch writes nothing.
+        touched = [
+            claim_id
+            for claim_id in claim_ids
+            if conn.execute(
+                "SELECT 1 FROM forgotten_claim_ids WHERE id = ?",
+                (claim_id,),
+            ).fetchone()
+            is not None
+        ]
     if touched:
         return _refused_undo(batch_id, "batch_touched_by_forget", touched)
     rows = load_claims_by_ids(conn, claim_ids)
@@ -570,27 +573,32 @@ def _prepare(conn, spec: dict, writer: str, *, check_stage: bool):
     if object_kind == "text":
         if not isinstance(text, str) or not text or len(text) > vocabulary.L1_TEXT_LIMIT:
             return "value_over_l1" if isinstance(text, str) and len(text) > vocabulary.L1_TEXT_LIMIT else "contract_shape", None
-    party = conn.execute(
-        "SELECT id FROM entities WHERE id = ?",
-        (source,),
-    ).fetchone()
-    if party is None:
-        return "unknown_source_party", None
-    subject = conn.execute(
-        "SELECT kind FROM entities WHERE id = ?",
-        (spec.get("subject_id"),),
-    ).fetchone()
-    if subject is None:
-        return "unknown_subject", None
-    if subject["kind"] not in rule["subject_kinds"]:
-        return "contract_shape", None
-    object_entity = spec.get("object_entity_id")
-    if object_kind in ("entity", "place"):
-        obj = conn.execute(
-            "SELECT kind FROM entities WHERE id = ?",
-            (object_entity,),
+    with store.locked(conn):
+        party = conn.execute(
+            "SELECT id FROM entities WHERE id = ?",
+            (source,),
         ).fetchone()
-        if obj is None or obj["kind"] not in rule["object_kinds"]:
+        if party is None:
+            return "unknown_source_party", None
+        subject = conn.execute(
+            "SELECT kind FROM entities WHERE id = ?",
+            (spec.get("subject_id"),),
+        ).fetchone()
+        if subject is None:
+            return "unknown_subject", None
+        subject_kind = subject["kind"]
+        object_entity = spec.get("object_entity_id")
+        obj_kind = None
+        if object_kind in ("entity", "place"):
+            obj = conn.execute(
+                "SELECT kind FROM entities WHERE id = ?",
+                (object_entity,),
+            ).fetchone()
+            obj_kind = None if obj is None else obj["kind"]
+    if subject_kind not in rule["subject_kinds"]:
+        return "contract_shape", None
+    if object_kind in ("entity", "place"):
+        if obj_kind is None or obj_kind not in rule["object_kinds"]:
             return "contract_shape", None
     row = {
         "id": spec.get("id") or str(uuid.uuid4()),

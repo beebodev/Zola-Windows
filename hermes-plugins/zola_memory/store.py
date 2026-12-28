@@ -235,15 +235,16 @@ def mark_forget_finished() -> None:
 
 def _generation(conn: sqlite3.Connection) -> int:
     """Read consolidation_generation without leaving a transaction open."""
-    started = not conn.in_transaction
-    try:
-        row = conn.execute(
-            "SELECT value FROM meta WHERE key = ?",
-            (_META_CONSOLIDATION_GENERATION,),
-        ).fetchone()
-    finally:
-        if started and conn.in_transaction:
-            conn.rollback()
+    with locked(conn):
+        started = not conn.in_transaction
+        try:
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?",
+                (_META_CONSOLIDATION_GENERATION,),
+            ).fetchone()
+        finally:
+            if started and conn.in_transaction:
+                conn.rollback()
     if not row or row[0] is None:
         return 0
     try:
@@ -848,16 +849,18 @@ def _try_pending_sanitize_locked(conn: sqlite3.Connection, *, trigger: str) -> b
 
 
 def meta_get(conn: sqlite3.Connection, key: str) -> Optional[str]:
-    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
-    return row["value"] if row else None
+    with locked(conn):
+        row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else None
 
 
 def meta_set(conn: sqlite3.Connection, key: str, value: str) -> None:
-    conn.execute(
-        "INSERT INTO meta (key, value) VALUES (?, ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (key, value),
-    )
+    with locked(conn):
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
 
 
 def memories_dir(hermes_home: Path) -> Path:

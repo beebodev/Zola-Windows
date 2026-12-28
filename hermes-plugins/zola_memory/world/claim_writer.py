@@ -216,6 +216,11 @@ def _decide_stored_bound(conn, session_id: str, message: str, *, coverage: str, 
 
 
 def _only_seen_item(conn, session_id: str, now: datetime, lineage_key: str = ""):
+    with store_mod.locked(conn):
+        return _only_seen_item_locked(conn, session_id, now, lineage_key)
+
+
+def _only_seen_item_locked(conn, session_id: str, now: datetime, lineage_key: str = ""):
     stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     if lineage_key:
         rows = conn.execute(
@@ -267,30 +272,33 @@ def _l2(value: str, sources) -> bool:
 
 
 def _count_item(conn, source_ref: str) -> int:
-    row = conn.execute(
-        "SELECT COUNT(*) FROM claims WHERE source_ref = ?",
-        (source_ref,),
-    ).fetchone()
-    return int(row[0]) if row else 0
+    with store_mod.locked(conn):
+        row = conn.execute(
+            "SELECT COUNT(*) FROM claims WHERE source_ref = ?",
+            (source_ref,),
+        ).fetchone()
+        return int(row[0]) if row else 0
 
 
 def latest_turn_value(conn, session_id: str, turn_id: str) -> str:
-    row = conn.execute(
-        "SELECT value_text FROM claims WHERE source_ref LIKE ? ORDER BY rowid DESC LIMIT 1",
-        (f"sess/{session_id}/turn/{turn_id}/%",),
-    ).fetchone()
-    return row["value_text"] if row else ""
+    with store_mod.locked(conn):
+        row = conn.execute(
+            "SELECT value_text FROM claims WHERE source_ref LIKE ? ORDER BY rowid DESC LIMIT 1",
+            (f"sess/{session_id}/turn/{turn_id}/%",),
+        ).fetchone()
+        return row["value_text"] if row else ""
 
 
 def _count_turn(conn, session_id: str, turn_id: str) -> int:
     prefix = f"sess/{session_id}/turn/{turn_id}/%"
     turn_ref = f"sess/{session_id}/turn/{turn_id}"
-    row = conn.execute(
-        "SELECT COUNT(*) FROM claims WHERE source_ref LIKE ? OR batch_id IN ("
-        "SELECT id FROM claim_batches WHERE turn_ref = ?)",
-        (prefix, turn_ref),
-    ).fetchone()
-    return int(row[0]) if row else 0
+    with store_mod.locked(conn):
+        row = conn.execute(
+            "SELECT COUNT(*) FROM claims WHERE source_ref LIKE ? OR batch_id IN ("
+            "SELECT id FROM claim_batches WHERE turn_ref = ?)",
+            (prefix, turn_ref),
+        ).fetchone()
+        return int(row[0]) if row else 0
 
 
 _TEST_CONN = None
@@ -425,17 +433,18 @@ def _party_for_hash(conn, sender_hash: str, channel: str = ""):
             break
     kinds = (matched,) if matched else _identifier_types(channel)
     found = []
-    for kind in kinds:
-        rows = conn.execute(
-            "SELECT entity_id FROM identity_links "
-            "WHERE link_kind = 'identifier' AND identifier_type = ? AND value = ? "
-            "AND state = 'active'",
-            (kind, sender_hash),
-        ).fetchall()
-        for row in rows:
-            entity_id = str(row["entity_id"] or "")
-            if entity_id and entity_id not in found:
-                found.append(entity_id)
+    with store_mod.locked(conn):
+        for kind in kinds:
+            rows = conn.execute(
+                "SELECT entity_id FROM identity_links "
+                "WHERE link_kind = 'identifier' AND identifier_type = ? AND value = ? "
+                "AND state = 'active'",
+                (kind, sender_hash),
+            ).fetchall()
+            for row in rows:
+                entity_id = str(row["entity_id"] or "")
+                if entity_id and entity_id not in found:
+                    found.append(entity_id)
     if len(found) == 1:
         return found[0]
     return None
@@ -446,18 +455,23 @@ def _sources_from_store(conn, session_id: str, turn_id: str, now: datetime, line
     stamp = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     if lineage_key == fingerprints.LINEAGE_UNRESOLVED:
         return []
-    if lineage_key:
-        rows = conn.execute(
-            "SELECT item_id, channel, sender_hash, turn_id, seen_at, message_date FROM fingerprint_seen "
-            "WHERE state = 'present' AND expires_at > ? AND (session_id = ? OR lineage_key = ?) ORDER BY seen_at",
-            (stamp, session_id, lineage_key),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            "SELECT item_id, channel, sender_hash, turn_id, seen_at, message_date FROM fingerprint_seen "
-            "WHERE session_id = ? AND state = 'present' AND expires_at > ? ORDER BY seen_at",
-            (session_id, stamp),
-        ).fetchall()
+    with store_mod.locked(conn):
+        if lineage_key:
+            rows = conn.execute(
+                "SELECT item_id, channel, sender_hash, turn_id, seen_at, message_date FROM fingerprint_seen "
+                "WHERE state = 'present' AND expires_at > ? AND (session_id = ? OR lineage_key = ?) ORDER BY seen_at",
+                (stamp, session_id, lineage_key),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT item_id, channel, sender_hash, turn_id, seen_at, message_date FROM fingerprint_seen "
+                "WHERE session_id = ? AND state = 'present' AND expires_at > ? ORDER BY seen_at",
+                (session_id, stamp),
+            ).fetchall()
+        rows = [
+            {name: row[name] for name in row.keys()}
+            for row in rows
+        ]
     turn_ids = []
     for row in rows:
         tid = row["turn_id"] or ""
@@ -855,21 +869,22 @@ def latest_batch_stamp(conn, session_id: str) -> str:
     """When the newest not-yet-undone batch for this session was written."""
     prefix = f"sess/{session_id}/turn/"
     try:
-        rows = conn.execute(
-            "SELECT id, created_at, turn_ref FROM claim_batches "
-            "WHERE undone_at IS NULL AND batch_kind != 'undo' ORDER BY created_at DESC"
-        ).fetchall()
+        with store_mod.locked(conn):
+            rows = conn.execute(
+                "SELECT id, created_at, turn_ref FROM claim_batches "
+                "WHERE undone_at IS NULL AND batch_kind != 'undo' ORDER BY created_at DESC"
+            ).fetchall()
+            for row in rows:
+                if str(row["turn_ref"] or "").startswith(prefix):
+                    return str(row["created_at"] or "")
+                claim = conn.execute(
+                    "SELECT 1 FROM claims WHERE batch_id = ? AND source_ref LIKE ? LIMIT 1",
+                    (row["id"], prefix + "%"),
+                ).fetchone()
+                if claim is not None:
+                    return str(row["created_at"] or "")
     except sqlite3.Error:
         return ""
-    for row in rows:
-        if str(row["turn_ref"] or "").startswith(prefix):
-            return str(row["created_at"] or "")
-        claim = conn.execute(
-            "SELECT 1 FROM claims WHERE batch_id = ? AND source_ref LIKE ? LIMIT 1",
-            (row["id"], prefix + "%"),
-        ).fetchone()
-        if claim is not None:
-            return str(row["created_at"] or "")
     return ""
 
 
@@ -877,22 +892,23 @@ def undo_latest(conn, *, session_id: str, turn_id: str, party_id: str) -> dict:
     """Undo the latest not-yet-undone batch for this session."""
     prefix = f"sess/{session_id}/turn/%"
     turn_prefix = f"sess/{session_id}/turn/"
-    rows = conn.execute(
-        "SELECT id, turn_ref FROM claim_batches WHERE undone_at IS NULL AND batch_kind != 'undo' "
-        "ORDER BY created_at DESC, rowid DESC"
-    ).fetchall()
-    target = None
-    for row in rows:
-        if str(row["turn_ref"] or "").startswith(turn_prefix):
-            target = row["id"]
-            break
-        claim = conn.execute(
-            "SELECT source_ref FROM claims WHERE batch_id = ? AND source_ref LIKE ? LIMIT 1",
-            (row["id"], prefix),
-        ).fetchone()
-        if claim is not None:
-            target = row["id"]
-            break
+    with store_mod.locked(conn):
+        rows = conn.execute(
+            "SELECT id, turn_ref FROM claim_batches WHERE undone_at IS NULL AND batch_kind != 'undo' "
+            "ORDER BY created_at DESC, rowid DESC"
+        ).fetchall()
+        target = None
+        for row in rows:
+            if str(row["turn_ref"] or "").startswith(turn_prefix):
+                target = row["id"]
+                break
+            claim = conn.execute(
+                "SELECT source_ref FROM claims WHERE batch_id = ? AND source_ref LIKE ? LIMIT 1",
+                (row["id"], prefix),
+            ).fetchone()
+            if claim is not None:
+                target = row["id"]
+                break
     if target is None:
         return _status(False, "not_undone", "nothing_to_undo")
     try:

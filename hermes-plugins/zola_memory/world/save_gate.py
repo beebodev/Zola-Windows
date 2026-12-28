@@ -242,13 +242,14 @@ def _resolve_claim(conn, who: str, predicate: str, what: str, new_value: bool = 
     if conn is None:
         return {"status": "none"}
     try:
-        rows = conn.execute(
-            "SELECT c.id, sub.name, c.predicate, COALESCE(c.value_text, ''), "
-            "COALESCE(obj.name, '') "
-            "FROM claims c JOIN entities sub ON sub.id = c.subject_id "
-            "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
-            "WHERE c.record_state = 'active'"
-        ).fetchall()
+        with store.locked(conn):
+            rows = conn.execute(
+                "SELECT c.id, sub.name, c.predicate, COALESCE(c.value_text, ''), "
+                "COALESCE(obj.name, '') "
+                "FROM claims c JOIN entities sub ON sub.id = c.subject_id "
+                "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
+                "WHERE c.record_state = 'active'"
+            ).fetchall()
     except Exception:
         return {"status": "none"}
     who_key = " ".join(str(who or "").split()).casefold()
@@ -437,24 +438,28 @@ def _stored_vehicles(conn) -> list:
         return []
     found = []
     try:
-        rows = conn.execute(
-            "SELECT id, name FROM entities WHERE status = 'active' AND kind = 'vehicle'"
-        ).fetchall()
+        with store.locked(conn):
+            rows = conn.execute(
+                "SELECT id, name FROM entities WHERE status = 'active' AND kind = 'vehicle'"
+            ).fetchall()
     except Exception:
         return []
     for row in rows:
         owner = ""
         try:
-            claim = conn.execute(
-                "SELECT subject_id FROM claims WHERE object_entity_id = ? "
-                "AND predicate IN ('owns', 'uses') AND record_state = 'active' LIMIT 1",
-                (row["id"],),
-            ).fetchone()
-            if claim is not None:
-                owner = str(claim["subject_id"] or "")
-                named = conn.execute(
-                    "SELECT name FROM entities WHERE id = ?", (owner,)
+            with store.locked(conn):
+                claim = conn.execute(
+                    "SELECT subject_id FROM claims WHERE object_entity_id = ? "
+                    "AND predicate IN ('owns', 'uses') AND record_state = 'active' LIMIT 1",
+                    (row["id"],),
                 ).fetchone()
+                named = None
+                if claim is not None:
+                    owner = str(claim["subject_id"] or "")
+                    named = conn.execute(
+                        "SELECT name FROM entities WHERE id = ?", (owner,)
+                    ).fetchone()
+            if claim is not None:
                 if named is not None and owner != "principal":
                     owner = str(named["name"] or owner)
                 elif owner == "principal":
@@ -472,13 +477,14 @@ def _remember_ask(conn, session_id: str, ask: str) -> None:
         from .. import store
     except ImportError:
         import store
-    current = store.meta_get(conn, "pending_ask") or ""
-    if current:
-        return
-    store.meta_set(conn, "pending_ask", ask)
-    if session_id:
-        store.meta_set(conn, "pending_ask_session", session_id)
-    conn.commit()
+    with store.locked(conn):
+        current = store.meta_get(conn, "pending_ask") or ""
+        if current:
+            return
+        store.meta_set(conn, "pending_ask", ask)
+        if session_id:
+            store.meta_set(conn, "pending_ask_session", session_id)
+        conn.commit()
 
 
 def take_ask(conn) -> str:
@@ -489,27 +495,34 @@ def take_ask(conn) -> str:
         from .. import store
     except ImportError:
         import store
-    ask = store.meta_get(conn, "pending_ask") or ""
-    if ask:
-        store.meta_set(conn, "pending_ask", "")
-        conn.commit()
-    return ask
+    with store.locked(conn):
+        ask = store.meta_get(conn, "pending_ask") or ""
+        if ask:
+            store.meta_set(conn, "pending_ask", "")
+            conn.commit()
+        return ask
 
 
 def _parent_claim_exists(conn, subject: str, obj: str) -> bool:
     """A parent claim already joins these two people, in either direction."""
     if conn is None:
         return False
-    left = _entity(conn, subject, "person")
-    right = _entity(conn, obj, "person")
-    if left.get("status") != "one" or right.get("status") != "one":
-        return False
-    row = conn.execute(
-        "SELECT 1 FROM claims WHERE predicate = 'parent_of' AND record_state = 'active' "
-        "AND ((subject_id = ? AND object_entity_id = ?) OR (subject_id = ? AND object_entity_id = ?)) "
-        "LIMIT 1",
-        (str(left["id"]), str(right["id"]), str(right["id"]), str(left["id"])),
-    ).fetchone()
+    with store.locked(conn):
+        started = not conn.in_transaction
+        left = _entity(conn, subject, "person")
+        right = _entity(conn, obj, "person")
+        if left.get("status") != "one" or right.get("status") != "one":
+            if started and conn.in_transaction:
+                conn.commit()
+            return False
+        row = conn.execute(
+            "SELECT 1 FROM claims WHERE predicate = 'parent_of' AND record_state = 'active' "
+            "AND ((subject_id = ? AND object_entity_id = ?) OR (subject_id = ? AND object_entity_id = ?)) "
+            "LIMIT 1",
+            (str(left["id"]), str(right["id"]), str(right["id"]), str(left["id"])),
+        ).fetchone()
+        if started and conn.in_transaction:
+            conn.commit()
     return row is not None
 
 
@@ -547,18 +560,19 @@ def _unnamed_car(conn, name: str) -> bool:
             break
     if not owner or owner in {"his", "her", "my", "the", "a", "an"}:
         return False
-    person = conn.execute(
-        "SELECT id FROM entities WHERE status = 'active' AND kind = 'person' AND lower(name) = ?",
-        (owner,),
-    ).fetchone()
-    if person is None:
-        return False
-    held = conn.execute(
-        "SELECT 1 FROM claims WHERE subject_id = ? AND predicate IN ('owns', 'uses') "
-        "AND record_state = 'active' LIMIT 1",
-        (str(person[0]),),
-    ).fetchone()
-    return held is not None
+    with store.locked(conn):
+        person = conn.execute(
+            "SELECT id FROM entities WHERE status = 'active' AND kind = 'person' AND lower(name) = ?",
+            (owner,),
+        ).fetchone()
+        if person is None:
+            return False
+        held = conn.execute(
+            "SELECT 1 FROM claims WHERE subject_id = ? AND predicate IN ('owns', 'uses') "
+            "AND record_state = 'active' LIMIT 1",
+            (str(person[0]),),
+        ).fetchone()
+        return held is not None
 
 
 def _entity(conn, name: str, kind: str) -> dict:
@@ -665,14 +679,15 @@ def _matching_active_claims(conn, who: str, predicate: str, what: str, same_obje
     pred = str(predicate or "")
     found = []
     try:
-        rows = conn.execute(
-            "SELECT c.id, sub.name, COALESCE(obj.name, ''), COALESCE(c.value_text, '') "
-            "FROM claims c JOIN entities sub ON sub.id = c.subject_id "
-            "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
-            "WHERE c.record_state = 'active' AND c.predicate = ? "
-            "AND (c.valid_to IS NULL OR c.valid_to = '')",
-            (pred,),
-        ).fetchall()
+        with store.locked(conn):
+            rows = conn.execute(
+                "SELECT c.id, sub.name, COALESCE(obj.name, ''), COALESCE(c.value_text, '') "
+                "FROM claims c JOIN entities sub ON sub.id = c.subject_id "
+                "LEFT JOIN entities obj ON obj.id = c.object_entity_id "
+                "WHERE c.record_state = 'active' AND c.predicate = ? "
+                "AND (c.valid_to IS NULL OR c.valid_to = '')",
+                (pred,),
+            ).fetchall()
     except Exception:
         return []
     for row in rows:
@@ -711,34 +726,42 @@ def _store_claim(payload: dict, ctx: dict) -> str:
     except ImportError:
         from world import claim_writer
     conn = ctx.get("conn")
-    spec = _claim_spec(conn, payload, ctx)
-    if spec == "which_one":
-        return json.dumps(
-            {"ok": False, "state": "ask", "reason": "which_one", "guidance": "Which one do you mean?"}
+    # Creating a name starts a write. Hold the lock until that write commits,
+    # including when the claim asks or is refused, so another connection can write.
+    with store.locked(conn):
+        spec = _claim_spec(conn, payload, ctx)
+        if spec == "which_one":
+            if conn.in_transaction:
+                conn.commit()
+            return json.dumps(
+                {"ok": False, "state": "ask", "reason": "which_one", "guidance": "Which one do you mean?"}
+            )
+        if not isinstance(spec, dict):
+            if conn.in_transaction:
+                conn.commit()
+            return json.dumps({"ok": False, "state": "refused", "reason": "not_written", "stored_as": ""})
+        already = _matching_active_claims(
+            conn,
+            str(payload.get("who") or payload.get("subject") or ""),
+            str(payload.get("predicate") or ""),
+            str(payload.get("what") or ""),
+            True,
+            str(payload.get("said") or payload.get("text") or payload.get("value_text") or ""),
         )
-    if not isinstance(spec, dict):
-        return json.dumps({"ok": False, "state": "refused", "reason": "not_written", "stored_as": ""})
-    already = _matching_active_claims(
-        conn,
-        str(payload.get("who") or payload.get("subject") or ""),
-        str(payload.get("predicate") or ""),
-        str(payload.get("what") or ""),
-        True,
-        str(payload.get("said") or payload.get("text") or payload.get("value_text") or ""),
-    )
-    if already:
-        return json.dumps(
-            {
-                "ok": True,
-                "state": "complete",
-                "stored_as": "claim",
-                "label": "claim",
-                "predicate": spec["predicate"],
-                "claim_ids": already,
-            }
-        )
-    if conn.in_transaction:
-        with store.locked(conn):
+        if already:
+            if conn.in_transaction:
+                conn.commit()
+            return json.dumps(
+                {
+                    "ok": True,
+                    "state": "complete",
+                    "stored_as": "claim",
+                    "label": "claim",
+                    "predicate": spec["predicate"],
+                    "claim_ids": already,
+                }
+            )
+        if conn.in_transaction:
             conn.commit()
     try:
         from .. import forget
@@ -833,7 +856,8 @@ def reattach_condition(ctx: dict, claim_id: str, vehicle_id: str) -> str:
     conn = ctx.get("conn")
     if conn is None or not claim_id or not vehicle_id:
         return _refuse("no_match", "Say you did not find that.", state="none")
-    row = conn.execute("SELECT * FROM claims WHERE id = ?", (claim_id,)).fetchone()
+    with store.locked(conn):
+        row = conn.execute("SELECT * FROM claims WHERE id = ?", (claim_id,)).fetchone()
     if row is None or str(row["predicate"] or "") not in {"running_state", "in_shop"}:
         return _refuse("no_match", "Say you did not find that.", state="none")
     if str(row["subject_id"] or "") == vehicle_id:
@@ -895,20 +919,21 @@ def _claim_party_names(conn, claim_id: str) -> tuple:
     row = rows[0]
     person = ""
     subject_id = str(row.get("subject_id") or "")
-    if subject_id and subject_id != "principal":
-        found = conn.execute(
-            "SELECT name FROM entities WHERE id = ?", (subject_id,)
-        ).fetchone()
-        if found is not None:
-            person = str(found["name"] or "")
-    old = str(row.get("value_text") or "")
-    object_id = str(row.get("object_entity_id") or "")
-    if object_id:
-        found = conn.execute(
-            "SELECT name FROM entities WHERE id = ?", (object_id,)
-        ).fetchone()
-        if found is not None:
-            old = str(found["name"] or "") or old
+    with store.locked(conn):
+        if subject_id and subject_id != "principal":
+            found = conn.execute(
+                "SELECT name FROM entities WHERE id = ?", (subject_id,)
+            ).fetchone()
+            if found is not None:
+                person = str(found["name"] or "")
+        old = str(row.get("value_text") or "")
+        object_id = str(row.get("object_entity_id") or "")
+        if object_id:
+            found = conn.execute(
+                "SELECT name FROM entities WHERE id = ?", (object_id,)
+            ).fetchone()
+            if found is not None:
+                old = str(found["name"] or "") or old
     return person, old
 
 
@@ -925,9 +950,13 @@ def _hide_replaced_line(ctx: dict, claim_id: str, payload: dict) -> None:
     new_key = new.casefold()
     person_key = person.casefold()
     hide_ids = []
-    for note in conn.execute(
-        "SELECT id, text FROM notebook_entries WHERE record_state = 'active' AND in_file = 1"
-    ):
+    with store.locked(conn):
+        notes = list(
+            conn.execute(
+                "SELECT id, text FROM notebook_entries WHERE record_state = 'active' AND in_file = 1"
+            )
+        )
+    for note in notes:
         text = str(note["text"] or "")
         folded = text.casefold()
         if old_key not in folded and not _same_vehicle(old_key, folded):
@@ -952,7 +981,8 @@ def _revise(ctx: dict, target: str, payload: dict, kind: str) -> str:
     except ImportError:
         from world import claim_writer
     conn = ctx.get("conn")
-    row = conn.execute("SELECT * FROM claims WHERE id = ?", (target,)).fetchone()
+    with store.locked(conn):
+        row = conn.execute("SELECT * FROM claims WHERE id = ?", (target,)).fetchone()
     if row is None:
         return _refuse("no_match", "Say you did not find that.", state="none")
     spec = {
@@ -991,13 +1021,17 @@ def _revise(ctx: dict, target: str, payload: dict, kind: str) -> str:
     what = str(payload.get("what") or "")
     if kind == "correct" and what and row["object_kind"] == "entity":
         obj_kind = "vehicle" if row["predicate"] in {"owns", "uses", "leases"} else "person"
-        found = _entity(conn, what, obj_kind)
-        if found.get("status") == "ask":
-            return json.dumps(
-                {"ok": False, "state": "ask", "reason": "which_one", "guidance": "Which one do you mean?"}
-            )
-        if found.get("status") == "one":
-            spec["object_entity_id"] = found["id"]
+        with store.locked(conn):
+            started = not conn.in_transaction
+            found = _entity(conn, what, obj_kind)
+            if found.get("status") == "ask":
+                if started and conn.in_transaction:
+                    conn.commit()
+                return json.dumps(
+                    {"ok": False, "state": "ask", "reason": "which_one", "guidance": "Which one do you mean?"}
+                )
+            if found.get("status") == "one":
+                spec["object_entity_id"] = found["id"]
     if conn.in_transaction:
         with store.locked(conn):
             conn.commit()

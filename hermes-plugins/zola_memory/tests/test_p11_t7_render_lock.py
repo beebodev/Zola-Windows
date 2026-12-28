@@ -191,3 +191,40 @@ class RenderLockTests(unittest.TestCase):
             ("Tobin starts his new job Monday.",),
         ).fetchone()
         self.assertIsNotNone(row)
+
+    def test_a_save_completes_when_the_memory_file_replace_is_busy(self) -> None:
+        first = notebook.save_entry(
+            self.conn,
+            self.home,
+            "The porch light is on a timer.",
+            "ordinary",
+            about="world",
+            session_id="s-memory-file",
+            task_id="s-memory-file",
+        )
+        self.assertEqual(first.get("state"), "complete", first)
+        real_replace = os.replace
+        seen = {"n": 0}
+
+        def busy_once(src, dst):
+            if str(dst).endswith("MEMORY.md") and seen["n"] == 0:
+                seen["n"] += 1
+                raise PermissionError(5, "Access is denied")
+            return real_replace(src, dst)
+
+        with mock.patch("os.replace", busy_once):
+            saved = notebook.save_entry(
+                self.conn,
+                self.home,
+                "Tobin starts his new job Monday.",
+                "ordinary",
+                about="world",
+                session_id="s-memory-file",
+                task_id="s-memory-file",
+            )
+        self.assertEqual(seen["n"], 1)
+        self.assertEqual(saved.get("state"), "complete", saved)
+        self.assertEqual(saved.get("reason"), "saved", saved)
+        memory = (self.home / "memories" / "MEMORY.md").read_text(encoding="utf-8")
+        self.assertIn("Tobin starts his new job Monday.", memory)
+        self._files_match_store()

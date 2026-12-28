@@ -327,16 +327,22 @@ def _blocked_name_keys(conn: sqlite3.Connection) -> set:
 
 
 def active_entries(conn: sqlite3.Connection) -> List[sqlite3.Row]:
-    return list(
-        conn.execute(
-            "SELECT * FROM notebook_entries WHERE record_state = 'active' "
-            "ORDER BY indexed_at, import_key"
-        ).fetchall()
-    )
+    with store.locked(conn):
+        return list(
+            conn.execute(
+                "SELECT * FROM notebook_entries WHERE record_state = 'active' "
+                "ORDER BY indexed_at, import_key"
+            ).fetchall()
+        )
 
 
 def rendered_rows(conn: sqlite3.Connection) -> List[sqlite3.Row]:
     """Active, not sensitive, not archived, not name-suppressed."""
+    with store.locked(conn):
+        return _rendered_rows_locked(conn)
+
+
+def _rendered_rows_locked(conn: sqlite3.Connection) -> List[sqlite3.Row]:
     archived = _archived_ids(conn)
     blocked = _blocked_name_keys(conn)
     chosen = []
@@ -445,9 +451,10 @@ def kept_on(conn: sqlite3.Connection, day: str, include_private: bool = False) -
     """Active notes for one local day, oldest first. Forgotten and set-aside rows are omitted."""
     notes = []
     private_count = 0
-    rows = conn.execute(
-        "SELECT * FROM notebook_entries WHERE record_state = 'active' ORDER BY indexed_at, import_key"
-    ).fetchall()
+    with store.locked(conn):
+        rows = conn.execute(
+            "SELECT * FROM notebook_entries WHERE record_state = 'active' ORDER BY indexed_at, import_key"
+        ).fetchall()
     for row in rows:
         stamp = str(row["indexed_at"] or "")
         if _local_day(stamp) != day:
@@ -792,128 +799,131 @@ def save_entry(
         from .. import forget as _forget
     except ImportError:
         import forget as _forget
-    if _forget.save_name_blocked(conn, cleaned):
-        # A name suppression and an archive are both "set aside" here.
-        # The save never lifts either one.
-        try:
-            from . import phrase_scope
-        except ImportError:
-            from world import phrase_scope
-        if phrase_scope._turn_asks_lift(session_id):
-            return _refused(
-                "use_bring_back",
-                "He asked to bring it back. Call zola_forget_scope with scope bring_back first.",
-            )
-        return _refused(
-            "suppressed",
-            "Say you did not keep it. That name is set aside. "
-            "If he asks to bring it back, call zola_forget_scope with scope bring_back "
-            "and the same name, then save again only if he asks.",
-        )
-    held = conn.execute(
-        "SELECT record_state FROM notebook_entries WHERE text = ? AND record_state != 'active'",
-        (cleaned,),
-    ).fetchone()
-    if held is not None:
-        try:
-            from . import phrase_scope
-        except ImportError:
-            from world import phrase_scope
-        if phrase_scope._turn_asks_lift(session_id):
-            return _refused(
-                "use_bring_back",
-                "He asked to bring it back. Call zola_forget_scope with scope bring_back first.",
-            )
-        return _refused(
-            "suppressed",
-            "Say you did not keep it. That line is set aside. "
-            "If he asks to bring it back, call zola_forget_scope with scope bring_back first.",
-        )
-    target = _about_target(about)
-    if target is None:
-        return _refused("missing_about", "Say you did not keep it.")
-    key = import_key(target, cleaned)
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # The lock covers the suppression read, the held-row read, the write, and the render.
+    # store.locked is re-entrant, so the write and render take it again on this thread.
     with store.locked(conn):
-        conn.execute("BEGIN IMMEDIATE")
-        folded = cleaned.casefold()
-        for row in conn.execute(
-            "SELECT id, text FROM notebook_entries WHERE record_state = 'active'"
-        ):
-            if normalize_text(str(row["text"] or "")).casefold() == folded:
+        if _forget.save_name_blocked(conn, cleaned):
+            # A name suppression and an archive are both "set aside" here.
+            # The save never lifts either one.
+            try:
+                from . import phrase_scope
+            except ImportError:
+                from world import phrase_scope
+            if phrase_scope._turn_asks_lift(session_id):
+                return _refused(
+                    "use_bring_back",
+                    "He asked to bring it back. Call zola_forget_scope with scope bring_back first.",
+                )
+            return _refused(
+                "suppressed",
+                "Say you did not keep it. That name is set aside. "
+                "If he asks to bring it back, call zola_forget_scope with scope bring_back "
+                "and the same name, then save again only if he asks.",
+            )
+        held = conn.execute(
+            "SELECT record_state FROM notebook_entries WHERE text = ? AND record_state != 'active'",
+            (cleaned,),
+        ).fetchone()
+        if held is not None:
+            try:
+                from . import phrase_scope
+            except ImportError:
+                from world import phrase_scope
+            if phrase_scope._turn_asks_lift(session_id):
+                return _refused(
+                    "use_bring_back",
+                    "He asked to bring it back. Call zola_forget_scope with scope bring_back first.",
+                )
+            return _refused(
+                "suppressed",
+                "Say you did not keep it. That line is set aside. "
+                "If he asks to bring it back, call zola_forget_scope with scope bring_back first.",
+            )
+        target = _about_target(about)
+        if target is None:
+            return _refused("missing_about", "Say you did not keep it.")
+        key = import_key(target, cleaned)
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with store.locked(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            folded = cleaned.casefold()
+            for row in conn.execute(
+                "SELECT id, text FROM notebook_entries WHERE record_state = 'active'"
+            ):
+                if normalize_text(str(row["text"] or "")).casefold() == folded:
+                    conn.commit()
+                    return {
+                        "ok": True,
+                        "state": "complete",
+                        "reason": "already",
+                        "guidance": _SAVED_GUIDANCE,
+                        "stored_text": str(row["text"] or ""),
+                    }
+            existing = conn.execute(
+                "SELECT id, text, record_state FROM notebook_entries WHERE import_key = ?",
+                (key,),
+            ).fetchone()
+            if existing is not None and str(existing["record_state"]) == "active":
                 conn.commit()
                 return {
                     "ok": True,
                     "state": "complete",
                     "reason": "already",
                     "guidance": _SAVED_GUIDANCE,
-                    "stored_text": str(row["text"] or ""),
+                    "stored_text": str(existing["text"] or ""),
                 }
-        existing = conn.execute(
-            "SELECT id, text, record_state FROM notebook_entries WHERE import_key = ?",
-            (key,),
-        ).fetchone()
-        if existing is not None and str(existing["record_state"]) == "active":
-            conn.commit()
-            return {
-                "ok": True,
-                "state": "complete",
-                "reason": "already",
-                "guidance": _SAVED_GUIDANCE,
-                "stored_text": str(existing["text"] or ""),
-            }
-        if ensure_entity is not None and not subject_entity_id:
-            subject_entity_id = ensure_entity(conn)
-        if existing is not None:
+            if ensure_entity is not None and not subject_entity_id:
+                subject_entity_id = ensure_entity(conn)
+            if existing is not None:
+                conn.execute(
+                    "UPDATE notebook_entries SET import_key = ? WHERE id = ?",
+                    (key + "#" + str(existing["id"]), existing["id"]),
+                )
             conn.execute(
-                "UPDATE notebook_entries SET import_key = ? WHERE id = ?",
-                (key + "#" + str(existing["id"]), existing["id"]),
+                "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
+                "subject_entity_id, name_key, source_item_hash, record_state, supersedes_id, batch_id, "
+                "indexed_at, about_time, save_session_id, save_turn_index, generation, "
+                "source_channel, source_label, source_date, topic_tag, in_file, check_ran, save_turn_id) "
+                "VALUES (?, ?, ?, ?, 'save', ?, ?, NULL, NULL, 'active', NULL, NULL, ?, NULL, ?, NULL, 0, "
+                "?, ?, ?, ?, ?, ?, ?)",
+                (
+                    str(uuid.uuid4()),
+                    target,
+                    cleaned,
+                    key,
+                    sensitivity,
+                    subject_entity_id or None,
+                    now,
+                    session_id or None,
+                    source_channel or "",
+                    source_label or "",
+                    source_date or "",
+                    topic_tag or "",
+                    0 if int(in_file) == 0 else 1,
+                    0 if int(check_ran) == 0 else 1,
+                    turn_id or "",
+                ),
             )
-        conn.execute(
-            "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
-            "subject_entity_id, name_key, source_item_hash, record_state, supersedes_id, batch_id, "
-            "indexed_at, about_time, save_session_id, save_turn_index, generation, "
-            "source_channel, source_label, source_date, topic_tag, in_file, check_ran, save_turn_id) "
-            "VALUES (?, ?, ?, ?, 'save', ?, ?, NULL, NULL, 'active', NULL, NULL, ?, NULL, ?, NULL, 0, "
-            "?, ?, ?, ?, ?, ?, ?)",
-            (
-                str(uuid.uuid4()),
-                target,
-                cleaned,
-                key,
-                sensitivity,
-                subject_entity_id or None,
-                now,
-                session_id or None,
-                source_channel or "",
-                source_label or "",
-                source_date or "",
-                topic_tag or "",
-                0 if int(in_file) == 0 else 1,
-                0 if int(check_ran) == 0 else 1,
-                turn_id or "",
-            ),
-        )
-        _forget._bump_consolidation_generation(conn)
-        conn.commit()
-    rendered = render(conn, hermes_home)
-    if not rendered.get("ok") and sensitivity != "sensitive":
+            _forget._bump_consolidation_generation(conn)
+            conn.commit()
+        rendered = render(conn, hermes_home)
+        if not rendered.get("ok") and sensitivity != "sensitive":
+            return {
+                "ok": False,
+                "state": "steps_pending",
+                "step": "render",
+                "reason": rendered.get("status") or "render",
+                "guidance": "Do not say the notebook is updated. Memory is not ready.",
+                "stored_text": cleaned,
+            }
         return {
-            "ok": False,
-            "state": "steps_pending",
-            "step": "render",
-            "reason": rendered.get("status") or "render",
-            "guidance": "Do not say the notebook is updated. Memory is not ready.",
+            "ok": True,
+            "state": "complete",
+            "reason": "saved",
+            "guidance": _SAVED_GUIDANCE,
             "stored_text": cleaned,
+            "import_key": key,
         }
-    return {
-        "ok": True,
-        "state": "complete",
-        "reason": "saved",
-        "guidance": _SAVED_GUIDANCE,
-        "stored_text": cleaned,
-        "import_key": key,
-    }
 
 
 def take_back_turn(conn: sqlite3.Connection, hermes_home: Path, session_id: str, turn_id: str) -> Dict[str, Any]:
@@ -942,7 +952,8 @@ def take_back_turn(conn: sqlite3.Connection, hermes_home: Path, session_id: str,
         return {"ok": True, "state": "complete", "reason": "taken_back"}
     except Exception:
         try:
-            conn.rollback()
+            with store.locked(conn):
+                conn.rollback()
         except Exception:
             pass
         return {"ok": False, "state": "failed", "reason": "take_back"}
@@ -952,11 +963,12 @@ def latest_note_stamp(conn: sqlite3.Connection, session_id: str) -> str:
     """When the newest active note in this session was saved. Empty when there is none."""
     if not session_id:
         return ""
-    row = conn.execute(
-        "SELECT indexed_at FROM notebook_entries WHERE record_state = 'active' "
-        "AND save_session_id = ? ORDER BY indexed_at DESC LIMIT 1",
-        (session_id,),
-    ).fetchone()
+    with store.locked(conn):
+        row = conn.execute(
+            "SELECT indexed_at FROM notebook_entries WHERE record_state = 'active' "
+            "AND save_session_id = ? ORDER BY indexed_at DESC LIMIT 1",
+            (session_id,),
+        ).fetchone()
     if row is None or not row["indexed_at"]:
         return ""
     return str(row["indexed_at"])
@@ -988,43 +1000,43 @@ def drop_session_text(conn: sqlite3.Connection, hermes_home: Path, session_id: s
     cleaned = normalize_text(text)
     if not session_id or not cleaned:
         return False
-    row = conn.execute(
-        "SELECT id FROM notebook_entries WHERE record_state = 'active' "
-        "AND save_session_id = ? AND text = ? ORDER BY indexed_at DESC LIMIT 1",
-        (session_id, cleaned),
-    ).fetchone()
-    if row is None:
-        return False
     with store.locked(conn):
+        row = conn.execute(
+            "SELECT id FROM notebook_entries WHERE record_state = 'active' "
+            "AND save_session_id = ? AND text = ? ORDER BY indexed_at DESC LIMIT 1",
+            (session_id, cleaned),
+        ).fetchone()
+        if row is None:
+            return False
         conn.execute("BEGIN IMMEDIATE")
         conn.execute(
             "UPDATE notebook_entries SET record_state = 'forgotten' WHERE id = ?",
             (row["id"],),
         )
         conn.commit()
-    render(conn, hermes_home)
-    return True
+        render(conn, hermes_home)
+        return True
 
 
 def undo_last(conn: sqlite3.Connection, hermes_home: Path, session_id: str) -> Optional[Dict[str, Any]]:
     """Undo the newest note from this session. None when there is nothing to undo."""
     if not session_id:
         return None
-    row = conn.execute(
-        "SELECT id FROM notebook_entries WHERE record_state = 'active' "
-        "AND save_session_id = ? ORDER BY indexed_at DESC LIMIT 1",
-        (session_id,),
-    ).fetchone()
-    if row is None:
-        return None
     with store.locked(conn):
+        row = conn.execute(
+            "SELECT id FROM notebook_entries WHERE record_state = 'active' "
+            "AND save_session_id = ? ORDER BY indexed_at DESC LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        if row is None:
+            return None
         conn.execute("BEGIN IMMEDIATE")
         conn.execute(
             "UPDATE notebook_entries SET record_state = 'forgotten' WHERE id = ?",
             (row["id"],),
         )
         conn.commit()
-    render(conn, hermes_home)
+        render(conn, hermes_home)
     return {
         "ok": True,
         "state": "complete",
@@ -1037,7 +1049,8 @@ def undo_last(conn: sqlite3.Connection, hermes_home: Path, session_id: str) -> O
 def fits(conn: sqlite3.Connection, hermes_home: Path, *, extra: Optional[Any] = None, limits: Optional[Tuple[int, int]] = None, clock: Optional[datetime] = None) -> bool:
     user_limit, memory_limit = limits or char_limits(hermes_home)
     moment = clock or datetime.now(timezone.utc)
-    rows = list(rendered_rows(conn))
+    with store.locked(conn):
+        rows = list(_rendered_rows_locked(conn))
     if extra is not None:
         rows.append(extra)
     user_body = body_for(rows, store.TARGET_USER, moment)
@@ -1047,9 +1060,23 @@ def fits(conn: sqlite3.Connection, hermes_home: Path, *, extra: Optional[Any] = 
 
 def _atomic_write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp = path.with_name(
+        "%s.%s.%s.tmp" % (path.name, os.getpid(), threading.get_ident())
+    )
     tmp.write_text(text, encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+    last = None
+    for attempt in range(8):
+        try:
+            os.replace(tmp, path)
+            return
+        except OSError as exc:
+            last = exc
+            time.sleep(0.01 * (attempt + 1))
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
+    raise last
 
 
 def _try_clear(path: Path) -> bool:
@@ -1171,7 +1198,7 @@ def _render_locked(
         return {"ok": False, "status": "lines_not_in_store", "ready": False}
     moment = clock or datetime.now(timezone.utc)
     user_limit, memory_limit = limits or char_limits(home)
-    rows = rendered_rows(conn)
+    rows = _rendered_rows_locked(conn)
     user_rows = fitted_rows(conn, rows, store.TARGET_USER, user_limit, moment)
     memory_rows = fitted_rows(conn, rows, store.TARGET_MEMORY, memory_limit, moment)
     user_body = body_for(user_rows, store.TARGET_USER, moment)
@@ -1301,9 +1328,10 @@ def _refresh_live_prompt() -> None:
 
 
 def seal_matches(conn: sqlite3.Connection, hermes_home: Path) -> bool:
-    row = conn.execute(
-        "SELECT user_sha256, memory_sha256 FROM render_records ORDER BY created_at DESC LIMIT 1"
-    ).fetchone()
+    with store.locked(conn):
+        row = conn.execute(
+            "SELECT user_sha256, memory_sha256 FROM render_records ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
     if row is None:
         return False
     mem_dir = store.memories_dir(hermes_home)

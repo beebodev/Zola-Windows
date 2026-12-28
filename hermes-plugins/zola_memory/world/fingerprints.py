@@ -267,16 +267,17 @@ def key_tag(key: bytes) -> str:
 
 def _keyed_rows_exist(conn) -> bool:
     try:
-        blob = conn.execute(
-            "SELECT 1 FROM fingerprint_seen WHERE signature_blob IS NOT NULL LIMIT 1"
-        ).fetchone()
-        if blob is not None:
-            return True
-        tag = conn.execute(
-            "SELECT 1 FROM meta WHERE key = ?",
-            (_KEY_TAG,),
-        ).fetchone()
-        return tag is not None
+        with store.locked(conn):
+            blob = conn.execute(
+                "SELECT 1 FROM fingerprint_seen WHERE signature_blob IS NOT NULL LIMIT 1"
+            ).fetchone()
+            if blob is not None:
+                return True
+            tag = conn.execute(
+                "SELECT 1 FROM meta WHERE key = ?",
+                (_KEY_TAG,),
+            ).fetchone()
+            return tag is not None
     except sqlite3.Error:
         return True
 
@@ -364,17 +365,18 @@ def _item_forgotten(conn, item_id: str) -> bool:
         return False
     try:
         digest = forget._plain_hash(item_id)
-        row = conn.execute(
-            "SELECT 1 FROM forget_recovery WHERE item_hash = ? LIMIT 1",
-            (digest,),
-        ).fetchone()
-        if row is not None:
-            return True
-        row = conn.execute(
-            "SELECT state FROM fingerprint_seen WHERE item_id = ? AND state = 'forgotten' LIMIT 1",
-            (item_id,),
-        ).fetchone()
-        return row is not None
+        with store.locked(conn):
+            row = conn.execute(
+                "SELECT 1 FROM forget_recovery WHERE item_hash = ? LIMIT 1",
+                (digest,),
+            ).fetchone()
+            if row is not None:
+                return True
+            row = conn.execute(
+                "SELECT state FROM fingerprint_seen WHERE item_id = ? AND state = 'forgotten' LIMIT 1",
+                (item_id,),
+            ).fetchone()
+            return row is not None
     except sqlite3.Error:
         return True
 
@@ -924,20 +926,21 @@ def _insert_gap(conn, session_id: str, lineage_key: str) -> None:
     except ImportError:
         import time_context
     seen_at = _stamp(time_context.capture_now())
-    conn.execute(
-        "INSERT INTO fingerprint_seen ("
-        "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at"
-        ") VALUES (?, ?, ?, '-', '', 'gap', ?, ?) "
-        "ON CONFLICT(session_id, channel, item_id) DO UPDATE SET state = 'gap'",
-        (home, _GAP_ITEM, _GAP_CHANNEL, seen_at, _GAP_EXPIRES),
-    )
-    columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
-    if "lineage_key" in columns:
+    with store.locked(conn):
         conn.execute(
-            "UPDATE fingerprint_seen SET lineage_key = ? "
-            "WHERE session_id = ? AND channel = ? AND item_id = ?",
-            (home, home, _GAP_CHANNEL, _GAP_ITEM),
+            "INSERT INTO fingerprint_seen ("
+            "session_id, item_id, channel, sender_hash, turn_id, state, seen_at, expires_at"
+            ") VALUES (?, ?, ?, '-', '', 'gap', ?, ?) "
+            "ON CONFLICT(session_id, channel, item_id) DO UPDATE SET state = 'gap'",
+            (home, _GAP_ITEM, _GAP_CHANNEL, seen_at, _GAP_EXPIRES),
         )
+        columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+        if "lineage_key" in columns:
+            conn.execute(
+                "UPDATE fingerprint_seen SET lineage_key = ? "
+                "WHERE session_id = ? AND channel = ? AND item_id = ?",
+                (home, home, _GAP_CHANNEL, _GAP_ITEM),
+            )
 
 
 def note_gap(session_id: str, lineage_key: str, reason: str = "") -> bool:
@@ -969,21 +972,22 @@ def has_accounted_call(session_id: str, lineage_key: str) -> bool:
     if conn is None:
         return False
     try:
-        columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
-        home = _gap_home(session_id, lineage_key)
-        if lineage_key and "lineage_key" in columns:
-            row = conn.execute(
-                "SELECT 1 FROM fingerprint_seen WHERE state != 'gap' "
-                "AND (session_id = ? OR lineage_key = ? OR session_id = ?) LIMIT 1",
-                (session_id, lineage_key, home),
-            ).fetchone()
-        else:
-            row = conn.execute(
-                "SELECT 1 FROM fingerprint_seen WHERE state != 'gap' "
-                "AND session_id = ? LIMIT 1",
-                (session_id,),
-            ).fetchone()
-        return row is not None
+        with store.locked(conn):
+            columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+            home = _gap_home(session_id, lineage_key)
+            if lineage_key and "lineage_key" in columns:
+                row = conn.execute(
+                    "SELECT 1 FROM fingerprint_seen WHERE state != 'gap' "
+                    "AND (session_id = ? OR lineage_key = ? OR session_id = ?) LIMIT 1",
+                    (session_id, lineage_key, home),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT 1 FROM fingerprint_seen WHERE state != 'gap' "
+                    "AND session_id = ? LIMIT 1",
+                    (session_id,),
+                ).fetchone()
+            return row is not None
     except sqlite3.Error:
         return False
     finally:
@@ -998,17 +1002,18 @@ def _remember_member(conn, session_id: str, lineage_key: str, seen_at: str) -> N
         return
     root = str(lineage_key or "") or session_id
     try:
-        conn.execute(
-            "INSERT INTO fingerprint_membership (session_id, root_at_capture, captured_at) "
-            "VALUES (?, ?, ?) ON CONFLICT(session_id) DO NOTHING",
-            (session_id, root, seen_at),
-        )
-        if root != LINEAGE_UNRESOLVED:
+        with store.locked(conn):
             conn.execute(
-                "UPDATE fingerprint_membership SET root_at_capture = ? "
-                "WHERE session_id = ? AND root_at_capture = ?",
-                (root, session_id, LINEAGE_UNRESOLVED),
+                "INSERT INTO fingerprint_membership (session_id, root_at_capture, captured_at) "
+                "VALUES (?, ?, ?) ON CONFLICT(session_id) DO NOTHING",
+                (session_id, root, seen_at),
             )
+            if root != LINEAGE_UNRESOLVED:
+                conn.execute(
+                    "UPDATE fingerprint_membership SET root_at_capture = ? "
+                    "WHERE session_id = ? AND root_at_capture = ?",
+                    (root, session_id, LINEAGE_UNRESOLVED),
+                )
     except sqlite3.OperationalError:
         return
 
@@ -1112,9 +1117,18 @@ def release_unresumable(conn, state_db: Path, now: Optional[datetime] = None) ->
     except (sqlite3.Error, OSError):
         return "unreadable"
     try:
-        members = conn.execute(
-            "SELECT session_id, root_at_capture, captured_at FROM fingerprint_membership"
-        ).fetchall()
+        with store.locked(conn):
+            members = conn.execute(
+                "SELECT session_id, root_at_capture, captured_at FROM fingerprint_membership"
+            ).fetchall()
+            members = [
+                {
+                    "session_id": row["session_id"],
+                    "root_at_capture": row["root_at_capture"],
+                    "captured_at": row["captured_at"],
+                }
+                for row in members
+            ]
     except sqlite3.Error:
         return "unreadable"
     grouped: dict = {}
@@ -1188,52 +1202,53 @@ def forget_fingerprint(conn, item_id: str) -> str:
     item_id = str(item_id or "")
     if not item_id:
         return "missing"
-    try:
-        rows = conn.execute(
-            "SELECT session_id, channel, signature_blob, state FROM fingerprint_seen WHERE item_id = ?",
-            (item_id,),
-        ).fetchall()
-    except sqlite3.Error:
-        return "missing"
-    try:
-        conn.execute("DELETE FROM fingerprint_shingles WHERE item_id = ?", (item_id,))
-    except sqlite3.Error:
-        return "missing"
-    if not rows:
-        return "missing"
-    columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
-    opaque = "forgotten:" + hashlib.sha256(item_id.encode("utf-8")).hexdigest()[:16]
-    kept = False
-    bare_open = False
-    for row in rows:
-        if not row["signature_blob"]:
-            # Only a closed row may disappear without a gap. A seen or failed row is a lost hash.
-            if str(row["state"] or "") != "closed":
-                bare_open = True
-            continue
-        kept = True
-        conn.execute(
-            "UPDATE fingerprint_seen SET item_id = ?, state = 'forgotten', "
-            "sender_hash = '-', turn_id = '' "
-            "WHERE session_id = ? AND channel = ? AND item_id = ?",
-            (opaque, row["session_id"], row["channel"], item_id),
-        )
-        if "message_date" in columns:
+    with store.locked(conn):
+        try:
+            rows = conn.execute(
+                "SELECT session_id, channel, signature_blob, state FROM fingerprint_seen WHERE item_id = ?",
+                (item_id,),
+            ).fetchall()
+        except sqlite3.Error:
+            return "missing"
+        try:
+            conn.execute("DELETE FROM fingerprint_shingles WHERE item_id = ?", (item_id,))
+        except sqlite3.Error:
+            return "missing"
+        if not rows:
+            return "missing"
+        columns = {info[1] for info in conn.execute("PRAGMA table_info(fingerprint_seen)")}
+        opaque = "forgotten:" + hashlib.sha256(item_id.encode("utf-8")).hexdigest()[:16]
+        kept = False
+        bare_open = False
+        for row in rows:
+            if not row["signature_blob"]:
+                # Only a closed row may disappear without a gap. A seen or failed row is a lost hash.
+                if str(row["state"] or "") != "closed":
+                    bare_open = True
+                continue
+            kept = True
             conn.execute(
-                "UPDATE fingerprint_seen SET message_date = '' "
+                "UPDATE fingerprint_seen SET item_id = ?, state = 'forgotten', "
+                "sender_hash = '-', turn_id = '' "
                 "WHERE session_id = ? AND channel = ? AND item_id = ?",
-                (row["session_id"], row["channel"], opaque),
+                (opaque, row["session_id"], row["channel"], item_id),
             )
-        if "tool_name" in columns:
-            conn.execute(
-                "UPDATE fingerprint_seen SET tool_name = '' "
-                "WHERE session_id = ? AND channel = ? AND item_id = ?",
-                (row["session_id"], row["channel"], opaque),
-            )
-    conn.execute("DELETE FROM fingerprint_seen WHERE item_id = ?", (item_id,))
-    if bare_open:
-        return "missing"
-    return "kept" if kept else "empty"
+            if "message_date" in columns:
+                conn.execute(
+                    "UPDATE fingerprint_seen SET message_date = '' "
+                    "WHERE session_id = ? AND channel = ? AND item_id = ?",
+                    (row["session_id"], row["channel"], opaque),
+                )
+            if "tool_name" in columns:
+                conn.execute(
+                    "UPDATE fingerprint_seen SET tool_name = '' "
+                    "WHERE session_id = ? AND channel = ? AND item_id = ?",
+                    (row["session_id"], row["channel"], opaque),
+                )
+        conn.execute("DELETE FROM fingerprint_seen WHERE item_id = ?", (item_id,))
+        if bare_open:
+            return "missing"
+        return "kept" if kept else "empty"
 
 
 def sweep_expired(conn, now: datetime) -> None:
@@ -1280,12 +1295,13 @@ def has_pending(session_id: str, channel: str, item_id: str) -> bool:
     if conn is None:
         return False
     try:
-        row = conn.execute(
-            "SELECT 1 FROM fingerprint_seen WHERE session_id = ? AND channel = ? "
-            "AND item_id = ? AND state = 'pending'",
-            (session_id, channel, item_id),
-        ).fetchone()
-        return row is not None
+        with store.locked(conn):
+            row = conn.execute(
+                "SELECT 1 FROM fingerprint_seen WHERE session_id = ? AND channel = ? "
+                "AND item_id = ? AND state = 'pending'",
+                (session_id, channel, item_id),
+            ).fetchone()
+            return row is not None
     finally:
         if opened and conn is not None:
             conn.close()
@@ -1403,11 +1419,12 @@ def _deferred_gone(args) -> bool:
     try:
         if _item_forgotten(conn, item_id):
             return True
-        row = conn.execute(
-            "SELECT state FROM fingerprint_seen WHERE session_id = ? AND item_id = ?",
-            (session_id, item_id),
-        ).fetchone()
-        return row is None or str(row["state"] or "") != "seen"
+        with store.locked(conn):
+            row = conn.execute(
+                "SELECT state FROM fingerprint_seen WHERE session_id = ? AND item_id = ?",
+                (session_id, item_id),
+            ).fetchone()
+            return row is None or str(row["state"] or "") != "seen"
     except sqlite3.Error:
         return True
     finally:
@@ -1632,6 +1649,13 @@ def _load_rows(conn, session_id: str, lineage_key: str):
 
 def coverage(conn, session_id: str, *, tainted: bool, now: datetime, lineage_key: str = "") -> str:
     """none, present, or unknown. A store error or a missed lineage is unknown."""
+    with store.locked(conn):
+        return _coverage_locked(
+            conn, session_id, tainted=tainted, now=now, lineage_key=lineage_key
+        )
+
+
+def _coverage_locked(conn, session_id: str, *, tainted: bool, now: datetime, lineage_key: str = "") -> str:
     if lineage_key == LINEAGE_UNRESOLVED:
         return "unknown"
     stamp = _stamp(now)
@@ -1741,6 +1765,11 @@ _BOUND_INDEX = threading.local()
 
 
 def _build_index(conn, session_id: str, lineage_key: str, stamp: str) -> _DecisionIndex:
+    with store.locked(conn):
+        return _build_index_locked(conn, session_id, lineage_key, stamp)
+
+
+def _build_index_locked(conn, session_id: str, lineage_key: str, stamp: str) -> _DecisionIndex:
     if lineage_key == LINEAGE_UNRESOLVED:
         return _DecisionIndex({}, None, "lineage unresolved")
     rows = _load_rows(conn, session_id, lineage_key)

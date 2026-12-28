@@ -904,11 +904,16 @@ def _intake_display_name(conn, session_id: str) -> str:
     """The one display name intake stored for this text's number. Else nothing."""
     if conn is None or not session_id:
         return ""
-    rows = conn.execute(
-        "SELECT sender_hash FROM fingerprint_seen "
-        "WHERE session_id = ? AND state = 'present' AND channel IN ('text', 'sms')",
-        (session_id,),
-    ).fetchall()
+    try:
+        from .. import store
+    except ImportError:
+        import store
+    with store.locked(conn):
+        rows = conn.execute(
+            "SELECT sender_hash FROM fingerprint_seen "
+            "WHERE session_id = ? AND state = 'present' AND channel IN ('text', 'sms')",
+            (session_id,),
+        ).fetchall()
     hashes = []
     for row in rows:
         digest = str(row["sender_hash"] or "")
@@ -959,11 +964,16 @@ def _link_shown_name(conn, identity, session_id: str, name: str) -> None:
     found = identity.resolve_spoken(conn, name)
     if found.get("status") != "one" or found.get("kind") != "person":
         return
-    rows = conn.execute(
-        "SELECT sender_hash FROM fingerprint_seen "
-        "WHERE session_id = ? AND state = 'present' AND channel IN ('text', 'sms')",
-        (session_id,),
-    ).fetchall()
+    try:
+        from .. import store
+    except ImportError:
+        import store
+    with store.locked(conn):
+        rows = conn.execute(
+            "SELECT sender_hash FROM fingerprint_seen "
+            "WHERE session_id = ? AND state = 'present' AND channel IN ('text', 'sms')",
+            (session_id,),
+        ).fetchall()
     hashes = []
     for row in rows:
         digest = str(row["sender_hash"] or "")
@@ -972,17 +982,18 @@ def _link_shown_name(conn, identity, session_id: str, name: str) -> None:
     if len(hashes) != 1:
         return
     digest = hashes[0]
-    existing = conn.execute(
-        "SELECT entity_id FROM identity_links "
-        "WHERE link_kind = 'identifier' AND identifier_type = 'phone' AND value = ? "
-        "AND state = 'active'",
-        (digest,),
-    ).fetchall()
-    if existing:
-        return
-    identity._hold(conn, found["id"])
-    identity.add_identifier(conn, found["id"], "phone", digest, identity.SOURCE_CAME_FROM)
-    conn.commit()
+    with store.locked(conn):
+        existing = conn.execute(
+            "SELECT entity_id FROM identity_links "
+            "WHERE link_kind = 'identifier' AND identifier_type = 'phone' AND value = ? "
+            "AND state = 'active'",
+            (digest,),
+        ).fetchall()
+        if existing:
+            return
+        identity._hold(conn, found["id"])
+        identity.add_identifier(conn, found["id"], "phone", digest, identity.SOURCE_CAME_FROM)
+        conn.commit()
 
 
 def _name_said(name: str, text: str) -> bool:
@@ -1005,9 +1016,13 @@ def _note_same_name(conn, message: str) -> None:
         import identity
         import store
     matched = []
-    for row in conn.execute(
-        "SELECT name FROM entities WHERE status = 'active' AND kind = 'person'"
-    ):
+    with store.locked(conn):
+        people = list(
+            conn.execute(
+                "SELECT name FROM entities WHERE status = 'active' AND kind = 'person'"
+            )
+        )
+    for row in people:
         name = str(row["name"] or "").strip()
         if name and _name_said(name, folded) and name not in matched:
             matched.append(name)
@@ -1053,21 +1068,29 @@ def _move_other_car(conn, message: str, previous: Dict[str, str], snap: Dict[str
         )
     ).casefold()
     people = []
-    for row in conn.execute(
-        "SELECT id, name FROM entities WHERE status = 'active' AND kind = 'person'"
-    ):
+    with store.locked(conn):
+        person_rows = list(
+            conn.execute(
+                "SELECT id, name FROM entities WHERE status = 'active' AND kind = 'person'"
+            )
+        )
+    for row in person_rows:
         name = str(row["name"] or "").strip()
         if name and _name_said(name, blob):
             people.append(str(row["id"]))
     if len(people) != 1:
         return
     vehicles = []
-    for row in conn.execute(
-        "SELECT object_entity_id FROM claims WHERE subject_id = ? "
-        "AND predicate IN ('owns', 'uses') AND record_state = 'active' "
-        "AND object_entity_id IS NOT NULL AND (valid_to IS NULL OR valid_to = '')",
-        (people[0],),
-    ):
+    with store.locked(conn):
+        vehicle_rows = list(
+            conn.execute(
+                "SELECT object_entity_id FROM claims WHERE subject_id = ? "
+                "AND predicate IN ('owns', 'uses') AND record_state = 'active' "
+                "AND object_entity_id IS NOT NULL AND (valid_to IS NULL OR valid_to = '')",
+                (people[0],),
+            )
+        )
+    for row in vehicle_rows:
         vehicle_id = str(row["object_entity_id"] or "")
         if vehicle_id and vehicle_id not in vehicles:
             vehicles.append(vehicle_id)
@@ -1077,12 +1100,13 @@ def _move_other_car(conn, message: str, previous: Dict[str, str], snap: Dict[str
         return
     latest = None
     for vehicle_id in vehicles:
-        row = conn.execute(
-            "SELECT id, observed_at FROM claims WHERE subject_id = ? AND predicate = 'running_state' "
-            "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '') "
-            "ORDER BY observed_at DESC",
-            (vehicle_id,),
-        ).fetchone()
+        with store.locked(conn):
+            row = conn.execute(
+                "SELECT id, observed_at FROM claims WHERE subject_id = ? AND predicate = 'running_state' "
+                "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '') "
+                "ORDER BY observed_at DESC",
+                (vehicle_id,),
+            ).fetchone()
         if row is None:
             continue
         if latest is None or str(row["observed_at"] or "") >= str(latest[1] or ""):
@@ -1090,14 +1114,15 @@ def _move_other_car(conn, message: str, previous: Dict[str, str], snap: Dict[str
     if latest is None:
         return
     other = vehicles[0] if vehicles[1] == latest[2] else vehicles[1]
-    moving = [
-        str(row["id"])
-        for row in conn.execute(
-            "SELECT id FROM claims WHERE subject_id = ? AND predicate = 'running_state' "
-            "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '')",
-            (latest[2],),
-        )
-    ]
+    with store.locked(conn):
+        moving = [
+            str(row["id"])
+            for row in conn.execute(
+                "SELECT id FROM claims WHERE subject_id = ? AND predicate = 'running_state' "
+                "AND record_state = 'active' AND (valid_to IS NULL OR valid_to = '')",
+                (latest[2],),
+            )
+        ]
     with store.locked(conn):
         ctx = {"conn": conn, "session_id": snap.get("session_id") or "", "turn_id": snap.get("turn_id") or ""}
         for claim_id in moving:
@@ -1106,11 +1131,13 @@ def _move_other_car(conn, message: str, previous: Dict[str, str], snap: Dict[str
 
 
 def _previous(conn, session_id: str, turn_index: int) -> Dict[str, str]:
-    row = conn.execute(
-        "SELECT user_text, assistant_text FROM pending_turns "
-        "WHERE session_id = ? AND turn_index < ? ORDER BY turn_index DESC LIMIT 1",
-        (session_id, turn_index),
-    ).fetchone()
+    _forget, _memlog, store, _cw, _fp, _nb, _save_gate = _imports()
+    with store.locked(conn):
+        row = conn.execute(
+            "SELECT user_text, assistant_text FROM pending_turns "
+            "WHERE session_id = ? AND turn_index < ? ORDER BY turn_index DESC LIMIT 1",
+            (session_id, turn_index),
+        ).fetchone()
     if row is None:
         return {"user": "", "assistant": ""}
     return {"user": str(row["user_text"] or ""), "assistant": str(row["assistant_text"] or "")}
@@ -1121,9 +1148,11 @@ def _already_in_message(conn, message: str) -> List[str]:
     if conn is None or not message:
         return []
     found = []
-    rows = conn.execute(
-        "SELECT text FROM notebook_entries WHERE record_state = 'active'"
-    ).fetchall()
+    _forget, _memlog, store, _cw, _fp, _nb, _save_gate = _imports()
+    with store.locked(conn):
+        rows = conn.execute(
+            "SELECT text FROM notebook_entries WHERE record_state = 'active'"
+        ).fetchall()
     for row in rows:
         text = str(row["text"] or "").strip()
         if text and text in message and text not in found:
@@ -1134,11 +1163,13 @@ def _already_in_message(conn, message: str) -> List[str]:
 def _notes_this_turn(conn, session_id: str, turn_id: str) -> List[str]:
     if conn is None or not session_id or not turn_id:
         return []
-    rows = conn.execute(
-        "SELECT text FROM notebook_entries WHERE record_state = 'active' "
-        "AND save_session_id = ? AND save_turn_id = ?",
-        (session_id, turn_id),
-    ).fetchall()
+    _forget, _memlog, store, _cw, _fp, _nb, _save_gate = _imports()
+    with store.locked(conn):
+        rows = conn.execute(
+            "SELECT text FROM notebook_entries WHERE record_state = 'active' "
+            "AND save_session_id = ? AND save_turn_id = ?",
+            (session_id, turn_id),
+        ).fetchall()
     found = []
     for row in rows:
         text = str(row["text"] or "").strip()
@@ -1158,11 +1189,12 @@ def _fact_from_shown_vehicle(
     except ImportError:
         from world import bound, save_gate
         import store
-    row = conn.execute(
-        "SELECT 1 FROM claims WHERE record_state = 'active' AND predicate = 'running_state' "
-        "AND value_text = ?",
-        (body,),
-    ).fetchone()
+    with store.locked(conn):
+        row = conn.execute(
+            "SELECT 1 FROM claims WHERE record_state = 'active' AND predicate = 'running_state' "
+            "AND value_text = ?",
+            (body,),
+        ).fetchone()
     if row is not None:
         return tokens, False
     found = bound._vehicles(body)
@@ -1246,23 +1278,25 @@ def _write_facts(
                     ctx,
                 )
             )
+            if fact_result.get("state") == "ask":
+                save_gate._remember_ask(
+                    conn,
+                    str(ctx.get("session_id") or ""),
+                    str(fact_result.get("guidance") or "Which one do you mean?"),
+                )
         if fact_result.get("stored_as") == "claim":
             saved_texts.append(str(fact_result.get("predicate") or predicate))
-        elif fact_result.get("state") == "ask":
-            save_gate._remember_ask(
-                conn,
-                str(ctx.get("session_id") or ""),
-                str(fact_result.get("guidance") or "Which one do you mean?"),
-            )
     return tokens, False
 
 
 def _already(conn, said: str) -> bool:
-    row = conn.execute(
-        "SELECT id FROM notebook_entries WHERE record_state = 'active' AND text = ?",
-        (said,),
-    ).fetchone()
-    return row is not None
+    _forget, _memlog, store, _cw, _fp, _nb, _save_gate = _imports()
+    with store.locked(conn):
+        row = conn.execute(
+            "SELECT id FROM notebook_entries WHERE record_state = 'active' AND text = ?",
+            (said,),
+        ).fetchone()
+        return row is not None
 
 
 def _ask(message: str, previous: Dict[str, str]):

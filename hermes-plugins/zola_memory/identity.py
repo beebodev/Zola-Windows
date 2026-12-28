@@ -319,6 +319,19 @@ def propose_entity(
         provenance = f"{PROVENANCE_IDENTITY}; model_kind={model_kind}"
     entity_id = str(uuid.uuid4())
     stamp = _stamp()
+    try:
+        from . import store as store_mod
+    except ImportError:
+        import store as store_mod
+    with store_mod.locked(conn):
+        return _propose_entity_locked(
+            conn, entity_id, display, kind, alias, model_id, source, mention_reason, provenance, stamp
+        )
+
+
+def _propose_entity_locked(
+    conn, entity_id, display, kind, alias, model_id, source, mention_reason, provenance, stamp
+) -> str:
     conn.execute(
         "INSERT INTO entities ("
         "  id, name, kind, created_at, status, sensitivity, created_by, provenance"
@@ -375,17 +388,22 @@ def add_identifier(
 ) -> str:
     """Identifier link for an entity this writer already returned."""
     _require_held(conn, entity_id)
-    link_id = _insert_link(
-        conn,
-        entity_id,
-        "identifier",
-        identifier_type,
-        hash_value,
-        source,
-        "active",
-        PROVENANCE_IDENTITY,
-        None,
-    )
+    try:
+        from . import store as store_mod
+    except ImportError:
+        import store as store_mod
+    with store_mod.locked(conn):
+        link_id = _insert_link(
+            conn,
+            entity_id,
+            "identifier",
+            identifier_type,
+            hash_value,
+            source,
+            "active",
+            PROVENANCE_IDENTITY,
+            None,
+        )
     memlog.write_event(
         "identity_identifier",
         entity_id=entity_id,
@@ -411,12 +429,19 @@ def link_sender(
             created=False,
         )
         return None
-    existing = conn.execute(
-        "SELECT entity_id FROM identity_links "
-        "WHERE link_kind = 'identifier' AND identifier_type = ? AND value = ? "
-        "AND state = 'active' LIMIT 1",
-        (identifier_type, hash_value),
-    ).fetchone()
+    try:
+        from . import store as store_mod
+    except ImportError:
+        import store as store_mod
+    with store_mod.locked(conn):
+        existing = conn.execute(
+            "SELECT entity_id FROM identity_links "
+            "WHERE link_kind = 'identifier' AND identifier_type = ? AND value = ? "
+            "AND state = 'active' LIMIT 1",
+            (identifier_type, hash_value),
+        ).fetchone()
+        existing_id = None if existing is None else existing["entity_id"]
+    existing = None if existing_id is None else {"entity_id": existing_id}
     if existing is not None:
         entity_id = existing["entity_id"]
         _hold(conn, entity_id)
@@ -447,17 +472,18 @@ def link_sender(
         REASON_SAME_NAME_CONTACT,
     )
     add_identifier(conn, entity_id, identifier_type, hash_value, SOURCE_CAME_FROM)
-    _insert_link(
-        conn,
-        entity_id,
-        "identifier",
-        "contact_handle",
-        person.handle,
-        SOURCE_CAME_FROM,
-        "active",
-        PROVENANCE_IDENTITY,
-        None,
-    )
+    with store_mod.locked(conn):
+        _insert_link(
+            conn,
+            entity_id,
+            "identifier",
+            "contact_handle",
+            person.handle,
+            SOURCE_CAME_FROM,
+            "active",
+            PROVENANCE_IDENTITY,
+            None,
+        )
     memlog.write_event(
         "identity_link_sender",
         entity_id=entity_id,
@@ -737,6 +763,15 @@ def _require_held(conn, entity_id: str) -> None:
 
 def resolve_spoken(conn: sqlite3.Connection, name: str) -> dict:
     """One exact name, or ask, or none. A miss does not insert a row."""
+    try:
+        from . import store as store_mod
+    except ImportError:
+        import store as store_mod
+    with store_mod.locked(conn):
+        return _resolve_spoken_locked(conn, name)
+
+
+def _resolve_spoken_locked(conn: sqlite3.Connection, name: str) -> dict:
     key = _name_key(name)
     if not key:
         return {"status": "none"}

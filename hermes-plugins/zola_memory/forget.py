@@ -600,6 +600,15 @@ def normalize_disposition_key(text: str) -> str:
 
 
 def _load_pending(conn: sqlite3.Connection) -> list[str]:
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        return _load_pending_locked(conn)
+
+
+def _load_pending_locked(conn: sqlite3.Connection) -> list[str]:
     found: list[str] = []
     try:
         rows = conn.execute(
@@ -660,6 +669,15 @@ def _remove_pending_erasure(conn: sqlite3.Connection, fact_id: str) -> None:
 
 
 def get_consolidation_generation(conn: sqlite3.Connection) -> int:
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        return _get_consolidation_generation_locked(conn)
+
+
+def _get_consolidation_generation_locked(conn: sqlite3.Connection) -> int:
     row = conn.execute(
         "SELECT value FROM meta WHERE key = ?",
         (META_CONSOLIDATION_GENERATION,),
@@ -674,12 +692,17 @@ def get_consolidation_generation(conn: sqlite3.Connection) -> int:
 
 def _bump_consolidation_generation(conn: sqlite3.Connection) -> None:
     """Bump generation; caller may be inside or outside a txn."""
-    gen = get_consolidation_generation(conn) + 1
-    conn.execute(
-        "INSERT INTO meta (key, value) VALUES (?, ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (META_CONSOLIDATION_GENERATION, str(gen)),
-    )
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        gen = _get_consolidation_generation_locked(conn) + 1
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (META_CONSOLIDATION_GENERATION, str(gen)),
+        )
 
 
 def bump_consolidation_generation_best_effort(conn: sqlite3.Connection) -> None:
@@ -702,19 +725,33 @@ def bump_consolidation_generation_best_effort(conn: sqlite3.Connection) -> None:
 
 
 def begin_consolidation(conn: sqlite3.Connection) -> Dict[str, Any]:
-    pending_ids = sorted(
-        str(r["id"])
-        for r in conn.execute("SELECT id FROM pending_turns").fetchall()
-    )
-    return {
-        "generation": get_consolidation_generation(conn),
-        "pending_ids": pending_ids,
-    }
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        pending_ids = sorted(
+            str(r["id"])
+            for r in conn.execute("SELECT id FROM pending_turns").fetchall()
+        )
+        return {
+            "generation": _get_consolidation_generation_locked(conn),
+            "pending_ids": pending_ids,
+        }
 
 
 def can_commit(conn: sqlite3.Connection, token: Dict[str, Any]) -> bool:
     # P6-FORGET: cannot commit while pending_erasures non-empty — P6-D06
-    if _load_pending(conn):
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        return _can_commit_locked(conn, token)
+
+
+def _can_commit_locked(conn: sqlite3.Connection, token: Dict[str, Any]) -> bool:
+    if _load_pending_locked(conn):
         return False
     current = sorted(
         str(r["id"])
@@ -723,7 +760,7 @@ def can_commit(conn: sqlite3.Connection, token: Dict[str, Any]) -> bool:
     started = list(token.get("pending_ids") or [])
     if not set(started) <= set(current):
         return False
-    generation_same = get_consolidation_generation(conn) == int(token.get("generation", -1))
+    generation_same = _get_consolidation_generation_locked(conn) == int(token.get("generation", -1))
     if generation_same and current == started:
         return True
     # A later turn may arrive while this run is in flight. Keep the earlier rows.
@@ -1238,22 +1275,37 @@ def set_hold_meta(conn: sqlite3.Connection, session_id: str) -> None:
         {"session_id": session_id or "", "started_at": _utc_now()},
         separators=(",", ":"),
     )
-    conn.execute(
-        "INSERT INTO meta (key, value) VALUES (?, ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (META_FORGET_HOLD, payload),
-    )
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (META_FORGET_HOLD, payload),
+        )
 
 
 def clear_hold_meta(conn: sqlite3.Connection) -> None:
-    conn.execute("DELETE FROM meta WHERE key = ?", (META_FORGET_HOLD,))
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        conn.execute("DELETE FROM meta WHERE key = ?", (META_FORGET_HOLD,))
 
 
 def load_hold_meta(conn: sqlite3.Connection) -> Optional[Dict[str, Any]]:
-    row = conn.execute(
-        "SELECT value FROM meta WHERE key = ?",
-        (META_FORGET_HOLD,),
-    ).fetchone()
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        row = conn.execute(
+            "SELECT value FROM meta WHERE key = ?",
+            (META_FORGET_HOLD,),
+        ).fetchone()
     if not row:
         return None
     try:
@@ -1617,20 +1669,26 @@ def _hide_phrases(conn: sqlite3.Connection) -> List[str]:
             if text and text not in found:
                 found.append(text)
     try:
-        for row in conn.execute(
-            "SELECT e.name FROM suppression s JOIN entities e ON e.id = s.entity_id "
-            "WHERE s.record_kind = 'archive' AND s.lifted_at IS NULL"
-        ):
-            text = " ".join(str(row[0] or "").split())
+        with _store.locked(conn):
+            archived = list(
+                conn.execute(
+                    "SELECT e.name FROM suppression s JOIN entities e ON e.id = s.entity_id "
+                    "WHERE s.record_kind = 'archive' AND s.lifted_at IS NULL"
+                )
+            )
+            hidden_notes = list(
+                conn.execute(
+                    "SELECT text FROM notebook_entries WHERE record_state IN ('forgotten', 'set_aside')"
+                )
+            )
+            archived = [str(row[0] or "") for row in archived]
+            hidden_notes = [str(row[0] or "") for row in hidden_notes]
+        for name in archived:
+            text = " ".join(name.split())
             if text and text not in found:
                 found.append(text)
-    except sqlite3.Error:
-        pass
-    try:
-        for row in conn.execute(
-            "SELECT text FROM notebook_entries WHERE record_state IN ('forgotten', 'set_aside')"
-        ):
-            text = " ".join(str(row[0] or "").split())
+        for note in hidden_notes:
+            text = " ".join(note.split())
             if text and text not in found:
                 found.append(text)
     except sqlite3.Error:
@@ -1707,10 +1765,18 @@ def hide_forgotten_search(result: Any) -> Any:
 def _source_hide_phrases(conn: sqlite3.Connection, item_id: str, item_hash: str) -> List[str]:
     found: List[str] = []
     try:
-        for row in conn.execute("SELECT source_ref, value_text FROM claims"):
-            ref = str(row["source_ref"] or "")
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    try:
+        with _store.locked(conn):
+            claim_rows = [
+                (str(row["source_ref"] or ""), str(row["value_text"] or ""))
+                for row in conn.execute("SELECT source_ref, value_text FROM claims")
+            ]
+        for ref, value_text in claim_rows:
             if ref and _plain_hash(ref) == item_hash:
-                text = " ".join(str(row["value_text"] or "").split())
+                text = " ".join(value_text.split())
                 if text:
                     found.append(text)
     except sqlite3.Error:
@@ -1801,6 +1867,15 @@ def _drop_identity_for(conn: sqlite3.Connection, entity_id: str) -> None:
 
 def entities_matching(conn: sqlite3.Connection, description: str) -> List[Dict[str, str]]:
     """Entities whose name or alias appears in the description. Empty when none match."""
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        return _entities_matching_locked(conn, description)
+
+
+def _entities_matching_locked(conn: sqlite3.Connection, description: str) -> List[Dict[str, str]]:
     text = description or ""
     found: List[Dict[str, str]] = []
     seen: Set[str] = set()
@@ -1838,12 +1913,20 @@ def _surface_in_text(surface: str, text: str) -> bool:
 
 
 def _alias_hashes(conn: sqlite3.Connection, entity_id: str) -> List[str]:
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
     mod = _proactive_module()
     hashes: List[str] = []
-    for alias in conn.execute(
-        "SELECT alias FROM entity_aliases WHERE entity_id = ?",
-        (entity_id,),
-    ):
+    with _store.locked(conn):
+        aliases = list(
+            conn.execute(
+                "SELECT alias FROM entity_aliases WHERE entity_id = ?",
+                (entity_id,),
+            )
+        )
+    for alias in aliases:
         value = alias["alias"] or ""
         if "@" not in value or mod is None:
             continue
@@ -2169,7 +2252,12 @@ def apply_entity_proactive_forget(
     hashes: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Memory commit first, then proactive. A proactive failure leaves the pending row."""
-    row = conn.execute("SELECT name FROM entities WHERE id = ?", (entity_id,)).fetchone()
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        row = conn.execute("SELECT name FROM entities WHERE id = ?", (entity_id,)).fetchone()
     if row is not None and not name:
         name = row["name"] or ""
     if hashes is None:
@@ -3402,6 +3490,21 @@ def proposal_blocked(
             group = name
             break
     parties = [item for item in (subject_id, source_party_id, object_entity_id) if item]
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        return _proposal_blocked_locked(
+            conn, parties, group, subject_id, predicate, sensitivity
+        )
+
+
+def _proposal_blocked_locked(conn, parties, group, subject_id, predicate, sensitivity) -> str:
+    try:
+        from .world import contracts
+    except ImportError:
+        from world import contracts
     for entity_id in parties:
         rows = conn.execute(
             "SELECT record_kind, predicate_group, sensitivity_class FROM suppression "
@@ -3425,6 +3528,15 @@ def proposal_blocked(
 
 
 def episode_archived(conn: sqlite3.Connection, episode_id: str) -> bool:
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        return _episode_archived_locked(conn, episode_id)
+
+
+def _episode_archived_locked(conn: sqlite3.Connection, episode_id: str) -> bool:
     try:
         rows = conn.execute(
             "SELECT s.entity_id FROM episode_entities ee "
@@ -3804,9 +3916,14 @@ def resume_recovery(conn: sqlite3.Connection) -> int:
     """
     _fold_legacy_inflight(conn)
     try:
-        rows = conn.execute(
-            "SELECT id, attempts FROM forget_recovery WHERE state = 'steps_pending'"
-        ).fetchall()
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    try:
+        with _store.locked(conn):
+            rows = conn.execute(
+                "SELECT id, attempts FROM forget_recovery WHERE state = 'steps_pending'"
+            ).fetchall()
     except sqlite3.Error:
         return 0
     done = 0
@@ -3906,11 +4023,16 @@ def _purge_audit_tombstones_locked(conn: sqlite3.Connection, cutoff: str) -> int
 def forget_touches(conn: sqlite3.Connection, item_id: str, session_id: str, generation: int) -> bool:
     """True when a forget since this job started names this item or session."""
     try:
-        row = conn.execute(
-            "SELECT 1 FROM forget_recovery WHERE generation >= ? "
-            "AND (item_hash = ? OR session_hash = ?) LIMIT 1",
-            (int(generation), _plain_hash(item_id), _plain_hash(session_id)),
-        ).fetchone()
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    try:
+        with _store.locked(conn):
+            row = conn.execute(
+                "SELECT 1 FROM forget_recovery WHERE generation >= ? "
+                "AND (item_hash = ? OR session_hash = ?) LIMIT 1",
+                (int(generation), _plain_hash(item_id), _plain_hash(session_id)),
+            ).fetchone()
     except sqlite3.Error:
         return False
     return row is not None
@@ -3924,8 +4046,13 @@ def run_source_forget(conn: sqlite3.Connection, spec: Dict[str, Any]) -> Dict[st
     key = str(spec.get("source_key") or ("gmail:" + item_id))
     digest = _plain_hash(key)
     try:
-        remember_search_hides(conn, _source_hide_phrases(conn, item_id, _plain_hash(item_id)))
-        conn.commit()
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    try:
+        with _store.locked(conn):
+            remember_search_hides(conn, _source_hide_phrases(conn, item_id, _plain_hash(item_id)))
+            conn.commit()
     except Exception:
         pass
     try:
@@ -3980,11 +4107,17 @@ def apply_scope(conn: sqlite3.Connection, spec: Dict[str, Any], *, skip_render: 
     if kind == "erase" and spec.get("confirmed") and spec.get("entity_id"):
         # P11-T6: capture the name before the claim delete. The profile forget runs after it.
         entity_id = str(spec.get("entity_id"))
-        named = conn.execute("SELECT name FROM entities WHERE id = ?", (entity_id,)).fetchone()
+        try:
+            from . import store as _store
+        except ImportError:
+            import store as _store
+        with _store.locked(conn):
+            named = conn.execute("SELECT name FROM entities WHERE id = ?", (entity_id,)).fetchone()
+            hashes = _alias_hashes(conn, entity_id)
         proactive_after = {
             "entity_id": entity_id,
             "name": (named["name"] if named else "") or "",
-            "hashes": _alias_hashes(conn, entity_id),
+            "hashes": hashes,
         }
     if kind == "source":
         result = run_source_forget(conn, spec)
@@ -4734,38 +4867,51 @@ def _clear_pending_confirms_locked(conn: sqlite3.Connection) -> None:
 
 def save_name_blocked(conn: sqlite3.Connection, text: str) -> bool:
     try:
+        from . import store as _store
         from .world import notebook as _notebook
     except ImportError:
+        import store as _store
         from world import notebook as _notebook
-    blocked = {
-        str(row["name_key"])
+    with _store.locked(conn):
+        blocked = {
+            str(row["name_key"])
+            for row in conn.execute(
+                "SELECT name_key FROM suppression WHERE lifted_at IS NULL AND name_key IS NOT NULL AND name_key != ''"
+            )
+        }
         for row in conn.execute(
-            "SELECT name_key FROM suppression WHERE lifted_at IS NULL AND name_key IS NOT NULL AND name_key != ''"
-        )
-    }
-    for row in conn.execute(
-        "SELECT entities.name AS name FROM suppression "
-        "JOIN entities ON entities.id = suppression.entity_id "
-        "WHERE suppression.record_kind = 'archive' AND suppression.lifted_at IS NULL"
-    ):
-        blocked.add(_notebook.name_key(str(row["name"] or "")))
-    hits = [key for key in _notebook.match_keys(text) if key in blocked]
-    if not hits:
-        return False
-    form = "ambiguous" if len(hits) > 1 else _notebook.match_form(text, hits[0])
-    memlog.write_event("zola_memory.name_key_match", form=form, count=len(hits))
-    return True
+            "SELECT entities.name AS name FROM suppression "
+            "JOIN entities ON entities.id = suppression.entity_id "
+            "WHERE suppression.record_kind = 'archive' AND suppression.lifted_at IS NULL"
+        ):
+            blocked.add(_notebook.name_key(str(row["name"] or "")))
+        hits = [key for key in _notebook.match_keys(text) if key in blocked]
+        if not hits:
+            return False
+        form = "ambiguous" if len(hits) > 1 else _notebook.match_form(text, hits[0])
+        memlog.write_event("zola_memory.name_key_match", form=form, count=len(hits))
+        return True
 
 
 def active_claim_texts(conn: sqlite3.Connection) -> list:
     """Active claims as (id, value_text). The claim read stays in this module."""
-    return list(conn.execute("SELECT id, value_text FROM claims WHERE record_state = 'active'"))
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        return list(conn.execute("SELECT id, value_text FROM claims WHERE record_state = 'active'"))
 
 
 def claim_is_active(conn: sqlite3.Connection, claim_id: str) -> bool:
-    row = conn.execute(
-        "SELECT record_state FROM claims WHERE id = ?",
-        (str(claim_id),),
-    ).fetchone()
-    return row is not None and str(row["record_state"]) == "active"
+    try:
+        from . import store as _store
+    except ImportError:
+        import store as _store
+    with _store.locked(conn):
+        row = conn.execute(
+            "SELECT record_state FROM claims WHERE id = ?",
+            (str(claim_id),),
+        ).fetchone()
+        return row is not None and str(row["record_state"]) == "active"
 
