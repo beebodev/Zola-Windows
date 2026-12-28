@@ -430,10 +430,17 @@ def _run(provider, pending_id: str) -> None:
             _undo_attempt(provider, pending_id, attempts)
             return
         conn = provider._conn
+        _wait_shown_capture(conn, session_id, snap, provider)
+        if not _alive(provider):
+            _undo_attempt(provider, pending_id, attempts)
+            return
+        conn = provider._conn
         saved_texts = []
         refused = []
         fact_done = set()
         with store.locked(conn):
+            if not _alive(provider) or provider._conn is not conn:
+                return
             job = conn.execute(
                 "SELECT state FROM after_saves WHERE pending_id = ?", (pending_id,)
             ).fetchone()
@@ -741,7 +748,6 @@ def _keep_shown_texts(
         label = str(item.get("label") or "")
         if label.startswith("shown:"):
             label = label[len("shown:"):]
-        _wait_shown_capture(conn, session_id, snap)
         if not label or label in {"text", "sms"}:
             label = _intake_display_name(conn, session_id) or label
         if label and label not in {"text", "sms"}:
@@ -806,8 +812,15 @@ def _keep_shown_texts(
     return tokens, False
 
 
-def _wait_shown_capture(conn, session_id: str, snap: Dict[str, str]) -> None:
-    """Capture finishes on its own worker. The fact write waits for that."""
+_CAPTURE_WAIT = 2.0
+
+
+def set_capture_wait_for_tests(seconds: Optional[float]) -> None:
+    global _CAPTURE_WAIT
+    _CAPTURE_WAIT = 2.0 if seconds is None else float(seconds)
+
+
+def _shown_coverage(conn, session_id: str, snap: Dict[str, str]) -> str:
     try:
         from . import fingerprints
         from . import cross_plugin
@@ -817,25 +830,74 @@ def _wait_shown_capture(conn, session_id: str, snap: Dict[str, str]) -> None:
         from .. import time_context
     except ImportError:
         import time_context
-    deadline = time.perf_counter() + 2
-    while time.perf_counter() < deadline:
-        tainted = False
-        workspace_taint = cross_plugin.resolve_workspace("taint", "is_tainted")
-        if workspace_taint is not None:
-            try:
-                tainted = bool(workspace_taint.is_tainted(session_id))
-            except Exception:
-                tainted = True
-        coverage = fingerprints.coverage(
-            conn,
-            session_id,
-            tainted=tainted,
-            now=time_context.capture_now(),
-            lineage_key=str(snap.get("lineage_key") or ""),
-        )
-        if coverage != "unknown":
+    tainted = True
+    workspace_taint = cross_plugin.resolve_workspace("taint", "is_tainted")
+    if workspace_taint is not None:
+        try:
+            tainted = bool(workspace_taint.is_tainted(session_id))
+        except Exception:
+            tainted = True
+    return fingerprints.coverage(
+        conn,
+        session_id,
+        tainted=tainted,
+        now=time_context.capture_now(),
+        lineage_key=str(snap.get("lineage_key") or ""),
+    )
+
+
+def _read_shown_coverage(conn, session_id: str, snap: Dict[str, str], provider=None) -> str:
+    """Coverage under the store lock. A closing store is unknown, and is not read."""
+    _forget, _memlog, store, _cw, _fp, _nb, _save_gate = _imports()
+    if conn is None or not session_id:
+        return "unknown"
+    try:
+        with store.locked(conn):
+            if provider is not None and (
+                not _alive(provider) or getattr(provider, "_conn", None) is not conn
+            ):
+                return "unknown"
+            return _shown_coverage(conn, session_id, snap)
+    except Exception:
+        return "unknown"
+
+
+def _wait_shown_capture(conn, session_id: str, snap: Dict[str, str], provider=None) -> None:
+    """Capture finishes on its own worker. The fact write waits for that."""
+    try:
+        from . import fingerprints
+    except ImportError:
+        from world import fingerprints
+    deadline = time.perf_counter() + _CAPTURE_WAIT
+    while True:
+        if provider is not None and not _alive(provider):
             return
+        live = conn
+        if provider is not None:
+            live = getattr(provider, "_conn", None)
+        idle = fingerprints.capture_idle(session_id) if session_id else True
+        # Wait only while this process can still shingle. A seen row left by a
+        # restart has no worker, so the save does not sit on the bound.
+        if idle:
+            coverage = "unknown"
+            if live is not None and session_id:
+                coverage = _read_shown_coverage(live, session_id, snap, provider)
+                if provider is not None and not _alive(provider):
+                    return
+            if coverage != "unknown":
+                snap["coverage"] = coverage
+            return
+        if time.perf_counter() >= deadline:
+            break
         time.sleep(0.05)
+    if provider is not None and not _alive(provider):
+        return
+    live = conn
+    if provider is not None:
+        live = getattr(provider, "_conn", None)
+    if live is None or not session_id:
+        return
+    snap["coverage"] = _read_shown_coverage(live, session_id, snap, provider)
 
 
 def _intake_display_name(conn, session_id: str) -> str:

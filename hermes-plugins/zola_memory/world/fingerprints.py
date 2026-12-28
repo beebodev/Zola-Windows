@@ -357,6 +357,28 @@ def _drop_for_forget(conn, session_id: str, item_id: str, generation: int) -> bo
     return forget.forget_touches(conn, item_id, session_id, generation)
 
 
+def _item_forgotten(conn, item_id: str) -> bool:
+    """True when forget already named this item. A later shingle must not revive it."""
+    item_id = str(item_id or "")
+    if not item_id:
+        return False
+    try:
+        digest = forget._plain_hash(item_id)
+        row = conn.execute(
+            "SELECT 1 FROM forget_recovery WHERE item_hash = ? LIMIT 1",
+            (digest,),
+        ).fetchone()
+        if row is not None:
+            return True
+        row = conn.execute(
+            "SELECT state FROM fingerprint_seen WHERE item_id = ? AND state = 'forgotten' LIMIT 1",
+            (item_id,),
+        ).fetchone()
+        return row is not None
+    except sqlite3.Error:
+        return True
+
+
 def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str, text: str, now: datetime, turn_id: str = "", generation: int = -1, message_date: str = "", lineage_key: str = "", tool_name: str = "", pending_id: str = "", key_home: Optional[Path] = None):
     """Write the seen row, then shingles. A shingle failure leaves state seen."""
     seen_at = _stamp(now)
@@ -365,7 +387,7 @@ def capture(conn, session_id: str, channel: str, item_id: str, sender_hash: str,
         conn.execute("BEGIN IMMEDIATE")
         try:
             # P11-T5: the check and the write share this transaction.
-            if _drop_for_forget(conn, session_id, item_id, generation):
+            if _item_forgotten(conn, item_id) or _drop_for_forget(conn, session_id, item_id, generation):
                 conn.execute(
                     "UPDATE fingerprint_seen SET state = 'unknown' WHERE session_id = ?",
                     (session_id,),
@@ -627,6 +649,8 @@ _CAPTURE_CONN = None
 _CAPTURE_CAP = 8
 _HOLD_DRAIN = False
 _QUEUES: dict = {}
+_DEFERRED: dict = {}
+_CAPPED: dict = {}
 _WORKERS: dict = {}
 _QUEUE_LOCK = threading.Lock()
 
@@ -1347,23 +1371,70 @@ def _mark_seen_only(session_id: str, channel: str, item_id: str, sender_hash: st
             conn.close()
 
 
+def capture_idle(session_id: str) -> bool:
+    """True when this session has no queued, deferred, or still-marking capture left."""
+    with _QUEUE_LOCK:
+        if _QUEUES.get(session_id) or _DEFERRED.get(session_id) or _CAPPED.get(session_id):
+            return False
+        worker = _WORKERS.get(session_id)
+        if worker is not None and worker.is_alive() and worker is not threading.current_thread():
+            return False
+        return True
+
+
+def _job_parts(job):
+    if isinstance(job, tuple) and len(job) == 3 and isinstance(job[0], tuple):
+        args, on_done, bound_home = job
+    elif isinstance(job, tuple) and len(job) == 2 and isinstance(job[0], tuple):
+        args, on_done = job
+        bound_home = None
+    else:
+        args, on_done, bound_home = job, None, None
+    return args, on_done, bound_home
+
+
+def _deferred_gone(args) -> bool:
+    """A deferred item whose seen row was forgotten is not shingled back."""
+    session_id = args[0]
+    item_id = args[2]
+    conn, opened = _open_capture()
+    if conn is None:
+        return True
+    try:
+        if _item_forgotten(conn, item_id):
+            return True
+        row = conn.execute(
+            "SELECT state FROM fingerprint_seen WHERE session_id = ? AND item_id = ?",
+            (session_id, item_id),
+        ).fetchone()
+        return row is None or str(row["state"] or "") != "seen"
+    except sqlite3.Error:
+        return True
+    finally:
+        if opened and conn is not None:
+            conn.close()
+
+
 def _drain(session_id: str) -> None:
     while True:
+        deferred = False
         with _QUEUE_LOCK:
             queue = _QUEUES.get(session_id) or []
-            if not queue:
+            waiting = _DEFERRED.get(session_id) or []
+            if queue:
+                job = queue.pop(0)
+            elif waiting:
+                job = waiting.pop(0)
+                deferred = True
+            else:
                 _WORKERS.pop(session_id, None)
                 return
-            job = queue.pop(0)
-        if isinstance(job, tuple) and len(job) == 3 and isinstance(job[0], tuple):
-            args, on_done, bound_home = job
-        elif isinstance(job, tuple) and len(job) == 2 and isinstance(job[0], tuple):
-            args, on_done = job
-            bound_home = None
-        else:
-            args, on_done, bound_home = job, None, None
+        args, on_done, bound_home = _job_parts(job)
         try:
-            ok = _capture_once(*args, bound_home=bound_home) in ("present", "closed")
+            if deferred and _deferred_gone(args):
+                ok = False
+            else:
+                ok = _capture_once(*args, bound_home=bound_home) in ("present", "closed")
         except Exception:
             ok = False
         if on_done is not None:
@@ -1375,7 +1446,7 @@ def _drain(session_id: str) -> None:
 
 def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender_hash: str = "-", message_date: str = "", lineage_key: str = "", tool_name: str = "", pending_id: str = "", on_done=None) -> None:
     """Workspace entry. A failure or a slow store does not change the tool result."""
-    # P11-T4: one worker per session. Over the cap, the item is seen and not shingled.
+    # P11-T4: one worker per session. The cap bounds the queue. Over the cap, the item is seen now and shingled after the queue drains.
     # P11-T4: read the turn id here. The worker thread does not see the tool context.
     turn_id = _current_turn_id()
     generation = -1
@@ -1411,6 +1482,7 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
         queue = _QUEUES.setdefault(session_id, [])
         if len(queue) >= _CAPTURE_CAP:
             over = True
+            _CAPPED[session_id] = int(_CAPPED.get(session_id) or 0) + 1
         else:
             queue.append((args, on_done, _CAPTURE_HOME))
             over = False
@@ -1431,9 +1503,25 @@ def capture_shown(session_id: str, channel: str, item_id: str, text: str, sender
             )
         except Exception:
             pass
-        ok = False
-        if on_done is not None:
-            on_done(ok)
+        start_deferred = False
+        worker = None
+        with _QUEUE_LOCK:
+            _DEFERRED.setdefault(session_id, []).append((args, on_done, _CAPTURE_HOME))
+            left = int(_CAPPED.get(session_id) or 0) - 1
+            if left <= 0:
+                _CAPPED.pop(session_id, None)
+            else:
+                _CAPPED[session_id] = left
+            worker = _WORKERS.get(session_id)
+            if not _HOLD_DRAIN and (worker is None or not worker.is_alive()):
+                worker = threading.Thread(target=_drain, args=(session_id,), daemon=True)
+                _WORKERS[session_id] = worker
+                start_deferred = True
+        if start_deferred and worker is not None:
+            try:
+                worker.start()
+            except Exception:
+                pass
 
 
 def _related_ids(session_id: str, lineage_key: str):

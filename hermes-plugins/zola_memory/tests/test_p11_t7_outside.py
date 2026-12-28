@@ -507,22 +507,24 @@ class OutsideTests(unittest.TestCase):
                 lineage_key="root-1",
                 pending_id="call-cap",
             )
+            held = self.conn.execute(
+                "SELECT lineage_key, state FROM fingerprint_seen WHERE item_id = 'm2'"
+            ).fetchone()
+            self.assertIsNotNone(held)
+            self.assertEqual(held["state"], "seen")
+            self.assertEqual(held["lineage_key"], "root-1")
             fingerprints.set_capture_hold_for_tests(False)
             worker = threading.Thread(target=fingerprints._drain, args=("s-parent",))
             worker.start()
             worker.join(2)
-            pending = self.conn.execute(
-                "SELECT state, lineage_key FROM fingerprint_seen WHERE item_id = 'call-cap'"
+            stored = self.conn.execute(
+                "SELECT lineage_key, state FROM fingerprint_seen WHERE item_id = 'm2'"
             ).fetchone()
-            self.assertIsNotNone(pending)
-            self.assertEqual(pending["state"], "pending")
-            seen = self.conn.execute(
-                "SELECT lineage_key, state FROM fingerprint_seen WHERE state = 'seen'"
-            ).fetchone()
-            self.assertIsNotNone(seen)
-            self.assertEqual(seen["lineage_key"], "root-1")
+            self.assertIsNotNone(stored)
+            self.assertEqual(stored["state"], "present")
+            self.assertEqual(stored["lineage_key"], "root-1")
             now = datetime(2026, 6, 2, tzinfo=timezone.utc)
-            self.assertNotEqual(
+            self.assertEqual(
                 fingerprints.coverage(
                     self.conn, "s-child", tainted=True, now=now, lineage_key="root-1"
                 ),
