@@ -131,6 +131,40 @@ class PrefixTests(unittest.TestCase):
         self.assertEqual(saved.get("stored_text"), "The cider loft door sticks.")
         self.assertEqual(self._active(), ["The cider loft door sticks."])
 
+    def test_remember_to_is_a_reminder_and_stays_whole(self) -> None:
+        line = "Remember to call the vet tomorrow."
+        saved = self._save(line, line)
+        self.assertEqual(saved.get("state"), "complete", saved)
+        self.assertEqual(saved.get("stored_text"), line)
+        self.assertEqual(self._active(), [line])
+
+    def test_dont_forget_to_is_a_reminder_and_stays_whole(self) -> None:
+        line = "Don't forget to pick up the kelp rake."
+        saved = self._save(line, line)
+        self.assertEqual(saved.get("state"), "complete", saved)
+        self.assertEqual(saved.get("stored_text"), line)
+        self.assertEqual(self._active(), [line])
+
+    def test_other_reminder_to_forms_stay_whole(self) -> None:
+        for line in (
+            "Do not forget to pick up the kelp rake.",
+            "dont forget to pick up the kelp rake.",
+            "Make a note to call the vet tomorrow.",
+        ):
+            self.conn.execute("DELETE FROM notebook_entries")
+            self.conn.commit()
+            saved = self._save(line, line)
+            self.assertEqual(saved.get("state"), "complete", saved)
+            self.assertEqual(saved.get("stored_text"), line, line)
+            self.assertEqual(self._active(), [line])
+
+    def test_remember_that_still_drops_the_leading_request(self) -> None:
+        line = "Remember that the vet moved."
+        saved = self._save(line, line)
+        self.assertEqual(saved.get("state"), "complete", saved)
+        self.assertEqual(saved.get("stored_text"), "The vet moved.")
+        self.assertEqual(self._active(), ["The vet moved."])
+
     def test_remember_comma_stores_the_sentence_after_it(self) -> None:
         line = "remember, the gate code changed"
         saved = self._save(line, line)

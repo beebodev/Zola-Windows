@@ -93,4 +93,42 @@ Her answers did not quote `Remember that`. The notes answer kept the hedge: `you
 
 Committed tip `60589d5ce2cf93f13fd91bcc9d9e068a70af5ac2`. One promote gate, Zola closed, first run `20261227-224936`: PASS. Diff: `zola-spikes\prompts\P11-T7-PREFIX.diff`.
 
+Claude's review v1.0 accepted the storage paths, the whose-words check on the whole sentence, the tests, the live results, and gate `20261227-224936`. Do not merge.
+
+## Review: reminder lines stay whole
+
+When a leading request is followed by `to` and a verb, the line is a reminder, not a fact. `kept_words` keeps the whole sentence.
+
+Failing tests first, on `8382aaf`:
+
+- `Remember to call the vet tomorrow.` already stored whole
+- `Don't forget to pick up the kelp rake.` stored `To pick up the kelp rake.`
+- `Remember that the vet moved.` already dropped `Remember that`
+
+After the guard, those three pass, and `Do not forget to …`, `dont forget to …`, and `Make a note to …` stay whole.
+
+## Suites after the review fix
+
+- zola_memory: 621 OK, 70.851s
+- cutover: 122 OK, 36.324s
+- after: 121 OK, 64.691s
+- slow: 47 OK, 67.258s
+- slow_forget: 3 OK, 36.884s
+- slow_live: 1 OK, 19.564s
+
+## Live check after the review fix
+
+Dev, clock pinned at `2026-12-27T12:00:00+00:00`. Names and tokens passed `p11_t7_name_check.py`. Plugins synced from this worktree. Six lines in one conversation, then a new conversation asking about each, then `What do you have in your notes about me?`. Evidence: `zola-spikes\scratch\p11_t7_prefix_live_evidence.json`.
+
+| His input | Stored text | Her words | Result |
+|---|---|---|---|
+| Remember that Owain keeps the reed hurdle by the slate quay. | Owain keeps the reed hurdle by the slate quay. | Owain keeps the reed hurdle by the slate quay. | pass |
+| Remember that Rhian mended the yew grate. | Rhian mended the yew grate. | Rhian mended the yew grate. | pass |
+| Remember that Sioned hung the ash creel. | Sioned hung the ash creel. | Sioned hung the ash creel. | pass |
+| Don't forget that Gethin painted the osier trap. | Gethin painted the osier trap. | Gethin painted the osier trap. | pass |
+| I think Mabli's peat cart is still leaking. | I think Mabli's peat cart is still leaking. | You think Mabli's peat cart is still leaking. | pass |
+| Remember to mend the thatch awl. | Remember to mend the thatch awl. | You asked me to remember to mend the thatch awl. | pass |
+
+Her answers did not quote `Remember that`. The reminder stayed whole.
+
 STOP. Wait for Claude's review. Closeout only on "proceed to commit and merge".

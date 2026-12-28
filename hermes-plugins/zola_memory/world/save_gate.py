@@ -217,6 +217,10 @@ def kept_words(text: str) -> str:
         rest = rest.lstrip()
         if rest[:1] in {",", ":"}:
             rest = rest[1:].lstrip()
+        words = rest.split()
+        if len(words) >= 2 and words[0].casefold().rstrip("?.,!") == "to":
+            # A reminder to do something is not a fact to keep without the request.
+            return stripped
         if phrase == "remember":
             first = rest.split(None, 1)[0].casefold().rstrip("?.,!") if rest else ""
             if not rest or first in _REMEMBER_NOT_KEEP:
