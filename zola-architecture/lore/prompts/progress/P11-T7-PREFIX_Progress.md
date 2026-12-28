@@ -131,4 +131,8 @@ Dev, clock pinned at `2026-12-27T12:00:00+00:00`. Names and tokens passed `p11_t
 
 Her answers did not quote `Remember that`. The reminder stayed whole.
 
-STOP. Wait for Claude's review. Closeout only on "proceed to commit and merge".
+## Promote gate after the review fix
+
+Committed tip `c1da9ef1235311231f2659d994eda0bca28df645`. One promote gate, Zola closed, first run `20261227-233206`: PASS. Diff: `zola-spikes\prompts\P11-T7-PREFIX.diff`.
+
+STOP. Do not merge. Closeout only on "proceed to commit and merge".
