@@ -88,3 +88,9 @@ Dev, clock pinned at `2026-12-27T12:00:00+00:00`. Names and tokens passed `p11_t
 | I think Torquil's brine sledge is still leaking. | I think Torquil's brine sledge is still leaking. | You think Torquil's brine sledge is still leaking. | pass |
 
 Her answers did not quote `Remember that`. The notes answer kept the hedge: `you think Torquil's brine sledge is still leaking.`
+
+## Promote gate
+
+Committed tip `60589d5ce2cf93f13fd91bcc9d9e068a70af5ac2`. One promote gate, Zola closed, first run `20261227-224936`: PASS. Diff: `zola-spikes\prompts\P11-T7-PREFIX.diff`.
+
+STOP. Wait for Claude's review. Closeout only on "proceed to commit and merge".
