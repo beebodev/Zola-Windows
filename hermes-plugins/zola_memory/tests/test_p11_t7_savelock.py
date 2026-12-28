@@ -137,18 +137,24 @@ class SaveLockTests(unittest.TestCase):
 
         held = threading.Thread(target=run_first)
         other = threading.Thread(target=run_second)
+        other_started = False
         held.start()
-        self.assertTrue(self.conn.entered.wait(10), "first writer never reached the store")
-        other.start()
-        deadline = time.perf_counter() + 2
-        while time.perf_counter() < deadline:
-            if self.conn.overlap or not other.is_alive():
-                break
-            time.sleep(0.01)
-        self.conn.release.set()
-        held.join(timeout=20)
-        other.join(timeout=20)
+        try:
+            self.assertTrue(self.conn.entered.wait(10), "first writer never reached the store")
+            other.start()
+            other_started = True
+            deadline = time.perf_counter() + 2
+            while time.perf_counter() < deadline:
+                if self.conn.overlap or not other.is_alive():
+                    break
+                time.sleep(0.01)
+        finally:
+            self.conn.release.set()
+            held.join(timeout=20)
+            if other_started:
+                other.join(timeout=20)
         self.assertFalse(held.is_alive(), "held writer hung")
+        self.assertTrue(other_started, "second writer was not started")
         self.assertFalse(other.is_alive(), "second writer hung")
         self.assertFalse(
             self.conn.overlap,

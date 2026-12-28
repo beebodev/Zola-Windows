@@ -144,3 +144,21 @@ The live check stored the third fact with the spoken prefix, for example `Rememb
 `save_gate._covering_sentences` (`world/save_gate.py` line 184) returns the sentence of his message that contains `said`. `_attribute` then keeps that sentence (`said = covered`, line 381 on this branch, line 380 on `b622db1`). The note is written from `attributed["stored"]` (line 1378 on this branch, line 1344 on `b622db1`). Fix before P11-T7-PROMOTE.
 
 Claude's review v1.0 is accepted.
+
+## Closeout gate `20261227-205156`
+
+Promote gate on `fdc9d37`, Zola closed: OVERALL INFRA. `zola_memory` timed out after 120.126s. The log started 490 tests and ended inside `test_save_while_render_runs_leaves_file_and_store_in_agreement` with no `ok`. Merge was not done. TimeoutSec and floors were left unchanged.
+
+## Hang check on `fdc9d37`
+
+Zola closed. `zola_memory` ran 20 times with a watchdog that dumps every thread if one test exceeds 30s. All 20 runs passed, 607 tests each, 70.409s to 115.535s. No dump. No test exceeded 30s. Runs 8 through 12 took 99.389s to 115.535s and still finished.
+
+The four held-writer tests release the hold in `finally` and join with a 20s bound: two saves, save and `save_name_blocked`, save and forget, and save while render runs. `_Window.execute` still waits at most 15s for that release.
+
+## What else ran during `20261227-205156`
+
+No Defender scan ran in that window. Last quick scan ended 2026-12-23 02:38. Real-time protection stayed on. Defender event 2010, a cloud intelligence update, is stamped 21:01:55, after `zola_memory` was killed at 21:01:14. Events 1150 and 1151 at 21:07:03 are a health report. No Windows Update, BITS, resource-exhaustion, or thermal events. Task Scheduler logged nothing. System log only shows IsolationSession start-type changes at 20:52:12 and 20:52:42.
+
+The only agent transcript written in that window is this session. Resident processes that were already running, and were still running afterward, include comet, AdobeCollabSync, CrossDeviceService, ChatGPT Classic, OneDrive, Cursor, and SearchIndexer. There is no CPU sample from inside the gate window.
+
+The gate's own timing shows a machine-wide slowdown against passing gate `20261227-200600`: stable_scripts 179.900s to 271.174s, zola_workspace 94.547s to 127.360s, zola_memory_after 66.756s to 107.023s, zola_memory_slow 68.533s to 106.416s. `zola_memory` started 490 of 607 tests in 120.126s. Passing gate `20261227-200600` finished 607 tests in 76.443s of suite time and 77.944s of gate time. The cutoff landed on the held-writer test because that is where the 120s clock ran out.
