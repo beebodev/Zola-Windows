@@ -212,7 +212,7 @@ class PrefixTests(unittest.TestCase):
     def test_a_text_that_starts_with_remember_that_stays_the_senders(self) -> None:
         body = "Remember that the cider loft door sticks."
         outside.note_turn("s-prefix", "t-prefix")
-        outside._remember("s-prefix", body, "t-prefix", channel="text")
+        outside._remember("s-prefix", {"body": body, "from": "Kessa"}, "t-prefix", channel="text")
         saved = self._save(body, "Keep that.")
         self.assertEqual(saved.get("state"), "complete", saved)
         self.assertEqual(saved.get("stored_text"), body)

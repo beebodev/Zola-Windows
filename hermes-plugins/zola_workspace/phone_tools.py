@@ -51,6 +51,31 @@ def sender_hash_for(item_id: str) -> str:
     """The number hash for a shaped text. Capture clears the entry."""
     return _SENDER_BY_ITEM.pop(str(item_id or ""), "")
 
+
+def _row_sender_hash(item: Dict[str, Any]) -> str:
+    """Hash this row's sender. The queried number is not the sender of every row."""
+    raw = str(item.get("sender_raw") or "").strip()
+    if not raw:
+        return ""
+    kind, canonical = phone_ids.normalize(raw)
+    if not canonical:
+        return ""
+    return phone_ids.hash(canonical)
+
+
+def _shown_sender(item: Dict[str, Any]) -> str:
+    """Contact name when this row's sender matches one person, else the identifier as shown."""
+    raw = str(item.get("sender_raw") or "").strip()
+    if not raw:
+        return ""
+    digest = _row_sender_hash(item)
+    if digest:
+        person = contact_index.resolve_person_by_phone_hash(digest)
+        name = str(getattr(person, "display_name", "") or "").strip()
+        if name:
+            return name
+    return raw
+
 # P10-READ: one overall bound for every number of one person. The phone's own per-read timeout is
 # longer, so a slow first number must not eat the second one's turn silently.
 HISTORY_READ_OVERALL_SECONDS = 20.0
@@ -353,8 +378,10 @@ def _shape_message(item: Dict[str, Any], who: str) -> Dict[str, Any]:
     note = _mask_note(item)
     if note:
         shaped["note"] = note
-    if direction == "in" and not group and who:
-        shaped["from"] = who
+    if direction == "in":
+        shown = _shown_sender(item)
+        if shown:
+            shaped["from"] = shown
     # The proactive tombstone key. Absent unless kind, device, and provider id are all present,
     # so a fixture that omits them keeps the payload capture already hashes.
     try:
@@ -472,13 +499,15 @@ def _read_texts(args: Dict[str, Any], started: float) -> str:
             first_failure = first_failure or reason
             continue
         device_id = str(result.get("device_id") or "")
-        digest = phone_ids.hash(number)
         items = []
         for row in result["items"]:
             if not isinstance(row, dict):
                 continue
             row = dict(row)
-            row["sender_hash"] = digest
+            if str(row.get("direction") or "") == "out":
+                row["sender_hash"] = ""
+            else:
+                row["sender_hash"] = _row_sender_hash(row)
             if device_id and not row.get("device_id"):
                 row["device_id"] = device_id
             items.append(row)

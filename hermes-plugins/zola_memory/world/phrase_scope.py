@@ -106,10 +106,22 @@ def _entries_mentioning(conn: sqlite3.Connection, name: str) -> List[str]:
     with _store.locked(conn):
         rows = list(
             conn.execute(
-                "SELECT import_key, text, subject_entity_id FROM notebook_entries WHERE record_state = 'active'"
+                "SELECT import_key, text, subject_entity_id, source_party_id, source_label "
+                "FROM notebook_entries WHERE record_state = 'active'"
             )
         )
+    entity = _entity_id(conn, name)
     for row in rows:
+        party = str(row["source_party_id"] or "")
+        label = str(row["source_label"] or "")
+        if label.startswith("shown:"):
+            label = label[len("shown:"):]
+        if entity and party == entity:
+            found.append(str(row["import_key"]))
+            continue
+        if label and notebook.name_key(label) == key:
+            found.append(str(row["import_key"]))
+            continue
         if row["subject_entity_id"]:
             continue
         if key in notebook.run_keys(str(row["text"] or "")):
@@ -719,10 +731,17 @@ def _forget_person(conn, home, name, session_hash) -> str:
     want = notebook.name_key(name)
     with _store.locked(conn):
         note_rows = list(
-            conn.execute("SELECT import_key, text FROM notebook_entries WHERE record_state = 'active'")
+            conn.execute(
+                "SELECT import_key, text, source_label FROM notebook_entries WHERE record_state = 'active'"
+            )
         )
     for row in note_rows:
-        if want in notebook.run_keys(str(row["text"] or "")):
+        label = str(row["source_label"] or "")
+        if label.startswith("shown:"):
+            label = label[len("shown:"):]
+        if want and (want in notebook.run_keys(str(row["text"] or "")) or notebook.name_key(label) == want):
+            keys.append(str(row["import_key"]))
+        elif str(name or "").strip() and label == str(name or "").strip():
             keys.append(str(row["import_key"]))
     if not keys:
         return _result("refused", "not_in_store", "Say you do not have that. Do not say anything was removed.")

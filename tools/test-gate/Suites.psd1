@@ -139,6 +139,7 @@
                 'tests.test_p11_t7_notebook_keep'
                 'tests.test_p11_t7_outside'
                 'tests.test_p11_t7_prefix'
+                'tests.test_p11_t7_prov'
                 'tests.test_p11_t7_retention'
                 'tests.test_p11_t7_round'
                 'tests.test_p11_t7_savelock'

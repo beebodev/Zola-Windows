@@ -1,0 +1,135 @@
+# P11-T7-PROV Progress
+
+Prompt: `P11-T7-PROV_Prompt_v1.0.md` SHA-256 `d211a91bc7d243eb7442ca2dd75190941ce0708159eac219e0aa940b8217364c` (verified).
+Worktree `C:\Users\test\Dev\zola-windows-prov`, branch `p11-t7-prov`, from `main` at `5901f38` (tag `p11-t7-promote-docs`).
+Live checkout stayed `main` at `5901f38`, clean. Hermes pin `345cd2b`. No Hermes edits. Stable was not started or stopped. Notebook limits stay 4000 / 4400.
+
+## Phase A — read and plan
+
+STOP A. No production code changed.
+
+### 1. Text path, phone to kept note
+
+The phone already sends each history row's sender. The companion puts `sender_raw` on every `history.read.result` item (`CompanionEngine.kt` lines 620–627). SMS `senderRaw` is the row `address` (`Inbox.kt` lines 81–90). MMS `senderRaw` is the address whose type is 137, or empty when that row is missing (`Inbox.kt` lines 106–111). Empty `senderRaw` is already treated as incomplete on the event path (`CompanionEngine.kt` line 412). History reads still return the row.
+
+`zola_phone` relays those items unchanged after the size cap (`runtime.py` lines 764–770). Event ingest stores `sender_raw` on the proactive item (`runtime.py` line 820). The live read path does not use that store (`phone_tools.py` lines 1–6).
+
+`phone_read_texts` receives `sender_raw` on each history item and drops it. `_read_texts` hashes the **queried** number and writes that same digest onto every row of the leg (`phone_tools.py` lines 474–481). `_shape_message` then builds a new dict with no `sender_raw` (`phone_tools.py` lines 340–357). Incoming one-to-one rows get `from` set to the resolved contact name of the person asked about (`phone_tools.py` lines 356–357). Group rows omit `from`. The shaped `id` is remembered with the queried-number hash (`phone_tools.py` lines 373–375, `sender_hash_for` at 50–52). The model therefore sees `is_group` and `participant_count`, and for a group it does not see who wrote the line.
+
+Capture of `phone_read_texts` keeps each body, and `from` / `sender_display_name` / `person_name` when present (`outside.py` `_quote_payload` lines 281–296). `_remember` then stamps **one** label on every body in that payload (`outside.py` lines 564–582). For a group read that label is empty, because `sender_name` only resolves email (`outside.py` lines 246–248) and `shown_name` finds no `from` (`outside.py` lines 219–244). Fingerprint capture hashes the shaped result (`outside.py` lines 680–685). `_sender_and_date` takes `sender_hash_for(id)` first (`fingerprints.py` lines 879–888), which is the queried-number hash, not the row's `sender_raw`.
+
+A kept line is matched to a shown body by `_matching_item` (`save_gate.py` lines 300–304), using `outside.turn_sources` (`outside.py` lines 172–185). That held row has `text`, `channel`, and `label`. It has no party id and no raw sender. After the whose-words check, the note is written at `save_gate.py` lines 1630–1650: `source_channel` and `source_label` only. `source_label` is the held label, else the channel name (`save_gate.py` lines 1626–1627). `notebook.save_entry` inserts those two fields and does not write `source_party_id` (`notebook.py` lines 898–921). The column exists (`claim_schema.py` lines 438–439) and stays empty.
+
+His own line is decided earlier: `_attribute` keeps a speaker span as his (`save_gate.py` lines 440–470). Direction `out` is on the shaped message (`phone_tools.py` line 344) and is dropped by `_quote_payload`, so a later keep of a line he sent is not marked as his from the capture record.
+
+Claims from a text do get a party, when the hash resolves. `claim_writer.propose` sets `source_party_id` from `_party_for_hash` of `fingerprint_seen.sender_hash` (`claim_writer.py` lines 494–498 and 656–659). `_party_for_hash` returns an entity only for one unshared contact or identity link (`claim_writer.py` lines 418–450). A missing party refuses the claim (`claim_writer.py` lines 658–659). `_claim_spec` itself still writes `source_party_id` `principal` (`save_gate.py` line 705); `propose` overwrites that from the matched source.
+
+A surfaced phone row (no `phone_read_texts` call) holds `person_name` or `sender_display_name` only (`outside.py` lines 750–761). History items have neither field.
+
+### 2. Email path
+
+`gmail_read` already returns `from_name` and `from_address` (`gmail.py` `shape_metadata` lines 194–202, result lines 400–412). Capture keeps both (`outside.py` lines 271–280). `sender_name` resolves one contact from `from_address` (`outside.py` lines 246–266). Otherwise `shown_name` uses `from_name` and prefixes `shown:` (`outside.py` lines 219–222 and 568–570). Fingerprint sender is the hash of `from_address` (`fingerprints.py` lines 893–894). The note is written on the same save path as a text: channel `email`, label the resolved or shown name, `source_party_id` empty. Claims from email use `_party_for_hash` the same way as texts. An email with no From name and no address currently keeps the channel label `email`.
+
+Rule 2 is the same for both channels. Email already carries the sender on the read. Texts do not, after `_shape_message`.
+
+### 3. How the sender will travel
+
+Phone protocol and companion stay as they are. `sender_raw` already arrives.
+
+1. `_read_texts` hashes **that row's** `sender_raw`, not the queried number. `_shape_message` puts on each incoming message a sender the code resolved: the contact display name when `contact_index.resolve_person_by_phone_hash` finds one person (`contact_index.py` lines 577–585), otherwise the raw identifier as shown. Group rows get the same per-message sender. Direction stays on the shaped row.
+2. `_quote_payload` keeps that sender, and direction, on each held message. `_remember` labels each body from its own message, not one label for the whole read.
+3. Fingerprint capture stores `fingerprint_seen.sender_hash` as the hash of that message's sender (`fingerprints.py` table at `claim_schema.py` lines 273–284). Claims keep using `_party_for_hash` of that hash.
+4. The note write takes the sender from the matched held item, never from the model. `notebook_entries.source_party_id` gets the person entity when the sender matches one known person or contact. `source_label` gets that person's name, or the identifier as shown (the number, or the email name and address). `recalled_line` already says who a labelled note came from (`notebook.py` lines 538–551). No SOUL change.
+
+A group message without a sender is an incoming history row whose `sender_raw` is missing or blank. After the change, the shaped message has no sender field. At keep time the matched held item has no sender: the line is not kept, and a content-free event is logged (`log.py` lines 103–104). The same refuse applies to an email whose capture has neither address nor shown name, and to a capture that never recorded a sender. Direction `out` is his line and is not refused for a missing other-party sender. SMS `sender_raw` on an outgoing row is the other party's address (`Inbox.kt` line 90), so direction is what marks his line.
+
+The model proposing a different sender does not change the write: the capture record wins.
+
+Unknown sender on a **claim**: `claims.source_party_id` is `NOT NULL` and `claim_engine._prepare` requires an `entities` row (`claim_engine.py` lines 530–533 and 577–581). A raw number is not an entity id. Notes can record the identifier in `source_label`. Claims cannot, without a new entity or a schema change. That choice is for the review.
+
+Same-entity claims: `_claim_spec` has no subject-equals-object check (`save_gate.py` lines 687–708). The only nearby check is parent reversal, which returns no correction when the two sides are the same (`save_gate.py` line 607). `claim_engine._prepare` also has no such check (`claim_engine.py` lines 523–603). The refuse belongs in both, for every predicate, including `uses` ("They drive the van." → subject and object both the van).
+
+Forget by sender: person forget matches notes whose **text** contains the name (`phrase_scope.py` `_entries_mentioning` lines 103–117, `_forget_person` lines 692–731). Archive hides notes whose text contains the person's name (`forget.py` lines 4241–4246). A kept line such as "I'll bring the cooler" does not contain Tobin. After notes carry `source_party_id` / `source_label`, forget by that person has to reach those rows. Scope `text` forgets a fingerprint item (`phrase_scope.py` lines 187–191 and 302–332); `_forget_source` removes claims for that item and does not touch notes (`forget.py` lines 4354–4379).
+
+Existing kept lines with no sender are not changed in this track.
+
+New tests go in one of the `zola_memory` halves (`tools/test-gate/Suites.psd1`). `TimeoutSec` stays 120.
+
+### 4. Counts on dev
+
+Read-only copy of `%LOCALAPPDATA%\hermes-dev\profiles\zola-dev\zola_memory\zola_memory.db` into scratch. Schema 15. Counts only. Copy deleted after the query. Stable was not opened.
+
+Notes, channel `text` or `email`:
+
+| | text | email |
+|---|---|---|
+| All states | 75 | 35 |
+| Active | 45 | 34 |
+| `source_party_id` set | 0 | 0 |
+| `source_party_id` empty | 75 | 35 |
+| Active, party empty | 45 | 34 |
+| Active, label is the channel name | 12 | 3 |
+| Active, label is a resolved name | 33 | 0 |
+| Active, label is `shown:` | 0 | 31 |
+
+Text notes by state: active 45, forgotten 1, set aside 29. Email notes: active 34, forgotten 1. One other note has channel `tool_result`. Notes with empty channel: 442.
+
+Claims, channel `text`: 48 total, 13 active. Every one has a `source_party_id` other than `principal`. Claims, channel `email`: 0. Same-entity claims (subject id equals object id): 0.
+
+`fingerprint_seen` channel `text`: 341 rows, 232 with a sender hash, 109 with `-`. Channel `email`: 98 rows, 59 with a hash, 39 with `-`.
+
+## STOP A
+
+Waiting for Claude's review. No Phase B work until that review.
+
+## Review accepted
+
+Claude's Stop A review is accepted. Plan accepted. The review file was not on disk; the items in the review message are binding.
+
+Brian's decision, verbatim: unknown sender "Notes only (Recommended)": a line from a number not linked to a known person is kept as a note credited to that number (`source_label`); no fact, and no entity created for the number.
+
+Phase B additions, binding:
+
+1. Existing misattribution: `_read_texts` stamps the queried number on every row (`phone_tools.py` 474–481). Failing test first: a group read asked by one member yields a claim from another member; the claim's party must be the real sender. Fix with the per-row sender.
+2. Count on dev (counts only): text claims whose party differs from their own row's sender (or can't be checked). Don't change them.
+3. His sent texts (`direction` `out`) are his, channel `text`: test.
+4. Forget by sender reaches notes and claims by `source_party_id` and sender label, not only by name in the text: test.
+5. Same-entity refuse in `_claim_spec` and `claim_engine._prepare` for every predicate: test.
+
+Then the rest of Phase B as written.
+
+## Phase B — counts (before the change)
+
+Read-only copy of the same dev store into scratch. Counts only. Copy deleted after the query. Rows were not changed.
+
+Text claims: 48 total, 13 active.
+
+The store keeps `fingerprint_seen.sender_hash`, not `sender_raw`. Today's read stamps the queried number onto every row, so a stored hash is not the row sender. The join is claim `source_ref` to fingerprint `item_id`, then the hash to one active phone identity link.
+
+| | all | active |
+|---|---|---|
+| Party differs from the person that stored hash resolves to | 0 | 0 |
+| Party agrees with that resolved person | 41 | 11 |
+| Can't be checked | 7 | 2 |
+| Can't: no fingerprint row | 0 | 0 |
+| Can't: hash missing or `-` | 7 | 2 |
+| Can't: hash unresolved | 0 | 0 |
+| Can't: hash shared | 0 | 0 |
+
+Agreement with the stored hash does not prove the row sender. Those 41 stay as they are. The 7 that can't be checked stay as they are.
+
+## Phase B — build
+
+Failing tests first, then the smallest change that passed them.
+
+`phone_read_texts` now puts each incoming row's sender on the shaped message: the contact name when that row's `sender_raw` matches one person, otherwise the identifier as shown. Group rows get the same per-message sender. `_read_texts` hashes that row's `sender_raw`. An outgoing row is not hashed as the other party. Capture keeps each body's own sender and direction. A kept text or email takes the sender from that capture record. A known person gets `source_party_id` and their name. A number that matches nobody is a note with the number in `source_label`, no claim, and no entity for the number. A missing sender is not kept, and the log line has no message text. Direction `out` is his line, channel `text`. The model cannot change the sender. A surfaced text with no display name still uses the one intake name for that number, when there is one.
+
+Forget by a person reaches notes by `source_party_id` and `source_label`, and archive hides claims whose `source_party_id` is that person. Forget by an unknown number reaches the note by the number in `source_label`.
+
+A claim whose subject and object are the same entity is refused in `_claim_spec` and in `claim_engine._prepare`. Shape is checked first, so a wrong-kind claim still returns `contract_shape`. "Tobin drives the van." still writes.
+
+Existing kept lines were not changed.
+
+New tests: `tests.test_p11_t7_prov` in `zola_memory` (16) and in `zola_workspace` (4). The memory module is in the `zola_memory_b` half. Floors: `zola_workspace` 635, `zola_memory_b` 291. `zola_memory` stays 346. `TimeoutSec` stays 120.
+
+Local suites before the commit: `zola_workspace` 635, `zola_memory` 346, `zola_memory_b` 291, `zola_memory_cutover` 122, `zola_memory_after` 132, `zola_memory_slow` 47, `zola_memory_slow_forget` 3, `zola_memory_slow_live` 1. All passed.

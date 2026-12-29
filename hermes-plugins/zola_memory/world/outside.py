@@ -30,6 +30,8 @@ _FAIL = False
 _TURN_TEXT: dict = {}
 _TURN_CHANNEL: dict = {}
 _TURN_LABEL: dict = {}
+_TURN_DIR: dict = {}
+_TURN_SENDER: dict = {}
 _TURN_ORDER: dict = {}
 _YES_KEEP: dict = {}
 _CURRENT_TURN: dict = {}
@@ -52,6 +54,8 @@ def clear_turn_text_for_tests() -> None:
     _TURN_TEXT.clear()
     _TURN_CHANNEL.clear()
     _TURN_LABEL.clear()
+    _TURN_DIR.clear()
+    _TURN_SENDER.clear()
     _TURN_ORDER.clear()
     _CURRENT_TURN.clear()
     _YES_KEEP.clear()
@@ -62,6 +66,8 @@ def _drop_key(key) -> None:
     _TURN_TEXT.pop(key, None)
     _TURN_CHANNEL.pop(key, None)
     _TURN_LABEL.pop(key, None)
+    _TURN_DIR.pop(key, None)
+    _TURN_SENDER.pop(key, None)
 
 
 def _kept_turns(session_id: str) -> list:
@@ -164,9 +170,12 @@ def relabel(session_id: str, text: str, label: str) -> None:
         key = (session_id, turn_id)
         texts = _TURN_TEXT.get(key) or []
         labels = _TURN_LABEL.get(key) or []
+        senders = _TURN_SENDER.get(key) or []
         for index, held in enumerate(texts):
             if held == body and index < len(labels):
                 labels[index] = name
+                if index < len(senders) and not senders[index]:
+                    senders[index] = name
 
 
 def turn_sources(session_id: str) -> list:
@@ -178,10 +187,22 @@ def turn_sources(session_id: str) -> list:
         texts = list(_TURN_TEXT.get(key) or [])
         channels = list(_TURN_CHANNEL.get(key) or [])
         labels = list(_TURN_LABEL.get(key) or [])
+        directions = list(_TURN_DIR.get(key) or [])
+        senders = list(_TURN_SENDER.get(key) or [])
         for index, text in enumerate(texts):
             channel = channels[index] if index < len(channels) else ""
             label = labels[index] if index < len(labels) else ""
-            found.append({"text": text, "channel": channel, "label": label})
+            direction = directions[index] if index < len(directions) else ""
+            sender = senders[index] if index < len(senders) else ""
+            found.append(
+                {
+                    "text": text,
+                    "channel": channel,
+                    "label": label,
+                    "direction": direction,
+                    "sender": sender,
+                }
+            )
     return found
 
 
@@ -286,6 +307,9 @@ def _quote_payload(name: str, result):
             body = row.get("body")
             if isinstance(body, str) and body.strip():
                 held = {"body": body}
+                direction = row.get("direction")
+                if isinstance(direction, str) and direction.strip():
+                    held["direction"] = direction.strip()
                 for key in ("from", "sender_display_name", "person_name"):
                     value = row.get(key)
                     if isinstance(value, str) and value.strip():
@@ -533,10 +557,16 @@ def _drop_oldest(session_id: str) -> bool:
         bucket.pop(0)
         channels = _TURN_CHANNEL.get(key) or []
         labels = _TURN_LABEL.get(key) or []
+        directions = _TURN_DIR.get(key) or []
+        senders = _TURN_SENDER.get(key) or []
         if channels:
             channels.pop(0)
         if labels:
             labels.pop(0)
+        if directions:
+            directions.pop(0)
+        if senders:
+            senders.pop(0)
         return True
     return False
 
@@ -560,15 +590,10 @@ def _remember(session_id: str, payload, turn_id: str = "", channel: str = "", la
     bucket = _TURN_TEXT.setdefault(key, [])
     channels = _TURN_CHANNEL.setdefault(key, [])
     labels = _TURN_LABEL.setdefault(key, [])
+    directions = _TURN_DIR.setdefault(key, [])
+    senders = _TURN_SENDER.setdefault(key, [])
     used = _held_chars(session_id)
-    resolved = str(label or "")
-    if not resolved:
-        resolved = sender_name(payload, channel)
-    if not resolved:
-        shown = shown_name(payload, channel)
-        if shown:
-            resolved = _SHOWN_PREFIX + shown
-    for text in _message_bodies(payload):
+    for text, resolved, direction, sender in _held_rows(payload, channel, label):
         while used + len(text) > TURN_TEXT_CAP:
             if not _drop_oldest(session_id):
                 break
@@ -580,7 +605,92 @@ def _remember(session_id: str, payload, turn_id: str = "", channel: str = "", la
         bucket.append(piece)
         channels.append(str(channel or ""))
         labels.append(resolved)
+        directions.append(direction)
+        senders.append(sender)
         used += len(piece)
+
+
+def _held_rows(payload, channel: str, label: str):
+    """One held row per body, with that body's own sender."""
+    channel = str(channel or "")
+    if isinstance(payload, dict) and isinstance(payload.get("messages"), list):
+        rows = []
+        for row in payload.get("messages") or []:
+            if not isinstance(row, dict):
+                continue
+            body = str(row.get("body") or "").strip()
+            if not body:
+                continue
+            direction = str(row.get("direction") or "")
+            sender = ""
+            resolved = ""
+            if direction != "out":
+                sender = str(
+                    row.get("from")
+                    or row.get("from_name")
+                    or row.get("sender_display_name")
+                    or row.get("person_name")
+                    or ""
+                ).strip()
+                resolved = _label_for_sender(sender, channel, payload)
+            rows.append((body, resolved, direction, sender))
+        if rows:
+            return rows
+    resolved = str(label or "")
+    sender = ""
+    direction = ""
+    if isinstance(payload, dict):
+        direction = str(payload.get("direction") or "")
+        sender = str(
+            payload.get("from")
+            or payload.get("from_name")
+            or payload.get("sender_display_name")
+            or payload.get("person_name")
+            or ""
+        ).strip()
+        if not sender and payload.get("from_address"):
+            sender = str(payload.get("from_address") or "").strip()
+    if direction == "out":
+        resolved = ""
+        sender = ""
+    elif not resolved:
+        resolved = sender_name(payload, channel)
+        if resolved:
+            sender = sender or resolved
+        else:
+            shown = shown_name(payload, channel)
+            if shown:
+                resolved = _SHOWN_PREFIX + shown
+                sender = sender or shown
+            elif sender:
+                resolved = _label_for_sender(sender, channel, payload)
+    rows = []
+    for text in _message_bodies(payload):
+        rows.append((text, resolved, direction, sender))
+    return rows
+
+
+def _label_for_sender(sender: str, channel: str, payload) -> str:
+    """A contact name stays a name. A number stays the number. An unresolved name is shown."""
+    sender = str(sender or "").strip()
+    if not sender:
+        return ""
+    if channel in {"email", "gmail", "mail"}:
+        resolved = sender_name(payload, channel)
+        if resolved:
+            return resolved
+        return _SHOWN_PREFIX + clean_shown_name(sender)
+    if _looks_like_number(sender):
+        return sender
+    return sender
+
+
+def _looks_like_number(value: str) -> bool:
+    text = str(value or "").strip()
+    if not text:
+        return False
+    digits = "".join(ch for ch in text if ch.isdigit())
+    return len(digits) >= 7 and all(ch.isdigit() or ch in "+-() ." for ch in text)
 
 
 def close_blocked(tool_name: str = "", session_id: str = "", tool_call_id=None, args=None) -> None:
@@ -751,10 +861,17 @@ def record_surfaced(session_id: str, rows, turn_id: str = "") -> None:
             # A phone row's body is the sender's exact words. A gist is not.
             body = str(row.get("body") or "").strip()
             if body:
-                label = str(row.get("person_name") or row.get("sender_display_name") or "").strip()
+                held = {"body": body}
+                direction = str(row.get("direction") or "")
+                if direction:
+                    held["direction"] = direction
+                label = str(row.get("person_name") or row.get("sender_display_name") or row.get("from") or "").strip()
+                if label:
+                    held["from"] = label
+                    held["person_name"] = label
                 _remember(
                     session_id,
-                    {"body": body},
+                    {"messages": [held]},
                     str(turn_id or ""),
                     channel,
                     label=label,

@@ -771,10 +771,27 @@ def _keep_shown_texts(
         body = str(item.get("text") or "").strip()
         if not body or body in fact_done:
             continue
+        if str(item.get("direction") or "") != "out":
+            sender = str(item.get("sender") or item.get("label") or "").strip()
+            if sender.startswith("shown:"):
+                sender = sender[len("shown:"):]
+            if not sender or sender in {"text", "sms"}:
+                sender = _intake_display_name(conn, session_id)
+                if sender:
+                    outside.relabel(session_id, body, sender)
+            if not sender or sender in {"text", "sms"}:
+                try:
+                    from .. import log as memlog
+                except ImportError:
+                    import log as memlog
+                memlog.write_event("zola_memory.sender_missing", session_id=session_id or "-")
+                refused.append("sender_missing")
+                fact_done.add(body)
+                continue
         label = str(item.get("label") or "")
         if label.startswith("shown:"):
             label = label[len("shown:"):]
-        if not label or label in {"text", "sms"}:
+        if (not label or label in {"text", "sms"}) and str(item.get("direction") or "") != "out":
             label = _intake_display_name(conn, session_id) or label
         if label and label not in {"text", "sms"}:
             outside.relabel(session_id, body, label)

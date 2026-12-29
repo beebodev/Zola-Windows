@@ -595,11 +595,14 @@ def _prepare(conn, spec: dict, writer: str, *, check_stage: bool):
                 (object_entity,),
             ).fetchone()
             obj_kind = None if obj is None else obj["kind"]
+        same_entity = bool(object_entity) and str(spec.get("subject_id") or "") == str(object_entity)
     if subject_kind not in rule["subject_kinds"]:
         return "contract_shape", None
     if object_kind in ("entity", "place"):
         if obj_kind is None or obj_kind not in rule["object_kinds"]:
             return "contract_shape", None
+    if same_entity:
+        return "same_entity", None
     row = {
         "id": spec.get("id") or str(uuid.uuid4()),
         "subject_kind": "entity",
