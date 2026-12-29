@@ -969,6 +969,9 @@ def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: b
         subject = str(row["subject_entity_id"] or "")
         if subject and subject in archived:
             continue
+        party = str(row["source_party_id"] or "")
+        if party and party in archived:
+            continue
         text = str(row["text"] or "")
         folded = text.casefold()
         if any(name and name in folded for name in archived_names):
@@ -976,6 +979,8 @@ def _notebook_items(conn, *, caller: str, purpose: str, query: str, policy_ok: b
         label = str(row["source_label"] or "")
         if label.startswith("shown:"):
             label = label[len("shown:"):]
+        if label and label.casefold() in archived_names:
+            continue
         people = [] if _about_the_speaker(conn, query) else _named_people(conn, query)
         shared = [] if _about_the_speaker(conn, query) else _shared_names(conn, query)
         vehicles = _vehicles_named_in(conn, query)

@@ -47,9 +47,10 @@ _REAL_CONSOLIDATE = consolidate.run_consolidation
 def _run_consolidation(provider, trigger):
     deadline = time.time() + 2
     while time.time() < deadline and provider._conn is not None:
-        pending_jobs = provider._conn.execute(
-            "SELECT COUNT(*) FROM after_saves WHERE state = 'pending'"
-        ).fetchone()[0]
+        with store.locked(provider._conn):
+            pending_jobs = provider._conn.execute(
+                "SELECT COUNT(*) FROM after_saves WHERE state = 'pending'"
+            ).fetchone()[0]
         if pending_jobs == 0:
             break
         time.sleep(0.02)
@@ -373,11 +374,12 @@ class TestConsolidateCore(_TempHome):
             session_id="sess-ep",
             messages=self._messages(user, "ok", "2026-10-05T07:50:37-07:00"),
         )
-        pid = p._conn.execute("SELECT id FROM pending_turns").fetchone()["id"]
-        p._conn.execute(
-            "UPDATE pending_turns SET user_time = ?", ("not-a-timestamp",)
-        )
-        p._conn.commit()
+        with store.locked(p._conn):
+            pid = p._conn.execute("SELECT id FROM pending_turns").fetchone()["id"]
+            p._conn.execute(
+                "UPDATE pending_turns SET user_time = ?", ("not-a-timestamp",)
+            )
+            p._conn.commit()
         stub = _StubLLM(
             self._episode_payload(
                 pending_ids=[pid],

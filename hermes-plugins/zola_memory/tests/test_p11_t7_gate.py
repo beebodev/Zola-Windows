@@ -360,7 +360,7 @@ class GateTests(unittest.TestCase):
         outside.note_turn("s-gate", "t1")
         outside._remember(
             "s-gate",
-            {"messages": [{"body": "The closing is Friday. The deed names a second buyer who is not part of this note."}]},
+            {"messages": [{"body": "The closing is Friday. The deed names a second buyer who is not part of this note.", "from_name": "Nia Cole"}]},
             "t1",
             channel="email",
         )
@@ -473,7 +473,7 @@ class GateTests(unittest.TestCase):
     def test_an_outside_line_needs_his_request(self) -> None:
         body = "The buyer is nervous about the roof."
         outside.note_turn("s-gate", "t1")
-        outside._remember("s-gate", {"text": body}, turn_id="t1", channel="email")
+        outside._remember("s-gate", {"text": body, "from_name": "Nia Cole"}, turn_id="t1", channel="email")
         pasta = self._save({"said": body}, message="I had pasta tonight.")
         self.assertNotEqual(pasta["state"], "complete", pasta)
         self.assertIn("ask him", pasta.get("guidance", "").lower())
@@ -490,7 +490,7 @@ class GateTests(unittest.TestCase):
         other = "The buyer is nervous about the roof."
         outside.note_turn("s-gate", "t1")
         outside._remember(
-            "s-gate", {"text": check + " " + other}, turn_id="t1", channel="email",
+            "s-gate", {"text": check + " " + other, "from_name": "Nia Cole"}, turn_id="t1", channel="email",
         )
         for message in (
             "Write that down.",
@@ -529,7 +529,7 @@ class GateTests(unittest.TestCase):
         )
         outside.clear_shown("s-gate")
         outside.note_turn("s-gate", "t5")
-        outside._remember("s-gate", {"text": check}, turn_id="t5", channel="email")
+        outside._remember("s-gate", {"text": check, "from_name": "Nia Cole"}, turn_id="t5", channel="email")
         bare = self._save({"said": check}, message="Yes.")
         self.assertNotEqual(bare["state"], "complete", bare)
         self._save({"said": check}, message="That part about the check matters.")
@@ -548,7 +548,7 @@ class GateTests(unittest.TestCase):
         missing = self._save({"text": line, "heard_from": "the texter"})
         self.assertEqual(missing["reason"], "not_in_item")
         outside.note_turn("s-gate", "t1")
-        outside._remember("s-gate", line, "t1", channel="text")
+        outside._remember("s-gate", {"body": line, "from": "Kessa"}, "t1", channel="text")
         kept = self._save({"text": line, "heard_from": "the texter"})
         self.assertEqual(kept["state"], "complete")
         self.assertEqual(int(self.conn.execute("SELECT in_file FROM notebook_entries").fetchone()[0]), 0)
@@ -594,7 +594,7 @@ class GateTests(unittest.TestCase):
             "The buyer is nervous about the roof."
         )
         outside.note_turn("s-gate", "t1")
-        outside._remember("s-gate", {"messages": [{"body": body}]}, "t1", channel="email")
+        outside._remember("s-gate", {"messages": [{"body": body, "from_name": "Nia Cole"}]}, "t1", channel="email")
         request = "Keep the line about the cashier's check."
         kept = self._save(
             {"said": "Bring the signed deed and a cashier's check.", "pointing": True},
@@ -653,7 +653,7 @@ class GateTests(unittest.TestCase):
         outside.note_turn("s-gate", "t1")
         outside._remember(
             "s-gate",
-            {"body": "The buyer is nervous about the roof."},
+            {"body": "The buyer is nervous about the roof.", "from_name": "Nia Cole"},
             turn_id="t1",
             channel="email",
         )
@@ -672,7 +672,7 @@ class GateTests(unittest.TestCase):
         outside.note_turn("s-gate", "1")
         outside._remember(
             "s-gate",
-            {"text": "The buyer is nervous about the roof."},
+            {"text": "The buyer is nervous about the roof.", "from_name": "Nia Cole"},
             turn_id="sess:task:abcd",
             channel="email",
         )

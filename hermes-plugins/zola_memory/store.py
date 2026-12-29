@@ -31,6 +31,7 @@ _CONN_LOCKS: Dict[int, threading.RLock] = {}
 _CONN_LOCKS_GUARD = threading.Lock()
 _PROCESS_LOCK = threading.RLock()
 _PROCESS_DEPTH = threading.local()
+_LOCK_DEPTH = threading.local()
 _FORGET_IN_PROGRESS = False
 _FORGET_OWNER: Optional[int] = None
 _FORGET_CLEARED = threading.Event()
@@ -327,16 +328,51 @@ def locked(
     hold. respect_forget is accepted so a read can say it uses
     gate_memory_read instead; it does not add a wait. A read that sees the
     marker waits at most FORGET_READ_WAIT_SECONDS inside gate_memory_read.
+
+    The outermost hold finishes a transaction that began during that hold
+    before it releases the lock. A nested hold leaves that transaction to
+    the outer hold.
     """
     del respect_forget
     conn_lock = _connection_lock(conn)
     with _process_held():
         with conn_lock:
             started = time.perf_counter()
+            depth = getattr(_LOCK_DEPTH, "n", 0)
+            _LOCK_DEPTH.n = depth + 1
+            outer = depth == 0
+            started_txn = False
+            if outer:
+                try:
+                    started_txn = not bool(conn.in_transaction)
+                except sqlite3.Error:
+                    started_txn = False
             try:
                 yield conn
+            except Exception:
+                if outer and started_txn:
+                    _finish_outer_transaction(conn, commit=False)
+                raise
+            else:
+                if outer and started_txn:
+                    _finish_outer_transaction(conn, commit=True)
             finally:
+                _LOCK_DEPTH.n = depth
                 _record_hold(time.perf_counter() - started)
+
+
+def _finish_outer_transaction(conn: sqlite3.Connection, *, commit: bool) -> None:
+    """Commit or roll back a transaction that is still open on this hold."""
+    try:
+        open_txn = bool(conn.in_transaction)
+    except sqlite3.Error:
+        return
+    if not open_txn:
+        return
+    if commit:
+        conn.commit()
+    else:
+        conn.rollback()
 
 
 def release_lock(conn: sqlite3.Connection) -> None:

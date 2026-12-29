@@ -4239,11 +4239,21 @@ def _archive(conn: sqlite3.Connection, entity_id: str) -> Dict[str, Any]:
     hides = [str(named[0] or "")] if named is not None else []
     if named is not None and named[0]:
         for row in conn.execute(
-            "SELECT text FROM notebook_entries WHERE record_state = 'active'"
+            "SELECT text, source_party_id, source_label FROM notebook_entries WHERE record_state = 'active'"
         ):
             text = str(row[0] or "")
-            if str(named[0]).casefold() in text.casefold():
+            party = str(row[1] or "")
+            label = str(row[2] or "")
+            if label.startswith("shown:"):
+                label = label[len("shown:"):]
+            if str(named[0]).casefold() in text.casefold() or party == entity_id or label.casefold() == str(named[0]).casefold():
                 hides.append(text)
+    for row in conn.execute(
+        "SELECT value_text FROM claims WHERE source_party_id = ? AND record_state = 'active'",
+        (entity_id,),
+    ):
+        if row[0]:
+            hides.append(str(row[0]))
     remember_search_hides(conn, hides)
     _recovery(conn, "archive", "complete", "done")
     _audit(conn, "archive", {"removed": 0})

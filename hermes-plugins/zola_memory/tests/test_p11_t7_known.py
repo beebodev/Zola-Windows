@@ -190,7 +190,7 @@ class KnownIssueTests(unittest.TestCase):
         outside.note_turn("s-known", "t-show")
         outside._remember(
             "s-known",
-            {"body": _SHOWN},
+            {"body": _SHOWN, "from_name": "Nia Cole"},
             turn_id="t-show",
             channel="email",
         )

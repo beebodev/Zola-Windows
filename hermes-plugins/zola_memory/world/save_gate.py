@@ -304,6 +304,77 @@ def _matching_item(session_id: str, text: str):
     return None
 
 
+def _held_sender(item) -> str:
+    if not item:
+        return ""
+    sender = str(item.get("sender") or "").strip()
+    if sender:
+        return sender
+    label = str(item.get("label") or "").strip()
+    if label.startswith("shown:"):
+        label = label[len("shown:"):]
+    if label and label not in {"text", "sms", "email"}:
+        return label
+    return ""
+
+
+def _entity_name(conn, entity_id: str) -> str:
+    if conn is None or not entity_id:
+        return ""
+    row = conn.execute("SELECT name FROM entities WHERE id = ?", (entity_id,)).fetchone()
+    if row is None:
+        return ""
+    return str(row["name"] or "")
+
+
+def _party_for_held(conn, item, label: str) -> str:
+    """The person for this held sender. A raw number creates nobody."""
+    if conn is None:
+        return ""
+    sender = _held_sender(item) or str(label or "").strip()
+    if sender.startswith("shown:"):
+        sender = sender[len("shown:"):]
+    if not sender:
+        return ""
+    if _looks_like_sender_number(sender):
+        try:
+            from . import claim_writer
+            from . import fingerprints
+        except ImportError:
+            from world import claim_writer, fingerprints
+        digest = fingerprints._phone_hash(sender)
+        party = claim_writer._party_for_hash(conn, digest, "text")
+        return str(party or "")
+    found = identity.resolve_spoken(conn, sender)
+    if found.get("status") == "one" and found.get("kind") == "person":
+        return str(found["id"])
+    try:
+        from . import cross_plugin
+    except ImportError:
+        from world import cross_plugin
+    contact_index = cross_plugin.resolve_workspace("contact_index")
+    if contact_index is None:
+        return ""
+    matches = ()
+    try:
+        matches = contact_index.match_people_by_name(sender)
+    except Exception:
+        matches = ()
+    if len(matches) != 1:
+        return ""
+    name = str(getattr(matches[0], "display_name", "") or sender).strip()
+    found = identity.resolve_spoken(conn, name)
+    if found.get("status") == "one":
+        return str(found["id"])
+    return str(identity.propose_entity(conn, name, "person"))
+
+
+def _looks_like_sender_number(value: str) -> bool:
+    text = str(value or "").strip()
+    digits = "".join(ch for ch in text if ch.isdigit())
+    return len(digits) >= 7 and all(ch.isdigit() or ch in "+-() ." for ch in text)
+
+
 def _resolve_claim(conn, who: str, predicate: str, what: str, new_value: bool = False) -> dict:
     """One active claim for this person, relationship and thing. Ids are not an input."""
     if conn is None:
@@ -494,6 +565,8 @@ def _attribute(payload: dict, ctx: dict):
         covered = _covering_sentences(body, offered)
         if covered == "":
             return {"stored": "", "his": False, "item": item, "too_long": True}
+        if str(item.get("direction") or "") == "out":
+            return {"stored": covered or offered, "his": True, "item": item}
         return {"stored": covered or offered, "his": False, "item": item}
     if matched_outside:
         return {"stored": "", "his": True, "item": None, "check_failed": True}
@@ -693,6 +766,13 @@ def _claim_spec(conn, payload: dict, ctx: dict) -> dict | str:
             return "note"
         if object_kind != "text" and not subject.get("id"):
             return "note"
+    if object_kind != "text" and subject.get("id") and subject.get("id") == object_id:
+        return "same_entity"
+    if object_kind != "text":
+        sub_name = _entity_name(conn, str(subject.get("id") or ""))
+        obj_name = _entity_name(conn, str(object_id or ""))
+        if sub_name and obj_name and sub_name.casefold() == obj_name.casefold():
+            return "same_entity"
     return {
         "subject_id": subject["id"],
         "predicate": predicate,
@@ -802,6 +882,17 @@ def _store_claim(payload: dict, ctx: dict) -> str:
                 conn.commit()
             return json.dumps(
                 {"ok": False, "state": "ask", "reason": "which_one", "guidance": "Which one do you mean?"}
+            )
+        if spec == "same_entity":
+            if conn.in_transaction:
+                conn.commit()
+            return json.dumps(
+                {
+                    "ok": False,
+                    "state": "refused",
+                    "reason": "same_entity",
+                    "guidance": "Say you did not keep it.",
+                }
             )
         if not isinstance(spec, dict):
             if conn.in_transaction:
@@ -1561,6 +1652,8 @@ def _save(payload: dict, ctx: dict) -> str:
             parsed = {}
         if parsed.get("stored_as") == "claim" or parsed.get("state") == "ask":
             return stored
+        if parsed.get("reason") == "same_entity":
+            return stored
         # A fact that cannot be written is a note of his words, never nothing.
     conn = ctx.get("conn")
     if conn is None:
@@ -1582,6 +1675,28 @@ def _save(payload: dict, ctx: dict) -> str:
             "not_in_item",
             "Say you did not keep it. It was not in what you showed him.",
         )
+    if item is not None and not attributed.get("his"):
+        channel = str(item.get("channel") or "")
+        sender = _held_sender(item)
+        if not sender and channel in {"text", "sms"}:
+            try:
+                from . import after_save
+            except ImportError:
+                from world import after_save
+            sender = after_save._intake_display_name(conn, session_id)
+            if sender:
+                outside.relabel(session_id, text, sender)
+                item = _matching_item(session_id, text) or item
+        if channel in {"text", "sms", "email"} and not sender:
+            try:
+                from .. import log as memlog
+            except ImportError:
+                import log as memlog
+            memlog.write_event("zola_memory.sender_missing", session_id=session_id or "-")
+            return _refuse(
+                "sender_missing",
+                "Say you did not keep it. It was not clear who sent that line.",
+            )
     subject = str(payload.get("subject") or payload.get("who") or "").strip()
     if str((item or {}).get("label") or "").startswith("shown:"):
         # The name on the message is not a confirmed person, and it is not linked.
@@ -1621,10 +1736,26 @@ def _save(payload: dict, ctx: dict) -> str:
     source_channel = str(
         (item or {}).get("channel") or payload.get("source_channel") or payload.get("channel") or ""
     )
-    if item is not None or heard or not attributed.get("his"):
+    source_party_id = ""
+    if item is not None and str(item.get("direction") or "") == "out":
+        in_file = 1
+        source_channel = "text"
+        source_label = ""
+        source_party_id = "principal"
+    elif item is not None or heard or not attributed.get("his"):
         in_file = 0
         resolved = str((item or {}).get("label") or "").strip()
-        source_label = resolved or source_channel or heard or "outside"
+        shown = resolved.startswith("shown:")
+        if shown:
+            resolved = resolved[len("shown:"):]
+        source_label = resolved or _held_sender(item) or source_channel or heard or "outside"
+        source_party_id = _party_for_held(conn, item, source_label)
+        if source_party_id:
+            named = _entity_name(conn, source_party_id)
+            if named:
+                source_label = named
+        elif shown and source_label and not source_label.startswith("shown:"):
+            source_label = "shown:" + source_label
     else:
         in_file = 0 if source_label else 1
     result = notebook.save_entry(
@@ -1638,6 +1769,7 @@ def _save(payload: dict, ctx: dict) -> str:
         turn_id=_turn_for_save(ctx, session_id),
         source_channel=source_channel,
         source_label=source_label,
+        source_party_id=source_party_id,
         source_date=str(payload.get("source_date") or ""),
         topic_tag=str(payload.get("topic") or ""),
         in_file=in_file,

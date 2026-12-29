@@ -447,7 +447,48 @@ def _party_for_hash(conn, sender_hash: str, channel: str = ""):
                     found.append(entity_id)
     if len(found) == 1:
         return found[0]
+    matched_person = None
+    for kind in _identifier_types(channel):
+        person = identity_mod._resolve_unshared(sender_hash, kind)
+        if person is not None:
+            matched_person = person
+            break
+    name = str(getattr(matched_person, "display_name", "") or "").strip()
+    if not name:
+        return None
+    found_person = identity_mod.resolve_spoken(conn, name)
+    if found_person.get("status") == "one":
+        return str(found_person["id"])
     return None
+
+
+def _held_for_text(session_id: str, text: str):
+    try:
+        from . import outside
+    except ImportError:
+        from world import outside
+    needle = " ".join(str(text or "").split()).casefold()
+    if not needle:
+        return None
+    for item in outside.turn_sources(session_id):
+        body = " ".join(str(item.get("text") or "").split()).casefold()
+        if needle and needle in body:
+            return item
+    return None
+
+
+def _party_from_held(conn, held) -> str:
+    if not held:
+        return ""
+    sender = str(held.get("sender") or held.get("label") or "").strip()
+    if sender.startswith("shown:"):
+        sender = sender[len("shown:"):]
+    if not sender:
+        return ""
+    found = identity_mod.resolve_spoken(conn, sender)
+    if found.get("status") == "one":
+        return str(found["id"])
+    return ""
 
 
 def _sources_from_store(conn, session_id: str, turn_id: str, now: datetime, lineage_key: str = "") -> list:
@@ -640,6 +681,10 @@ def propose(
         if source is None:
             return _status(False, "not_saved", "not_speaker")
         speaker = span.get("label") == "speaker"
+        held = _held_for_text(session_id, value)
+        sent_by_him = str((held or {}).get("direction") or "") == "out"
+        if sent_by_him:
+            speaker = True
         if speaker:
             source_ref = f"sess/{session_id}/turn/{turn_id}/{index}"
         else:
@@ -653,8 +698,14 @@ def propose(
         # That separator is part of the id. A space or a line break is not.
         if len(source_ref) > vocabulary.SOURCE_REF_LIMIT or any(ch in " \t\r\n\f\v" for ch in source_ref):
             return _status(False, "not_saved", "l4")
-        party = vocabulary.ANCHOR_PRINCIPAL_ID if speaker else source.get("party_id")
-        channel = "conversation" if speaker else source.get("channel")
+        if sent_by_him:
+            party = vocabulary.ANCHOR_PRINCIPAL_ID
+            channel = "text"
+        else:
+            party = vocabulary.ANCHOR_PRINCIPAL_ID if speaker else source.get("party_id")
+            channel = "conversation" if speaker else source.get("channel")
+        if not speaker and not party:
+            party = _party_from_held(conn, held)
         if not party or not channel:
             return _status(False, "not_saved", "not_speaker")
         # P11-T5: the message's own date. Ingest time is not a fallback. A missing date is not distilled.

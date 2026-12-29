@@ -358,6 +358,9 @@ def _rendered_rows_locked(conn: sqlite3.Connection) -> List[sqlite3.Row]:
         subject = str(row["subject_entity_id"] or "")
         if subject and subject in archived:
             continue
+        party = str(row["source_party_id"] or "")
+        if party and party in archived:
+            continue
         if str(row["name_key"] or "") in blocked:
             continue
         if _shared_name_vehicle_line(conn, str(row["text"] or "")):
@@ -778,6 +781,7 @@ def save_entry(
     turn_id: str = "",
     source_channel: str = "",
     source_label: str = "",
+    source_party_id: str = "",
     source_date: str = "",
     topic_tag: str = "",
     in_file: int = 1,
@@ -899,9 +903,9 @@ def save_entry(
                 "INSERT INTO notebook_entries (id, target, text, import_key, origin_class, sensitivity, "
                 "subject_entity_id, name_key, source_item_hash, record_state, supersedes_id, batch_id, "
                 "indexed_at, about_time, save_session_id, save_turn_index, generation, "
-                "source_channel, source_label, source_date, topic_tag, in_file, check_ran, save_turn_id) "
+                "source_channel, source_label, source_party_id, source_date, topic_tag, in_file, check_ran, save_turn_id) "
                 "VALUES (?, ?, ?, ?, 'save', ?, ?, NULL, NULL, 'active', NULL, NULL, ?, NULL, ?, NULL, 0, "
-                "?, ?, ?, ?, ?, ?, ?)",
+                "?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     str(uuid.uuid4()),
                     target,
@@ -913,6 +917,7 @@ def save_entry(
                     session_id or None,
                     source_channel or "",
                     source_label or "",
+                    source_party_id or None,
                     source_date or "",
                     topic_tag or "",
                     0 if int(in_file) == 0 else 1,

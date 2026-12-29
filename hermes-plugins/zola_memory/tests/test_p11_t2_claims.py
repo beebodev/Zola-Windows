@@ -1207,6 +1207,10 @@ class ContractTests(_Case):
                 if rule["value_type"] == "entity":
                     claim_kind = "relationship"
                 good = self._shaped(subject, predicate, claim_kind, rule, made, "kept")
+                if good.get("object_entity_id") and good.get("object_entity_id") == good.get("subject_id"):
+                    other_kind = rule["object_kinds"][0]
+                    if other_kind in second:
+                        good["object_entity_id"] = second[other_kind]
                 accepted = self._write((predicate,), good)
                 self.assertTrue(accepted["ok"], accepted)
                 bad_subject = dict(good)
@@ -1255,6 +1259,13 @@ class ContractTests(_Case):
                 other = self._shaped(
                     subject, predicate, claim_kind, rule, made, "other", alt=second
                 )
+                if (
+                    other.get("object_entity_id")
+                    and other.get("object_entity_id") == good.get("object_entity_id")
+                ):
+                    spare_kind = rule["object_kinds"][0]
+                    other["object_entity_id"] = self._entity(spare_kind, spare_kind + " 3")
+                    self.conn.commit()
                 other["source_party_id"] = self.other
                 other["source_ref"] = "ref-other"
                 second_write = self._write((predicate,), other)
