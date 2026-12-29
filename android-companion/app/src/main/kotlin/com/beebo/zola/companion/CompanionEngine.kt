@@ -2,6 +2,7 @@ package com.beebo.zola.companion
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executor
 
 // P10-COMPANION: one engine owns pairing, delivery, reads, and the durable seq — Phase 5
 
@@ -16,8 +17,10 @@ class CompanionEngine(
     private val log: PhoneLogFile,
     private val writer: FrameWriter,
     private val idle: () -> IdleSample = { IdleSample(false, false, false) },
+    private val readExecutor: Executor = Executor { command -> command.run() },
     private val canExactAlarm: () -> Boolean,
 ) : LinkListener {
+    private val gate = Any()
     private var deviceId: String = ""
     private var baselineMs: Long = 0
     private var seq: Long = 1
@@ -50,7 +53,9 @@ class CompanionEngine(
         link.listener = this
     }
 
-    fun boot() {
+    fun boot() = synchronized(gate) { bootLocked() }
+
+    private fun bootLocked() {
         // P10-COMPANION: a later service start must not reload over live slots — C11
         if (!stateLoaded) {
             load()
@@ -105,8 +110,8 @@ class CompanionEngine(
             save()
     }
 
-    fun handoff(host: String, typed: String) {
-        if (!bootstrapped) boot()
+    fun handoff(host: String, typed: String) = synchronized(gate) {
+        if (!bootstrapped) bootLocked()
         address = host.trim()
         code = typed.trim()
         if (!Setup.canHandOff(address, code)) {
@@ -123,7 +128,7 @@ class CompanionEngine(
         connectIfNeeded(force = true)
     }
 
-    fun onAlarm(sample: IdleSample) {
+    fun onAlarm(sample: IdleSample) = synchronized(gate) {
         log.note(
             "reconnect",
             mapOf(
@@ -135,12 +140,12 @@ class CompanionEngine(
         connectIfNeeded()
     }
 
-    fun onNetworkUp() {
+    fun onNetworkUp() = synchronized(gate) {
         if (!paired && code.isEmpty()) return
         connectIfNeeded()
     }
 
-    fun onProviderChanged() {
+    fun onProviderChanged() = synchronized(gate) {
         log.note("scan", emptyMap())
         scanAboveCursors()
     }
@@ -160,7 +165,7 @@ class CompanionEngine(
         }
     }
 
-    fun tick() {
+    fun tick() = synchronized(gate) {
         val now = clock()
         if (code.isNotEmpty() && now - pairingStarted >= PAIRING_WAIT_MS) failPairing("timeout")
         val memory = pcs[pcId] ?: return
@@ -175,7 +180,7 @@ class CompanionEngine(
         if (notices.expire() && paired) sendHealth()
     }
 
-    fun noteDevice(permissions: Int, battery: Boolean) {
+    fun noteDevice(permissions: Int, battery: Boolean) = synchronized(gate) {
         permissionsHeld = permissions
         batteryExempt = if (battery) 1 else 0
     }
@@ -197,7 +202,7 @@ class CompanionEngine(
         )
     }
 
-    override fun onOpen() {
+    override fun onOpen() = synchronized(gate) {
         connecting = false
         CompanionStatus.connected = true
         log.note("reconnect", mapOf("socket" to "open"))
@@ -215,7 +220,7 @@ class CompanionEngine(
         drainNotices()
     }
 
-    override fun onMessage(text: String) {
+    override fun onMessage(text: String) = synchronized(gate) {
         val json = try {
             JSONObject(text)
         } catch (_: Exception) {
@@ -289,22 +294,22 @@ class CompanionEngine(
             }
             "messages.ack" -> onAck(payload)
             "notifications.ack" -> onNoticeAck(payload)
-            "history.read.request" -> onHistory(payload)
-            "notifications.read.request" -> onNoticeRead(payload)
-            "code.read.request" -> onCode(payload)
-            "diagnostic_read" -> onDiagnostic(payload)
+            "history.read.request" -> readExecutor.execute { onHistory(payload) }
+            "notifications.read.request" -> readExecutor.execute { onNoticeRead(payload) }
+            "code.read.request" -> readExecutor.execute { onCode(payload) }
+            "diagnostic_read" -> readExecutor.execute { onDiagnostic(payload) }
         }
         // P10-COMPANION: a verified frame drains any room in the in-flight window — C11
         pcs[pcId]?.let { drain(it) }
         drainNotices()
     }
 
-    override fun onClosing() {
+    override fun onClosing() = synchronized(gate) {
         log.note("disconnect", mapOf("reason" to "peer-closed", "who" to "phone"))
         if (link.isOpen()) link.close("peer-closed")
     }
 
-    override fun onClosed(reason: String) {
+    override fun onClosed(reason: String) = synchronized(gate) {
         connecting = false
         CompanionStatus.connected = false
         wakes.release("zola:event")
@@ -314,7 +319,7 @@ class CompanionEngine(
         armAlarm()
     }
 
-    override fun onFailure(reason: String) {
+    override fun onFailure(reason: String) = synchronized(gate) {
         connecting = false
         CompanionStatus.connected = false
         log.note("disconnect", mapOf("reason" to disconnectReason(reason), "who" to "phone"))
@@ -584,20 +589,33 @@ class CompanionEngine(
 
     private fun onHistory(payload: Map<String, Any?>) {
         val request = payload["request_id"]?.toString().orEmpty()
-        wakes.acquire("zola:read", 20_000)
+        val until = deadlineAt(payload)
+        wakes.acquire("zola:read", wakeMs(until))
         // P10-COMPANION: a read logs the wake lock it holds — C2
         log.note("wake", mapOf("tag" to "zola:read", "result" to "held"))
         try {
+            if (expired(until)) {
+                sendTimeout("history.read.result", request, items = true)
+                return
+            }
             val selector = payload["selector"]?.toString().orEmpty()
             val maxMessages = ((payload["max_messages"] as? Number)?.toInt() ?: 50).coerceIn(1, 50)
             val maxCharacters = ((payload["max_characters"] as? Number)?.toInt() ?: 64_000).coerceIn(1, 64_000)
             val rows = provider.history(selector, 200)
                 .distinctBy { it.kind to it.providerId }
                 .sortedByDescending { it.dateMs }
+            if (expired(until)) {
+                sendTimeout("history.read.result", request, items = true)
+                return
+            }
             val items = mutableListOf<Map<String, Any?>>()
             var used = 0
             var capped = 0
             for (row in rows) {
+                if (expired(until)) {
+                    sendTimeout("history.read.result", request, items = true)
+                    return
+                }
                 if (items.size >= maxMessages) {
                     capped = 1
                     break
@@ -638,11 +656,15 @@ class CompanionEngine(
                 if (capped == 1) break
             }
             if (rows.size > items.size) capped = 1
+            if (expired(until)) {
+                sendTimeout("history.read.result", request, items = true)
+                return
+            }
             val message = baseResult("history.read.result", request)
             message["status"] = "ok"
             message["items"] = items
             message["capped"] = capped
-            sendLoose(message)
+            synchronized(gate) { sendLoose(message) }
             log.note("read", mapOf("type" to "history", "request" to request, "count" to items.size.toString()))
         } finally {
             wakes.release("zola:read")
@@ -654,10 +676,15 @@ class CompanionEngine(
         val request = payload["request_id"]?.toString().orEmpty()
         val id = payload["provider_id"]?.toString().orEmpty()
         val kind = payload["kind"]?.toString().orEmpty()
-        wakes.acquire("zola:read", 20_000)
+        val until = deadlineAt(payload)
+        wakes.acquire("zola:read", wakeMs(until))
         // P10-COMPANION: a read logs the wake lock it holds — C2
         log.note("wake", mapOf("tag" to "zola:read", "result" to "held"))
         try {
+            if (expired(until)) {
+                sendTimeout("code.read.result", request, items = false)
+                return
+            }
             if (kind !in setOf("sms", "mms")) {
                 val message = baseResult("code.read.result", request)
                 message["status"] = "not_text"
@@ -667,6 +694,10 @@ class CompanionEngine(
                 return
             }
             val row = id.toLongOrNull()?.let { provider.one(kind, it) }
+            if (expired(until)) {
+                sendTimeout("code.read.result", request, items = false)
+                return
+            }
             val history = if (row == null) emptyList() else listOf(row.toHistory())
             val answer = desk.readExact(history, id, kind)
             val message = baseResult("code.read.result", request)
@@ -686,10 +717,15 @@ class CompanionEngine(
 
     private fun onDiagnostic(payload: Map<String, Any?>) {
         val request = payload["request_id"]?.toString().orEmpty()
-        wakes.acquire("zola:read", 20_000)
+        val until = deadlineAt(payload)
+        wakes.acquire("zola:read", wakeMs(until))
         // P10-COMPANION: a read logs the wake lock it holds — C2
         log.note("wake", mapOf("tag" to "zola:read", "result" to "held"))
         try {
+            if (expired(until)) {
+                sendTimeout("diagnostic_read.result", request, items = false)
+                return
+            }
             val message = baseResult("diagnostic_read.result", request)
             message["status"] = "ok"
             counts().forEach { message[it.key] = it.value }
@@ -744,7 +780,7 @@ class CompanionEngine(
         sendLoose(fields)
     }
 
-    fun refreshAccess() {
+    fun refreshAccess() = synchronized(gate) {
         val check = accessGranted ?: return
         notices.onAccess(check())
     }
@@ -775,7 +811,11 @@ class CompanionEngine(
         writer.send(frame)
     }
 
-    private fun sendLoose(fields: Map<String, Any?>): Boolean {
+    private fun sendLoose(fields: Map<String, Any?>): Boolean = synchronized(gate) {
+        sendLooseLocked(fields)
+    }
+
+    private fun sendLooseLocked(fields: Map<String, Any?>): Boolean {
         var current = fields
         while (true) {
             val payload = linkedMapOf<String, Any?>(
@@ -848,11 +888,36 @@ class CompanionEngine(
         "request_id" to request,
     )
 
-    private fun reserveSeq(): Long {
+    private fun deadlineAt(payload: Map<String, Any?>): Long {
+        val raw = (payload["deadline_ms"] as? Number)?.toLong() ?: return Long.MAX_VALUE
+        if (raw <= 0L) return Long.MAX_VALUE
+        // Live PC sends the read timeout as a duration. Tests may send an absolute epoch.
+        return if (raw < 1_000_000_000_000L) clock() + raw else raw
+    }
+
+    private fun expired(until: Long): Boolean = until != Long.MAX_VALUE && clock() > until
+
+    private fun wakeMs(until: Long): Long {
+        if (until == Long.MAX_VALUE) return 20_000L
+        return (until - clock()).coerceIn(1L, 20_000L)
+    }
+
+    private fun sendTimeout(type: String, request: String, items: Boolean) {
+        val message = baseResult(type, request)
+        message["status"] = "timeout"
+        if (items) {
+            message["items"] = emptyList<Map<String, Any?>>()
+            message["capped"] = 0
+        }
+        sendLoose(message)
+        log.note("read", mapOf("type" to type, "request" to request, "status" to "timeout"))
+    }
+
+    private fun reserveSeq(): Long = synchronized(gate) {
         val current = seq
         seq = current + 1
         save()
-        return current
+        current
     }
 
     private fun connectIfNeeded(force: Boolean = false) {
@@ -987,7 +1052,11 @@ class CompanionEngine(
         }
     }
 
-    private fun save() {
+    private fun save() = synchronized(gate) {
+        saveLocked()
+    }
+
+    private fun saveLocked() {
         val root = JSONObject()
         root.put("device_id", deviceId)
         root.put("baseline_ms", baselineMs)
@@ -1011,32 +1080,33 @@ class CompanionEngine(
         publish()
     }
 
-    fun onPosted(notice: PostedNotice) {
-        if (!bootstrapped) boot()
+    fun onPosted(notice: PostedNotice) = synchronized(gate) {
+        if (!bootstrapped) bootLocked()
         val send = notices.onPosted(notice)
         if (send) drainNotices()
         if (paired) sendHealth()
     }
 
-    fun onRemoved(rawKey: String) {
+    fun onRemoved(rawKey: String) = synchronized(gate) {
         log.note("notice", mapOf("result" to "cancel", "key_hash" to NoticeHash.prefix(rawKey)))
     }
 
-    fun onListenerConnected(active: List<PostedNotice>, granted: Boolean) {
-        if (!bootstrapped) boot()
+    fun onListenerConnected(active: List<PostedNotice>, granted: Boolean) = synchronized(gate) {
+        if (!bootstrapped) bootLocked()
         notices.ensureAutoAllowlist(active)
         notices.onConnected(active, granted)
         if (granted) drainNotices()
         if (paired) sendHealth()
     }
 
-    fun onListenerDisconnected() {
+    fun onListenerDisconnected() = synchronized(gate) {
         notices.onDisconnected()
-        refreshAccess()
+        val check = accessGranted
+        if (check != null) notices.onAccess(check())
         if (paired) sendHealth()
     }
 
-    fun onAccessChanged(granted: Boolean) {
+    fun onAccessChanged(granted: Boolean) = synchronized(gate) {
         notices.onAccess(granted)
         if (paired) sendHealth()
     }
@@ -1078,14 +1148,23 @@ class CompanionEngine(
 
     private fun onNoticeRead(payload: Map<String, Any?>) {
         val request = payload["request_id"]?.toString().orEmpty()
-        wakes.acquire("zola:read", 20_000)
+        val until = deadlineAt(payload)
+        wakes.acquire("zola:read", wakeMs(until))
         log.note("wake", mapOf("tag" to "zola:read", "result" to "held"))
         try {
+            if (expired(until)) {
+                sendTimeout("notifications.read.result", request, items = true)
+                return
+            }
             val maxItems = ((payload["max_items"] as? Number)?.toInt() ?: 50).coerceIn(1, 50)
             val maxChars = ((payload["max_characters"] as? Number)?.toInt() ?: 64_000).coerceIn(1, 64_000)
             val packageFilter = payload["package"]?.toString()?.takeIf { it.isNotEmpty() }
             val active = currentNotices()
             val answer = notices.read(active, packageFilter, maxItems, maxChars)
+            if (expired(until)) {
+                sendTimeout("notifications.read.result", request, items = true)
+                return
+            }
             val message = baseResult("notifications.read.result", request)
             answer.forEach { message[it.key] = it.value }
             sendLoose(message)
