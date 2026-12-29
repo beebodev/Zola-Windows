@@ -268,3 +268,28 @@ On "proceed to commit and merge": gate on the tip; merge `--no-ff` into `main`; 
 Promotion to stable is a separate go-ahead, using `Promote-Stable.ps1` as in P11-T7-PROMOTE: Prepare with its plugin diff for approval, Zola closed, Switch with backup and drill, Zola started, then a short check with a real text. Stable tag `p11-t7-prov`. No config or SOUL change on stable.
 
 At promotion, existing sender-less kept lines on stable are set aside through the normal forget path, reversible, with counts before and after.
+
+## Merge gate `20261228-224705` review
+
+Claude's review is binding. Gate `20261228-224705` on merge `3a12e0b` was not rerun. Local `main` was reset to `origin/main` `5901f38`. The unpushed merge was discarded. Nothing was pushed or tagged. Stable was not touched.
+
+`zola_memory` failed `test_stated_unparseable_user_time_logs_keeps_episode`: `run_consolidation` returned false, and the after-save thread raised `cannot start a transaction within a transaction` at `after_save.py` 647.
+
+The after-save writer is `hermes-plugins/zola_memory/world/after_save.py` 647–651. That `UPDATE after_saves SET state='done'` and `commit` run inside `store.locked`. The same lines are on `5901f38`. The prov branch did not introduce that write. Its `after_save.py` change is the sender-missing keep path.
+
+In that test, the other writer on the shared provider connection is the test thread at `hermes-plugins/zola_memory/tests/test_episodes_phase4.py` 377–380: `UPDATE pending_turns SET user_time` and `commit`, outside `store.locked`. The wait helper at lines 50–51 also read `after_saves` outside the lock. A SELECT does not open a transaction. Two implicit writes on one connection can both issue `BEGIN` and raise that error. Isolated 30 runs of the test and 5 runs of `zola_memory` did not hit it on `5901f38` or on `b0543c1`.
+
+Production writers that took `store.locked`, started a transaction, and released the lock with the transaction still open: `identity.propose_entity` (`identity.py` 326–329, insert at 335) and `store.meta_set` (`store.py` 857–863). After `propose_entity` returned, `in_transaction` was true and the lock was free. A later `BEGIN IMMEDIATE` then raised the same nested-transaction error, and `run_consolidation` returned false.
+
+Reproduction, failures per commit:
+
+| Commit | Test alone, 30 runs | `zola_memory`, 5 runs |
+|---|---|---|
+| `5901f38` | 0 | 0 |
+| `b0543c1` | 0 | 0 |
+
+The failing test was written first: `tests/test_p11_t7_txnlock.py`. It holds one writer inside its open transaction and starts consolidation. On the unfixed tip it failed: consolidation returned false.
+
+The fix is in `store.locked`. The outermost hold commits a transaction that began during that hold, and rolls it back if the hold raises, before the lock is released. A nested hold leaves the transaction to the outer hold. A transaction that was already open when the hold began is left for its owner. The episode test now writes `pending_turns` and polls `after_saves` inside `store.locked`. `zola_memory` floor is 347.
+
+`test_held_open_transaction_lets_the_other_writer_wait` ran 30 times: 0 failures. Full local suites on the dirty tip: every suite PASS, including `zola_memory` 347. Logs: `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261228-234539`. The promote gate is the next step, on the committed tip. No push. No tag. Stable was not touched.

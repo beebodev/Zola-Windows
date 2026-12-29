@@ -100,6 +100,7 @@
                 'tests.test_p11_t7_part2'
                 'tests.test_p11_t7_render_lock'
                 'tests.test_p11_t7_stop10'
+                'tests.test_p11_t7_txnlock'
                 'tests.test_p9_store_forget'
                 'tests.test_p9_store_origin'
                 'tests.test_zola_memory'
