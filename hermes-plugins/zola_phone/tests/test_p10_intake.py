@@ -1230,6 +1230,22 @@ class IntakeTests(unittest.TestCase):
         self.assertIn("zola_phone.history", log)
         self.assertIn("kept=50", log)
 
+    def test_history_keeps_the_phone_count_limit_capped_flag(self) -> None:
+        # The phone already returns at most 50. A count-limit cut arrives as 50 items with capped=1.
+        self._pair()
+        self.engine.socket_open = True
+        self.engine.current = "c1"
+        self.engine.sender = lambda _frame: None
+        items = [{"body": "x" * 10, "provider_id": str(index)} for index in range(50)]
+        payload = self._payload(
+            "history.read.result", request_id="cap-phone-1", status="ok", items=items, capped=1
+        )
+        self.engine.pending_events["cap-phone-1"] = threading.Event()
+        self.engine.receive("c1", self._signed(payload))
+        result = self.engine.pending_results["cap-phone-1"]
+        self.assertEqual(len(result["items"]), 50)
+        self.assertTrue(result["capped"])
+
     def test_diagnostic_result_keeps_counts_only(self) -> None:
         self._pair()
         self.engine.socket_open = True

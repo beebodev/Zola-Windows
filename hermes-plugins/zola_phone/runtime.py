@@ -763,7 +763,11 @@ class Engine:
                 elif type_name != "code.read.result":
                     items = payload.get("items")
                     if type_name == "history.read.result":
-                        items, capped = cap_history(items, self.protocol)
+                        items, budget_capped = cap_history(items, self.protocol)
+                        # The phone already applied the count limit. Keep that cut, and the
+                        # character-budget cut, so a trimmed history does not look complete.
+                        phone_capped = payload.get("capped") in (True, 1, "1")
+                        capped = bool(budget_capped) or phone_capped
                         body["capped"] = capped
                         if capped:
                             _note("zola_phone.history", kept=len(items) if isinstance(items, list) else 0, capped=1)

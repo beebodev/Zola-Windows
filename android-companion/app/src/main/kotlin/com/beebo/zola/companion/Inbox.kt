@@ -40,19 +40,13 @@ class Inbox(private val resolver: ContentResolver) : TextProvider {
     }
 
     override fun history(selector: String, limit: Int): List<TextRecord> {
-        val variants = AddressNeedles.of(selector)
-        val sms = read(
-            "sms",
-            "thread_id=? OR address IN (${variants.joinToString(",") { "?" }})",
-            listOf(selector) + variants,
-            limit,
-            "date DESC",
-        )
-        val ids = messageIds(variants, limit)
+        val sms = scanSms(selector, limit)
+        val ids = messageIdsByDigits(selector, limit)
         val mms = if (ids.isEmpty()) {
             emptyList()
         } else {
             read("mms", "_id IN (${ids.joinToString(",") { "?" }})", ids, limit, "date DESC")
+                .filter { HistoryMatch.keep(selector, it.senderRaw, it.participants) || it.threadId == selector }
         }
         return (sms + mms).sortedByDescending { it.dateMs }.take(limit)
     }
@@ -61,13 +55,23 @@ class Inbox(private val resolver: ContentResolver) : TextProvider {
         return read(kind, "_id=?", listOf(id.toString()), 1).firstOrNull()
     }
 
-    private fun read(kind: String, selection: String, args: List<String>, limit: Int, sort: String = "_id ASC"): List<TextRecord> {
+    private fun read(
+        kind: String,
+        selection: String?,
+        args: List<String>,
+        limit: Int,
+        sort: String = "_id ASC",
+        offset: Int = 0,
+    ): List<TextRecord> {
         queries += 1
         val bundle = Bundle()
-        bundle.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
-        bundle.putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args.toTypedArray())
+        if (!selection.isNullOrEmpty()) {
+            bundle.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+            bundle.putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args.toTypedArray())
+        }
         bundle.putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, sort)
         bundle.putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
+        if (offset > 0) bundle.putInt(ContentResolver.QUERY_ARG_OFFSET, offset)
         val rows = mutableListOf<TextRecord>()
         resolver.query(uri(kind), if (kind == "sms") SMS else MMS, bundle, null)?.use { cursor ->
             while (cursor.moveToNext() && rows.size < limit) {
@@ -76,6 +80,25 @@ class Inbox(private val resolver: ContentResolver) : TextProvider {
             }
         }
         return rows
+    }
+
+    private fun scanSms(selector: String, limit: Int): List<TextRecord> {
+        val kept = mutableListOf<TextRecord>()
+        var offset = 0
+        val page = 200
+        while (kept.size < limit) {
+            val batch = read("sms", null, emptyList(), page, "date DESC", offset)
+            if (batch.isEmpty()) break
+            for (row in batch) {
+                if (HistoryMatch.keep(selector, row.senderRaw, row.participants) || row.threadId == selector) {
+                    kept.add(row)
+                    if (kept.size >= limit) break
+                }
+            }
+            if (batch.size < page) break
+            offset += batch.size
+        }
+        return kept
     }
 
     private fun smsRow(cursor: Cursor): TextRecord {
@@ -152,20 +175,35 @@ class Inbox(private val resolver: ContentResolver) : TextProvider {
         return out
     }
 
-    private fun messageIds(variants: List<String>, limit: Int): List<String> {
-        queries += 1
+    private fun messageIdsByDigits(selector: String, limit: Int): List<String> {
         val ids = linkedSetOf<String>()
-        resolver.query(
-            Uri.parse("content://mms/addr"),
-            arrayOf("msg_id"),
-            "address IN (${variants.joinToString(",") { "?" }})",
-            variants.toTypedArray(),
-            "msg_id DESC",
-        )?.use { cursor ->
-            while (cursor.moveToNext() && ids.size < limit) {
-                val id = text(cursor, "msg_id")
-                if (id.isNotEmpty()) ids.add(id)
+        var offset = 0
+        val page = 400
+        while (ids.size < limit) {
+            queries += 1
+            val bundle = Bundle()
+            bundle.putInt(ContentResolver.QUERY_ARG_LIMIT, page)
+            if (offset > 0) bundle.putInt(ContentResolver.QUERY_ARG_OFFSET, offset)
+            bundle.putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "msg_id DESC")
+            var seen = 0
+            val cursor = resolver.query(
+                Uri.parse("content://mms/addr"),
+                arrayOf("msg_id", "address"),
+                bundle,
+                null,
+            ) ?: break
+            cursor.use {
+                while (it.moveToNext()) {
+                    seen += 1
+                    val address = text(it, "address")
+                    if (!DigitKey.same(selector, address)) continue
+                    val id = text(it, "msg_id")
+                    if (id.isNotEmpty()) ids.add(id)
+                    if (ids.size >= limit) break
+                }
             }
+            if (seen < page) break
+            offset += seen
         }
         return ids.toList()
     }
