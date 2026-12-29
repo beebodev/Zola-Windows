@@ -1359,28 +1359,25 @@ try {
     $beforeDesk = Get-FileSha256Hex (Join-Path $fx.Desktop 'Zola.lnk')
     $beforeProg = Get-FileSha256Hex (Join-Path $fx.Programs 'Zola.lnk')
     Invoke-SynPrepare -fx $fx
-    $release = Join-Path $env:TEMP ('lnk-hold-release-' + [guid]::NewGuid().ToString('N'))
     $ready = Join-Path $env:TEMP ('lnk-hold-ready-' + [guid]::NewGuid().ToString('N'))
-    Register-ScratchItem $release
     Register-ScratchItem $ready
     $holder = New-TrackedTempFile 'lnk-hold-'
     $holder = [IO.Path]::ChangeExtension($holder, '.ps1')
     Register-ScratchItem $holder
-    @'
-param([string]$Path, [string]$Ready, [string]$ReleasePath)
-$fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    # Retry bound is 10 attempts, 500 ms apart. Hold past that bound, then release
+    # on this timer so put-back can restore the old shortcut. Do not wait on switch output.
+    $holdMs = 8000
+    @"
+param([string]`$Path, [string]`$Ready, [int]`$HoldMs)
+`$fs = [System.IO.File]::Open(`$Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
 try {
-    Set-Content -LiteralPath $Ready -Value 'held' -NoNewline
-    $deadline = (Get-Date).AddSeconds(40)
-    while (-not (Test-Path -LiteralPath $ReleasePath)) {
-        if ((Get-Date) -gt $deadline) { break }
-        Start-Sleep -Milliseconds 50
-    }
+    Set-Content -LiteralPath `$Ready -Value 'held' -NoNewline
+    Start-Sleep -Milliseconds `$HoldMs
 } finally {
-    $fs.Close()
-    $fs.Dispose()
+    `$fs.Close()
+    `$fs.Dispose()
 }
-'@ | Set-Content -LiteralPath $holder -Encoding ASCII
+"@ | Set-Content -LiteralPath $holder -Encoding ASCII
     $log = New-TrackedTempFile 'lnk-bound-'
     $runner = [IO.Path]::ChangeExtension((New-TrackedTempFile 'lnk-bound-run-'), '.ps1')
     Register-ScratchItem $runner
@@ -1390,9 +1387,9 @@ try {
 `$ready = '$ready'
 `$holder = '$holder'
 `$desk = '$((Join-Path $fx.Desktop 'Zola.lnk'))'
-`$release = '$release'
+`$holdMs = $holdMs
 `$Inject = {
-    Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File', `$holder, '-Path', `$desk, '-Ready', `$ready, '-ReleasePath', `$release) -WindowStyle Hidden | Out-Null
+    Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File', `$holder, '-Path', `$desk, '-Ready', `$ready, '-HoldMs', `$holdMs) -WindowStyle Hidden | Out-Null
     `$deadline = (Get-Date).AddSeconds(8)
     while (-not (Test-Path -LiteralPath `$ready)) {
         if ((Get-Date) -gt `$deadline) { throw 'shortcut hold did not start' }
@@ -1422,24 +1419,12 @@ try {
 }
 "@ | Set-Content -LiteralPath $runner -Encoding UTF8
     $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File', $runner) -PassThru -WindowStyle Hidden
-    $deadline = (Get-Date).AddSeconds(60)
-    $sawBound = $false
-    $msg = ''
-    try {
-        while (-not $proc.HasExited) {
-            if (Test-Path -LiteralPath $log) { $msg = Get-Content -LiteralPath $log -Raw -ErrorAction SilentlyContinue }
-            if ($msg -match 'shortcut file in use') { $sawBound = $true; break }
-            if ((Get-Date) -gt $deadline) { break }
-            Start-Sleep -Milliseconds 50
-        }
-    } finally {
-        Set-Content -LiteralPath $release -Value 'release' -NoNewline
-    }
-    if (-not $proc.WaitForExit(40000)) {
+    if (-not $proc.WaitForExit(90000)) {
         Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
     }
+    $msg = ''
     if (Test-Path -LiteralPath $log) { $msg = Get-Content -LiteralPath $log -Raw }
-    $putBack = $sawBound -and ($proc.ExitCode -eq 1) -and ($msg -match 'SWITCH_EXIT=1') -and ($msg -match 'shortcut file in use') -and
+    $putBack = ($proc.ExitCode -eq 1) -and ($msg -match 'SWITCH_EXIT=1') -and ($msg -match 'shortcut file in use') -and
         ($msg -match 'putback shortcut-desktop OK') -and
         (-not (Test-Path (Join-Path $fx.Stable 'current.txt'))) -and
         ((Get-FileSha256Hex (Join-Path $fx.Desktop 'Zola.lnk')) -eq $beforeDesk) -and
@@ -1447,7 +1432,7 @@ try {
     if ($putBack) {
         Ok 'shortcut-hold-past-bound-fails-and-putback'
     } else {
-        Bad 'shortcut-hold-past-bound-fails-and-putback' ("saw=$sawBound exit=$($proc.ExitCode) " + $msg)
+        Bad 'shortcut-hold-past-bound-fails-and-putback' ("exit=$($proc.ExitCode) " + $msg)
     }
 } catch { Bad 'shortcut-hold-past-bound-fails-and-putback' $_ }
 

@@ -133,3 +133,53 @@ Existing kept lines were not changed.
 New tests: `tests.test_p11_t7_prov` in `zola_memory` (16) and in `zola_workspace` (4). The memory module is in the `zola_memory_b` half. Floors: `zola_workspace` 635, `zola_memory_b` 291. `zola_memory` stays 346. `TimeoutSec` stays 120.
 
 Local suites before the commit: `zola_workspace` 635, `zola_memory` 346, `zola_memory_b` 291, `zola_memory_cutover` 122, `zola_memory_after` 132, `zola_memory_slow` 47, `zola_memory_slow_forget` 3, `zola_memory_slow_live` 1. All passed.
+
+Commit `a7ed7de7f460b77115e981467a4c4e471d0d433d` on `p11-t7-prov`. Diff `C:\Users\test\Dev\zola-spikes\prompts\P11-T7-PROV.diff`.
+
+## Phase B — promote gate
+
+One promote gate on the committed tip `a7ed7de`. Zola closed. Nothing else running. First run.
+
+Stamp `20261228-210100`. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261228-210100\result.json`. Commit before and after `a7ed7de`, dirty false. Hermes `345cd2b`, clean.
+
+**OVERALL FAIL exit=1** — one or more suites FAIL.
+
+| Suite | Result | Pass | Floor |
+|---|---|---|---|
+| client_checks | PASS | 438 | 424 |
+| stable_scripts | FAIL | 62 | 63 |
+| dev_tools | PASS | 16 | 16 |
+| zola_workspace | PASS | 635 | 635 |
+| zola_memory | PASS | 346 | 346 |
+| zola_memory_b | PASS | 291 | 291 |
+| zola_memory_cutover | PASS | 122 | 115 |
+| zola_memory_after | PASS | 132 | 36 |
+| zola_memory_slow | PASS | 47 | 47 |
+| zola_memory_slow_forget | PASS | 3 | 3 |
+| zola_memory_slow_live | PASS | 1 | 1 |
+| zola_tools | PASS | 44 | 44 |
+| zola_phone | PASS | 73 | 73 |
+| speech_owner | PASS | 69 | 69 |
+| kotlin_unit | PASS | 98 | 98 |
+| assemble_debug | PASS | 1 | 1 |
+| gate_self | PASS | 40 | 40 |
+
+`stable_scripts` failed `shortcut-hold-past-bound-fails-and-putback` (`saw=False exit=1`). The switch log shows `shortcut file in use` on the held desktop shortcut, then `putback shortcut-desktop FAIL`. The test holds that shortcut, waits to see `shortcut file in use` while the switch is still running, then releases the hold so put-back can restore the file. The watcher did not see the phrase before the switch process exited, so the hold stayed on through put-back. This track did not change the stable scripts or that test.
+
+The gate was not rerun. A later pass would not be acceptance of this first run.
+
+## STOP B
+
+Waiting for Claude's review. No merge. No promotion. Live checkout stayed `main` at `5901f38`. Stable was not started or stopped. Existing kept lines were not changed.
+
+## Stop B review accepted
+
+Claude's Stop B review is accepted. The review file was not on disk; the items in the review message are binding. Phase B build `a7ed7de` is accepted.
+
+Gate `20261228-210100` failed on `stable_scripts` `shortcut-hold-past-bound-fails-and-putback`. The test's watcher released the hold only after reading `shortcut file in use` from the switch output, and missed it. That was the test, not the stable scripts or this track.
+
+The hold now lasts 8000 ms from the moment the desktop shortcut is held, then releases on that timer. The retry bound is 10 attempts, 500 ms apart. The test still requires the switch to fail with `shortcut file in use`, and put-back to restore the old shortcuts. Floor stays 63.
+
+`stable_scripts` ran 10 times. Each run: pass 63, fail 0. Logs: `C:\Users\test\Dev\zola-spikes\scratch\p11_t7_prov_stable_scripts_10\`.
+
+Full local suites after that change: `zola_workspace` 635, `zola_memory` 346, `zola_memory_b` 291, `zola_memory_cutover` 122, `zola_memory_after` 132, `zola_memory_slow` 47, `zola_memory_slow_forget` 3, `zola_memory_slow_live` 1, `zola_tools` 44. All passed.
