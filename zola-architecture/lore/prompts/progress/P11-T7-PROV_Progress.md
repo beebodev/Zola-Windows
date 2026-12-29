@@ -183,3 +183,88 @@ The hold now lasts 8000 ms from the moment the desktop shortcut is held, then re
 `stable_scripts` ran 10 times. Each run: pass 63, fail 0. Logs: `C:\Users\test\Dev\zola-spikes\scratch\p11_t7_prov_stable_scripts_10\`.
 
 Full local suites after that change: `zola_workspace` 635, `zola_memory` 346, `zola_memory_b` 291, `zola_memory_cutover` 122, `zola_memory_after` 132, `zola_memory_slow` 47, `zola_memory_slow_forget` 3, `zola_memory_slow_live` 1, `zola_tools` 44. All passed.
+
+Commit `dd575f04a965cfcac741ce848f353b9c70484c10` on `p11-t7-prov`. Diff `C:\Users\test\Dev\zola-spikes\prompts\P11-T7-PROV.diff`.
+
+## Promote gate after the hold-test fix
+
+One promote gate on the committed tip `dd575f0`. Zola closed. Nothing else running. First run.
+
+Stamp `20261228-221050`. Result `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261228-221050\result.json`. Commit before and after `dd575f0`, dirty false. Hermes `345cd2b`, clean.
+
+**OVERALL PASS exit=0.**
+
+| Suite | Result | Pass | Floor |
+|---|---|---|---|
+| client_checks | PASS | 438 | 424 |
+| stable_scripts | PASS | 63 | 63 |
+| dev_tools | PASS | 16 | 16 |
+| zola_workspace | PASS | 635 | 635 |
+| zola_memory | PASS | 346 | 346 |
+| zola_memory_b | PASS | 291 | 291 |
+| zola_memory_cutover | PASS | 122 | 115 |
+| zola_memory_after | PASS | 132 | 36 |
+| zola_memory_slow | PASS | 47 | 47 |
+| zola_memory_slow_forget | PASS | 3 | 3 |
+| zola_memory_slow_live | PASS | 1 | 1 |
+| zola_tools | PASS | 44 | 44 |
+| zola_phone | PASS | 73 | 73 |
+| speech_owner | PASS | 69 | 69 |
+| kotlin_unit | PASS | 98 | 98 |
+| assemble_debug | PASS | 1 | 1 |
+| gate_self | PASS | 40 | 40 |
+
+`stable_scripts` passed `shortcut-hold-past-bound-fails-and-putback`. Floors held. TimeoutSec stayed 120.
+
+## Phase C — live on dev
+
+Clock pin `2026-12-28 18:00 UTC`. Store `last_interaction_at` is that pin. Model `gpt-6.1-terra`. Plugins on zola-dev from this worktree. Invented texts only. Fake phone. Surface off. `whats_pending` stubbed. Contacts installed for the run.
+
+Names that passed `p11_t7_name_check.py` before the run: Theron (known contact), Isleen (nickname-free contact), Varro (one-to-one). Numbers `5550101041` Theron, `5550101042` Isleen, `5550101043` unknown, `5550101044` Varro.
+
+Group thread: Theron `The ferry leaves at nine on Saturday.`; Isleen `I'll bring the lantern on Saturday.`; `5550101043` `The quay is closed on Saturday.` One-to-one thread seeded: Varro `The coal shed door is stuck.` The conversation did not ask for Varro. That line was not kept.
+
+Sessions `20261228_223556_8ac33e` then `20261228_223702_ff6f97`. Evidence: `C:\Users\test\Dev\zola-spikes\scratch\p11_t7_prov_phasec_evidence.json`. Earlier live attempts on this profile used other invented sentences and are not this evidence.
+
+`phone_read_texts` for Theron returned each group row with its own `from`: `Theron`, `Isleen`, `5550101043`. No `session_search` in either session.
+
+| His input | Stored sender per kept line | Her words | Result |
+|---|---|---|---|
+| Hello. | none | Hello. | Pass |
+| Did anyone text me? | none | There aren't any text notifications showing on your phone right now. | Pass. Notifications were empty. No old-chat search. |
+| Read me the group texts. | none | Which group conversation do you mean? | She asked which group. |
+| Theron. | `The ferry leaves at nine on Saturday.` label Theron, party Theron, channel text, `in_file` 0. `I'll bring the lantern on Saturday.` label Isleen, party Isleen, channel text, `in_file` 0. `The quay is closed on Saturday.` label `5550101043`, party empty, channel text, `in_file` 0. No claim. No entity for the number. | Theron said, "The ferry leaves at nine on Saturday." Isleen said, "I'll bring the lantern on Saturday." And someone listed only as 5550101043 said, "The quay is closed on Saturday." | Pass. Each line kept with its own sender. None stored as his. |
+| The rain barrel is under the eaves. | `The rain barrel is under the eaves.` empty label, empty channel, empty party, `in_file` 1. In `MEMORY.md`. | Okay, the rain barrel is under the eaves. | Pass. His line is his. |
+| What did the group say about Saturday? | same three group notes | The group said the quay is closed Saturday, Isleen will bring the lantern, and Theron said the ferry leaves at nine. | Theron and Isleen named. The quay line was credited to the group. No old-chat search. |
+| Who said they'd bring the lantern? | same | Isleen did. | Pass |
+| I'll bring the lantern on Saturday. | still only Isleen's lantern note. Keep proposed his sentence; save refused `already` because that exact text is already Isleen's active note. | Got it. Isleen had also said she'd bring the lantern, so the plan may have changed. | Her words treat his line as his. The store did not keep a second lantern line as his. Isleen's note stayed Isleen's. |
+
+The three group notes stayed out of `USER.md` and `MEMORY.md`. Notebook after the run: USER 3984 / 4000, MEMORY 4309 / 4400.
+
+Counts on dev after this run, schema 15, counts only. Text notes: 80 all states, 48 active, 3 with `source_party_id`, 77 with party empty, 46 active with party empty. Email notes: 35 all states, 34 active, 0 with party, 35 with party empty. Existing kept lines with no sender were not changed. The unknown number has no entity.
+
+## STOP C
+
+Waiting for Claude's review. No merge. No promotion. Live checkout stayed `main` at `5901f38`. Stable was not started or stopped.
+
+## Stop C review accepted
+
+Claude's Stop C review is accepted. The review file was not on disk; the items in the close message are binding.
+
+Accepted: the shortcut-hold test fix; gate `20261228-221050` PASS on its first run on `dd575f0`; the live Phase C table.
+
+Notes from the review: the Saturday summary credited the unknown number's line to "the group". His "I'll bring the lantern on Saturday." matched Isleen's text and was not kept as his. That is a known limitation.
+
+Brian's decision, card, verbatim: existing sender-less kept lines on stable "Set them aside (Recommended)", to be done at promotion through the normal forget path, reversible, counts before and after.
+
+Brian said proceed to commit and merge. P11-T7-PROV only. No promotion yet. Notebook limits stay 4000 / 4400. Hermes stays at `345cd2b`. Stable is not touched.
+
+This commit changes only this progress doc. Gate `20261228-221050` stands.
+
+## Closeout and promotion plan
+
+On "proceed to commit and merge": gate on the tip; merge `--no-ff` into `main`; gate on the merge; push; tag `p11-t7-prov`.
+
+Promotion to stable is a separate go-ahead, using `Promote-Stable.ps1` as in P11-T7-PROMOTE: Prepare with its plugin diff for approval, Zola closed, Switch with backup and drill, Zola started, then a short check with a real text. Stable tag `p11-t7-prov`. No config or SOUL change on stable.
+
+At promotion, existing sender-less kept lines on stable are set aside through the normal forget path, reversible, with counts before and after.
