@@ -179,3 +179,16 @@ class TextsReadFixTests(unittest.TestCase):
         self.assertTrue("4:00" in when or "04:00" in when)
         self.assertTrue("AM" in when or "am" in when)
         self.assertTrue("PST" in when or "PDT" in when or "UTC" in when)
+
+    def test_whole_numbers_match_after_dropping_only_the_country_code(self) -> None:
+        # Rule: compare normalised whole numbers. Digits only. Ignore only the US country
+        # code (last 10 digits of a US number). Never a substring or a partial suffix.
+        forms = ("+1 (555) 010-1091", "5550101091", "15550101091")
+        canonical = {phone_ids.normalize(form)[1] for form in forms}
+        self.assertEqual(canonical, {"+15550101091"})
+        self.assertNotEqual(phone_ids.normalize("5550101091")[1], phone_ids.normalize("5550101092")[1])
+        self.assertNotEqual(phone_ids.normalize("5550101091")[1], phone_ids.normalize("5559991091")[1])
+        self.assertNotEqual(phone_ids.normalize("5550101091")[1], phone_ids.normalize("1091")[1])
+        self.assertNotEqual(phone_ids.normalize("5550101091")[1], phone_ids.normalize("0101091")[1])
+        self.assertEqual(phone_ids.normalize("32665")[0], phone_ids.KIND_SHORTCODE)
+        self.assertNotEqual(phone_ids.normalize("32665")[1], phone_ids.normalize("5550101091")[1])

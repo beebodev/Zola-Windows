@@ -17,7 +17,7 @@
       ]
     },
     "zola_workspace": {
-      "min_passed": 637,
+      "min_passed": 638,
       "allowed_skips": [
       ]
     },
@@ -62,7 +62,7 @@
       ]
     },
     "zola_phone": {
-      "min_passed": 73,
+      "min_passed": 74,
       "allowed_skips": [
       ]
     },
@@ -72,7 +72,7 @@
       ]
     },
     "kotlin_unit": {
-      "min_passed": 100,
+      "min_passed": 101,
       "allowed_skips": [
       ]
     },
