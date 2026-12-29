@@ -46,11 +46,12 @@ import java.util.concurrent.locks.ReentrantLock
 
 class CompanionService : Service() {
     private val worker = Executors.newSingleThreadExecutor()
+    private val linkWorker = Executors.newSingleThreadExecutor()
     private val timer = Executors.newSingleThreadScheduledExecutor()
     private val power by lazy { getSystemService(PowerManager::class.java) }
     private val alarms by lazy { ExactAlarms(this) }
     private val wakes by lazy { PowerWakes(power) }
-    private val link = OkHttpLink(worker)
+    private val link = OkHttpLink(linkWorker)
     private val store by lazy { FileStore(File(filesDir, "companion-state.json")) }
     private val phoneLog by lazy { PhoneLogFile(filesDir) }
     private val provider by lazy { Inbox(contentResolver) }
@@ -68,6 +69,7 @@ class CompanionService : Service() {
             phoneLog,
             writer,
             idle = { idleSample() },
+            readExecutor = worker,
         ) { getSystemService(AlarmManager::class.java).canScheduleExactAlarms() }
     }
     private var observing = false
@@ -116,6 +118,7 @@ class CompanionService : Service() {
             wakes.release("zola:read")
         }
         timer.shutdown()
+        linkWorker.shutdown()
         super.onDestroy()
     }
 

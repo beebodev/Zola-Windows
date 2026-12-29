@@ -73,7 +73,7 @@ class EngineFlowTest {
         restarted.provider.add(sms(11, "hello there"))
         restarted.replySigned(
             "history.read.request",
-            mapOf("request_id" to "h1", "selector" to "5551234567", "max_messages" to 10, "max_characters" to 1000, "deadline_ms" to restarted.clock.now),
+            mapOf("request_id" to "h1", "selector" to "5551234567", "max_messages" to 10, "max_characters" to 1000, "deadline_ms" to 15000),
         )
         val history = restarted.signedFrames().last { it.getJSONObject("payload").getString("type") == "history.read.result" }
         assertEquals(1, history.getJSONObject("payload").getJSONArray("items").length())
@@ -387,7 +387,7 @@ class EngineFlowTest {
         rig.provider.add(sms(3, "new", date = 3, sender = "15551234567"))
         rig.replySigned(
             "history.read.request",
-            mapOf("request_id" to "h-new", "selector" to "+1 (555) 123-4567", "max_messages" to 1, "max_characters" to 1000, "deadline_ms" to rig.clock.now),
+            mapOf("request_id" to "h-new", "selector" to "+1 (555) 123-4567", "max_messages" to 1, "max_characters" to 1000, "deadline_ms" to 15000),
         )
         val items = rig.signedFrames().last { it.getJSONObject("payload").optString("type") == "history.read.result" }
             .getJSONObject("payload").getJSONArray("items")
@@ -426,7 +426,7 @@ class EngineFlowTest {
                 "selector" to "+15551234567",
                 "max_messages" to 50,
                 "max_characters" to 64000,
-                "deadline_ms" to rig.clock.now,
+                "deadline_ms" to 15000,
             ),
         )
         val payload = rig.signedFrames().last { it.getJSONObject("payload").optString("type") == "history.read.result" }
@@ -443,6 +443,55 @@ class EngineFlowTest {
     }
 
     @Test
+    fun slowHistoryReadDoesNotMissAPing() {
+        val reads = Executors.newSingleThreadExecutor()
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val rig = Rig(readExecutor = reads)
+        rig.pair()
+        rig.provider.add(sms(3, "held", date = 3, sender = "5551234567"))
+        rig.provider.blockHistory = {
+            started.countDown()
+            release.await(5, TimeUnit.SECONDS)
+        }
+        rig.replySigned(
+            "history.read.request",
+            mapOf("request_id" to "h-slow", "selector" to "5551234567", "max_messages" to 1, "max_characters" to 1000, "deadline_ms" to 15000),
+        )
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        rig.replySigned("keepalive.ping", emptyMap())
+        val pong = rig.signedFrames().last { it.getJSONObject("payload").getString("type") == "keepalive.pong" }
+        assertEquals("keepalive.pong", pong.getJSONObject("payload").getString("type"))
+        assertTrue(rig.signedFrames().none { it.getJSONObject("payload").optString("type") == "history.read.result" })
+        release.countDown()
+        reads.shutdown()
+        assertTrue(reads.awaitTermination(5, TimeUnit.SECONDS))
+        val history = rig.signedFrames().last { it.getJSONObject("payload").optString("type") == "history.read.result" }
+        assertEquals("ok", history.getJSONObject("payload").getString("status"))
+    }
+
+    @Test
+    fun historyHonoursDeadlineAndReleasesTheWakeLock() {
+        val rig = Rig()
+        rig.pair()
+        rig.provider.add(sms(3, "late", date = 3, sender = "5551234567"))
+        rig.provider.blockHistory = { rig.clock.now += 20_000 }
+        rig.replySigned(
+            "history.read.request",
+            mapOf("request_id" to "h-late", "selector" to "5551234567", "max_messages" to 1, "max_characters" to 1000, "deadline_ms" to 50),
+        )
+        val payload = rig.signedFrames().last { it.getJSONObject("payload").optString("type") == "history.read.result" }
+            .getJSONObject("payload")
+        assertEquals("timeout", payload.getString("status"))
+        assertEquals(0, rig.wakes.held.count { it == "zola:read" })
+        val text = rig.log.text()
+        val held = text.indexOf("wake tag=zola:read result=held")
+        val released = text.indexOf("wake tag=zola:read result=released")
+        assertTrue(held >= 0)
+        assertTrue(released > held)
+    }
+
+    @Test
     fun historyStaysInsideTheFrameBudget() {
         val rig = Rig()
         rig.pair()
@@ -451,7 +500,7 @@ class EngineFlowTest {
         }
         rig.replySigned(
             "history.read.request",
-            mapOf("request_id" to "h-cap", "selector" to "5551234567", "max_messages" to 50, "max_characters" to 30000, "deadline_ms" to rig.clock.now),
+            mapOf("request_id" to "h-cap", "selector" to "5551234567", "max_messages" to 50, "max_characters" to 30000, "deadline_ms" to 15000),
         )
         val payload = rig.signedFrames().last { it.getJSONObject("payload").optString("type") == "history.read.result" }
             .getJSONObject("payload")
@@ -723,7 +772,7 @@ class EngineFlowTest {
         rig.provider.add(sms(11, "x"))
         rig.engine.onProviderChanged()
         rig.replySigned("messages.ack", mapOf("provider_id" to "11", "kind" to "sms", "revision" to 1, "result" to "rejected"))
-        rig.replySigned("diagnostic_read", mapOf("request_id" to "d1", "deadline_ms" to rig.clock.now))
+        rig.replySigned("diagnostic_read", mapOf("request_id" to "d1", "deadline_ms" to 15000))
         val payload = rig.signedFrames().last { it.getJSONObject("payload").optString("type") == "diagnostic_read.result" }
             .getJSONObject("payload")
         assertTrue(payload.getInt("rejected") >= 1)
@@ -744,7 +793,7 @@ class EngineFlowTest {
         assertEquals(1, hashes.size)
         rig.replySigned(
             "history.read.request",
-            mapOf("request_id" to "req-keep-77", "selector" to "5551234567", "max_messages" to 1, "max_characters" to 100, "deadline_ms" to rig.clock.now),
+            mapOf("request_id" to "req-keep-77", "selector" to "5551234567", "max_messages" to 1, "max_characters" to 100, "deadline_ms" to 15000),
         )
         assertTrue(rig.log.text().contains("req-keep-77"))
     }
@@ -911,7 +960,10 @@ class EngineFlowTest {
     )
 }
 
-internal class Rig(start: Long = 1_700_000_000_000L) {
+internal class Rig(
+    start: Long = 1_700_000_000_000L,
+    readExecutor: java.util.concurrent.Executor = java.util.concurrent.Executor { command -> command.run() },
+) {
     val clock = MovingClock(start)
     val provider = FakeProvider()
     val link = FakeLink()
@@ -941,6 +993,7 @@ internal class Rig(start: Long = 1_700_000_000_000L) {
             writer,
             canExactAlarm = { true },
             idle = { idleSample },
+            readExecutor = readExecutor,
         )
     }
 
@@ -1035,6 +1088,7 @@ internal class FakeProvider : TextProvider {
     override var queries = 0
     override var rowsRead = 0
     var lastLimit = 0
+    var blockHistory: (() -> Unit)? = null
 
     fun add(row: TextRecord) {
         rows.add(row)
@@ -1075,6 +1129,7 @@ internal class FakeProvider : TextProvider {
 
     override fun history(selector: String, limit: Int): List<TextRecord> {
         queries += 1
+        blockHistory?.invoke()
         val found = rows.filter { row ->
             row.present && (DigitKey.same(selector, row.senderRaw) || row.participants.any { DigitKey.same(selector, it) } || row.threadId == selector)
         }.take(limit)
