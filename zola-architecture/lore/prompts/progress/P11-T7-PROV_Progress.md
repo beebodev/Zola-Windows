@@ -292,4 +292,12 @@ The failing test was written first: `tests/test_p11_t7_txnlock.py`. It holds one
 
 The fix is in `store.locked`. The outermost hold commits a transaction that began during that hold, and rolls it back if the hold raises, before the lock is released. A nested hold leaves the transaction to the outer hold. A transaction that was already open when the hold began is left for its owner. The episode test now writes `pending_turns` and polls `after_saves` inside `store.locked`. `zola_memory` floor is 347.
 
-`test_held_open_transaction_lets_the_other_writer_wait` ran 30 times: 0 failures. Full local suites on the dirty tip: every suite PASS, including `zola_memory` 347. Logs: `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261228-234539`. The promote gate is the next step, on the committed tip. No push. No tag. Stable was not touched.
+`test_held_open_transaction_lets_the_other_writer_wait` ran 30 times: 0 failures. Full local suites on the dirty tip: every suite PASS, including `zola_memory` 347. Logs: `C:\Users\test\AppData\Local\Temp\zola-test-gate\20261228-234539`. Promote gate `20261228-235936` on `ceda954` passed on the first run. No push. No tag. Stable was not touched.
+
+## Closeout review
+
+Brian said proceed to commit and merge. P11-T7-PROV only. No promotion yet. Notebook limits stay 4000 / 4400. Hermes stays at `345cd2b`. Stable is not touched.
+
+Claude's review is accepted. Transactions left open after `store.locked` in `identity.propose_entity` and `store.meta_set` were pre-existing on `5901f38`. Fix `ceda954`. Gate `20261228-235936` PASS on the first run.
+
+A check was added first: `test_outer_hold_exception_rolls_back_its_writes`. An exception inside the outermost `store.locked` hold rolls back the transaction begun in that hold, and the store shows none of its writes. The test passed. `zola_memory` floor is 348.

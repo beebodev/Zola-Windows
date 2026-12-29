@@ -213,3 +213,31 @@ class TxnLockTests(unittest.TestCase):
         self.assertIsNotNone(episode)
         self.assertEqual(episode["event_time_basis"], "unknown")
         self.assertEqual(pending, 0)
+
+    def test_outer_hold_exception_rolls_back_its_writes(self) -> None:
+        """An exception in the outermost hold rolls back that hold's transaction."""
+        marker = "txnlock-rollback-marker"
+        conn = self.provider._conn
+        with store.locked(conn):
+            before = conn.execute(
+                "SELECT value FROM meta WHERE key = ?", (marker,)
+            ).fetchone()
+            self.assertFalse(conn.in_transaction)
+        self.assertIsNone(before)
+
+        with self.assertRaises(RuntimeError):
+            with store.locked(conn):
+                conn.execute(
+                    "INSERT INTO meta (key, value) VALUES (?, ?)",
+                    (marker, "written"),
+                )
+                self.assertTrue(conn.in_transaction)
+                raise RuntimeError("outer hold failed")
+
+        self.assertFalse(conn.in_transaction)
+        with store.locked(conn):
+            after = conn.execute(
+                "SELECT value FROM meta WHERE key = ?", (marker,)
+            ).fetchone()
+            self.assertFalse(conn.in_transaction)
+        self.assertIsNone(after)
