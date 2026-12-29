@@ -404,6 +404,45 @@ class EngineFlowTest {
     }
 
     @Test
+    fun historyReturnsNewestAcrossSmsAndMmsWhenOverTheLimit() {
+        val rig = Rig()
+        rig.pair()
+        val group = listOf("+15551234567", "+15550000001", "+15550000002")
+        repeat(55) { index ->
+            rig.provider.add(
+                mms(
+                    100L + index,
+                    "group-$index",
+                    sender = "+15551234567",
+                    participants = group,
+                ).copy(dateMs = 1_000L + index, dateSentMs = 1_000L + index),
+            )
+        }
+        rig.provider.add(sms(9, "direct-newer", date = 5_000L, sender = "5551234567"))
+        rig.replySigned(
+            "history.read.request",
+            mapOf(
+                "request_id" to "h-mix",
+                "selector" to "+15551234567",
+                "max_messages" to 50,
+                "max_characters" to 64000,
+                "deadline_ms" to rig.clock.now,
+            ),
+        )
+        val payload = rig.signedFrames().last { it.getJSONObject("payload").optString("type") == "history.read.result" }
+            .getJSONObject("payload")
+        val items = payload.getJSONArray("items")
+        assertEquals(50, items.length())
+        assertEquals(1, payload.optInt("capped"))
+        assertEquals("sms", items.getJSONObject(0).getString("kind"))
+        assertEquals("9", items.getJSONObject(0).getString("provider_id"))
+        val ids = (0 until items.length()).map { items.getJSONObject(it).getString("provider_id") }.toSet()
+        assertTrue(ids.contains("9"))
+        assertFalse(ids.contains("100"))
+        assertTrue(ids.contains("154"))
+    }
+
+    @Test
     fun historyStaysInsideTheFrameBudget() {
         val rig = Rig()
         rig.pair()
