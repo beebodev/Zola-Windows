@@ -410,6 +410,24 @@ class TextsTests(ToolCase):
         self.assertEqual(self.calls, [])
         self.assertIn(phone_tools.SENTENCE_NO_CONTACT, out)
 
+    def test_restricted_texts_are_told_once_on_a_read(self) -> None:
+        self._turn()
+        hidden = dict(STATUS_OK, read_restricted_messages="ignore")
+
+        def replies(request, fields, _hidden=hidden):
+            return {
+                "ok": True,
+                "status": "ok",
+                "items": [],
+                "read_restricted_messages": _hidden["read_restricted_messages"],
+            }
+
+        self._phone(replies)
+        first = self._decode(phone_tools.phone_read_texts_handler({"person": "(555) 000-0001"}))
+        second = self._decode(phone_tools.phone_read_texts_handler({"person": "(555) 000-0001"}))
+        self.assertIn(phone_tools.SENTENCE_RESTRICTED, first["sentence"])
+        self.assertEqual(second["sentence"], phone_tools.SENTENCE_NO_TEXTS)
+
     def test_bad_arguments_never_reach_the_phone(self) -> None:
         self._turn()
         self._phone(lambda r, f: self.fail("no call"))
@@ -692,6 +710,23 @@ class StatusTests(ToolCase):
         self._turn(brian=False)
         self._phone(lambda r, f: self.fail("no call"))
         self.assertIn(phone_tools.SENTENCE_NOT_BRIAN, phone_tools.phone_status_handler({}))
+
+    def test_restricted_messages_are_told_once(self) -> None:
+        self._turn()
+        hidden = dict(STATUS_OK, read_restricted_messages="ignore")
+        self._phone(lambda r, f, _info=hidden: _info)
+        first = self._decode(phone_tools.phone_status_handler({}))
+        second = self._decode(phone_tools.phone_status_handler({}))
+        self.assertIn(phone_tools.SENTENCE_RESTRICTED, first["sentence"])
+        self.assertEqual(second["sentence"], phone_tools.STATUS_SENTENCES["connected"])
+        self.assertNotIn(phone_tools.SENTENCE_RESTRICTED, second["sentence"])
+        shown = dict(STATUS_OK, read_restricted_messages="allow")
+        self._phone(lambda r, f, _info=shown: _info)
+        cleared = self._decode(phone_tools.phone_status_handler({}))
+        self.assertEqual(cleared["sentence"], phone_tools.STATUS_SENTENCES["connected"])
+        self._phone(lambda r, f, _info=hidden: _info)
+        again = self._decode(phone_tools.phone_status_handler({}))
+        self.assertIn(phone_tools.SENTENCE_RESTRICTED, again["sentence"])
 
 
 # ── gateway sid ───────────────────────────────────────────────────────────────────────────────

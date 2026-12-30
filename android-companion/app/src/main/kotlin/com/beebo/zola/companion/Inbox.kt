@@ -99,7 +99,26 @@ class Inbox(private val resolver: ContentResolver) : TextProvider, HistoryStore 
             "date DESC",
             limit,
         ).forEach { found.add(it) }
-        return found.take(limit)
+        val sent = linkedSetOf<String>()
+        val sentIds = queryIds(
+            Uri.parse("content://mms/addr"),
+            "msg_id",
+            "type=? AND address IN (${variants.joinToString(",") { "?" }})",
+            listOf("137") + variants,
+            "msg_id DESC",
+            500,
+        )
+        if (sentIds.isNotEmpty()) {
+            queryIds(
+                Telephony.Mms.CONTENT_URI,
+                "thread_id",
+                "_id IN (${sentIds.joinToString(",") { "?" }})",
+                sentIds,
+                "date DESC",
+                500,
+            ).forEach { sent.add(it) }
+        }
+        return (sent + found).distinct().take(limit)
     }
 
     override fun one(kind: String, id: Long): TextRecord? {

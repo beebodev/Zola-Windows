@@ -12,8 +12,8 @@ android {
         applicationId = "com.beebo.zola.companion"
         minSdk = 36
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.1.1"
+        versionCode = 12
+        versionName = "1.1.3"
     }
 
     buildTypes {

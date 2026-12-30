@@ -8,6 +8,7 @@ Nothing read here is stored, and the log carries counts and reasons only.
 
 from __future__ import annotations
 
+import os
 import sys
 import threading
 import time
@@ -105,6 +106,10 @@ SENTENCE_NOT_BRIAN = "That needs Brian's own turn."
 SENTENCE_BAD_ARGS = "I need a name or a number."
 SENTENCE_NO_TEXTS = "The phone has no texts with that number."
 SENTENCE_NO_NOTIFICATIONS = "There are no notifications from the apps I can see."
+SENTENCE_RESTRICTED = (
+    "Restricted texts are hidden from me. Turn READ_RESTRICTED_MESSAGES back on with: "
+    "adb shell appops set com.beebo.zola.companion READ_RESTRICTED_MESSAGES allow"
+)
 SENTENCE_NOT_ON_LIST = "That app isn't one of the apps I can see notifications from."
 
 UNAVAILABLE_SENTENCES = {
@@ -565,6 +570,7 @@ def _read_texts(args: Dict[str, Any], started: float) -> str:
     legs: List[Dict[str, Any]] = []
     first_failure = ""
     leg_capped = False
+    restricted_mode = ""
     for number_index, number in enumerate(numbers, start=1):
         remaining = deadline - _clock()
         result = _call_bounded(
@@ -594,6 +600,11 @@ def _read_texts(args: Dict[str, Any], started: float) -> str:
             items.append(row)
         leg_items.append(items)
         leg_capped = leg_capped or bool(result.get("capped"))
+        mode = str(result.get("read_restricted_messages") or "").strip().lower()
+        if mode and mode != "allow":
+            restricted_mode = mode
+        elif mode == "allow" and not restricted_mode:
+            restricted_mode = "allow"
         legs.append({"number": number_index, "status": "ok", "count": len(items)})
     answered = len(leg_items)
     total = len(numbers)
@@ -625,6 +636,9 @@ def _read_texts(args: Dict[str, Any], started: float) -> str:
     }
     if who:
         payload["person"] = who
+    notice = _restricted_notice({"read_restricted_messages": restricted_mode})
+    if notice:
+        sentence = (sentence + " " + notice).strip() if sentence else notice
     if sentence:
         payload["sentence"] = sentence
     fields = {"state": payload["state"], "count": len(messages), "legs": total, "answered": answered, "capped": bool(capped), "ms": _ms(started)}
@@ -778,15 +792,55 @@ def classify_status(info: Dict[str, Any]) -> str:
     return link if link in STATUS_SENTENCES else "offline"
 
 
+def _restricted_told_path() -> Optional[Path]:
+    home = os.environ.get("HERMES_HOME") or ""
+    return Path(home) / "phone" / "restricted_messages_told" if home else None
+
+
+def _restricted_notice(info: Optional[Dict[str, Any]] = None) -> str:
+    if info is None:
+        try:
+            info = phone_call("status")
+        except Exception:
+            return ""
+    if not isinstance(info, dict):
+        return ""
+    mode = str(info.get("read_restricted_messages") or "").strip().lower()
+    path = _restricted_told_path()
+    if mode == "allow":
+        if path is not None and path.is_file():
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        return ""
+    if not mode:
+        return ""
+    if path is not None and path.is_file():
+        return ""
+    if path is not None:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("1", encoding="utf-8")
+        except OSError:
+            return SENTENCE_RESTRICTED
+    return SENTENCE_RESTRICTED
+
+
 def phone_status_handler(args: Any = None, **kwargs: Any) -> str:
     started = _clock()
     try:
         refused = _gate(TOOL_STATUS, "state")
         if refused is not None:
             return refused
-        state = classify_status(phone_call("status"))
+        info = phone_call("status")
+        state = classify_status(info)
+        sentence = STATUS_SENTENCES[state]
+        notice = _restricted_notice(info)
+        if notice:
+            sentence = sentence + " " + notice
         _log(TOOL_STATUS, state=state, count=0, ms=_ms(started))
-        return _say(TOOL_STATUS, {"ok": True, "state": state, "sentence": STATUS_SENTENCES[state], "note": STATUS_NOTE})
+        return _say(TOOL_STATUS, {"ok": True, "state": state, "sentence": sentence, "note": STATUS_NOTE})
     except Exception:
         _log(TOOL_STATUS, state=read_common.STATE_ERROR, reason="internal_error", count=0, ms=_ms(started))
         return _say(TOOL_STATUS, {"ok": False, "state": "service_unreachable", "sentence": STATUS_SENTENCES["service_unreachable"]})

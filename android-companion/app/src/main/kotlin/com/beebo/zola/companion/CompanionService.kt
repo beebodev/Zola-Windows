@@ -58,7 +58,7 @@ class CompanionService : Service() {
     private val writer by lazy { FrameWriter { frame -> link.send(frame) } }
     private val engine by lazy {
         phoneLog.mirror = { line -> Log.i(TAG, line) }
-        CompanionEngine(
+        val created = CompanionEngine(
             { System.currentTimeMillis() },
             provider,
             link,
@@ -71,6 +71,8 @@ class CompanionService : Service() {
             idle = { idleSample() },
             readExecutor = worker,
         ) { getSystemService(AlarmManager::class.java).canScheduleExactAlarms() }
+        created.restrictedMessagesMode = { restrictedMessagesMode() }
+        created
     }
     private var observing = false
     private var networkRegistered = false
@@ -170,6 +172,18 @@ class CompanionService : Service() {
         if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) held += 1
         val battery = power.isIgnoringBatteryOptimizations(packageName)
         engine.noteDevice(held, battery)
+    }
+
+    private fun restrictedMessagesMode(): String {
+        val ops = getSystemService(android.app.AppOpsManager::class.java)
+        val mode = ops.unsafeCheckOpNoThrow("android:read_restricted_messages", android.os.Process.myUid(), packageName)
+        return when (mode) {
+            android.app.AppOpsManager.MODE_ALLOWED -> "allow"
+            android.app.AppOpsManager.MODE_IGNORED -> "ignore"
+            android.app.AppOpsManager.MODE_ERRORED -> "deny"
+            android.app.AppOpsManager.MODE_DEFAULT -> "default"
+            else -> "unknown"
+        }
     }
 
     private fun rememberInstall() {

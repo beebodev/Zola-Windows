@@ -48,6 +48,7 @@ class CompanionEngine(
     private val notices = NoticeBook(clock, log, { store.readQueue() }, { store.writeQueue(it) })
     var activeNotices: (() -> List<PostedNotice>?)? = null
     var accessGranted: (() -> Boolean)? = null
+    var restrictedMessagesMode: () -> String = { "unknown" }
 
     init {
         link.listener = this
@@ -664,6 +665,7 @@ class CompanionEngine(
             message["status"] = "ok"
             message["items"] = items
             message["capped"] = capped
+            message["read_restricted_messages"] = restrictedMessagesMode()
             synchronized(gate) { sendLoose(message) }
             log.note("read", mapOf("type" to "history", "request" to request, "count" to items.size.toString()))
         } finally {
@@ -745,7 +747,7 @@ class CompanionEngine(
         sendLoose(
             linkedMapOf(
                 "type" to "hello",
-                "app_version" to "1.1.0",
+                "app_version" to "1.1.3",
                 "capabilities" to listOf(
                     "receive_messages",
                     "receive_notifications",
@@ -777,6 +779,7 @@ class CompanionEngine(
         )
         counts().forEach { fields[it.key] = it.value }
         notices.health().forEach { fields[it.key] = it.value }
+        fields["read_restricted_messages"] = restrictedMessagesMode()
         sendLoose(fields)
     }
 
