@@ -1238,13 +1238,19 @@ class IntakeTests(unittest.TestCase):
         self.engine.sender = lambda _frame: None
         items = [{"body": "x" * 10, "provider_id": str(index)} for index in range(50)]
         payload = self._payload(
-            "history.read.result", request_id="cap-phone-1", status="ok", items=items, capped=1
+            "history.read.result",
+            request_id="cap-phone-1",
+            status="ok",
+            items=items,
+            capped=1,
+            read_restricted_messages="ignore",
         )
         self.engine.pending_events["cap-phone-1"] = threading.Event()
         self.engine.receive("c1", self._signed(payload))
         result = self.engine.pending_results["cap-phone-1"]
         self.assertEqual(len(result["items"]), 50)
         self.assertTrue(result["capped"])
+        self.assertEqual(result["read_restricted_messages"], "ignore")
 
     def test_diagnostic_result_keeps_counts_only(self) -> None:
         self._pair()
@@ -1432,7 +1438,25 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(status["notification_queue_depth"], 3)
         self.assertEqual(status["notification_queue_drops"], 1)
         self.assertEqual(status["listener_gap_count"], 7)
+        self.assertEqual(status["read_restricted_messages"], "")
+        hidden = self._payload(
+            "device.health",
+            service_state="connected",
+            pending_incomplete=0,
+            exhausted=0,
+            unacked=0,
+            rejected=0,
+            restored=0,
+            suspected_restored=0,
+            deleted=0,
+            provider_reset=0,
+            read_restricted_messages="ignore",
+        )
+        self.assertIsNone(self.engine.receive("c1", self._signed(hidden)))
+        status = self.engine.status()
+        self.assertEqual(status["read_restricted_messages"], "ignore")
         log = (self.home / "logs" / "zola_phone.log").read_text(encoding="utf-8")
+        self.assertIn("read_restricted_messages=ignore", log)
         self.assertIn("allowlist_count=1", log)
         self.assertIn("listener_permission=0", log)
         self.assertNotIn("com.secret.pkg", log)

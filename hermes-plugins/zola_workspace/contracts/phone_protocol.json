@@ -130,7 +130,8 @@
         "request_id",
         "status",
         "items",
-        "capped"
+        "capped",
+        "read_restricted_messages"
       ],
       "item_fields": [
         "provider_id",
@@ -253,7 +254,8 @@
         "listener_gap_ms_total",
         "last_gap_start_ms",
         "last_gap_end_ms",
-        "last_gap_inferred"
+        "last_gap_inferred",
+        "read_restricted_messages"
       ]
     },
     "keepalive.ping": {

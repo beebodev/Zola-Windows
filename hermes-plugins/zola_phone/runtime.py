@@ -151,6 +151,7 @@ class Engine:
         self.verified_calls = 0
         self.listener_permission = 1
         self.listener_bound = 1
+        self.read_restricted_messages = ""
         self.allowlist_count = 0
         self.allowlist_packages: list[str] = []
         self.notice_depth = 0
@@ -222,6 +223,7 @@ class Engine:
             "last_disconnect": str(self.peer.get("last_disconnect") or ""),
             "listener_permission": self.listener_permission,
             "listener_bound": self.listener_bound,
+            "read_restricted_messages": self.read_restricted_messages,
             "allowlist_count": self.allowlist_count,
             "allowlist_packages": list(self.allowlist_packages),
             "notification_queue_depth": self.notice_depth,
@@ -720,6 +722,7 @@ class Engine:
                 provider_reset=payload.get("provider_reset"),
                 listener_permission=self.listener_permission,
                 listener_bound=self.listener_bound,
+                read_restricted_messages=self.read_restricted_messages or None,
                 allowlist_count=self.allowlist_count,
                 notification_queue_depth=self.notice_depth,
                 notification_queue_drops=self.notice_drops,
@@ -769,6 +772,9 @@ class Engine:
                         phone_capped = payload.get("capped") in (True, 1, "1")
                         capped = bool(budget_capped) or phone_capped
                         body["capped"] = capped
+                        mode = payload.get("read_restricted_messages")
+                        if isinstance(mode, str):
+                            body["read_restricted_messages"] = mode
                         if capped:
                             _note("zola_phone.history", kept=len(items) if isinstance(items, list) else 0, capped=1)
                     body["items"] = items
@@ -861,6 +867,8 @@ class Engine:
         packages = payload.get("allowlist_packages")
         self.listener_permission = num("listener_permission", 1)
         self.listener_bound = num("listener_bound", 1)
+        mode = payload.get("read_restricted_messages")
+        self.read_restricted_messages = str(mode) if isinstance(mode, str) else ""
         if isinstance(packages, list):
             self.allowlist_packages = [str(item) for item in packages if isinstance(item, str)]
             self.allowlist_count = len(self.allowlist_packages)

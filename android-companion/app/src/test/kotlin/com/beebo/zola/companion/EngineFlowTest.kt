@@ -37,6 +37,7 @@ class EngineFlowTest {
         assertEquals("hello", signed[0].getJSONObject("payload").getString("type"))
         assertTrue(rig.verify(signed[0]))
         assertEquals("device.health", signed[1].getJSONObject("payload").getString("type"))
+        assertEquals("unknown", signed[1].getJSONObject("payload").getString("read_restricted_messages"))
 
         val beforePing = rig.link.sent.size
         rig.replySigned("keepalive.ping", emptyMap())
@@ -389,8 +390,10 @@ class EngineFlowTest {
             "history.read.request",
             mapOf("request_id" to "h-new", "selector" to "+1 (555) 123-4567", "max_messages" to 1, "max_characters" to 1000, "deadline_ms" to 15000),
         )
-        val items = rig.signedFrames().last { it.getJSONObject("payload").optString("type") == "history.read.result" }
-            .getJSONObject("payload").getJSONArray("items")
+        val history = rig.signedFrames().last { it.getJSONObject("payload").optString("type") == "history.read.result" }
+            .getJSONObject("payload")
+        assertEquals("unknown", history.getString("read_restricted_messages"))
+        val items = history.getJSONArray("items")
         assertEquals(1, items.length())
         assertEquals("3", items.getJSONObject(0).getString("provider_id"))
         assertTrue(items.getJSONObject(0).has("received_at_ms"))
@@ -506,6 +509,15 @@ class EngineFlowTest {
             .getJSONObject("payload")
         assertTrue(payload.getJSONArray("items").length() < 8)
         assertTrue(payload.optInt("capped") == 1 || payload.optInt("truncated") == 1)
+    }
+
+    @Test
+    fun healthReportsRestrictedMessagesMode() {
+        val rig = Rig()
+        rig.engine.restrictedMessagesMode = { "ignore" }
+        rig.pair()
+        val health = rig.signedFrames().last { it.getJSONObject("payload").getString("type") == "device.health" }
+        assertEquals("ignore", health.getJSONObject("payload").getString("read_restricted_messages"))
     }
 
     @Test

@@ -83,6 +83,24 @@ class HistoryLookupTest {
         assertTrue(store.calls.filter { it.table == "mms" }.all { it.limit == 200 && it.selection.startsWith("thread_id IN") })
         assertTrue("lookup took ${elapsedMs}ms", elapsedMs < 2_000)
     }
+
+    @Test
+    fun groupThreadWithSingleGroupRecipientIdIsFoundFromARecentSend() {
+        val store = TableStore()
+        store.addMms(
+            id = 1752L,
+            dateMs = 9_000_000L,
+            threadId = "1752",
+            participants = group,
+            listedRecipient = false,
+            sender = contact,
+        )
+        val threads = store.threads(listOf(contact, "15551234567", "5551234567"), 200)
+        val rows = HistoryLookup.history(store, contact, 50)
+        assertTrue(threads.contains("1752"))
+        assertTrue(rows.any { it.kind == "mms" && it.providerId == 1752L && it.threadId == "1752" })
+        assertEquals(4, rows.first { it.providerId == 1752L }.participants.distinct().size)
+    }
 }
 
 internal class TableStore : HistoryStore {
@@ -91,6 +109,8 @@ internal class TableStore : HistoryStore {
         val dateMs: Long,
         val threadId: String,
         val participants: List<String>,
+        val listedRecipient: Boolean = true,
+        val sender: String = participants.first(),
     )
 
     data class Call(
@@ -105,8 +125,15 @@ internal class TableStore : HistoryStore {
     private val mmsRows = mutableListOf<Mms>()
     private val smsRows = mutableListOf<TextRecord>()
 
-    fun addMms(id: Long, dateMs: Long, threadId: String, participants: List<String>) {
-        mmsRows.add(Mms(id, dateMs, threadId, participants))
+    fun addMms(
+        id: Long,
+        dateMs: Long,
+        threadId: String,
+        participants: List<String>,
+        listedRecipient: Boolean = true,
+        sender: String = participants.first(),
+    ) {
+        mmsRows.add(Mms(id, dateMs, threadId, participants, listedRecipient, sender))
     }
 
     override fun sms(selection: String, args: List<String>, sort: String, limit: Int): List<TextRecord> {
@@ -135,10 +162,13 @@ internal class TableStore : HistoryStore {
     override fun threads(variants: List<String>, limit: Int): List<String> {
         require(limit > 0) { "thread query needs a limit" }
         calls.add(Call("threads", "recipient", "date DESC", limit))
-        return mmsRows.filter { row -> row.participants.any { it in variants } }
+        val listed = mmsRows.filter { row -> row.listedRecipient && row.participants.any { it in variants } }
             .map { it.threadId }
-            .distinct()
-            .take(limit)
+        val sent = mmsRows.filter { row -> row.sender in variants }
+            .sortedByDescending { it.dateMs }
+            .take(500)
+            .map { it.threadId }
+        return (sent + listed).distinct().take(limit)
     }
 
     private fun matchesMms(row: Mms, selection: String, args: List<String>): Boolean {
@@ -153,7 +183,7 @@ internal class TableStore : HistoryStore {
         providerId = id,
         dateMs = dateMs,
         dateSentMs = dateMs,
-        senderRaw = participants.first(),
+        senderRaw = sender,
         body = "",
         direction = "in",
         threadId = threadId,
