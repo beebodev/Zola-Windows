@@ -2506,3 +2506,75 @@ Recorded in `SP1-T4_Progress.md`.
 - Firm pre-tool wording: Brian (verbatim): "Approve".
 - Stopping the pre-tool re-test: Brian (verbatim): "I've gotten through Q4 and still no speech. I don't want to continue the testing if we know it isn't working." Speaks-before-the-wait 0/5 then 0/4 (MEASURED). KI-SP1-PRETOOL.
 
+## Phase 11 — T7 close and post-T7 tracks (2026-12-25 to 2026-12-30)
+
+Recorded at P11-T7-CLEANUP Phase B from the T7 and post-T7 progress docs. T7 closed on `p11-t7` (`da9eb38`, 2026-12-26). These decisions are the ones since that close, plus the notebook-full and forget-search decisions from the T7 notebook-full review. Notebook limits stay 4000 / 4400.
+
+### Notebook full (2026-12-25)
+
+Brian (verbatim): "I agree on the fix." Nothing he says is refused because the notebook is full. The store keeps the line, facts are still written, and the renderer chooses what to show, in the decided order. She says nothing about space. A correction hides the line it replaced; the old row stays. An over-full notebook renders what fits and memory stays ready. Reason: a full notebook must not drop or refuse what he asked her to keep. `user_char_limit` and `memory_char_limit` were not changed. Source: `P11-T7_Progress.md`.
+
+### Forget reaches old-chat search (2026-12-25)
+
+Brian (verbatim): "Forget hides it from old-chat search (Recommended)". Forgotten people, topics, and sources are recorded in `search_hides`. Matching `session_search` hits are dropped. Transcripts stay. Reason: a forget that still comes back from old-chat search is not a forget. Source: `P11-T7_Progress.md`.
+
+### Capture cap, option 1 (2026-12-26)
+
+Brian (verbatim): "Let's do 1 and 2". The per-session capture worker keeps going after the queue drains and shingles the items it recorded `seen`-only, in order. The cap of 8 and the single worker stay. After-save waits for that session's capture to finish before it decides whose words a sentence is. If the wait runs out or capture fails, coverage stays unknown and his line stays an unchecked note. Reason: after a burst of more than 8 texts, his own later lines must still be checked. Source: `P11-T7-CAP_Prompt_v1.0.md`, `P11-T7-CAP_Progress.md`. Tag `p11-t7-cap`.
+
+### Two saves at once (2026-12-27)
+
+Brian (verbatim): "Let's fix it first." Every read and write on a shared store connection in the save, forget, and render paths happens under the existing `store.locked`. One lock. No new lock, no second connection per thread, no retry loop to hide the error. Reason: a background save and a remember, correct, or forget at the same moment must both land. Source: `P11-T7-SAVELOCK_Prompt_v1.0.md`. Tag `p11-t7-savelock`.
+
+### Leading request to keep (2026-12-27)
+
+Brian agreed to fix the known issues before promotion. Brian (verbatim): "Let's fix it first." The stored text of his own line may drop a leading request to keep it ("Remember that", and the other listed leading requests), and only when everything after it is kept word for word. A reminder ("Remember to …", "Don't forget to …") is kept whole. A text or email body is not stripped. The whose-words check stays on his whole sentence. Reason: her notebook should keep what he said, not the request to keep it, and she must never keep less than he meant. Source: `P11-T7-PREFIX_Prompt_v1.0.md`, `P11-T7-PREFIX_Progress.md`. Tag `p11-t7-prefix`.
+
+### Test folders excluded from promotion (2026-12-28)
+
+Brian (verbatim): "Skip them (Recommended)". Test files under the plugin trees are left out of the promotion plugin copy. Reason: stable should receive the plugins she runs, not the test folders. Source: `P11-T7-PROMOTE_Progress.md`.
+
+### agent.log disclosed and kept to about 2 MB (2026-12-28)
+
+Brian (verbatim): "Disclose and keep less (Recommended)". Hermes' `agent.log` keeps an 80-character preview of each of his messages. That is disclosed. After the change the log keeps at most about 2 MB: the current file up to 1 MB, and one backup up to 1 MB (`logging.max_size_mb` 1, `logging.backup_count` 1). Reason: the preview stays, and the log does not grow without bound. Source: `P11-T7-PROMOTE_Progress.md`.
+
+### zola_memory split into two suites (2026-12-28)
+
+Brian (verbatim): "Split the group (Recommended)". The after-reply tests moved into `zola_memory_after`. `zola_memory` stays a separate suite. TimeoutSec stayed 120. Reason: the combined suite was running against the 120 s bound. Source: `P11-T7-PROMOTE_Progress.md`.
+
+### Phone pipe race (2026-12-28)
+
+`serve_pipe` creates the next pipe instance before the worker can close the current one. Reason: a merge gate failed `test_pipe_secret` when the next instance was not ready. Source: `P11-T7-PROMOTE_Progress.md`. Tag `p11-t7-promote`.
+
+### Shortcut operations retry (2026-12-28)
+
+Every shortcut file operation in the stable scripts retries when the file is in use: up to 10 attempts over about 5 seconds, then a clear `shortcut file in use` failure. Put-back rules are unchanged. Reason: a held Desktop shortcut made restore fail. Source: `P11-T7-PROMOTE_Progress.md`.
+
+### Shutdown joins background workers (2026-12-28)
+
+The last provider on a store stops and joins its background workers, within a 2 second bound, before closing the store. Reason: a capture worker still held its own store connection at shutdown. Source: `P11-T7-PROMOTE_Progress.md`.
+
+### Model gpt-6.1-terra (2026-12-28)
+
+`gpt-5.6-terra` was retired from the Codex catalog. Brian (verbatim): "test before choosing." After the probes, Brian's approval (verbatim): set stable's model.default to gpt-6.1-terra and add model.context_length: 500000. Nothing else changes. Reason: every stable turn failed on the retired model, and the replacement had to be measured before it was chosen. Source: `P11-T7-PROMOTE_Progress.md`.
+
+### Sender on every kept text or email line (2026-12-28 to 2026-12-29)
+
+Every kept line from a text or an email records its sender. The note write takes the sender from the matched held item, never from the model. A known person gets `source_party_id` and their name. A line with no sender is not kept. Direction `out` is his line. Reason: a kept note must say whose words they are. Source: `P11-T7-PROV_Progress.md`. Tag `p11-t7-prov`.
+
+### Unknown number: notes only (2026-12-28)
+
+Brian (verbatim): "Notes only (Recommended)". A line from a number not linked to a known person is kept as a note credited to that number (`source_label`). No fact, and no entity created for the number. Reason: a raw number is not a person, and a claim needs an entity. Source: `P11-T7-PROV_Progress.md`.
+
+### Nothing can own or use itself (2026-12-28)
+
+A claim whose subject and object are the same entity is rejected by code ("the van uses the van"). The refuse is in `_claim_spec` and `claim_engine._prepare` for every predicate. Reason: the model check had accepted that same-entity claim. Source: `P11-T7-PROMOTE_Progress.md` follow-up (a), `P11-T7-PROV_Progress.md`.
+
+### Old sender-less lines set aside (2026-12-29)
+
+Brian (verbatim): "Set them aside (Recommended)". Existing sender-less kept lines on stable were set aside at promotion through the normal forget path, reversible, with counts before and after. The 21 sender-less text notes were set aside. Reason: those lines had no sender, against the rule that a line whose words she cannot attribute is not kept. Source: `P11-T7-PROV_Progress.md`, `P11-T7-PROV-PROMOTE_Progress.md`.
+
+### READ_RESTRICTED_MESSAGES (2026-12-29 to 2026-12-30)
+
+The companion was granted `READ_RESTRICTED_MESSAGES`. After allow, live reads returned today's direct rows. Health and history results report `read_restricted_messages`. If Android removes the permission, she tells Brian once how to turn it back on. On the 2026-12-30 stable check, health frames reported `read_restricted_messages=allow`. Reason: without that permission the companion cannot read the restricted message store. Source: `P11-T7-TEXTSREAD-V12_Progress.md`, `P11-T7-TEXTS-PROMOTE_Progress.md`. Tag `p11-t7-textsread-v12`.
+
