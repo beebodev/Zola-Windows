@@ -461,11 +461,40 @@ Speech track (SP-D08: before Phase 11). Lore closeout SP1-LORE 2026-12-03. S51 c
 
 **S51 / PR-D03 (2026-12-03):** live serve crashes since 2026-11-16 07:43:37: **0**. KI-S51-3B1FF / KI-S51-SQLITE resolved (watch quiet, reopen if seen). KI-S51-PA mitigated, **not serious**. The S51/PR-D03 block on Phase 11 is **lifted**.
 
+## Phase 11 — Memory and World Understanding
+
+T0–T7 are done and promoted. T7 was the first promotion point. Post-T7 tracks are done and promoted. Live stable tag recorded at the texts-promote closeout: `p11-t7-textsread-v12`. Promote-docs tags: `p11-t7-promote-docs` `5901f38ae2b4f809599725af402c0572b6e683cd`; `p11-t7-texts-promote-docs` `e050c5020a77f7a4b8b5e868f84efdb74a3cbb84`.
+
+| Track | Merge | Tag | Notes |
+|-------|-------|-----|-------|
+| P11-T0 | `3a8503e` | `p11-t0` | Plan commit and pre-work |
+| P11-T1 | `9534399` | `p11-t1` | Identity layer |
+| P11-T2 | `6b98519` | `p11-t2` | Claim engine |
+| P11-T3 | `0e3c2ed` | `p11-t3` | Memory interface and assembler |
+| P11-T4 | `116050d` | `p11-t4` | Claim writer and saving |
+| P11-T5 | `dfe8e48` | `p11-t5` | Forget and retention |
+| P11-T6 | `00ef7c9` | `p11-t6` | Notebook cutover |
+| P11-T7 | `da9eb38` | `p11-t7` | Stage 1 proof; first promotion point |
+| P11-T7-CAP | `b622db1` | `p11-t7-cap` | Capture cap, option 1 |
+| P11-T7-SAVELOCK | `e4ce54a` | `p11-t7-savelock` | Two saves at once |
+| P11-T7-PREFIX | `2650333` | `p11-t7-prefix` | Leading request to keep |
+| P11-T7-PROMOTE | `1158643` | `p11-t7-promote` | First T7 promotion; pipe race, shortcut retry, shutdown join |
+| P11-T7-PROMOTE docs | `5901f38` | `p11-t7-promote-docs` | Promotion closeout |
+| P11-T7-PROV | `c6db8d4` | `p11-t7-prov` | Sender on kept text and email lines; promoted |
+| P11-T7-TEXTS-READ | `e669425` | `p11-t7-texts-read` | Direct and group texts together |
+| P11-T7-TEXTSREAD | `2aba936` | `p11-t7-textsread-fix` | Direct MMS from bounded thread history |
+| P11-T7-TEXTSREAD-V12 | `9d2cae4` | `p11-t7-textsread-v12` | Group threads from recent MMS sends; promoted |
+| P11-T7-TEXTS-PROMOTE docs | `e050c50` | `p11-t7-texts-promote-docs` | Texts-promote and prov-promote closeout |
+
+**What's next.** P11-T7-CLEANUP (this track): record these decisions, then delete only the approved leftovers. After that, Phase 11 T8 — Stage 2: organisation, place; work, household and place relationships; email as a full source; PR-2, PR-3, PR-5 gates. Follow-ups from the T7 promotions are `OPEN_QUESTIONS.md` S107. T8–T11 remain. Plan: `zola-architecture/lore/build-plans/PHASE11_BUILD_PLAN.md`.
+
 ## Next
 
-1. **Promotion** of SPEECH1 to stable (Brian's approval; privacy page names Cartesia; stable profile/SOUL/Julia per T4 checklist).
-2. **KI-SP1-PRETOOL** follow-up (Brian's call) — commentary-phase pre-tool speech.
-3. **Phase 11 — Memory and World Understanding.** P11PRE first (SP-D08). **Phase 11 readiness: clear under PR-D03** after this closeout.
+1. **P11-T7-CLEANUP.** Docs on `p11-t7-cleanup`, then the approved deletes. Merge only on "proceed to commit and merge". Tag `p11-t7-cleanup`.
+2. **Phase 11 T8 — Stage 2.** Organisations and places. T7 is promoted, so T8 may start after this cleanup.
+3. **S107 follow-ups** from the T7 promotions, in the order listed in `OPEN_QUESTIONS.md`.
+4. **KI-SP1-PRETOOL** follow-up (Brian's call) — commentary-phase pre-tool speech.
+5. **SPEECH1 promotion to stable** remains listed as pending in the SPEECH1 section above until that closeout is recorded here.
 
 ## Later candidates
 
